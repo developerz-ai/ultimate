@@ -1,0 +1,247 @@
+/**
+ * What a modern request owes a server that checks it (MCP 2026-07-28, read 2026-12-29): the REQUIRED
+ * `_meta` fields (`basic/index#_meta`) and the headers a tool's `x-mcp-header` annotations ask for
+ * (`streamable-http#custom-headers-from-tool-parameters`). The server below refuses as the revision
+ * says it MUST. The failure first: `clientCapabilities` was never sent, so a conforming server
+ * answered 400, the client took that for a legacy one, and a modern-only server was unreachable.
+ */
+
+import { describe, expect, test } from 'bun:test';
+import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
+import { mcpClient } from './remote-client';
+import { writeToolsLock } from './remote-lock';
+import { mcpTools } from './remote-tools';
+
+const META = 'io.modelcontextprotocol/';
+type Body = {
+  readonly id?: number;
+  readonly method: string;
+  readonly params?: Record<string, unknown>;
+};
+
+const REGION_TOOL = {
+  name: 'execute_sql',
+  description: 'Run SQL',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      region: { type: 'string', 'x-mcp-header': 'Region' },
+      limits: {
+        type: 'object',
+        properties: { rows: { type: 'integer', 'x-mcp-header': 'Max-Rows' } },
+      },
+      dry: { type: 'boolean', 'x-mcp-header': 'Dry' },
+      query: { type: 'string' },
+    },
+  },
+};
+
+const decoded = (value: string | null): string | null => {
+  const base64 = /^=\?base64\?(.*)\?=$/.exec(value ?? '')?.[1];
+  return base64 === undefined ? value : new TextDecoder().decode(Uint8Array.fromBase64(base64));
+};
+
+/** A server of 2026-07-28 alone: no `initialize`, and every MUST it owes a malformed request. */
+function modernOnly(
+  tools: readonly { readonly name: string; readonly inputSchema: unknown }[] = [REGION_TOOL],
+  mirrored: (
+    args: Record<string, unknown>,
+  ) => Readonly<Record<string, string | undefined>> = () => ({}),
+) {
+  const asked: string[] = [];
+  const calls: Headers[] = [];
+  const refuse = (id: number | undefined, code: number, status: number) =>
+    Response.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message: 'no' } }, { status });
+  const fetch = async (_url: string, init: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init.body)) as Body;
+    const headers = new Headers(init.headers);
+    asked.push(body.method);
+    const answer = (result: object) =>
+      Response.json({ jsonrpc: '2.0', id: body.id, result: { resultType: 'complete', ...result } });
+    if (body.method === 'initialize') return refuse(body.id, -32601, 404);
+    const meta = (body.params?.['_meta'] ?? {}) as Record<string, unknown>;
+    if (typeof meta[`${META}clientCapabilities`] !== 'object') return refuse(body.id, -32602, 400);
+    if (body.method === 'tools/list') return answer({ tools });
+    calls.push(headers);
+    const args = (body.params?.['arguments'] ?? {}) as Record<string, unknown>;
+    for (const [name, value] of Object.entries(mirrored(args))) {
+      if (decoded(headers.get(`mcp-param-${name}`)) !== (value ?? null)) {
+        return refuse(body.id, -32020, 400);
+      }
+    }
+    return answer({ content: [{ type: 'text', text: 'ran' }] });
+  };
+  const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
+  return { client, asked, calls, fetch };
+}
+
+const refusalOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => expect.unreachable('the call must refuse'),
+    (error: unknown) => error as { code: string; meta?: Record<string, unknown> },
+  );
+
+describe('the `_meta` a modern request must carry', () => {
+  test('a modern-only server that checks it is reached, and never sent the legacy handshake', async () => {
+    const { client, asked } = modernOnly();
+    expect(await client.callTool('execute_sql', {})).toEqual({ isError: false, text: 'ran' });
+    expect(asked).toEqual(['tools/call']);
+  });
+});
+
+describe('x-mcp-header', () => {
+  const region = (args: Record<string, unknown>) => {
+    const limits = args['limits'] as { rows?: number } | undefined;
+    return {
+      region: args['region'] as string | undefined,
+      'max-rows': limits?.rows === undefined ? undefined : String(limits.rows),
+      dry: args['dry'] === undefined ? undefined : String(args['dry']),
+    };
+  };
+
+  test.each([
+    ['plain values', { region: 'us-west1', limits: { rows: 42 }, dry: false }],
+    ['an absent parameter sends no header', { query: 'SELECT 1' }],
+    ['non-ASCII, padded and sentinel-shaped values are encoded', { region: 'São Paulo' }],
+    ['leading and trailing spaces survive', { region: ' padded ' }],
+    ['a value that looks encoded is encoded again', { region: '=?base64?literal?=' }],
+    ['a value too long for one spread', { region: `é${'x'.repeat(200_000)}` }],
+  ])('%s', async (_, args) => {
+    const { client, asked } = modernOnly([REGION_TOOL], region);
+    await client.listTools();
+    expect(await client.callTool('execute_sql', args)).toMatchObject({ isError: false });
+    expect(asked).toEqual(['tools/list', 'tools/call']);
+  });
+
+  test('a call made before any list learns the headers from the refusal, and is sent once more', async () => {
+    const { client, asked } = modernOnly([REGION_TOOL], region);
+    const args = { region: 'us-west1' };
+    expect(await client.callTool('execute_sql', args)).toMatchObject({ isError: false });
+    expect(asked).toEqual(['tools/call', 'tools/list', 'tools/call']);
+  });
+
+  test('a list that went stale is not trusted for this call: refused, and announced as changed', async () => {
+    let asks = region;
+    const seen: string[] = [];
+    const server = modernOnly([REGION_TOOL], (args) => asks(args));
+    await server.client.listTools();
+    asks = () =>
+      ({ region: undefined, 'max-rows': undefined, dry: undefined, tenant: 'x' }) as never;
+    const refused = await refusalOf(server.client.callTool('execute_sql', { region: 'us' }));
+    expect(refused.meta).toMatchObject({ failure: 'rpc', rpcCode: -32020 });
+    seen.push(...server.asked);
+    expect(seen).toEqual(['tools/list', 'tools/call']);
+  });
+
+  // Kept per name and never dropped, a remote that renames its tools on every list grew it for good.
+  test('a list replaces what was known: a tool that left it owes no header any more', async () => {
+    const listed: { name: string; inputSchema: unknown }[] = [REGION_TOOL];
+    const { client, calls } = modernOnly(listed);
+    await client.listTools();
+    await client.callTool('execute_sql', { region: 'us' });
+    listed[0] = { ...REGION_TOOL, name: 'renamed' };
+    await client.listTools();
+    await client.callTool('execute_sql', { region: 'us' });
+    await client.callTool('renamed', { region: 'us' });
+    expect(calls.map((headers) => headers.get('mcp-param-region'))).toEqual(['us', null, 'us']);
+  });
+
+  // The call reads what IT listed: a sibling's list landing in between must not take that away.
+  test('a call listing for itself keeps its headers when another list replaces them at once', async () => {
+    const asked: string[] = [];
+    let release = (): void => {};
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lists = [[REGION_TOOL], [{ ...REGION_TOOL, name: 'renamed' }]];
+    const fetch = async (_url: string, init: RequestInit): Promise<Response> => {
+      const { id, method } = JSON.parse(String(init.body)) as Body;
+      asked.push(method);
+      const ok = (result: object) => Response.json({ jsonrpc: '2.0', id, result });
+      if (method === 'tools/list') {
+        const tools = lists.shift() ?? [];
+        if (lists.length === 0) release();
+        await both;
+        return ok({ tools });
+      }
+      if (new Headers(init.headers).get('mcp-param-region') === 'us') return ok({ content: [] });
+      const error = { code: -32020, message: 'no' };
+      return Response.json({ jsonrpc: '2.0', id, error }, { status: 400 });
+    };
+    const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
+    const call = client.callTool('execute_sql', { region: 'us' });
+    while (!asked.includes('tools/list')) await Bun.sleep(0);
+    const [answer, tools] = await Promise.all([call, client.listTools()]);
+    expect(answer).toMatchObject({ isError: false });
+    expect(tools.map((tool) => tool.name)).toEqual(['renamed']);
+    expect(asked).toEqual(['tools/call', 'tools/list', 'tools/list', 'tools/call']);
+  });
+
+  test('mcpTools(): the lock keeps the marks, and the locked action calls the tool with them', async () => {
+    const url = 'http://remote.test/mcp';
+    const { client, fetch, calls } = modernOnly([REGION_TOOL], region);
+    const lock: unknown = JSON.parse(
+      writeToolsLock(undefined, 'sql', url, ['execute_sql'], await client.listTools()),
+    );
+    expect(JSON.stringify(lock)).toContain('"x-mcp-header":"Region"');
+    const { tools } = mcpTools({
+      name: 'sql',
+      url,
+      dial: 'named',
+      fetch,
+      allow: ['execute_sql'],
+      policy: 'sql:run',
+      lock,
+    });
+    const actor = userActor({ id: 'u-1', permissions: ['sql:run'] });
+    const answer = await runWithContext(ctxOf({ actor }), async () =>
+      tools.get('execute_sql')?.({ region: 'eu-1', limits: { rows: 5 } }),
+    );
+    expect(answer?.isError).toBe(false);
+    expect(calls.at(-1)?.get('mcp-param-region')).toBe('eu-1');
+    expect(calls.at(-1)?.get('mcp-param-max-rows')).toBe('5');
+  });
+
+  const property = (schema: object) => ({ type: 'object', properties: { a: schema } });
+  test.each([
+    ['an empty name', property({ type: 'string', 'x-mcp-header': '' })],
+    ['a name that is no header token', property({ type: 'string', 'x-mcp-header': 'A b\r\nX: 1' })],
+    ['a number', property({ type: 'number', 'x-mcp-header': 'A' })],
+    ['an object', property({ type: 'object', 'x-mcp-header': 'A' })],
+    [
+      'one name twice, whatever its case',
+      {
+        type: 'object',
+        properties: {
+          a: { type: 'string', 'x-mcp-header': 'Region' },
+          b: { type: 'string', 'x-mcp-header': 'REGION' },
+        },
+      },
+    ],
+    [
+      'a property inside an array',
+      property({ type: 'array', items: { type: 'string', 'x-mcp-header': 'A' } }),
+    ],
+    ['a property inside anyOf', property({ anyOf: [{ type: 'string', 'x-mcp-header': 'A' }] })],
+  ])(
+    'a tool annotated with %s is left out of the list, the others stay',
+    async (_, inputSchema) => {
+      const { client } = modernOnly([{ name: 'bad', inputSchema }, REGION_TOOL]);
+      expect((await client.listTools()).map((tool) => tool.name)).toEqual(['execute_sql']);
+    },
+  );
+
+  test('a PARAMETER called x-mcp-header, and one in a default, annotate nothing', async () => {
+    const { client } = modernOnly([
+      {
+        name: 'odd',
+        inputSchema: {
+          type: 'object',
+          properties: { 'x-mcp-header': { type: 'string' } },
+          default: { 'x-mcp-header': 7 },
+        },
+      },
+    ]);
+    expect((await client.listTools()).map((tool) => tool.name)).toEqual(['odd']);
+  });
+});

@@ -166,6 +166,13 @@ export interface SeriesRow {
   readonly bucket_value: unknown;
 }
 
+/** Where a bucket starts, as epoch milliseconds: a `numeric`, so it groups and orders as one. */
+export const bucketSql = <Row>(
+  entity: EntityCore<Row>,
+  bucket: { readonly on: string; readonly unit: string; readonly timeZone: string },
+): SqlFragment =>
+  sql`extract(epoch from date_trunc(${bucket.unit}::text, ${columnRef(entity, bucket.on)}, ${bucket.timeZone}::text)) * 1000`;
+
 /**
  * One row per bucket over exactly the rows `countStatement` would have counted with an instant in
  * `on`: the three-argument `date_trunc`, with the unit AND the zone bound — a two-argument one
@@ -183,9 +190,8 @@ export const seriesStatement = <Row>(
   limit: number,
 ): SqlFragment => {
   const on = columnRef(entity, series.on);
-  const bucket = sql`date_trunc(${series.unit}::text, ${on}, ${series.timeZone}::text)`;
   const value = sumColumn === null ? sql`null` : sql`sum(${columnRef(entity, sumColumn)})::text`;
-  return sql`select extract(epoch from ${bucket}) * 1000 as bucket_ms, count(*) as bucket_count, ${value} as bucket_value from ${identifier(
+  return sql`select ${bucketSql(entity, series)} as bucket_ms, count(*) as bucket_count, ${value} as bucket_value from ${identifier(
     entity.$table,
   )} where ${conditions(entity, plan, shape)} and ${on} is not null group by 1 order by 1 limit ${limit}`;
 };

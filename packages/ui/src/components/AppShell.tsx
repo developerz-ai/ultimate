@@ -16,6 +16,7 @@ import { useUi } from '../theme/context';
 import styles from './AppShell.module.scss';
 import { shellIds } from './app-shell-view';
 import { Icon } from './Icon';
+import { slotOnce } from './slot-once';
 
 export interface AppShellProps {
   /** The page. Rendered inside the one `<main>`, which is the skip link's target. */
@@ -47,6 +48,10 @@ export interface AppShellProps {
 }
 
 export function AppShell(props: AppShellProps): JSX.Element {
+  const header = slotOnce(() => props.header);
+  const sidebar = slotOnce(() => props.sidebar);
+  const footer = slotOnce(() => props.footer);
+  const bottomNav = slotOnce(() => props.bottomNav);
   const ui = useUi();
   const ids = shellIds(useId('shell'));
 
@@ -54,8 +59,8 @@ export function AppShell(props: AppShellProps): JSX.Element {
     <div
       class={cx(
         styles['shell'],
-        props.sidebar === undefined && styles['no-sidebar'],
-        props.bottomNav !== undefined && styles['with-bottom-nav'],
+        sidebar() === undefined && styles['no-sidebar'],
+        bottomNav() !== undefined && styles['with-bottom-nav'],
         props.class,
       )}
       style={{ '--shell-sidebar': props.sidebarWidth ?? '16rem' }}
@@ -63,31 +68,29 @@ export function AppShell(props: AppShellProps): JSX.Element {
       <a class={styles['skip']} href={ids.skipHref}>
         {props.skipLabel ?? ui.t(UI_KEYS.skip)}
       </a>
-      {props.header === undefined && props.sidebar === undefined ? null : (
+      {header() === undefined && sidebar() === undefined ? null : (
         // The menu button sits beside the banner, not inside it: the header holds exactly what
         // the app handed it, and the bar is what sticks.
         <div
           class={cx(
             styles['top'],
             // A bar holding only the menu button is shown only where that button is.
-            props.header === undefined && styles['menuOnly'],
+            header() === undefined && styles['menuOnly'],
             props.stickyHeader !== false && styles['sticky'],
           )}
           // A toast stays clear of what carries it (`toast/edge-bars.ts`), here while it sticks.
           data-edge-bar={props.stickyHeader === false ? undefined : ''}
         >
-          {props.sidebar === undefined ? null : (
+          {sidebar() === undefined ? null : (
             <button type="button" class={styles['menuButton']} popovertarget={ids.navId}>
               <Icon glyph={iconMenu} size="md" />
               <span class={styles['menuLabel']}>{props.menuLabel ?? ui.t(UI_KEYS.menu)}</span>
             </button>
           )}
-          {props.header === undefined ? null : (
-            <header class={styles['header']}>{props.header}</header>
-          )}
+          {header() === undefined ? null : <header class={styles['header']}>{header()}</header>}
         </div>
       )}
-      {props.sidebar === undefined ? null : (
+      {sidebar() === undefined ? null : (
         <nav
           id={ids.navId}
           class={styles['sidebar']}
@@ -103,17 +106,17 @@ export function AppShell(props: AppShellProps): JSX.Element {
           >
             <Icon glyph={iconX} size="md" />
           </button>
-          {props.sidebar}
+          {sidebar()}
         </nav>
       )}
       {/* tabindex="-1" is what makes the skip link move focus and not just the viewport. */}
       <main id={ids.mainId} class={styles['main']} tabindex={-1}>
         {props.children}
       </main>
-      {props.footer === undefined ? null : <footer class={styles['footer']}>{props.footer}</footer>}
-      {props.bottomNav === undefined ? null : (
+      {footer() === undefined ? null : <footer class={styles['footer']}>{footer()}</footer>}
+      {bottomNav() === undefined ? null : (
         <div class={styles['bottomNav']} data-edge-bar="">
-          {props.bottomNav}
+          {bottomNav()}
         </div>
       )}
       {/* The two live regions, in the SERVER response and empty. `announce()` had none until

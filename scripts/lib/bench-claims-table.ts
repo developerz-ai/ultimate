@@ -15,8 +15,11 @@ export const RESULTS_SPAN = 'scripts/bench/results/span-overhead.json';
 export const RESULTS_HTTP_PIPELINE = 'scripts/bench/results/http-pipeline.json';
 export const COMPARED = 'wiki/Compared.md';
 
-/** How a measured number is spelled in prose. */
-export type BenchFormat = 'count' | 'seconds' | 'plain';
+/**
+ * How a measured fact is spelled in prose: a number in the first three, words in `text` and `cpu`. `cpu` is the box's processor less its core count, which the
+ * runner shares out: the figures of two boxes are not each other's, so the box is a claim beside them.
+ */
+export type BenchFormat = 'count' | 'seconds' | 'plain' | 'text' | 'cpu';
 
 export interface BenchClaim {
   /** What the sentence asserts, in the words the fix line will use. */
@@ -36,6 +39,43 @@ export interface BenchClaim {
 
 /** The first-hour figures, on the claims page and on `wiki/Compared.md` — one JSON, two pages. */
 const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
+  {
+    label: 'the processor the first hour ran on',
+    file: RESULTS_FIRST_HOUR,
+    path: 'box.cpu',
+    format: 'cpu',
+    pattern: /`ubuntu-latest` runner \(4-core ([^,]+), 16 GB/,
+  },
+  {
+    label: 'the release measured',
+    file: RESULTS_FIRST_HOUR,
+    path: 'version',
+    format: 'text',
+    pattern: /published `create-ultimate@latest` — `([\d.]+)` in all five runs/,
+  },
+  {
+    label: 'the first verify',
+    file: RESULTS_FIRST_HOUR,
+    path: 'spread.verify ms.median',
+    format: 'seconds',
+    pattern: /`bun run verify` is green in all five runs, median ([\d.]+)s/,
+  },
+  {
+    label: 'the release measured, compared',
+    doc: COMPARED,
+    file: RESULTS_FIRST_HOUR,
+    path: 'version',
+    format: 'text',
+    pattern: /published `create-ultimate` \((\d+\.\d+\.\d+)\)/,
+  },
+  {
+    label: 'the first verify, compared',
+    doc: COMPARED,
+    file: RESULTS_FIRST_HOUR,
+    path: 'spread.verify ms.median',
+    format: 'seconds',
+    pattern: /green in all five runs, median ([\d.]+) s \|/,
+  },
   {
     label: 'the scaffold step',
     file: RESULTS_FIRST_HOUR,
@@ -99,6 +139,13 @@ const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
 
 /** `http-hello` against the first-hour scaffold: `/` and one typed read, on both pages. */
 const HTTP_CLAIMS: readonly BenchClaim[] = [
+  {
+    label: 'the processor the requests ran on',
+    file: RESULTS_HTTP_HOME,
+    path: 'box.cpu',
+    format: 'cpu',
+    pattern: /`ubuntu-latest` runner \(4-core ([^,]+), 16 GB/,
+  },
   {
     label: "/'s median requests per second",
     file: RESULTS_HTTP_HOME,

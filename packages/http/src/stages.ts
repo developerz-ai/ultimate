@@ -16,7 +16,7 @@ import { type HttpConfig, stripBasePath } from './config';
 import { elapsedMs, type RequestContext } from './context';
 import { corsHeaders, preflight } from './cors';
 import { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
-import { callerCode, retryAfterOf } from './error-facts';
+import { callerCode } from './error-facts';
 import { errorPageResponse } from './error-page';
 import {
   bodyInvalid,
@@ -52,6 +52,7 @@ import {
 import type { UltimateRequest } from './request';
 import { noteHandlerTimings, requestTimings, serverTimingValue } from './request-timings';
 import { addVary, applySecurityHeaders, problem, redirect } from './response';
+import { retryAfterOf } from './retry-after';
 import { canonicalPath } from './route-path';
 import {
   type MatchResult,

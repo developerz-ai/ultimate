@@ -6,11 +6,15 @@
 import { expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import type { Transport } from '@ultimat3/realtime/adapter';
+import { withPassingTime } from './conformance-elapse';
+import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
 
 export interface TransportCheck {
   readonly name: string;
+  /** A rule a minor added: a bus that breaks it is warned until the next major. */
+  readonly addedInMinor?: true | undefined;
   run(transport: Transport): Promise<void>;
 }
 
@@ -142,6 +146,28 @@ export const TRANSPORT_CHECKS: readonly TransportCheck[] = [
     },
   },
   {
+    // A bus with one lifetime for the whole store passes every other check: a socket that renews
+    // its presence every 90 s was cut from its room at 60. The first half needs a subject that
+    // reads the process's clock (`systemClock`), which is how a minute passes in no time.
+    name: 'shared: a member lasts the ttl it was put with, a longer or a shorter one beside it, and a touch renews it',
+    addedInMinor: true,
+    async run(bus) {
+      const key = `${rootOf()}.lifetimes`;
+      const members = async () => (await bus.shared.entries(key)).map((each) => each.member).sort();
+      await withPassingTime(async ({ skip, pass }) => {
+        await bus.shared.put(key, 'long', 'v', 120_000);
+        await bus.shared.put(key, 'short', 'v', 1_000);
+        await bus.shared.put(key, 'renewed', 'v', 1_000);
+        expect(await bus.shared.touch(key, 'renewed', 120_000)).toBe(true);
+        await pass(1_000, async () => !(await members()).includes('short'));
+        expect(await members()).toEqual(['long', 'renewed']);
+        expect(await bus.shared.touch(key, 'short', 1_000)).toBe(false);
+        skip(100_000);
+        expect(await members()).toEqual(['long', 'renewed']);
+      });
+    },
+  },
+  {
     name: 'onReconnect hands back an unsubscribe that can be called',
     async run(bus) {
       const stop = bus.onReconnect(() => undefined);
@@ -162,14 +188,20 @@ export const TRANSPORT_CHECKS: readonly TransportCheck[] = [
   },
 ];
 
+const SUITE = {
+  name: 'transportConformance',
+  examples: 'a realtime transport',
+  subject: 'transport',
+};
+
 export const transportConformance: SharedExamples<Transport | Promise<Transport>> = sharedExamples(
-  'a realtime transport',
+  SUITE.examples,
   (subject) => {
     for (const check of TRANSPORT_CHECKS) {
       test(check.name, async () => {
         const bus = await subject();
         try {
-          await check.run(bus);
+          await holdTo(SUITE, check, () => bus);
         } finally {
           await bus.close();
         }

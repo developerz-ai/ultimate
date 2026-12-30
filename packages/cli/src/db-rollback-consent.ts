@@ -22,7 +22,7 @@ export type RollbackDatabase = Pick<ServiceBinding, 'mode' | 'url'>;
  * Is `url` a Postgres on another machine? A local socket (no host, or a `host=` that is a path) and
  * a loopback name are this machine's; a URL that does not parse is another's — fail closed.
  */
-function remoteDatabase(url: string): boolean {
+export function remoteDatabase(url: string): boolean {
   let parsed: URL;
   try {
     parsed = new URL(url);

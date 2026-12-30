@@ -16,8 +16,8 @@ name: deploy-docs-site
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
 # commit ci judged, and publishes only when a path the site is built from changed since the last
-# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`);
-# every doubt publishes.
+# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`),
+# never when this commit is the older of the two; every doubt publishes.
 #
 # BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
 # dispatch always publishes. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
@@ -48,6 +48,11 @@ permissions:
   contents: read
   # Read-only, to read the app gate's verdict on the commit this run publishes.
   checks: read
+
+env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
 
 jobs:
   # No gate run here: ci.yml's `reference-app-verify (dummy/docs-site)` already built and gated

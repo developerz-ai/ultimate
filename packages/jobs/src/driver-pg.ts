@@ -25,7 +25,7 @@ import type {
 import { DEFAULT_QUEUE, REQUEUEABLE_STATES } from './driver';
 import { pgClaim } from './driver-pg-claim-sql';
 import { SQL_QUEUE_DEMAND } from './driver-pg-demand-sql';
-import { pgEnqueueMany } from './driver-pg-enqueue-many';
+import { pgEnqueueMany, pgHolderIds } from './driver-pg-enqueue-many';
 import { SQL_ENQUEUE_AFTER, SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
 import { pgOperator } from './driver-pg-operator';
 import type { BackfillRow, JobRow, StepRow } from './driver-pg-rows';
@@ -70,6 +70,7 @@ import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './err
 import type { JobIntrospection } from './introspection';
 import { COUNTER_BUCKET_MS } from './introspection';
 import { pgTenantJobs } from './job-status-pg';
+import { pgTally } from './job-tally-pg';
 import type { HeldLease, LeaseStore } from './leases';
 import { noQueueFix } from './no-queue';
 import type { StepStore } from './steps';
@@ -260,6 +261,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       const rows = await exec().query<JobRow>(SQL_JOB_REQUEUE, [
         jobId,
         requeueOptions?.fromStep ?? null,
+        current.state === 'cancelled',
       ]);
       const row = rows[0];
       if (row === undefined) {
@@ -294,6 +296,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     startStranded: (names, limit) => startStrandedPg(exec(), names, limit),
     introspect,
     tenantJobs: pgTenantJobs(exec),
+    tally: (ids) => pgTally(exec(), ids),
     async wake(queue) {
       await exec().query(SQL_WAKE, [JOBS_WAKE_CHANNEL, queue ?? '']);
     },
@@ -390,9 +393,10 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     // One statement for the batch (`driver-pg-enqueue-many.ts`); `enqueue` for a row whose holder
     // settled between that statement and the read behind it.
     enqueueMany: (requests) => pgEnqueueMany(exec, clock, requests, (one) => driver.enqueue(one)),
+    holderIds: (requests) => pgHolderIds(exec(), requests),
 
     // Which statement, and its three kinds of answer row — `driver-pg-claim-sql.ts`.
-    claim: (claimOptions) => pgClaim(exec, clock, claimOptions),
+    claim: (claimOptions) => pgClaim(exec, clock, claimOptions, driver.steps.list),
 
     // `ack` and `nack`: each answers whether it landed, and one that ends a run starts the edit
     // recorded behind it in the same write (`driver-pg-settle.ts`).

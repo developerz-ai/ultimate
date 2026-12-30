@@ -31,14 +31,14 @@ export function createWorkerTally(): WorkerTally {
   };
   return {
     count(execution) {
+      // A cancelled run failed nothing, and no drain of this worker's cut it short.
+      if (execution.cancelled === true) return;
       // `retried` is counted as `failed`: the attempt failed, the job did not.
       if (execution.outcome === 'completed') tallies.processed += 1;
       else if (execution.outcome === 'suspended') tallies.suspended += 1;
       else if (execution.outcome === 'retried') tallies.failed += 1;
-      // Not a cancelled run, which answers `interrupted` too: no drain of this worker's cut it short.
-      else if (execution.outcome === 'interrupted' && execution.cancelled !== true) {
-        tallies.interrupted += 1;
-      } else if (execution.outcome === 'dead-lettered') tallies.deadLettered += 1;
+      else if (execution.outcome === 'interrupted') tallies.interrupted += 1;
+      else if (execution.outcome === 'dead-lettered') tallies.deadLettered += 1;
       else if (execution.outcome === 'dropped') tallies.dropped += 1;
     },
     buried(ended) {

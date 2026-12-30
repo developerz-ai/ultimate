@@ -44,6 +44,11 @@ Tier 1. Tagged caching + THE invalidation graph.
   fake. Tags only; `drop`/`write` by key still fence one process. **`stack.write` takes both fences
   itself** (`write-race.test.ts`): `fill` re-asks after the LAST rung, and awaits the fleet sample only at
   the tier that has one.
+- **An entry keeps the generations it was built under (`g`), and a `get` with tags checks them**
+  (`overtaken`, `redis-fence.ts`): a bust moves its generation, then deletes; a fill `SET`s, then asks its
+  fence. What is read in between is a MISS, never an outer entry's or an LRU's for a `ttlMs`. Pipelined
+  with the `GET`, so no round trip. An absent generation proves nothing (expired). `set` with no `fence`
+  samples as of now; a fence whose sample was refused leaves `g` empty, never one read after the load. `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.
 - **A refused `set` in `fill` is followed by a `del` in that tier.** `LruCache.set` called
   directly still leaves the entry it refused to replace.
 - One graph. `graph.ts` exports functions over module state and **no constructor**; no second registry.
@@ -217,7 +222,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `fence.ts` | the invalidation fence a fill (here or in `query`) checks before it publishes |
 | `tier-leading.ts` | which fence each in-flight load holds, and whether a reader may join it |
 | `tier-fence.ts` | `TierFence`/`FenceVerdict`, and how a fill samples and asks a shared tier's fence |
-| `redis-fence.ts` | the leased generation keys a bust writes and a fill watches |
+| `redis-fence.ts` | the leased generation keys a bust writes and a fill watches, and whether one has overtaken an entry |
 | `redis-buckets.ts` | the tag → keys sorted-set layout: join + prune + lease, paged read, `UNLINK`, sweep |
 | `set-options.ts` | how two callers' `CacheSetOptions` combine, and the `null`-load TTL |
 | `tier-failures.ts` | `bestEffort()`, and the `cache.tier_failure` event for each refusal it absorbs |
@@ -227,7 +232,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `memo-per-request.ts` | `memoPerRequest(fn, key)`: the same store for a plain function; straight through outside a ctx; `.forget(...args)` drops one entry and its bytes |
 | `approx-bytes.ts` | `approxBytes`: a held value's cost from a bounded sample (8 elements, 32 members, depth 6, 512 nodes) — the memo charges every query read, so never a serialisation |
 | `byte-length.ts` | `utf8ByteLength`: UTF-8 length counted off code units, no `TextEncoder` copy |
-| `lru.ts` | byte-budgeted LRU (linked list + map + tag index) |
+| `lru.ts` | byte-budgeted LRU (linked list + map + tag index); the bookkeeping per entry and tag has the budget again (`overheadOf`), or a million `null`s were 64 MiB on paper and 1 GiB of process |
 | `value-codec.ts` | the one value encoding every tier stores and decodes |
 | `redis.ts` | the shared tier over core's `redisClient()` (`@ultimat3/core/redis`, never `Bun.redis`), the build in each value's key, the value budget, the write/bust order |
 | `redis-pubsub.ts` | `redisPubSub`/`redisPubSubAt`: invalidations between replicas over Redis pub/sub, resubscribe on every connect, each command bounded, a refused resubscribe retried on a backoff |

@@ -160,7 +160,7 @@ describe('streams', () => {
     const after = await client.request(`$JS.API.STREAM.INFO.${STREAM}`, new Uint8Array(0));
 
     expect(bodyOf(before)['error']).toMatchObject({ code: 404, err_code: 10_059 });
-    expect(bodyOf(after)['config']).toEqual({ name: STREAM });
+    expect(bodyOf(after)['config']).toEqual(broker.streamConfig(STREAM) ?? {});
     expect(broker.streams).toEqual([STREAM]);
     expect(broker.streamConfig(STREAM)?.['max_msgs_per_subject']).toBe(1);
   });
@@ -174,6 +174,28 @@ describe('streams', () => {
 
     expect(bodyOf(reply)['error']).toMatchObject({ code: 400, err_code: 10_065 });
     expect(broker.streamConfig(STREAM)?.['subjects']).toEqual(SUBJECTS);
+  });
+
+  test('a create with another age limit is refused, and an update moves it for what is stored', async () => {
+    const clock = frozenClock(1_700_000_000_000);
+    const broker = new FakeNatsBroker({ clock });
+    const client = broker.client();
+    await bucket(client, { max_age: 5_000 * 1_000_000 });
+    await put(client, 'a.b', 'value');
+
+    const again = await bucket(client, { max_age: 60_000 * 1_000_000 });
+    expect(bodyOf(again)['error']).toMatchObject({ code: 400, err_code: 10_058 });
+    await client.request(
+      `$JS.API.STREAM.UPDATE.${STREAM}`,
+      bytes(JSON.stringify({ ...broker.streamConfig(STREAM), max_age: 60_000 * 1_000_000 })),
+    );
+
+    clock.advance(59_999);
+    expect((await get(client, 'a.b')).status).toBe(0);
+    clock.advance(1);
+    expect((await get(client, 'a.b')).status).toBe(404);
+    const missing = await client.request('$JS.API.STREAM.UPDATE.KV_nobody', bytes('{}'));
+    expect(bodyOf(missing)['error']).toMatchObject({ code: 404 });
   });
 
   test('streamConfig hands back the create body verbatim, and nothing for a stream nobody made', async () => {

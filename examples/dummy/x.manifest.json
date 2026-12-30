@@ -10214,6 +10214,10 @@
       "package": "@ultimat3/cli"
     },
     {
+      "code": "X_HARDCODED_SECRET",
+      "package": "@ultimat3/cli"
+    },
+    {
       "code": "X_IMAGE_DIMENSIONS",
       "package": "@ultimat3/cli"
     },

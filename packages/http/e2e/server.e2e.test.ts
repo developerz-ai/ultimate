@@ -7,12 +7,12 @@
 // What only a socket can prove: Bun's native route table dispatches static paths, the
 // param fallback still reaches `fetch`, health endpoints answer outside the pipeline,
 // and readyz flips to 503 the moment a drain starts.
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { drain, resetLifecycle, shutdownHookCount } from '@ultimat3/core';
 import { defineHttpConfig } from '../src/config';
 import { jsonResponse, textResponse } from '../src/response';
 import type { Route } from '../src/router';
-import { httpServer } from '../src/server';
+import { httpServer, type ServerHandle, type ServerOptions } from '../src/server';
 
 const routes: readonly Route[] = [
   {
@@ -29,58 +29,71 @@ const routes: readonly Route[] = [
   },
 ];
 
-resetLifecycle();
-
 // port 0 lets the kernel pick, so this never collides with a running dev server.
-const handle = httpServer({
-  routes,
-  role: 'web',
-  config: defineHttpConfig({
-    rateLimit: { scope: 'process' },
-    port: 0,
-    hostname: '127.0.0.1',
-    dev: false,
-  }),
-}).start();
+const start = (
+  options: Partial<ServerOptions> = {},
+  healthDetailPeers?: readonly string[],
+): ServerHandle =>
+  httpServer({
+    routes,
+    role: 'web',
+    config: defineHttpConfig({
+      rateLimit: { scope: 'process' },
+      port: 0,
+      hostname: '127.0.0.1',
+      dev: false,
+      ...(healthDetailPeers === undefined ? {} : { healthDetailPeers }),
+    }),
+    ...options,
+  }).start();
 
-afterAll(async () => {
-  await handle.stop();
-  resetLifecycle();
-});
+// `stop()` is core's `drain()`, which is process-wide: it takes every listener in this file down, and
+// a server started after it is refused. So a test starts its own, on a lifecycle of its own.
+beforeEach(resetLifecycle);
+afterEach(resetLifecycle);
+
+/** One server per test of the describe that calls it; answers its URL. */
+const served = (...how: Parameters<typeof start>): (() => string) => {
+  let handle: ServerHandle | undefined;
+  beforeEach(() => {
+    handle = start(...how);
+  });
+  afterEach(() => handle?.stop());
+  return () => handle?.url() ?? expect.unreachable('asked outside a test');
+};
 
 describe('real socket', () => {
+  const url = served();
+
   test('static route is served through Bun native routing', async () => {
-    const response = await fetch(`${handle.url()}/ping`);
+    const response = await fetch(`${url()}/ping`);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('pong');
     expect(response.headers.get('x-request-id')).toBeTruthy();
   });
 
   test('param route falls through to the matcher', async () => {
-    expect(await (await fetch(`${handle.url()}/posts/42`)).json()).toEqual({ id: '42' });
+    expect(await (await fetch(`${url()}/posts/42`)).json()).toEqual({ id: '42' });
   });
 
   test('unknown path is problem+json over the wire', async () => {
-    const response = await fetch(`${handle.url()}/nope`);
+    const response = await fetch(`${url()}/nope`);
     expect(response.status).toBe(404);
     expect(((await response.json()) as Record<string, unknown>)['code']).toBe('X_ROUTE_NOT_FOUND');
   });
 
   test('healthz and readyz answer outside the pipeline, from core state', async () => {
-    const health = await fetch(`${handle.url()}/healthz`);
+    const health = await fetch(`${url()}/healthz`);
     expect(health.status).toBe(200);
     const body = (await health.json()) as Record<string, unknown>;
     expect(body['role']).toBe('web');
     expect(body['state']).toBe('ready');
-    expect((await fetch(`${handle.url()}/readyz`)).status).toBe(200);
+    expect((await fetch(`${url()}/readyz`)).status).toBe(200);
   });
 
   test('a loopback caller is told the build, the in-flight count and the checks', async () => {
     for (const path of ['/healthz', '/readyz', '/readyz?deep=1']) {
-      const body = (await (await fetch(`${handle.url()}${path}`)).json()) as Record<
-        string,
-        unknown
-      >;
+      const body = (await (await fetch(`${url()}${path}`)).json()) as Record<string, unknown>;
       expect(Object.keys(body).sort()).toEqual(
         [
           'buildId',
@@ -100,21 +113,11 @@ describe('real socket', () => {
 describe('a health endpoint tells a peer nobody listed only the verdict', () => {
   // An empty list, because a socket test can only ever arrive from loopback: the listed case is
   // the describe above, and the address rule itself is `health-disclosure.test.ts`'s.
-  const quiet = httpServer({
-    routes,
-    role: 'web',
-    config: defineHttpConfig({
-      rateLimit: { scope: 'process' },
-      port: 0,
-      hostname: '127.0.0.1',
-      dev: false,
-      healthDetailPeers: [],
-    }),
-  }).start();
+  const url = served({}, []);
 
   test('healthz, readyz and readyz?deep=1 answer state, ready and role — and the same status', async () => {
     for (const path of ['/healthz', '/readyz', '/readyz?deep=1']) {
-      const response = await fetch(`${quiet.url()}${path}`);
+      const response = await fetch(`${url()}${path}`);
       expect(response.status).toBe(200);
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(await response.json()).toEqual({ state: 'ready', ready: true, role: 'web' });
@@ -133,16 +136,11 @@ describe('a health endpoint tells a peer nobody listed only the verdict', () => 
  * Codespace, an ingress, `ssh -L` — publishes the app's and not its neighbour's.
  *
  * Only a socket can prove any of it: the upgrade never reaches `fetch` under `handle.fetch()`.
- *
- * ABOVE the two describes below: `stop()` delegates to core's `drain()`, which is process-wide —
- * whichever server calls it takes every other listener in this file down with it.
  */
 describe("a websocket mounted on the app's own port", () => {
   const MOUNT_PATH = '/_x/echo';
 
-  const mounted = httpServer({
-    routes,
-    role: 'web',
+  const url = served({
     // The mount speaks Bun's own convention, which is `SyncNode.fetch`'s: `undefined` means the
     // upgrade took, a `Response` is a refusal.
     websocket: {
@@ -161,21 +159,10 @@ describe("a websocket mounted on the app's own port", () => {
         close: () => undefined,
       },
     },
-    config: defineHttpConfig({
-      rateLimit: { scope: 'process' },
-      port: 0,
-      hostname: '127.0.0.1',
-      dev: false,
-    }),
-  }).start();
-
-  // No `afterAll` that stops it: `stop()` IS a process-wide drain, and one here would mark the
-  // lifecycle drained before the two describes below start servers of their own — `markReady`
-  // then refuses them with `X_LIFECYCLE_DRAINED`. The drain in `describe('drain')` closes this
-  // listener along with every other, which is the same fact stated once.
+  });
 
   const dial = async (): Promise<readonly string[]> => {
-    const socket = new WebSocket(`${mounted.url().replace('http', 'ws')}${MOUNT_PATH}`);
+    const socket = new WebSocket(`${url().replace('http', 'ws')}${MOUNT_PATH}`);
     const seen: string[] = [];
     await new Promise<void>((resolve, reject) => {
       socket.onerror = () => {
@@ -196,15 +183,15 @@ describe("a websocket mounted on the app's own port", () => {
   });
 
   test('every other path is still the pipeline, untouched', async () => {
-    expect(await (await fetch(`${mounted.url()}/ping`)).text()).toBe('pong');
-    expect((await fetch(`${mounted.url()}/nope`)).status).toBe(404);
+    expect(await (await fetch(`${url()}/ping`)).text()).toBe('pong');
+    expect((await fetch(`${url()}/nope`)).status).toBe(404);
     // The health endpoints answer outside the pipeline and outside the mount alike.
-    expect((await fetch(`${mounted.url()}/readyz`)).status).toBe(200);
+    expect((await fetch(`${url()}/readyz`)).status).toBe(200);
   });
 
   test("a refused upgrade is the mount's own answer, not a 404 from the router", async () => {
     // No route is registered for this path: without the mount it would be `X_ROUTE_NOT_FOUND`.
-    const response = await fetch(`${mounted.url()}${MOUNT_PATH}`);
+    const response = await fetch(`${url()}${MOUNT_PATH}`);
     expect(response.status).toBe(426);
     expect(await response.text()).toBe('expected a websocket upgrade');
   });
@@ -212,16 +199,7 @@ describe("a websocket mounted on the app's own port", () => {
 
 describe('drain', () => {
   test('readyz reports 503 once draining, then the process reports stopped', async () => {
-    const draining = httpServer({
-      routes,
-      role: 'worker',
-      config: defineHttpConfig({
-        rateLimit: { scope: 'process' },
-        port: 0,
-        hostname: '127.0.0.1',
-        dev: false,
-      }),
-    }).start();
+    const draining = start({ role: 'worker' });
     const url = draining.url();
     expect((await fetch(`${url}/readyz`)).status).toBe(200);
     await draining.stop();
@@ -238,23 +216,10 @@ describe('the drain hands every hook back', () => {
    * drain, and the count climbed by two per server per lifecycle. Core's `shutdownHookCount()` is
    * the probe `packages/core/CLAUDE.md` names for exactly this leak, and nothing was reading it
    * here.
-   *
-   * Last in the file, and it resets first: one process, one lifecycle, and everything above has
-   * already drained the one this file started with.
    */
   test('a server drained by a signal leaves nothing registered behind its own stop()', async () => {
-    resetLifecycle();
     const before = shutdownHookCount();
-    const handle = httpServer({
-      routes,
-      role: 'web',
-      config: defineHttpConfig({
-        rateLimit: { scope: 'process' },
-        port: 0,
-        hostname: '127.0.0.1',
-        dev: false,
-      }),
-    }).start();
+    const handle = start();
     // Three: 'accept' stops listening, 'inflight' waits out the bodies still being written,
     // 'close' closes the socket. Non-vacuity for the count below.
     expect(shutdownHookCount()).toBe(before + 3);
@@ -264,6 +229,5 @@ describe('the drain hands every hook back', () => {
     await handle.stop();
 
     expect(shutdownHookCount()).toBe(before);
-    resetLifecycle();
   });
 });

@@ -9,7 +9,6 @@
 
 import type { Clock, Ctx } from '@ultimat3/core';
 import {
-  failureStack,
   logger,
   renderThrowable,
   runWithContext,
@@ -18,17 +17,18 @@ import {
 } from '@ultimat3/core';
 import { outsideTransaction } from '@ultimat3/db';
 import { nowMs } from './clock';
-import type { ClaimedJob, JobDriver, SettleBy } from './driver';
+import type { ClaimedJob, JobDriver, JobState, SettleBy } from './driver';
 import { claimOf } from './driver';
 import { JobAbortedError } from './errors';
 import { eventBus } from './events';
 import { callerActor, callerServices, callerSignal, drainedBy } from './execute-ctx';
+import { failAndSettle } from './execute-failed';
 import { leaseMs, leaveAttempt } from './execute-leave';
-import { reportAttemptFailure } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { UnwindSettleOptions } from './execute-unwind';
 import { cancelledMark, endUndeclared, unwindAndSettle } from './execute-unwind';
 import type { AnyJobHandle } from './job';
+import type { BatchSeams } from './job-batch';
 import { createProgressReporter } from './progress';
 import { isFinalAttempt, isUnwindAttempt } from './retry';
 import {
@@ -46,6 +46,7 @@ import { announceSettled, settledCode } from './settled';
 import { inJobRun, keptFromBody } from './step-scope';
 import type { EventLookup } from './steps';
 import { isStepSuspension, stepRunner } from './steps';
+import { stepOutputCeiling } from './steps-output';
 import { isUnwindReached } from './steps-suspension';
 import { jobRunActor, refuseRunTenant } from './tenant';
 
@@ -156,9 +157,9 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
    * the queue re-delivered — or it was cancelled. Logged (`settle-miss.ts` says which), never
    * thrown: theirs is the verdict. `settle` waits on the line, so no attempt ends before its own.
    */
-  let missed: Promise<void> | undefined;
+  let missed: Promise<JobState | undefined> | undefined;
   const landed = (did: boolean, settling: string): boolean => {
-    if (!did) missed = reportSettleMiss({ driver, claimed, settling });
+    if (!did) missed = reportSettleMiss({ driver, claimed, settling, undoes: handle.compensates });
     return did;
   };
   /** The parsed payload, once it has parsed — what `onSettled` is handed. */
@@ -247,8 +248,19 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
         jobId: claimed.id,
         runId: claimed.runId,
       });
+    const batchSeams: BatchSeams = {
+      ...{ job: handle.name, claimed, driver },
+      ...{ step: runner.step, poll: runner.poll, draft: runner.draft },
+      outputMaxBytes: stepOutputCeiling(handle.stepOutputMaxBytes).maxBytes,
+      lookMaxMs: handle.eventPollMs,
+      now: () => nowMs(options.clock),
+    };
     const work = inRunScope(() =>
-      inJobRun(cancel.signal, body, { over: ended.signal, answered: runner.answered }),
+      inJobRun(cancel.signal, body, {
+        over: ended.signal,
+        answered: runner.answered,
+        seams: batchSeams,
+      }),
     );
 
     result = await (handle.timeoutMs === undefined
@@ -364,75 +376,23 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
     // three wrong passwords, the framework destroying what it was asked to read. A code nobody
     // classified keeps the attempt-count path exactly as it was.
     const decision = nextRetryForError(handle.retry, claimed.attempt, error);
-    const stop = decision.stoppedBy;
-    // Failed for good with `deadLetter: false`: the row is DROPPED — settled `failed`. It was
-    // nacked with neither flag, which both drivers file `ready`, so a job its author declared
-    // "do not keep" was re-claimed and re-run forever with its attempt counter climbing.
-    const dropped = !decision.retry && !decision.deadLetter;
     const recorded = recordedFailure(failureForRow(error), decision);
     // Failed for good, and the job undoes its steps: compensators first, the dead letter after.
     if (!decision.retry && handle.compensates) {
+      const stop = decision.stoppedBy;
       return await unwindAndSettle(unwinder(message), { thrown: error, recorded, stop });
     }
     await leave('failed', error);
-    const stack = failureStack(error);
-    const settled = landed(
-      await driver.nack(claimed.id, {
-        ...by(),
-        delayMs: decision.delayMs,
-        error: recorded,
-        ...(stack === undefined ? {} : { stack }),
-        countsAsAttempt: true,
-        deadLetter: !decision.retry && decision.deadLetter,
-        fail: dropped,
-      }),
-      decision.retry ? 'retried' : dropped ? 'dropped' : 'dead-lettered',
-    );
-    logger.warn('jobs.attempt.failed', {
-      job: handle.name,
-      jobId: claimed.id,
-      attempt: claimed.attempt,
-      retry: decision.retry,
-      // "stopped because terminal" and "stopped because the attempts ran out" are different
-      // incidents with the same `retry: false`, and only one of them is fixed by raising attempts.
-      ...(stop === undefined ? {} : { stop }),
-      error: message,
-    });
-    // A retry is counted and a dead letter is reported (`execute-report.ts`); a job driven by
-    // `@ultimat3/testing`'s fixture takes this path too — one place a failed job becomes visible.
-    reportAttemptFailure({ handle, claimed, error, retry: decision.retry, stop });
-    // After the row is settled, and only by the worker whose settle landed: a run this worker no
-    // longer owns is not this worker's ending to announce. Under the body's own scope, so the
-    // hook's tenant-scoped writes — "mark this connection broken" — are the job's tenant's.
-    if (!decision.retry && settled) {
-      await announceSettled({
-        handle,
-        claimed,
-        ctx,
+    return await failAndSettle(
+      {
+        ...{ driver, claimed, handle, ctx, startedAt, by, landed, settle, owed },
         run: { scope: inRunScope, input: parsed },
-        owed,
-        settlement: {
-          outcome: dropped ? 'dropped' : 'dead-lettered',
-          error: recorded,
-          code: settledCode(error),
-        },
-      });
-    }
-    return settle({
-      outcome: decision.retry ? 'retried' : dropped ? 'dropped' : 'dead-lettered',
-      jobId: claimed.id,
-      job: handle.name,
-      attempt: claimed.attempt,
-      durationMs: nowMs(options.clock) - startedAt,
-      error: message,
-      ...coded,
-      // When the retry falls due, on this process's clock — what lets the worker that failed it
-      // pass again at that moment instead of finding out on a backed-off poll.
-      ...(decision.retry ? { resumeAt: nowMs(options.clock) + decision.delayMs } : {}),
-      ...(stop === undefined ? {} : { stopReason: stop }),
-      steps: [],
-      replayed: [],
-    });
+        // A cancel under this claim is why the settle missed, and what the attempt ended as.
+        cancelled: async () => missed,
+        ...(options.clock === undefined ? {} : { clock: options.clock }),
+      },
+      { thrown: error, message, recorded, decision },
+    );
   } finally {
     // The attempt is over however it ended, so no step from it may still record: a step left in
     // flight by a handler that returned without awaiting it would settle into a run the next

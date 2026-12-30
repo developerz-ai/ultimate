@@ -6,7 +6,7 @@ import { useId } from '../a11y';
 import { cx } from '../cx';
 import { registeredSolidRuntime } from '../theme/runtime-slot';
 import { heldPick } from './field-state';
-import { keptRows } from './kept-rows';
+import { rowsOf } from './kept-rows';
 import styles from './Radio.module.scss';
 
 export interface RadioOption {
@@ -83,11 +83,7 @@ export function Radio(props: RadioProps): JSX.Element {
     );
   };
   // A radio drawn again has lost the focus in the middle of the reader's arrow keys.
-  const rt = registeredSolidRuntime();
-  const rows =
-    rt === null
-      ? (placed: readonly PlacedOption[]) => placed.map((one) => row(() => one))
-      : keptRows(rt, ({ option }: PlacedOption) => option.value, row);
+  const rows = rowsOf(registeredSolidRuntime(), ({ option }: PlacedOption) => option.value, row);
 
   return (
     <fieldset

@@ -796,6 +796,12 @@ post-commit: a handler that took the money and then failed its own `output:` sch
 The reservation is settled as a FAILURE and the retry re-throws it under the first attempt's own
 code. Releasing it there is what made idempotency the cause of a double charge.
 
+**One refusal is no outcome: a `routineRefusal()` that names when to come back** (`As of 33.5`,
+`@ultimat3/http`). A handler that refuses before it did anything, with `meta.retryAfterSeconds` on the
+error, releases the reservation, so the request sent again after `Retry-After` runs. Unmarked it is
+replayed for the whole window: a client that waited as told was handed the 503 of a breaker long closed.
+The mark is the app's word that nothing was written; never put it on a throw after a write.
+
 **A finished record answers its own retry before any row rule is asked.** A retried delete's row is
 gone, so a rule asked again judges `null` and refuses a write that committed. With a settled or
 failed record under this key, `row:` and the policy's input and row half are skipped; the actor's

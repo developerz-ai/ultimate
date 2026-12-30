@@ -24,9 +24,9 @@ runs with `gh run list --workflow ci.yml --branch main --event push --limit 5 --
 | # | Step |
 |---|---|
 | 1 | Name the failing step from the findings: `typecheck`, `unit`, `live`, … — the names are `VERIFY_STEP_NAMES` in `packages/cli/src/verify-step.ts` |
-| 2 | Reproduce it on the tip: `bun run x -- verify --only <step> --json`. A `live` step needs the test services: `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` |
+| 2 | Reproduce it on the tip: `bun run verify --only <step> --json`. A `live` step needs the test services: `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` |
 | 3 | Green locally and red on CI twice on the same commit = an environment difference; red once and green once = a flake — both are a fix, never a rerun. Open the flake as an issue with the seed, as `flake-hunt.yml` files them |
-| 4 | Find the commit: between the last green `headSha` and the tip, `git bisect start origin/main <last-green-sha>`, then `git bisect run bun run x -- verify --only <step>` |
+| 4 | Find the commit: between the last green `headSha` and the tip, `git bisect start origin/main <last-green-sha>`, then `git bisect run sh -c 'bun install --frozen-lockfile \|\| exit 125; bun run verify --only <step>'`: 125 skips a commit that does not install, where any other red would call it the culprit |
 | 5 | The culprit reverts cleanly (`git revert --no-edit <sha>` applies with no conflict and the step goes green on it): open the revert as a PR titled `revert: <subject> — main red at <sha>`, linking the run. Reopen the original PR's issue |
 | 6 | It does not: fix forward, one PR, the failing test first. The PR body carries the failing run's URL and the step's output before and after |
 | 7 | Green again: the next push run's `conclusion` is `success` on the new tip. Close the issue with that run's URL |

@@ -581,6 +581,7 @@ the one way to say `or`, an `and` inside it, or a relation hop. One statement ei
 | `{ or: [...] }` | `( … or … )`; `[]` is `1 = 0` |
 | `{ and: [...] }` | `( … and … )`; `[]` is `true` |
 | `{ via: { column, entity, target }, where: [...] }` | `"column" in (select "target" from <entity's table> where …)` |
+| `{ none: { column, entity, target }, where: [...] }` | `not exists (select 1 from <entity's table> where "target" = "column" and …)`: the rows with NO related row (`As of 2026-12`) |
 
 ```ts
 import { database, entity, text, timestamp, uuid } from '@ultimat3/entity';
@@ -622,6 +623,12 @@ await db.posts
   its `where` must name the tenant (`X_TENANCY_UNSCOPED`). An untenanted target behind a tenanted
   source must declare `shared:` or `global:`. A hop value no `readPlan` scoped is refused by both
   drivers.
+- **`none` is not `not in`.** A NULL `target` matches nothing instead of emptying the answer, and a
+  row whose own `column` is NULL has no related row, so it is answered. An `undefined` anywhere in its
+  `where`, in a list too, is refused in a read as well: it matches no row there, so every row here
+  would be answered. A write whose `none` no row can match is `X_WRITE_UNFILTERED` (`none-blind.ts`): a
+  value the column cannot hold, a list of nothing else, an empty list, at any depth. A read takes the
+  empty list as its author's word, "excludes nobody".
 - `entity` is a registered entity NAME; `column`, `target` and every inner column must be declared
   and not sealed; at most `MAX_PREDICATE_DEPTH` (4) levels. Each refusal is
   `X_ENTITY_PREDICATE_NODE_INVALID`, on the chain line.
@@ -632,6 +639,7 @@ await db.posts
   subselect. `entityDriverConformance`'s `TREE_CHECKS` hold both, tenancy included.
 - A `defineDriver` store takes a tree only under `predicate:or` / `predicate:via`, else
   `X_DRIVER_UNSUPPORTED` before the store is called; nothing in process can judge a hop row by row.
+  A `none` hop has no capability and is always refused there (`meta.capability: 'none'`).
 
 ## Filtering inside a json() or arrayOf() column
 
@@ -927,7 +935,13 @@ const posts = entity('posts', {
   columns: { id: uuid().primaryKey(), orgId: uuid(), authorId: uuid(), status: text() },
 });
 const payments = entity('payments', {
-  columns: { id: uuid().primaryKey(), orgId: uuid(), amount: money(), status: text() },
+  columns: {
+    id: uuid().primaryKey(),
+    orgId: uuid(),
+    amount: money(),
+    status: text(),
+    paidAt: timestamp().nullable(),
+  },
 });
 const accounts = entity('accounts', { columns: { id: uuid().primaryKey(), balance: integer() } });
 const db = database({ messages, posts, payments, accounts });
@@ -947,6 +961,14 @@ await db.payments.where({ orgId }).aggregate({
   paid: { fn: 'sum', column: 'amount', where: [['status', 'eq', 'paid']] },
 });
 
+// Several measures PER GROUP, one statement: any number of columns, a money column's currency, and a
+// span of time beside them (`row.bucket`)
+await db.payments.where({ orgId }).aggregateBy(['status', 'amount.currency'], {
+  n: { fn: 'count' },
+  gross: { fn: 'sum', column: 'amount' },
+}, { bucket: { on: 'paidAt', unit: 'day', timeZone: 'Europe/Berlin' } });
+await db.posts.where({ orgId }).aggregate({ authors: { fn: 'countDistinct', column: 'authorId' } });
+
 // Every key held for fn, in ONE transaction, taken in sorted order: no deadlock between callers
 await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* … */ });
 ```
@@ -955,6 +977,8 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 |---|---|
 | `latestBy(group, { order, direction? })` | one row per group, ties to the primary key, groups ordered `null` last; past `MAX_LATEST_GROUPS` refused, never truncated; `orderBy()`/`limit()`/`after()` on the same chain refused. `Repo.latestBy?` is optional: without it (a hand-written repository, a custom store) paged `findMany` reads are folded — correct, never one statement. `preload(rel, { perParent: n })` reads n per parent in one `LATERAL` |
 | `countBy(col, { where })` · `aggregate({ name: { fn, column?, where? } })` | one statement on Postgres and memory; at most `MAX_MEASURES`; `sum`/`avg` decimal text, money a `MoneyValue`, never a float. A `defineDriver` store composes them from the capabilities it declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer |
+| `aggregateBy(columns, measures, { bucket? })` | `aggregate`'s measures once per group (`As of 2026-12`): `countBy`'s kinds plus `date()` and `'<amount>.currency'`; `bucket` is `series`' `{ on, unit, timeZone }`, and with one the columns may be `[]`. Ordered by bucket, then the columns in the order given, `null` last; past 1000 groups refused; a measure named as a group column is refused. `Repo.aggregateBy?` is optional: without it (a hand-written repository, a custom store) `X_AGGREGATE_UNSUPPORTED` |
+| `{ fn: 'countDistinct', column }` | a measure of both calls: a column's different values, NULL being none, for the kinds `countBy` takes. A `defineDriver` store answers it from `aggregate:countBy` |
 | `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it. On a `.collate('C')` column a term with a letter past ASCII is matched as `(col collate "default") ilike`, since `C` folds ASCII alone; the index that serves it adds `expression: '<col> collate "default"'` |
 | `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is not emitted (since 32.0.0: an existing app's next `x db gen` drops it, `drop index concurrently`) and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |

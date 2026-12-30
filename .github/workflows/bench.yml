@@ -5,8 +5,9 @@
 #
 # NOT a step of `x verify`, and it must never become one: it resolves npm and measures wall time,
 # and green may not depend on either. It changes no file on `main`: it opens a pull request with the
-# new JSON, which `bun run scripts/bench-claims.ts` then holds the prose to (`X_BENCH_CLAIM_STALE`).
-# One branch, so one open pull request: a new measurement replaces the last one that nobody merged.
+# new JSON and the pages that state its figures, rewritten to them (`scripts/bench-claims.ts --write`),
+# so the pull request is green as opened and a green `verify` is all it needs. One branch, so one open
+# pull request: a new measurement replaces the last one that nobody merged.
 
 name: bench
 
@@ -27,6 +28,20 @@ concurrency:
   group: bench
   cancel-in-progress: false
 
+env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
+  # Every file the pull request changes: what `bench` uploads, and all that `publish` takes over. The
+  # measured results, then each page that states a figure of theirs (`CLAIMS`).
+  PUBLISHED: |
+    scripts/bench/results/first-hour.json
+    scripts/bench/results/http-hello.json
+    scripts/bench/results/http-hello-query.json
+    scripts/bench/results/README.md
+    wiki/Compared.md
+    docs/idea/17-scale-ladder.md
+
 jobs:
   bench:
     runs-on: ubuntu-latest
@@ -35,6 +50,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      pages: ${{ steps.pages.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,12 +116,23 @@ jobs:
             --seconds 30 --runs 5 --start 'bunx x dev' --cwd "$APP" \
             --out scripts/bench/results/http-hello-query.json
 
+      # Here, under the read-only token, for it runs this repository's code after npm's. Red when a
+      # page no longer states a figure it is held to: the others are written, and all are published.
+      - name: put the figures on the pages that state them
+        id: pages
+        if: ${{ always() && steps.registry.outcome == 'success' }}
+        run: |
+          if ! bun run scripts/bench-claims.ts --write; then
+            echo "::error title=A page was not updated::the figures are published all the same, and their pull request is red until the pages named above state them. fix: bun run scripts/bench-claims.ts --json"
+            exit 1
+          fi
+
       # A red registry wait uploads nothing: no figure on this disk is one this job measured.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && steps.registry.outcome == 'success' }}
         with:
           name: bench-results
-          path: scripts/bench/results/*.json
+          path: ${{ env.PUBLISHED }}
           if-no-files-found: error
           # A re-run's figures replace the first attempt's, never sit beside them.
           overwrite: true
@@ -117,7 +145,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # `contents: write` + `pull-requests: write`: the branch and the pull request with the new JSON;
+    # `contents: write` + `pull-requests: write`: the branch and the pull request with the figures;
     # `actions: write`: the ci.yml dispatch that gates that branch. No `id-token` and no new secret —
     # the job's own token is all it holds.
     permissions:
@@ -128,23 +156,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # By pattern: a name that matches nothing is an error, a pattern that does is no file.
+      # By pattern: a name that matches nothing is an error, a pattern that does is no file. Never into
+      # the checkout: `bench` ran whatever npm served, and a `.git/config` or a hook in its artifact
+      # would run below, beside a token that writes. Unpacked aside, and `PUBLISHED` alone copied over.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: bench-results
-          path: scripts/bench/results
+          path: ${{ runner.temp }}/bench-results
           merge-multiple: true
       - name: open a pull request with the new figures
         env:
           GH_TOKEN: ${{ github.token }}
+          PAGES: ${{ needs.bench.outputs.pages }}
         run: |
-          if git diff --quiet -- scripts/bench/results; then exit 0; fi
+          FROM="$RUNNER_TEMP/bench-results"
+          if [ -z "$(ls -A "$FROM" 2>/dev/null)" ]; then echo 'nothing was measured'; exit 0; fi
+          # A link would be read through, into a file of this job's: its environment holds the token.
+          if [ -n "$(find "$FROM" ! -type f ! -type d -print -quit)" ]; then
+            echo '::error::the bench artifact holds something other than plain files, so nothing of it is published. fix: gh workflow run bench.yml --ref main'
+            exit 1
+          fi
+          mapfile -t files < <(printf '%s' "$PUBLISHED")
+          for file in "${files[@]}"; do cp -- "$FROM/$file" "$file"; done
+          if git diff --quiet -- "${files[@]}"; then exit 0; fi
           BRANCH='bench/re-measured'
-          BODY="Run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. \`bun run scripts/bench-claims.ts\` says which prose to update."
+          BODY="The weekly benchmark, measured again by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}: the results as JSON, and the same figures on the pages that state them. No code changes."
+          if [ "$PAGES" = success ]; then
+            BODY="$BODY A green \`verify\` is all it needs. The next run replaces it when nobody merges it."
+          else
+            BODY="$BODY **One page could not be updated**, so \`verify\` is red until it is: \`bun run scripts/bench-claims.ts --json\` on this branch names it."
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$BRANCH"
-          git add scripts/bench/results
+          git add -- "${files[@]}"
           git commit -m "chore(bench): re-measure first hour and http-hello (run ${GITHUB_RUN_ID})"
           # Forced: the branch is always one commit of figures on today's `main`, and last week's
           # figures are what this run supersedes. The replaced commit stays on the pull request.

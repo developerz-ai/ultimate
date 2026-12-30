@@ -13,6 +13,7 @@ import {
   timingSafeEqual,
 } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
+import { isRefusedForNow } from '@ultimat3/http';
 import {
   IdempotencyConflictError,
   IdempotencyNotSharedError,
@@ -172,10 +173,11 @@ export interface IdempotencyStore {
    */
   endLost?(key: string, failure: IdempotencyFailure, reservationId: string): Promise<boolean>;
   /**
-   * Drop the reservation `reservationId` owns, so a retry can run. Only ever correct BEFORE the
-   * handler starts. Fenced like `settle` and `fail`: a straggler whose reservation was reclaimed
-   * past the deadline deleted the REPLACEMENT's record by key — settled, the next retry re-ran a
-   * handler that had committed. A release that matches nothing is a no-op.
+   * Drop the reservation `reservationId` owns, so a retry can run. Only ever correct where nothing
+   * was done: before the handler starts, or on its own word (`isRefusedForNow`). Fenced like `settle`
+   * and `fail`: a straggler whose reservation was reclaimed past the deadline deleted the
+   * REPLACEMENT's record by key — settled, the next retry re-ran a handler that had committed. A
+   * release that matches nothing is a no-op.
    */
   release(key: string, reservationId: string): Promise<void>;
   get(key: string): Promise<IdempotencyRecord | undefined>;
@@ -282,7 +284,8 @@ export interface IdempotentOutcome<T> {
  * first has committed. Releasing the reservation there is what turned a rounding change in an
  * output schema into a second charge: `X_OUTPUT_INVALID` dropped the record, and the client's
  * automatic retry re-ran a handler that had already taken the money. So the failure is SETTLED
- * and replayed, and `release` is reserved for a pre-handler failure — `beforeRun` is the only one.
+ * and replayed, and `release` is reserved for a failure nothing was done before: `beforeRun`'s, and
+ * one the app itself says so of, a `routineRefusal()` that names when to come back.
  */
 export interface WithIdempotencyOptions {
   /**
@@ -362,7 +365,10 @@ export async function withIdempotency<T>(
   try {
     value = await runWithinCeiling(key, ceilingMs, run);
   } catch (error) {
-    if (options.releaseFailure !== true) await settleFailure(store, key, record.id, error);
+    // A refusal that says when to come back is the app's word that nothing was done: kept, the retry
+    // sent exactly then would be answered with it for the whole window.
+    const forget = options.releaseFailure === true || isRefusedForNow(error);
+    if (!forget) await settleFailure(store, key, record.id, error);
     // Past its ceiling the handler may still be going, and freeing the key would start a second one
     // beside it. The record stays until the lease ends; whoever asks then finds the run lost.
     else if (!(error instanceof IdempotencyRunCeilingError))

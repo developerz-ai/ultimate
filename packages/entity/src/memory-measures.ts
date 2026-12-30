@@ -8,6 +8,7 @@ import { valueAt } from './cursor';
 import type { EntityCore } from './entity';
 import {
   type CountByOptions,
+  isCount,
   type MeasureReads,
   type PlannedMeasure,
   planMeasures,
@@ -15,6 +16,7 @@ import {
 } from './measures';
 import { rowMatcher } from './memory-match';
 import type { FindManyArgs } from './repo';
+import { valueKey } from './value-key';
 
 /** `memoryRepo`'s own read: the plan built and guarded, the visible rows it matches. */
 type MemorySelect<Row> = (args: FindManyArgs, operation: string) => { found: Row[] };
@@ -22,13 +24,26 @@ type MemorySelect<Row> = (args: FindManyArgs, operation: string) => { found: Row
 const measureOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, rows: readonly Row[]) => {
   const kept = measure.where.length === 0 ? rows : rows.filter(rowMatcher(entity, measure.where));
   const { property, column } = measure;
-  if (measure.fn === 'count') {
+  if (isCount(measure.fn)) {
     if (property === undefined) return kept.length;
     // `count(col)` counts non-null values; `?? null` reads an absent property as the NULL it is.
-    return kept.filter((row) => (valueAt(row, property) ?? null) !== null).length;
+    const present = kept
+      .map((row) => valueAt(row, property) ?? null)
+      .filter((value) => value !== null);
+    if (measure.fn === 'count') return present.length;
+    const kind = column?.$meta.kind;
+    return new Set(present.map((value) => valueKey({ kind, elementKind: undefined }, value))).size;
   }
   return foldAggregate(entity, measure.fn, property ?? '', column?.$meta.kind ?? 'integer', kept);
 };
+
+/** Every measure over `rows`, by the caller's names. */
+export const measuresOf = <Row>(
+  entity: EntityCore<Row>,
+  planned: readonly PlannedMeasure[],
+  rows: readonly Row[],
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(planned.map((measure) => [measure.name, measureOf(entity, measure, rows)]));
 
 export const memoryMeasures = <Row>(
   entity: EntityCore<Row>,
@@ -37,9 +52,7 @@ export const memoryMeasures = <Row>(
   async aggregates(measures, args = {}) {
     const planned = planMeasures(entity, measures);
     const { found } = select(args, 'aggregate');
-    return Object.fromEntries(
-      planned.map((measure) => [measure.name, measureOf(entity, measure, found)]),
-    );
+    return measuresOf(entity, planned, found);
   },
 });
 

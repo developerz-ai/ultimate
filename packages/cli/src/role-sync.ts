@@ -31,7 +31,7 @@ import type { StartRolesOptions } from './role-start';
 import { startOrWaitForBus } from './role-sync-bus-wait';
 import type { Env } from './runtime-bindings';
 import { quoteArg } from './shell-quote';
-import { syncAuthenticator } from './sync-authenticator';
+import { reauthFailureLimit, syncAuthenticator } from './sync-authenticator';
 import { syncOriginsFrom } from './sync-url';
 // A value edge back into `role-start.ts`, read only inside a call: the one parser of
 // `TRUSTED_PROXY_HOPS`, never a second copy of it.
@@ -299,6 +299,7 @@ export async function prepareSync(options: StartRolesOptions): Promise<PreparedS
     buildId: options.buildId,
     sockets,
     ...(authenticate === undefined ? {} : { authenticate }),
+    ...reauthFailureLimit(),
     // `APP_URL`'s origin, and when one is declared it is the WHOLE list: the origin this node was
     // reached on is no longer admitted beside it. Undeclared, that origin (and its https spelling
     // when TLS ended at a proxy) is what is admitted; anything else is refused before

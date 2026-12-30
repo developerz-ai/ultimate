@@ -389,5 +389,8 @@
  * Raised 1976 to 1978, measured 1978 (#2160): `mcp/src/server-argument-depth.ts` checks nesting
  * before tool resolution, and `mcp/src/result-json.ts` separates preview serialization failures
  * from execution failures. Both are web-only.
+ * raised 1978 → 2018, measured 2018 (2026-12-30, the 33.5.0 sweep): the thirty-six on
+ * `SERVING_ROLE_CEILING`, a remote MCP server of either revision (`mcp/src/remote-era.ts`,
+ * `mcp/src/remote-headers.ts`, `mcp/src/remote-list.ts`) and `pwa/src/own-icons.ts`, the icons an app drew.
  */
-export const WEB_ROLE_CEILING = 1978;
+export const WEB_ROLE_CEILING = 2018;

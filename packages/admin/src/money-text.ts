@@ -4,6 +4,7 @@
 
 import { UltimateError } from '@ultimat3/core';
 import {
+  amountRefusal,
   exponentOf,
   formatMoneyDecimal,
   isMoney,
@@ -12,6 +13,7 @@ import {
   parseAmount,
 } from '@ultimat3/money';
 import { numeric } from '@ultimat3/schema';
+import type { ValidationIssue } from './validate';
 
 export interface AmountText {
   readonly text: string;
@@ -109,17 +111,35 @@ export function amountOf(given: AmountText): unknown {
 const sampleOf = (currency: string, locale: string): string =>
   amountText({ minor: 1999, currency }, currency, locale).text;
 
+/** What an issue says, whichever box it is about. */
+export type AmountProblem = Omit<ValidationIssue, 'path'>;
+
 /**
- * Why a typed amount could not be read. Decimal text is refused in the words of the parser that
- * tried. Minor units are refused by naming the notation of the box in `locale`, which is not the one
- * they were typed in: "a whole number of minor units" beside a box of dollars asked for 2500 dollars.
+ * Why a typed amount could not be read. Decimal text is refused with the reason of the parser that
+ * tried: a sentence of the framework's catalogs, `message` staying the parser's English for whoever
+ * reads the issue and not the screen. Minor units are refused by naming the notation of the box in
+ * `locale`, which is not the one they were typed in: "a whole number of minor units" beside a box of
+ * dollars asked for 2500 dollars.
  */
-export function amountProblem(given: AmountText, locale: string): string | undefined {
+export function amountProblem(given: AmountText, locale: string): AmountProblem | undefined {
   const read = written(given);
-  if (read !== undefined) return read instanceof UltimateError ? read.cause : undefined;
-  if (isMoney(amountOf(given))) return undefined;
+  if (read instanceof UltimateError) {
+    const refusal = amountRefusal(read);
+    if (refusal === undefined) return { message: read.cause };
+    return {
+      message: read.cause,
+      messageKey: `money.refused.${refusal.reason}`,
+      messageValues: refusal.values,
+    };
+  }
+  if (read !== undefined || isMoney(amountOf(given))) return undefined;
   const currency = given.currency ?? '';
-  return `this amount came in minor units, as a form opened before an update sends it, and is not a whole number of them. Nothing was saved: type it as this box shows it now, for example ${sampleOf(currency === '' ? 'USD' : currency, locale)}`;
+  const sample = sampleOf(currency === '' ? 'USD' : currency, locale);
+  return {
+    message: `this amount came in minor units, as a form opened before an update sends it, and is not a whole number of them. Nothing was saved: type it as this box shows it now, for example ${sample}`,
+    messageKey: 'admin.error.amount-minor-units',
+    messageValues: { sample },
+  };
 }
 
 /**

@@ -43,7 +43,7 @@ cleanly.
 
 | File | For |
 |---|---|
-| `Dockerfile` | the framework's **CLI** image: multi-stage → distroless, non-root, 184MB on Bun 1.4, one binary, no shell. Not an app image |
+| `Dockerfile` | the framework's **CLI** image: multi-stage → distroless, non-root, 221MB unpacked on Bun 1.5, one binary, no shell. Not an app image |
 | `docker-compose.dev.yml` | optional local Postgres + NATS + an S3 gateway (Versity), each on a volume |
 | `docker-compose.test.yml` | what the suites measure against: two Postgres servers, Redis, NATS and the same S3 gateway — in RAM, without fsync, silent. CI starts it; so does a laptop |
 | `test-services.env` | the `TEST_*_URL` each of those services is found at. The one place they are written |
@@ -193,5 +193,7 @@ trixie, `As of 2026-12-23`). The build stage was `oven/bun:1.3-alpine` until 202
 `RUN ["/app/x", "--version"]` — exec form, because distroless has no shell — so that class of
 failure is a red build rather than a red pod.
 
-`As of 2026-08-20`, linux/amd64, Bun 1.4: `/app/x` is 92MB (`--compile` bakes in the Bun runtime) and
-the image is 184MB (`docker images`); on Bun 1.3 they were 104MB and 189MB. Not re-measured on 1.5.
+`As of 2026-12-30`, linux/amd64, Bun 1.5.0: `/app/x` is 192MB, 161MB of it the Bun runtime
+`--compile` bakes in, and the image is 221MB unpacked (`docker export | wc -c`). `docker images` says
+336MB for it on Docker's containerd image store, which counts the compressed layers too. On Bun 1.4 the
+binary was 92MB.

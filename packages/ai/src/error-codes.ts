@@ -41,6 +41,7 @@ export const AI_ERROR_CODES = [
   'X_AI_SCRIPT_EXHAUSTED',
   'X_EVAL_TOOL_UNDOUBLED',
   'X_AI_CONTEXT_OVERFLOW',
+  'X_AGENT_PARKED',
 ] as const;
 
 export type AiErrorCode = (typeof AI_ERROR_CODES)[number];
@@ -78,13 +79,13 @@ export const AI_ERROR_TITLES: Readonly<Record<AiErrorCode, string>> = {
   X_AGENT_DEADLINE: 'an agent ran past its declared deadline and was stopped',
   X_LLM_TOOL_ARGUMENTS_INVALID: 'a finished turn called a tool with arguments that are not JSON',
   X_AGENT_TRANSCRIPT_INVALID: 'an agent was asked to continue from a transcript it cannot read',
-  X_AI_PROVIDER_UNEXPECTED:
-    'a provider ended a turn with an unknown reason and an incomplete answer',
+  X_AI_PROVIDER_UNEXPECTED: 'a provider ended a turn for a reason that left no usable answer',
   X_AGENT_TOOL_UNDECLARED: 'an agent run offered a tool its declaration does not list',
   X_AGENT_CONTEXT_EXHAUSTED: "an agent's next request would not fit its model's context window",
   X_AI_SCRIPT_EXHAUSTED: 'a scriptedProvider was called more times than it has turns',
   X_EVAL_TOOL_UNDOUBLED: 'an agent eval called a tool with no double',
   X_AI_CONTEXT_OVERFLOW: 'a provider refused a request as longer than the model context window',
+  X_AGENT_PARKED: 'an agent run stopped to wait for the answer of a deferred tool',
 };
 
 // Titles must be registered for `format()` to render the contract's first line. Unconditional and

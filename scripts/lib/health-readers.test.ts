@@ -3,12 +3,17 @@
 // ended badly is judged over what the reader actually read.
 
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp.
+// why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
+import { tmpdir } from 'node:os';
+import { join } from 'node:path'; // why: Bun ships no path API.
 import { quoteArg } from '../../packages/cli/src/shell-quote';
 import { ROW_COMMANDS } from '../health';
 import { narrowRuns } from './health-narrow';
 import type { GhRunner } from './health-readers';
 import { defaultReaders, jsonDocument, TAG_RUN_FIELDS } from './health-readers';
 import { tagRunsVerdict } from './health-rule';
+import { git } from './release-due-git';
 import type { RunResult } from './run';
 
 const SHA = 'a'.repeat(40);
@@ -84,6 +89,31 @@ describe('unit · health-readers · the tag-runs reader', () => {
       expect(verdict.conclusion).toBe(conclusion);
     });
   }
+});
+
+describe('unit · health-readers · the tip main is held to', () => {
+  test('is the one GitHub has, not the one this checkout last fetched', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'health-tip-'));
+    const sh = async (cwd: string, ...args: string[]): Promise<string> => {
+      const answer = await git(['-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], cwd);
+      expect(answer.ok, answer.output).toBe(true);
+      return answer.output.trim();
+    };
+    try {
+      await sh(dir, 'init', '--quiet', '--initial-branch=main', 'remote');
+      const remote = join(dir, 'remote');
+      await sh(remote, 'commit', '--quiet', '--allow-empty', '-m', 'one');
+      await sh(dir, 'clone', '--quiet', remote, 'checkout');
+      await sh(remote, 'commit', '--quiet', '--allow-empty', '-m', 'two');
+      const tip = await sh(remote, 'rev-parse', 'HEAD');
+      const checkout = join(dir, 'checkout');
+      expect(await sh(checkout, 'rev-parse', 'origin/main')).not.toBe(tip);
+
+      expect((await defaultReaders(checkout)['main-green']()).expectedSha).toBe(tip);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('unit · health-readers · every gh row spawns the command its refusal quotes', () => {

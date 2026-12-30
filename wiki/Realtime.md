@@ -469,7 +469,7 @@ query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_
 | a policy subject | `row: ({ params, ctx }) => …` loads what the policy decides about, the way an action's `row:` does |
 | registration | `channel()` registers itself in the process's channel table. `new ChannelHub({ transport, sockets })` serves every declared channel |
 | subscribe | by declared name + params. An undeclared name is `X_TOPIC_FORBIDDEN`, and so is a policy denial, latched per (socket, topic) until the session changes. Two more are denials before the policy runs: an anonymous socket on a channel that declares `row`, and a `row` loader the tenant guard refused |
-| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
+| re-authorization | when a socket's grant is renewed every seat is decided again. An open socket hears of a changed rule then and not before, `mfa.requiredFor` included: within `credentialTtlMs` (five minutes) and one pass of 30 s. A rule that throws fails HTTP requests, and leaves an open socket its old actor for as long as it throws, or for as long after its last answer as the app says with `configureAuthenticator(resolve, { reauthFailureLimitMs: 900_000 })` (`As of 33.5`; at or under `credentialTtlMs`, five minutes unless you say, it is refused with `X_INVARIANT`, since the first failure would close every socket): the socket is then closed `1013 X_SOCKET_AUTH_UNAVAILABLE` and the page dials again after a delay of its own, still signed in, its queued writes kept. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
 | the first join | a join with no cursor on a channel that carries records is answered with **one** `replay-gap`, so the client runs one catch-up read. Rows written between a page's render and its join are otherwise never seen. A resubscribe with `since` replays from the ring, or gets `replay-gap` when `since` fell out of it (`channel-logs.ts`, `resume`). A `since` that is already current is answered too — the `records` frame at that cursor, carrying nothing — so `useChannel()` leaves `joining`; an `events`-only channel leaves it on its first `events` frame, which is its presence roster |
 | records | rows of the listed entities travel as `records` frames, carrying `seq` and `epoch`, into the record store; read them back as a list with `useRecords(type, { where?, order? })` |
 | a missed change | a hole in a producer's `seq` on the change bus, or a bus that reconnected, tells every member of every open records topic `replay-gap` at a new epoch, beside the live windows' re-snapshot (24.0.0, #681) |
@@ -553,6 +553,75 @@ the 30 s safety re-read above.
 
 A page with no router does nothing on a `scheduleRefresh()`: it never reloads under a reader. Pause
 toggles, a flash on change and a "live" dot are the app's.
+
+## A live tail: one visitor's own stream
+
+`As of 2026-12`. A log tail, a build's output, another system's feed: lines that belong to one visitor's query and
+to no row of yours. It needs no poll, no channel and no `sync` role: a
+[streamed action](Actions#streaming-stream-and-an-async-generator) relays them from the `web` role, under the
+action's own policy.
+
+```ts
+// app/logs/actions/tail-logs.ts
+import { action } from '@ultimat3/action';
+import { can } from '@ultimat3/policy';
+import { t } from '@ultimat3/schema';
+
+/** Yours: the lines past `after`. It returns when `signal` aborts. */
+declare function readLines(
+  from: { readonly service: string; readonly after: string },
+  signal: AbortSignal,
+): AsyncIterable<{ at: string; line: string }>;
+
+const STREAM_MS = 20_000; // under drain.deadlineMs (25 s) and the request deadline (30 s)
+
+export const tailLogs = action({
+  input: t.object({ service: t.string, after: t.string }),
+  output: t.object({ after: t.string }),
+  stream: t.object({ at: t.string, line: t.string }),
+  policy: can('logs:read'),
+  async *handle({ input, ctx }) {
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(STREAM_MS)]);
+    let after = input.after;
+    for await (const line of readLines(input, signal)) {
+      after = line.at;
+      yield line;
+    }
+    return { after };
+  },
+});
+```
+
+```ts
+// in the island: the page rendered the newest lines, this goes on after them
+let after = props.after;
+const left = new AbortController();
+const read = async (): Promise<void> => {
+  try {
+    const lines = browserClient.tailLogs.stream({ service, after }, { signal: left.signal });
+    for await (const line of lines) {
+      after = line.at;
+      show(line);
+    }
+  } catch (error) {
+    if (!left.signal.aborted) throw error;
+  }
+};
+const stop = visibleInterval(read, 1_000); // from '@ultimat3/core/page'
+onCleanup(() => {
+  stop();
+  left.abort();
+});
+```
+
+| Rule | Why |
+|---|---|
+| the stream ends itself, and the page opens the next one where it stopped | one that never ends holds a deploy for the whole drain (25 s, measured) and is then cut. It also asks the policy once and never again: reopened, a visitor who lost the permission is refused within `STREAM_MS` |
+| `after` is a position the source orders by | it is what makes a reopened, or a broken, stream go on with no line lost and none twice |
+| `visibleInterval`, and no call of `read` beside it | it never overlaps two streams, opens none in a hidden tab, waits longer after each failure and stops when the session is lost |
+| `ctx.signal` reaches the source | the visitor leaves, and the read behind the stream ends with them |
+| HTTP/2 at the edge | over HTTP/1.1 a browser opens six connections to an origin, and each tail holds one |
+| many visitors, one feed | read it once in a job and `publishChannelEvent`: the channel says there is more, the page reads it ([above](#a-channel-event-re-reads-the-page)) |
 
 ## What each role needs from the bus
 
@@ -645,10 +714,25 @@ Until 2026-10-10 the refusal marked the membership `failed` and nothing cleared 
   | Boundary | How |
   |---|---|
   | an account per app | each app its own NATS account and credentials (`docs/ops/04-datastores.md`) |
-  | per-app subject permissions | a **bucket per app** (`NATS_KV_BUCKET`, e.g. `x_presence_<app>`): the shared default `x_presence` holds every app's keys, and a grant on it is a grant on all of them. The app's user may `publish` and `subscribe` only on `x.app.<app>.>`, `$KV.<its bucket>.>`, the JetStream API for that bucket alone — publish `$JS.API.STREAM.INFO.KV_<its bucket>`, `$JS.API.STREAM.CREATE.KV_<its bucket>`, `$JS.API.DIRECT.GET.KV_<its bucket>` and `$JS.API.DIRECT.GET.KV_<its bucket>.>`, never `$JS.API.>` — and subscribe `_INBOX.>` for the replies (`nats-jetstream.ts` makes no other call) |
+  | per-app subject permissions | a **bucket per app** (`NATS_KV_BUCKET`, e.g. `x_presence_<app>`): the shared default `x_presence` holds every app's keys, and a grant on it is a grant on all of them. The app's user may `publish` and `subscribe` only on `x.app.<app>.>`, `$KV.<its bucket>.>`, the JetStream API for that bucket alone — publish `$JS.API.STREAM.INFO.KV_<its bucket>`, `$JS.API.STREAM.CREATE.KV_<its bucket>`, `$JS.API.STREAM.UPDATE.KV_<its bucket>` (since 33.5, below), `$JS.API.DIRECT.GET.KV_<its bucket>` and `$JS.API.DIRECT.GET.KV_<its bucket>.>`, never `$JS.API.>` — and subscribe `_INBOX.>` for the replies (`nats-jetstream.ts` and `nats-kv-bucket.ts` make no other call) |
 
   While `NATS_LEGACY_SUBJECTS` is on, apps on **one account** share the bare subjects by design, so per-app subject permissions hold only once it is `0` on every role. An account per app is unaffected: bare subjects never cross accounts.
 - The job queue's wake is Postgres `LISTEN/NOTIFY`, never NATS: not scoped here.
+
+**A key put with `transport.shared.put(key, member, value, ttlMs)` lasts `ttlMs`, on every bus** (`As of 2026-12`, since 33.5). Up to 33.4 NATS ended it after a minute, or after the presence TTL where that is longer: the bucket's own `max_age` is a ceiling over every message, whatever TTL it carries. The in-process bus kept it, so no test saw it. The framework's own [channel positions](#channels-are-declared), kept for a day, were lost the same way, and a page that came back after a minute read its data again for nothing. So were the records of a dead node's [device sockets](#device-sockets): with a heartbeat of 20 s or more their `onClose` never ran.
+
+| The bucket | What a 33.5 process does |
+|---|---|
+| does not exist | creates it with room for a day |
+| made by an earlier release | raises its `max_age` on the first dial, in one `STREAM.UPDATE`. No key is lost, everything else set on the stream stays, and pods of the earlier release go on using it |
+| has no `max_age`, or a longer one | leaves it alone |
+| is asked for a longer TTL than it has room for | raises it before the write, doubling: a TTL that creeps upwards is not an update per write |
+| was raised by two pods at once, or lowered since | looks again 10 s after its own raise, and every 5 minutes while it goes on writing, and raises it again. NATS keeps the last write, whichever pod read first |
+| cannot be updated just now (JetStream busy, no answer) | writes the key, says so once in `nats bucket ends keys early` with the server's reason, and asks again after seconds, then up to 5 minutes, and at once when the connection comes back |
+| was seen, and `STREAM.INFO` fails now (JetStream busy, the grant withdrawn) | goes on reading and writing keys as before, and asks again later |
+| may not be updated by this user | works as before and says so once at boot, in the same line, with the command that raises it. Only this answer is remembered: grant it, and restart the app. A key still ends after the old limit until that is run, or `$JS.API.STREAM.UPDATE.KV_<its bucket>` is granted |
+
+The bucket now keeps one small key for each channel topic published to in the last day. If you gave it a `max_bytes`, size it for that: a full bucket refuses writes, presence included.
 
 **A rolling deploy loses no bridged message: `legacySubjects` bridges old and new nodes of one app**. `As of 2026-12` it is on by default and stays on until you set `NATS_LEGACY_SUBJECTS=0`; only a [major](Stability) can change the default. Presence is not bridged (below).
 

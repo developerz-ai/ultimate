@@ -34,7 +34,7 @@ Costs are order-of-magnitude, not quotes. No price in this table is verified aga
 
 | Rung | What was measured | Figure | Result |
 |---|---|---|---|
-| 0 | `x dev` on a fresh scaffold, `/` | 956 req/s median, p99 35.14 ms, on a 4-core CI runner, `As of 2026-12` | [`http-hello.json`](../../scripts/bench/results/http-hello.json) |
+| 0 | `x dev` on a fresh scaffold, `/` | 1,633 req/s median, p99 19 ms, on a 4-core CI runner, `As of 2026-12` | [`http-hello.json`](../../scripts/bench/results/http-hello.json) |
 | 0 | a 5,124-file app (the reference app + 150 generated resources), `x dev` to the first 200: 5.7 s | meets the 10 s target on a restart; a fresh clone (no `.x/`: no island cache, a new embedded Postgres) is 29.3 s | [`boot-large-app.json`](../../scripts/bench/results/boot-large-app.json) |
 | 0–3 | the same app, a `web` pod from the prebuilt registry to the first 200: 2.4 s | meets the 3 s target; on the host, the image's entry and store, not inside a container | [`boot-large-app.json`](../../scripts/bench/results/boot-large-app.json) |
 | 0–3 | module load against file count | 5,000 modules batched vs serial on the claims page | [`boot-vs-files.json`](../../scripts/bench/results/boot-vs-files.json) |
@@ -148,7 +148,7 @@ What actually turns on at this rung:
 | Turn on | By setting | Effect |
 |---|---|---|
 | cross-node fanout | `NATS_URL` | `selectTransport` builds a `NatsTransport` instead of `InProcessTransport` |
-| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | presence is a JetStream KV bucket; its age limit and the presence TTL are one number |
+| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | presence is a JetStream KV bucket; a key lasts the TTL it was put with |
 | live queries off a real WAL | `REPLICATION_URL` / `REPLICATION_SLOT` / `REPLICATION_PUBLICATION` | `selectChangeFeed` builds `postgresChangeFeed()` instead of `memoryChangeFeed()`, and takes `pg_try_advisory_lock(hashtext('x:replicator:<slot>'))` so exactly one replicator exists |
 
 **App code change: none.** Both selectors key on env, never on a code path — one image resolves `x dev`, a Compose host and a cluster identically.

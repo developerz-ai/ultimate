@@ -113,9 +113,9 @@ select events from taken order by ends_at, seq
  */
 export const SQL_NOTIFY_DIGESTS_PURGE = `
 delete from x_notify_digests
-where seq in (
+where seq = any(array(
   select seq from x_notify_digests where ends_at < $1 order by ends_at, seq limit $2
-)
+))
 returning seq
 `;
 

@@ -67,6 +67,7 @@ export type {
 export { generateWebManifest, renderThemeColorMeta, serializeWebManifest } from './manifest';
 export type { OfflineConfig, OfflineFallback } from './offline-fallback';
 export { offlineFallbackSource, requireOfflineFallback } from './offline-fallback';
+export { manifestIcons } from './own-icons';
 export type { PersonalPages } from './pages-cache-source';
 export { CLEAR_PAGES_MESSAGE } from './pages-cache-source';
 export type { PrecacheAsset, PrecacheEntry, PrecacheInput, PrecacheManifest } from './precache';

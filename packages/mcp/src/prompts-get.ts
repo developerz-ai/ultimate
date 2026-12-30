@@ -3,7 +3,7 @@
 // capability the server claims and does not have.
 
 import { failureFields, logger } from '@ultimat3/core';
-import { callerLeft, reportServerFault } from './failure-report';
+import { callerLeft, refusedOnPurpose, reportServerFault } from './failure-report';
 import { asFrameworkError } from './framework-error';
 import type { McpCaller } from './registry';
 import { visibleToCaller } from './registry';
@@ -71,16 +71,12 @@ export async function promptsGet(
     };
     // A caller that hung up is nobody's fault: named, and below every alert's level, as a tool's
     // audit line is (`asCallerLeft`).
+    const code = asFrameworkError(error)?.code;
     if (callerLeft(error)) logger.info('mcp.prompt-get.failed', { ...line, code: 'X_ABORTED' });
-    else logger.error('mcp.prompt-get.failed', line);
+    else logger[refusedOnPurpose(error, code) ? 'warn' : 'error']('mcp.prompt-get.failed', line);
     reportServerFault(
       { error },
-      {
-        method: 'prompts/get',
-        caller,
-        code: asFrameworkError(error)?.code,
-        subject: { prompt: name },
-      },
+      { method: 'prompts/get', caller, code, subject: { prompt: name } },
     );
     const told = errorResponse(id, INTERNAL_ERROR, `prompt "${name}" could not be read`);
     return told;

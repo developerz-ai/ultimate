@@ -77,6 +77,29 @@ anywhere else `X_ROUTE_NAVIGATION_INVALID` at boot, and any value but these two 
 | `'prefetch'` | also fetches it on hover/focus | answers a prefetch like a visit. Only for a GET that does nothing but render |
 | `'document'` | always a real document load, and the page carries no router (no script, no metas, no bytes charged) | answers a soft visit `204` + `x-ultimate-location`, runs nothing; the browser's load runs it once. For a GET that records something: an open, a download, a token consumed — and for a `0b` page |
 
+### `workerStrategy` — the service worker's copy before the network
+
+`As of 33.5`. A page the service worker keeps (`offline: 'precache'` or `'runtime'`) is answered by the network first; the copy is for a visitor who has none. A page that is the same for everybody can answer from the copy at once instead:
+
+| `workerStrategy` | An online visitor with a copy gets | For |
+|---|---|---|
+| omitted | the server's page | every page, unless one of these fits |
+| `'cache-first'` | the copy, without waiting for the server | an app shell that changes only with a release. The copies are one build's: a deploy's new worker brings its own, so its page is seen on the visit after the one that found the worker |
+| `'stale-while-revalidate'` | the copy, while a new one is fetched for the next visit | a page that changes between releases and may be one visit behind |
+
+```ts
+import { defineRoute } from '@ultimat3/render';
+
+export const config = defineRoute({
+  render: 'ssr',               // no policy, no private cache: one document, an island reads the rest
+  offline: 'precache',
+  workerStrategy: 'cache-first',
+  meta: ({ t }) => ({ title: t('deck.title'), description: t('deck.description') }),
+});
+```
+
+Refused as `X_ROUTE_MODE_INVALID`: on a page rendered for one visitor (a `policy`, `render: 'stream'`, a `no-store` or private `cache`), whose copy would be answered before the server is asked who is there; beside `offline: 'network-only'`, which keeps no copy; and `'cache-first'` on `isr`, where nothing `revalidate` renews would arrive. What the worker does with each: [PWA and offline](PWA-And-Offline).
+
 ## The descriptor
 
 `route` is the one primitive whose façade is a **normalized descriptor** rather than a set of projection methods, because a route declares no behaviour to project. It is read by the router, the prerenderer, the sitemap and the budget check — and is designed to be read by `sw.js` generation, which no build calls yet ([#362](https://github.com/developerz-ai/ultimate/issues/362)). The descriptor's job is to hand all of them **one shape** so none of them branches. There is no `.describe()` on a route either — `describePages()` is the one route list.
@@ -86,7 +109,7 @@ anywhere else `X_ROUTE_NAVIGATION_INVALID` at boot, and any value but these two 
 | `kind: 'route'` | the brand | lets the registry reject a non-route export. `isRouteConfig(value)` is the guard |
 | `meta(data)` | the `<head>` producer | **always returns a promise.** A synchronous declared `meta` is wrapped, and a `meta` that throws synchronously becomes a rejection — so `await config.meta(data)` is the one way to fail as well as the one way to succeed, and no consumer branches on a thenable |
 | `budget` | the per-route limits | **always an object**, `{}` when undeclared, rather than a second undefined-check at every call site |
-| `render` `revalidate` `prerender` `offline` `hydrate` `policy` `cache` | the declaration, carried through | unchanged. Optional keys are omitted, never set to `undefined` |
+| `render` `revalidate` `prerender` `offline` `workerStrategy` `hydrate` `policy` `cache` | the declaration, carried through | unchanged. Optional keys are omitted, never set to `undefined` |
 | the whole object | `Object.freeze`d | no consumer can mutate the route another consumer is about to read |
 
 **The always-present `budget` does not weaken the `site/` JS-budget check.** `budget` is always an object, but its *fields* stay optional — so `budget.js === undefined` still means "this route declared no JS budget", and a `site/` route that opts into any `hydrate` other than `never` without one is `X_ROUTE_MODE_INVALID`, exactly as before the normalization. Measuring the declared numbers against the built output is the separate concern in **Budgets**, below.
@@ -298,12 +321,25 @@ Order inside one bust: read tiers (farthest first) → this origin's ISR pages �
 |---|---|---|
 | a 5xx (`withStatus(503, …)` — "the read failed") | never; never over a good copy | the last good page, stale, while one exists (`isr.render.unstored` is logged); otherwise the 5xx itself, `private, no-store`. For one second (`DEFAULT_ISR_FAILURE_COOLDOWN_MS`; `isrController({ failureCooldownMs })`) requests for that page are answered the same failure, or the same stale page, instead of each rendering again |
 | `noStore(data)` from `load` | never; a stored copy of the page is dropped | that render, `private, no-store` |
+| `noStore(data, { keepStored: true })` from `load` | never; a stored copy of the page **stays** | as for a 5xx, with the render's own status: the last good page, stale, while one exists; otherwise that render, `private, no-store`, repeated for one second to the requests behind it |
 | a `load` or page that throws | never | the last good page, stale (`isr.regenerate.failed`); with none, the error page |
 | a render invalidated while it ran | never | the request that started it: that render, `private, no-store`; any other request: a render of its own |
 | a redirect (`setRedirect()`) | never | the redirect |
 | a 2xx or 4xx | yes — a 404 is a stored page | it, for the `ttl`. A 4xx is never offered to a shared cache (`no-store`, no purge key): the pipeline's rule for every refusal |
 
 `noStore` is `@ultimat3/render`'s, a mark on the data like `withStatus` and composable with it (`noStore(withStatus(404, data))`). `isr` only — an `ssr` page's cache is its route's `cache` key.
+
+**A page whose source is down keeps the copy it has.** `As of 33.5`. A `load` that can still answer something without its database (the hand-written articles, an empty list) says so, instead of putting that page in the place of the whole one:
+
+```ts
+load: async () => {
+  const read = await articles.list();
+  if (read.ok) return { articles: read.rows };
+  return noStore({ articles: HAND_WRITTEN }, { keepStored: true });
+},
+```
+
+While the read is down every visitor of a stored page gets that page, stale, on every replica over the same store, and a render is tried again behind it once a second at most. The stale answer is not leased to a CDN (`s-maxage=0`), so the edge has the recovered page on its next request. Only a visitor of a page nobody had stored yet sees the short one, as a `200` no cache may keep. `revalidate.maxStale` is how long that may go on: past it the copy is dropped, so give a route that uses `keepStored` a `maxStale` as long as the outage it should cover (under `onInvalidate: 'purge'` the default is `0`: nothing past the `ttl`). A purge still takes the page down.
 
 
 **A page with an island is admitted to its own CSP by hash.** The hydration runtime is an inline `<script type="module">`, and `script-src` admits it as one of the seven bodies `HYDRATE_RUNTIME_BODIES` enumerates, hashed at boot. Hashes and not a nonce because a `render: 'static'` page is a file on disk. The theme boot script is the second body the boot hashes, from `theme.defaultMode` (`As of 20.2.0`; an app writes neither the tag nor the hash). The speculation rules are the third (`As of 2026-09`, [Client navigation](Client-Navigation)). An app that adds its own inline script beyond those has to admit it the same way, at module scope in a file under `apps/*/`: `configureHttp({ security: { csp: { extend: { 'script-src': [cspHashSource(body)] } } } })`. The boot's own hashes are **merged per directive**, never replaced, so admitting a CDN source does not evict the hydration runtime's hash and lock every island out of the page.

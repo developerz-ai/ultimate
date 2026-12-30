@@ -33,6 +33,7 @@ describe('usage and stop reason', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
     expect(parseUsage(undefined).inputTokens).toBe(0);
   });
@@ -94,7 +95,13 @@ describe('MessageStream', () => {
       // refusal details would be a parse bug this assertion is the only thing positioned to see.
       stopDetails: undefined,
       // The closing usage must not erase the cache counters the opening one carried.
-      usage: { inputTokens: 100, outputTokens: 25, cacheReadTokens: 40, cacheWriteTokens: 0 },
+      usage: {
+        inputTokens: 100,
+        outputTokens: 25,
+        cacheReadTokens: 40,
+        cacheWriteTokens: 0,
+        unreported: ['cacheWriteTokens'],
+      },
     });
   });
 

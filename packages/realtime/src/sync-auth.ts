@@ -3,7 +3,7 @@
 // holds it, and the pass that re-decides one whose window has closed.
 
 import type { Actor, Clock } from '@ultimat3/core';
-import { finiteOption, isSessionRefusal } from '@ultimat3/core';
+import { finiteOption, isSessionRefusal, systemClock } from '@ultimat3/core';
 import { GrantDecisionTimeoutError, GrantRefreshTimeoutError } from './errors';
 import { type Scheduler, timeoutScheduler } from './thundering-herd';
 
@@ -47,6 +47,16 @@ export interface SyncGrant {
  */
 export type SyncAuthenticator = (request: Request) => Promise<SyncGrant | null>;
 
+interface HeldGrant {
+  readonly grant: SyncGrant;
+  /** Monotonic: when the authenticator last answered for this socket, its upgrade included. */
+  readonly answeredAt: number;
+  /** It was asked about this one since, and did not answer. */
+  readonly failed: boolean;
+  /** The answer still behind a grant that `askAgain` made due. */
+  readonly standing?: SyncGrant;
+}
+
 /**
  * The grants of the sockets on this node, keyed by socket id.
  *
@@ -56,22 +66,53 @@ export type SyncAuthenticator = (request: Request) => Promise<SyncGrant | null>;
  * nothing, on a node with no authenticator.
  */
 export class GrantBook {
-  readonly #grants = new Map<string, SyncGrant>();
+  readonly #held = new Map<string, HeldGrant>();
+  readonly #clock: Pick<Clock, 'monotonic'>;
+  /** When the authenticator last answered for anybody here. */
+  #answeredAt: number;
+  /** It was asked since, and did not answer. */
+  #silent = false;
 
+  constructor(clock: Pick<Clock, 'monotonic'> = systemClock) {
+    this.#clock = clock;
+    this.#answeredAt = clock.monotonic();
+  }
+
+  /** What the authenticator answered for this socket. */
   set(socketId: string, grant: SyncGrant): void {
-    this.#grants.set(socketId, grant);
+    const before = this.#held.get(socketId);
+    // The grant that stood behind `askAgain`, handed back: nobody was asked.
+    if (before?.standing === grant) {
+      this.#held.set(socketId, { grant, answeredAt: before.answeredAt, failed: before.failed });
+      return;
+    }
+    this.answered();
+    this.#held.set(socketId, { grant, answeredAt: this.#answeredAt, failed: false });
   }
 
   get(socketId: string): SyncGrant | undefined {
-    return this.#grants.get(socketId);
+    return this.#held.get(socketId)?.grant;
   }
 
   delete(socketId: string): void {
-    this.#grants.delete(socketId);
+    this.#held.delete(socketId);
   }
 
   get size(): number {
-    return this.#grants.size;
+    return this.#held.size;
+  }
+
+  /** The authenticator answered somebody, a "no" included. */
+  answered(): void {
+    this.#answeredAt = this.#clock.monotonic();
+    this.#silent = false;
+  }
+
+  /** It was asked about this grant, and raised or did not answer in time. */
+  failed(socketId: string, grant: SyncGrant): void {
+    this.#silent = true;
+    const held = this.#held.get(socketId);
+    if (held?.grant === grant) this.#held.set(socketId, { ...held, failed: true });
   }
 
   /**
@@ -79,21 +120,48 @@ export class GrantBook {
    * The pass is handed the same grant again, and the app's `refresh` runs when that one is over.
    */
   askAgain(socketId: string, clock: Clock): void {
-    const held = this.#grants.get(socketId);
-    if (held === undefined) return;
+    const before = this.#held.get(socketId);
+    if (before === undefined) return;
+    const { grant: held } = before;
     const { actor, expiresAt = Number.POSITIVE_INFINITY } = held;
     const refresh = async (): Promise<SyncGrant | null> =>
       expiresAt > clock.now().getTime() ? held : ((await held.refresh?.()) ?? null);
-    this.#grants.set(socketId, { actor, expiresAt: 0, refresh });
+    const grant = { actor, expiresAt: 0, refresh };
+    this.#held.set(socketId, { ...before, grant, standing: before.standing ?? held });
   }
 
   /** Grants whose window has closed. One with no `expiresAt` never appears here. */
   expired(now: number): readonly (readonly [string, SyncGrant])[] {
     const out: (readonly [string, SyncGrant])[] = [];
-    for (const [socketId, grant] of this.#grants) {
+    for (const [socketId, { grant }] of this.#held) {
       if (grant.expiresAt !== undefined && grant.expiresAt <= now) out.push([socketId, grant]);
     }
     return out;
+  }
+
+  /**
+   * Sockets whose grant is over and had no answer for `limitMs`. One that is still waiting for its
+   * turn is among them only when nobody else had an answer in that time either: a pass held up by a
+   * few is no reason to let go of those behind them.
+   */
+  overdue(limitMs: number, now: number): readonly string[] {
+    const at = this.#clock.monotonic();
+    const nobody = this.#silent && at - this.#answeredAt >= limitMs;
+    const out: string[] = [];
+    for (const [socketId, { grant, standing, answeredAt, failed }] of this.#held) {
+      const { expiresAt = Number.POSITIVE_INFINITY } = standing ?? grant;
+      if (expiresAt > now || at - answeredAt < limitMs) continue;
+      if (failed || nobody) out.push(socketId);
+    }
+    return out;
+  }
+
+  /** Somebody here waits for an answer, or will at a coming pass while nobody gets one. */
+  get waiting(): boolean {
+    for (const { grant, failed } of this.#held.values()) {
+      if (failed || (this.#silent && grant.expiresAt !== undefined)) return true;
+    }
+    return false;
   }
 }
 
@@ -172,12 +240,15 @@ export async function sweepGrants(deps: GrantSweepDeps): Promise<GrantSweepResul
     }
   };
   for (const [socketId, grant] of deps.grants.expired(now)) {
+    // Closed while the ones before it were asked: its answer is nobody's any more.
+    if (deps.grants.get(socketId) !== grant) continue;
     let next: SyncGrant | null;
     try {
       next = grant.refresh ? await within(grant.refresh(), socketId, deadlineMs, schedule) : null;
     } catch (error) {
       if (!isSessionRefusal(error)) {
         failed += 1;
+        deps.grants.failed(socketId, grant);
         deps.onRefreshFailed?.(socketId, error);
         continue;
       }
@@ -188,6 +259,7 @@ export async function sweepGrants(deps: GrantSweepDeps): Promise<GrantSweepResul
     // regardless, a closed socket's grant stayed in the book and was refreshed forever.
     if (deps.grants.get(socketId) !== grant) continue;
     if (next === null) {
+      if (grant.refresh) deps.grants.answered();
       deps.grants.delete(socketId);
       deps.onRevoked(socketId);
       revoked += 1;

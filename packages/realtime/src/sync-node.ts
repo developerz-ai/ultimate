@@ -38,6 +38,7 @@ import {
 } from './sync-node-bounds';
 import type { SyncNode, SyncNodeOptions, SyncWs } from './sync-node-contract';
 import { decode, type Frame } from './sync-protocol';
+import { ReauthLimit } from './sync-reauth-limit';
 import { handleUpgrade, refusedAtOpen, type UpgradeTarget } from './sync-upgrade';
 import { AcceptBudget, type DrainedSocket, drainPlan, reconnectFrame } from './thundering-herd';
 
@@ -70,7 +71,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
   const ceilings = socketCeilings(options);
   const path = options.path ?? '/_x/sync';
   const presence = options.presence;
-  const grants = new GrantBook();
+  const grants = new GrantBook(clock);
   const principals = new PrincipalSockets(options.maxSocketsPerActor);
   const gaps = new SeqGapDetector();
   // Kept across restarts of the bus subscription: a table's producer kind is a fact of the fleet.
@@ -116,6 +117,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     if (idling !== null) clearInterval(idling);
     idling = null;
     gaps.forget();
+    reauthLimit.say();
   };
 
   /**
@@ -169,6 +171,16 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     return teardown(socket);
   };
 
+  const reauthLimit = new ReauthLimit({
+    limitMs: bounds.reauthFailureLimitMs,
+    spreadMs: bounds.drainSpreadMs,
+    rng: options.rng,
+    grants,
+    sockets,
+    clock,
+    evict,
+  });
+
   /**
    * One pass over the grants whose window has closed. This is the half R2 was missing: `reauthorize`
    * and `onActorChange` were both written and neither had a caller, so a socket that was accepted
@@ -179,9 +191,13 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     // One pass at a time. The interval does not wait for the pass it started: after a deploy every
     // grant expires in one window, a pass over them can outlast the interval, and each overlapping
     // tick then refreshed the same grants again and re-snapshotted the same subscriptions.
-    reauthPass ??= reauthPassOnce().finally(() => {
-      reauthPass = null;
-    });
+    // The limit is looked at beside it: a silent authenticator holds a pass up for hours.
+    if (reauthPass !== null) return reauthLimit.enforce();
+    reauthPass = reauthPassOnce()
+      .then(() => reauthLimit.enforce())
+      .finally(() => {
+        reauthPass = null;
+      });
     return reauthPass;
   };
 

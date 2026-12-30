@@ -46,6 +46,14 @@ export const decidesWithoutRow = (policy: Clause): boolean => {
   return rule === undefined ? policy.children.every(decidesWithoutRow) : decidesWithoutRow(rule);
 };
 
+/** Clauses that admit every person signed in to every row: `signedIn()` alone. */
+const people = new WeakSet<object>();
+
+/** Called by `signedIn()`. Never on the barrel. */
+export const markSignedIn = (policy: object): void => {
+  people.add(policy);
+};
+
 /** Clauses that admit everybody to every row: `allow()` alone. */
 const open = new WeakSet<object>();
 
@@ -80,6 +88,7 @@ const everyRow = (clause: Clause): string | undefined => {
       .map((permission) => `actorHas(actor, ${renderFixLiteral(permission, '<permission>')})`)
       .join(' && ');
   }
+  if (people.has(clause)) return "actor?.kind === 'user'";
   if (clause.kind !== 'or' && clause.kind !== 'and') return undefined;
   const each = clause.children.filter((child) => !isOpen(child)).map(everyRow);
   const said = each.filter((condition) => condition !== undefined);

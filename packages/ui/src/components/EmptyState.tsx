@@ -7,6 +7,7 @@ import { UI_KEYS } from '../i18n-keys';
 import { useUi } from '../theme/context';
 import styles from './EmptyState.module.scss';
 import type { HeadingLevel } from './heading-level';
+import { slotOnce } from './slot-once';
 
 export interface EmptyStateProps {
   /** Already-translated. Falls back to the `ui.empty` catalog key. */
@@ -23,13 +24,15 @@ export interface EmptyStateProps {
 }
 
 export function EmptyState(props: EmptyStateProps): JSX.Element {
+  const icon = slotOnce(() => props.icon);
+  const action = slotOnce(() => props.action);
   const ui = useUi();
 
   return (
     <div class={cx(styles['empty'], props.class)}>
-      {props.icon === undefined ? null : (
+      {icon() === undefined ? null : (
         <span aria-hidden="true" class={styles['icon']}>
-          {props.icon}
+          {icon()}
         </span>
       )}
       {/* A heading by role, not by tag: the same outline entry for a screen reader, and no
@@ -45,7 +48,7 @@ export function EmptyState(props: EmptyStateProps): JSX.Element {
       {props.description === undefined ? null : (
         <p class={styles['description']}>{props.description}</p>
       )}
-      {props.action === undefined ? null : <div class={styles['action']}>{props.action}</div>}
+      {action() === undefined ? null : <div class={styles['action']}>{action()}</div>}
     </div>
   );
 }

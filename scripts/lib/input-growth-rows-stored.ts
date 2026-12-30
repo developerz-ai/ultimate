@@ -6,6 +6,7 @@ import { parseHashParams } from '../../packages/auth/src/password';
 import { parseTag } from '../../packages/cache/src/tags';
 import { decodeCacheValue } from '../../packages/cache/src/value-codec';
 import { parseEnvKeys } from '../../packages/core/src/env-example';
+import { parseValue } from '../../packages/core/src/env-value';
 import { parseSentryDsn } from '../../packages/core/src/error-reporter-sentry';
 import { decodeImage } from '../../packages/core/src/image/png-pixels';
 import {
@@ -142,6 +143,7 @@ export const STORED_ROWS: readonly InputRow[] = [
     name: 'What the operator configured',
     reads: [
       'packages/core/src/env-example.ts#parseEnvKeys',
+      'packages/core/src/env-value.ts#parseValue',
       'packages/core/src/error-reporter-sentry.ts#parseSentryDsn',
       'packages/core/src/secrets.ts#decodeBase64',
       'packages/core/src/secrets.ts#parseMasterKey',
@@ -155,6 +157,9 @@ export const STORED_ROWS: readonly InputRow[] = [
     limit: BODY_LIMIT,
     run: (text) => {
       settle(() => parseEnvKeys(text));
+      for (const type of ['boolean', 'integer', 'number', 'port', 'string', 'url'] as const) {
+        settle(() => parseValue({ type }, text));
+      }
       settle(() => parseSentryDsn(text));
       settle(() => decodeBase64(text));
       settle(() => parseMasterKey(text, '.secrets.key'));

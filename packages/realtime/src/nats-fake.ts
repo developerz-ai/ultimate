@@ -18,8 +18,15 @@ import type {
   NatsSubscription,
 } from './nats-client';
 import { json, lowercased, message, STATUS_OK } from './nats-fake-message';
+import {
+  ageMs,
+  bodyOf,
+  numberOr,
+  type StreamRecord,
+  streamRecord,
+  stringList,
+} from './nats-fake-stream';
 
-const decoder = new TextDecoder();
 const EMPTY = new Uint8Array(0);
 
 const DEFAULT_VERSION = '2.11.17';
@@ -31,10 +38,10 @@ const STATUS_NOT_FOUND = 404;
 
 const STREAM_INFO = '$JS.API.STREAM.INFO.';
 const STREAM_CREATE = '$JS.API.STREAM.CREATE.';
+const STREAM_UPDATE = '$JS.API.STREAM.UPDATE.';
 const DIRECT_GET = '$JS.API.DIRECT.GET.';
 const KV_PREFIX = '$KV.';
 
-const NS_PER_MS = 1_000_000;
 const MS_PER_SECOND = 1_000;
 
 export interface FakeNatsOptions {
@@ -54,16 +61,6 @@ interface StoredMessage {
   readonly expiresAt: number | undefined;
 }
 
-interface StreamRecord {
-  readonly name: string;
-  readonly config: Record<string, unknown>;
-  readonly subjects: readonly string[];
-  /** `max_msgs_per_subject: 1` — a write replaces the subject's current message rather than logging. */
-  readonly history1: boolean;
-  /** `max_age`, as milliseconds: the whole-stream ceiling over every per-message TTL. */
-  readonly maxAgeMs: number | undefined;
-}
-
 /** What a client is allowed to ask of the broker it came from. Nothing else crosses the seam. */
 interface BrokerPort {
   readonly version: string;
@@ -80,25 +77,6 @@ interface BrokerPort {
 
 const unavailable = (reason: string): TransportUnavailableError =>
   new TransportUnavailableError({ transport: 'nats', reason });
-
-/** A request body is always json here; anything unreadable is treated as `{}`, as the server does. */
-const bodyOf = (payload: Uint8Array): Record<string, unknown> => {
-  const text = decoder.decode(payload);
-  if (text === '') return {};
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
-    return parsed as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-};
-
-const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-
-const numberOr = (value: unknown, fallback: number): number =>
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
 /** One simulated node's connection. Not exported: callers only ever see it as a `NatsClient`. */
 class FakeNatsClient implements NatsClient {
@@ -318,6 +296,7 @@ export class FakeNatsBroker {
     this.#maybeFail(subject);
     if (subject.startsWith(STREAM_INFO)) return this.#streamInfo(subject);
     if (subject.startsWith(STREAM_CREATE)) return this.#streamCreate(subject, payload);
+    if (subject.startsWith(STREAM_UPDATE)) return this.#streamUpdate(subject, payload);
     if (subject.startsWith(DIRECT_GET)) return this.#directGet(subject);
     if (subject.startsWith(KV_PREFIX)) return this.#store(subject, payload, headers);
     throw unavailable(`no responders for ${subject}`);
@@ -375,7 +354,7 @@ export class FakeNatsBroker {
       subject,
       stream === undefined
         ? { error: { code: STATUS_NOT_FOUND, err_code: 10_059, description: 'stream not found' } }
-        : { config: { name } },
+        : { config: stream.config },
     );
   }
 
@@ -390,15 +369,34 @@ export class FakeNatsBroker {
         error: { code: 400, err_code: 10_065, description: 'stream name already in use' },
       });
     }
-    const maxAge = numberOr(config['max_age'], 0);
-    this.#streams.set(name, {
-      name,
-      config,
-      subjects,
-      history1: config['max_msgs_per_subject'] === 1,
-      maxAgeMs: maxAge > 0 ? maxAge / NS_PER_MS : undefined,
-    });
-    return json(subject, { config: { name } });
+    // Any other difference is refused too, under a code of its own; the same config again is not.
+    if (existing !== undefined && ageMs(existing.config) !== ageMs(config)) {
+      return json(subject, {
+        error: {
+          code: 400,
+          err_code: 10_058,
+          description: 'stream name already in use with a different configuration',
+        },
+      });
+    }
+    this.#declare(name, config);
+    return json(subject, { config });
+  }
+
+  #streamUpdate(subject: string, payload: Uint8Array): NatsMessage {
+    const name = subject.slice(STREAM_UPDATE.length);
+    if (!this.#streams.has(name)) {
+      return json(subject, {
+        error: { code: STATUS_NOT_FOUND, err_code: 10_059, description: 'stream not found' },
+      });
+    }
+    const config = bodyOf(payload);
+    this.#declare(name, config);
+    return json(subject, { config });
+  }
+
+  #declare(name: string, config: Record<string, unknown>): void {
+    this.#streams.set(name, streamRecord(name, config));
   }
 
   /** A KV write: a publish that waits for JetStream's ack, so an unstored put never reads as one. */
@@ -410,10 +408,6 @@ export class FakeNatsBroker {
     const written = lowercased(headers);
     const now = this.#clock.now().getTime();
     const ttlSeconds = Number.parseInt(written.get('nats-ttl') ?? '', 10);
-    const perMessage =
-      Number.isNaN(ttlSeconds) || ttlSeconds <= 0 ? undefined : now + ttlSeconds * MS_PER_SECOND;
-    const ceiling = stream.maxAgeMs === undefined ? undefined : now + stream.maxAgeMs;
-    const limits = [perMessage, ceiling].filter((at): at is number => at !== undefined);
     this.#seq += 1;
     if (stream.history1) this.#messages = this.#messages.filter((m) => m.subject !== subject);
     this.#messages.push({
@@ -422,7 +416,8 @@ export class FakeNatsBroker {
       headers: written,
       seq: this.#seq,
       writtenAt: now,
-      expiresAt: limits.length === 0 ? undefined : Math.min(...limits),
+      expiresAt:
+        Number.isNaN(ttlSeconds) || ttlSeconds <= 0 ? undefined : now + ttlSeconds * MS_PER_SECOND,
     });
     return json(subject, { stream: stream.name, seq: this.#seq });
   }
@@ -453,9 +448,13 @@ export class FakeNatsBroker {
   /** Every unexpired message, in write order, one per subject: expiry is judged, never swept. */
   #current(): readonly StoredMessage[] {
     const now = this.#clock.now().getTime();
-    this.#messages = this.#messages.filter(
-      (stored) => stored.expiresAt === undefined || stored.expiresAt > now,
-    );
+    // The ceiling is the stream's as it stands, not as it was at the write: an update moves it for
+    // the messages already there (`nats-kv-bucket.live.test.ts`).
+    this.#messages = this.#messages.filter((stored) => {
+      const age = this.#streamFor(stored.subject)?.maxAgeMs;
+      if (age !== undefined && stored.writtenAt + age <= now) return false;
+      return stored.expiresAt === undefined || stored.expiresAt > now;
+    });
     const latest = new Map<string, StoredMessage>();
     for (const stored of this.#messages) latest.set(stored.subject, stored);
     return [...latest.values()];

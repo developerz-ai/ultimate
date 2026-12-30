@@ -36,6 +36,7 @@ import type {
 import { estimateInputTokens, estimateTextTokens, requiresStreaming } from './provider';
 import { readSse } from './sse';
 import { trackSent, trackStreamBill } from './stream-bill';
+import { estimatedCounts } from './token-usage';
 import { assertToolArguments } from './tool-arguments';
 import type { LlmToolCall } from './tools';
 
@@ -331,10 +332,10 @@ export function estimatedUsage(
   for (const call of toolCalls) {
     output += estimateTextTokens(call.name) + estimateTextTokens(JSON.stringify(call.input));
   }
-  return {
+  return estimatedCounts({
     inputTokens: estimateInputTokens(request),
     outputTokens: output,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
-  };
+  });
 }

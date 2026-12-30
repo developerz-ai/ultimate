@@ -124,6 +124,20 @@ describe(testName('unit', 'a disk that breaks the contract fails conformance'), 
     await self.run({ disk: memory() });
   });
 
+  test('a stat that says nothing of the metadata, as the s3 disk once did', async () => {
+    const inner = memory();
+    const silent: StorageDriverLike = {
+      ...inner,
+      stat: async (key) => {
+        const object = await inner.stat(key);
+        return object && { ...object, metadata: undefined, cacheControl: undefined };
+      },
+    };
+    const told = check('stat and get tell the metadata');
+    await expect(told.run({ disk: silent })).rejects.toThrow();
+    await told.run({ disk: memory() });
+  });
+
   test('a streamRange that skips the key check', async () => {
     const inner = memory();
     const unsafe: StorageDriverLike = {

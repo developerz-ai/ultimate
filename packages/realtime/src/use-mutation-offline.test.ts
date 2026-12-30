@@ -8,16 +8,19 @@ import { rescope } from '@ultimat3/core';
 import { pageHarness, resetPage } from './hooks-fixture';
 import { fakeIndexedDb } from './idb-fake-fixture';
 import { openLocalStore, scopeKey } from './local-store-idb';
+import { standInNavigator } from './navigator-fixture';
 import { OUTBOX_KEY, type OutboxHandle } from './outbox-slot';
 import { localOutbox } from './page-outbox';
 import type { LocalTx } from './record-tx';
 import { type MutatorLike, useMutation } from './use-mutation';
 
 const realFetch = globalThis.fetch;
+/** Undoes this test's stand-in for the browser's `navigator`; nothing, where it made none. */
+let putBack = (): void => undefined;
 
 afterEach(() => {
   globalThis.fetch = realFetch;
-  Reflect.deleteProperty(globalThis, 'navigator');
+  putBack();
   resetPage();
   rescope(null);
 });
@@ -56,7 +59,7 @@ describe('a write made while the browser knows it is offline', () => {
     rescope('kenji');
     const disk = fakeIndexedDb();
     const { page } = await bootedOver(disk);
-    Reflect.set(globalThis, 'navigator', { onLine: false });
+    putBack = standInNavigator({ onLine: false });
     const posted: string[] = [];
     // The browser's own refusal, handed to the code under test — an input, never a verdict.
     const unreachable = (url: string): Promise<Response> => {
@@ -89,7 +92,7 @@ describe('a write made while the browser knows it is offline', () => {
     const disk = fakeIndexedDb();
     const { page, outbox } = await bootedOver(disk);
     const navigator = { onLine: false };
-    Reflect.set(globalThis, 'navigator', navigator);
+    putBack = standInNavigator(navigator);
     await useMutation(LIKE)({ postId: 'p1' });
     const [key] = await queuedOn(disk.reloaded());
 
@@ -115,7 +118,7 @@ describe('a write made while the browser knows it is offline', () => {
     rescope('kenji');
     const disk = fakeIndexedDb();
     const { page, outbox } = await bootedOver(disk);
-    Reflect.set(globalThis, 'navigator', { onLine: false });
+    putBack = standInNavigator({ onLine: false });
     const painted: number[] = [];
     page.store.subscribe(() => painted.push(Number(page.store.peek('posts', 'p1')?.['likes'])));
     // The principal leaves between the tap and the queue: the write is nobody's to send.
@@ -136,7 +139,7 @@ describe('a write made while the browser knows it is offline', () => {
     rescope('kenji');
     const { page } = pageHarness();
     page.store.adopt('posts', { p1: { id: 'p1', likedByMe: false, likes: 1 } });
-    Reflect.set(globalThis, 'navigator', { onLine: false });
+    putBack = standInNavigator({ onLine: false });
     const handle: OutboxHandle = {
       // The queue took it — and the principal changed before the hook resumed.
       enqueue: async () => {

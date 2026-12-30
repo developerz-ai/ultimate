@@ -8,7 +8,13 @@
 // why: Bun exposes no path-join primitive; `--manifests` is resolved against the app root.
 import { isAbsolute, join } from 'node:path';
 import type { Clock } from '@ultimat3/core';
-import { renderCauseValue, renderThrowable, systemClock, UltimateError } from '@ultimat3/core';
+import {
+  logger,
+  renderCauseValue,
+  renderThrowable,
+  systemClock,
+  UltimateError,
+} from '@ultimat3/core';
 import { deadlineSignal } from '@ultimat3/core/outbound';
 import type { QueueDemand, WorkerRecord } from '@ultimat3/jobs';
 import { requireAppRoot } from './app-root';
@@ -181,6 +187,19 @@ async function readQueues(
 }
 
 /**
+ * The first sample nothing answered, said as it happens: the verdict comes only when `--timeout`
+ * passes, and a mistyped `--url` was ten minutes of silence before its own name was printed.
+ */
+function sayWaiting(options: VerifyOptions, failure: string): void {
+  logger.warn('x deploy verify got no answer and goes on asking', {
+    origin: options.origin,
+    cause: failure,
+    timeoutMs: options.timeoutMs,
+    fix: `curl -i ${quoteArg(`${options.origin}/readyz`)}   # no answer here either: check --url; a shorter wait is --timeout 2m`,
+  });
+}
+
+/**
  * Sample until the window holds AND, with a queue plan, every queue is served, both on the same
  * pass: web rolling back while the workers still roll is red, never a window that closed earlier.
  * The queues are read only once the window has closed, then on every pass; the web role and the
@@ -207,6 +226,8 @@ async function awaitVerdict(
       options.origin,
       Math.max(SAMPLE_FLOOR_MS, Math.min(SAMPLE_TIMEOUT_MS, left())),
     );
+    if (answered.failure !== undefined && lastFailure === undefined)
+      sayWaiting(options, answered.failure);
     lastFailure = answered.failure ?? lastFailure;
     tally = foldSample(
       tally,

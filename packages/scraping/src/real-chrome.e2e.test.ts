@@ -1,7 +1,8 @@
 // The two claims this package's offline half rests on, put to a real Chrome: that a page read
 // offline answers what the browser answers (`html-pages-fixture.ts`, the tables `html-query.test.ts`
 // and `html-a11y.test.ts` hold the offline reads to), and which requests are a top-level document
-// (`cdp-arm.ts`), the ones robots.txt is asked about. Skips with no Chrome, refuses to under
+// (`cdp-arm.ts`), the ones robots.txt is asked about. And one no offline page has: a tab a site
+// opened that alerts as it loads (`cdp-site-tabs.ts`). Skips with no Chrome, refuses to under
 // `E2E_BROWSER_REQUIRED=1`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -34,6 +35,11 @@ const answer = (request: Request): Response => {
   const { pathname } = new URL(request.url);
   if (pathname === '/hop') return Response.redirect('/hop/2', 302);
   if (pathname === '/hop/2') return Response.redirect('/private/landed', 302);
+  if (pathname === '/shout') {
+    return new Response('<script>alert("from the tab")</script>', {
+      headers: { 'content-type': 'text/html' },
+    });
+  }
   const [, table, index] = pathname.split('/');
   const rows = table === 'case' ? HTML_PAGE_CASES : table === 'name' ? HTML_NAME_CASES : [];
   const html =
@@ -45,6 +51,7 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
   let browser: LaunchedBrowser | undefined;
   let tab = '';
   const documents: string[] = [];
+  const dialogs: string[] = [];
   // Started in `beforeAll`: this body runs for a skipped suite too, and its `afterAll` does not.
   let server: ReturnType<typeof Bun.serve> | undefined;
   let origin = '';
@@ -78,6 +85,14 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
         onDocument: (url) => documents.push(url.replace(origin, '')),
       },
       boundedRing(),
+      undefined,
+      {
+        answer: (type, message) => {
+          dialogs.push(`${type}: ${message}`);
+          return { answer: 'accept' };
+        },
+        moved: () => undefined,
+      },
     );
     const { targetId } = await call('Target.createTarget', { url: 'about:blank' });
     tab = String((await call('Target.attachToTarget', { targetId, flatten: true }))['sessionId']);
@@ -113,13 +128,17 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
     documents.length = 0;
     await goto('/');
     await evaluate(act);
+    await told(documents, last);
+    return [...documents];
+  };
+
+  const told = async (heard: readonly string[], last: string): Promise<void> => {
     const until = performance.now() + CALL_MS;
-    while (!documents.includes(last)) {
-      if (performance.now() > until) expect.unreachable(`${last} never came: ${documents.join()}`);
+    while (!heard.includes(last)) {
+      if (performance.now() > until) expect.unreachable(`${last} never came: ${heard.join()}`);
       // real-clock: the answer is Chrome's own, over its pipe.
       await Bun.sleep(5);
     }
-    return [...documents];
   };
 
   describe('a page read offline answers the same', () => {
@@ -150,6 +169,17 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
       TEST_MS,
     );
   });
+
+  test(
+    'a tab that alerts as it loads is answered, and the page that opened it goes on',
+    async () => {
+      await goto('/');
+      await evaluate("void window.open('/shout')");
+      await told(dialogs, 'alert: from the tab');
+      expect(await evaluate('1 + 1')).toBe(2);
+    },
+    TEST_MS,
+  );
 
   describe('a top-level document', () => {
     test.each([

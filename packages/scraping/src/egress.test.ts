@@ -8,7 +8,7 @@ import { ctxOf, frozenClock, structuredLogger } from '@ultimat3/core';
 import type { JobRunArgs, StepApi } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { fakeCdpLauncher } from './cdp-fake-fixture';
-import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
+import type { CdpLauncherLike } from './cdp-port';
 import type { ScrapeDriver, SessionInit } from './driver';
 import { localBrowser, remoteBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
@@ -18,6 +18,8 @@ import { runScrape } from './scrape-run';
 // Chrome ≥ 72 bypasses `--proxy-server` for localhost, `*.localhost` and loopback literals unless
 // told otherwise: without this switch a page reached the worker's loopback services DIRECT while
 // the session reported an exit. Asserted literally — the switch Chrome reads, not a constant.
+/** The host list as Chrome's resolver reads it (`host-resolver-rules.ts`). */
+const ONLY_THE_LIST = '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE shop.test';
 const LOOPBACK_THROUGH_PROXY = '--proxy-bypass-list=<-loopback>';
 
 const URL_A = 'https://shop.test/orders';
@@ -102,26 +104,10 @@ const sessionInit = (over: Partial<SessionInit> = {}): SessionInit => ({
 });
 
 /** The fake CDP browser behind a launcher that writes down what `launch()`/`connect()` got. */
-const recordingLauncher = (options: { readonly authenticate?: boolean } = {}) => {
-  const fake = fakeCdpLauncher({ url: 'https://shop.test/', html: HTML });
+const recordingLauncher = () => {
+  const { browser } = fakeCdpLauncher({ url: 'https://shop.test/', html: HTML });
   const launched: Record<string, unknown>[] = [];
   const connected: Record<string, unknown>[] = [];
-  const authenticated: unknown[] = [];
-  const browser: CdpBrowserLike = {
-    ...fake.browser,
-    newPage: async () => {
-      const page = await fake.browser.newPage();
-      return options.authenticate === false
-        ? page
-        : {
-            ...page,
-            authenticate: (credentials: unknown) => {
-              authenticated.push(credentials);
-              return Promise.resolve();
-            },
-          };
-    },
-  };
   const launcher: CdpLauncherLike = {
     launch: (given) => {
       launched.push(given ?? {});
@@ -132,7 +118,7 @@ const recordingLauncher = (options: { readonly authenticate?: boolean } = {}) =>
       return Promise.resolve(browser);
     },
   };
-  return { launcher, launched, connected, authenticated, fake: fake.browser };
+  return { launcher, launched, connected, browser };
 };
 
 const codeOf = async (run: () => Promise<unknown>): Promise<Record<string, unknown>> => {
@@ -247,27 +233,49 @@ describe('unit · the launched browser dials the run exit, not the driver consta
     await session.close();
   });
 
-  test('credentials never reach the process arguments: the page authenticates instead', async () => {
-    const { launcher, launched, authenticated } = recordingLauncher();
+  /** `Fetch.authRequired` as Chrome raises it: who asks is the `source`. */
+  const challenge = (requestId: string, source: 'Proxy' | 'Server') => ({
+    requestId,
+    request: { url: 'https://shop.test/' },
+    authChallenge: { source, origin: 'https://shop.test', scheme: 'basic', realm: 'x' },
+  });
+  const CREDENTIALS = { username: 'session-41', password: 'hunter2hunter2' };
+
+  test('credentials never reach the process arguments: the exit’s challenge gets them', async () => {
+    const { launcher, launched, browser } = recordingLauncher();
     const session = await localBrowser({ launcher }).open(sessionInit({ proxy: SECRET_EXIT }));
     expect(launched[0]?.['args']).toEqual([`--proxy-server=${EXIT}`, LOOPBACK_THROUGH_PROXY]);
     expect(JSON.stringify(launched)).not.toContain('hunter2hunter2');
-    expect(authenticated).toEqual([{ username: 'session-41', password: 'hunter2hunter2' }]);
+    browser.emitBrowser('Fetch.authRequired', challenge('r1', 'Proxy'));
+    // The same request asked again: what was refused once is not sent for ever.
+    browser.emitBrowser('Fetch.authRequired', challenge('r1', 'Proxy'));
+    expect(browser.browserFetch.authAnswers).toEqual([
+      { response: 'ProvideCredentials', ...CREDENTIALS },
+      { response: 'CancelAuth' },
+    ]);
     // The HTTP leg carries the credentials itself: `fetch`'s own `proxy` reads them off the URL.
     expect(session.proxy).toBe(SECRET_EXIT);
     await session.close();
   });
 
-  test('a launcher with no page.authenticate() refuses a credentialed exit and closes the browser', async () => {
-    const { launcher, fake } = recordingLauncher({ authenticate: false });
-    const thrown = await codeOf(() =>
-      localBrowser({ launcher }).open(sessionInit({ proxy: SECRET_EXIT })),
-    );
-    expect(thrown['code']).toBe('X_SCRAPE_EGRESS_UNSUPPORTED');
-    expect(thrown['retry']).toBe('terminal');
-    expect(JSON.stringify(thrown)).not.toContain('hunter2hunter2');
-    expect(String(thrown['cause'])).toContain('http://exit-7.test:8080');
-    expect(fake.closed).toBe(true);
+  test('a site that asks for a password is never sent the exit’s', async () => {
+    const { launcher, browser } = recordingLauncher();
+    const session = await localBrowser({ launcher }).open(sessionInit({ proxy: SECRET_EXIT }));
+    browser.emitBrowser('Fetch.authRequired', challenge('r1', 'Server'));
+    browser.emitBrowser('Fetch.authRequired', { ...challenge('r2', 'Server'), authChallenge: 7 });
+    expect(browser.browserFetch.authAnswers).toEqual([
+      { response: 'Default' },
+      { response: 'Default' },
+    ]);
+    await session.close();
+  });
+
+  test('with no credentials to give, no challenge is asked for', async () => {
+    const { launcher, browser } = recordingLauncher();
+    const session = await localBrowser({ launcher, proxy: EXIT }).open(sessionInit());
+    browser.emitBrowser('Fetch.authRequired', challenge('r1', 'Proxy'));
+    expect(browser.browserFetch.authAnswers).toEqual([]);
+    await session.close();
   });
 });
 
@@ -304,19 +312,19 @@ describe('unit · caller launch args never displace the exit', () => {
     await session.close();
   });
 
-  test('with no exit at all, caller args pass through untouched', async () => {
+  test('with no exit at all, the host list follows the caller args', async () => {
     const { launcher, launched } = recordingLauncher();
     const session = await localBrowser({ launcher, options: { args: CONTAINER_ARGS } }).open(
       sessionInit(),
     );
-    expect(launched[0]?.['args']).toEqual(CONTAINER_ARGS);
+    expect(launched[0]?.['args']).toEqual([...CONTAINER_ARGS, ONLY_THE_LIST]);
     await session.close();
   });
 
-  test('no exit and no caller args puts no args key on the launch at all', async () => {
+  test('no exit and no caller args is the host list alone', async () => {
     const { launcher, launched } = recordingLauncher();
     const session = await localBrowser({ launcher }).open(sessionInit());
-    expect(Object.hasOwn(launched[0] ?? {}, 'args')).toBe(false);
+    expect(launched[0]?.['args']).toEqual([ONLY_THE_LIST]);
     await session.close();
   });
 
@@ -356,7 +364,7 @@ describe('unit · caller launch args never displace the exit', () => {
     const { launcher, launched } = recordingLauncher();
     const args = ['--user-agent=proxy-server-test'];
     const session = await localBrowser({ launcher, options: { args } }).open(sessionInit());
-    expect(launched[0]?.['args']).toEqual(args);
+    expect(launched[0]?.['args']).toEqual([...args, ONLY_THE_LIST]);
     await session.close();
   });
 

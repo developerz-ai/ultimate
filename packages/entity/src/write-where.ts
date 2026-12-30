@@ -5,6 +5,7 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
+import { noneOfNoRow } from './none-blind';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
@@ -45,8 +46,9 @@ const verbOf = (op: string): 'updateAll' | 'deleteAll' =>
   op.startsWith('update') ? 'updateAll' : 'deleteAll';
 
 /**
- * The first predicate `test` picks, at any depth of a group. A `via` is not walked: its inner level
- * is a READ of another table, whose `undefined` cannot widen this write's rows past the hop.
+ * The first predicate `test` picks, at any depth of a group. A hop is not walked: a `via`'s inner
+ * level is a READ of another table, whose `undefined` cannot widen this write's rows past the hop,
+ * and a `none`'s is judged by `nodePredicate` and `none-blind.ts`.
  */
 const firstLeaf = (
   where: readonly Predicate[],
@@ -166,7 +168,12 @@ export const writeWherePlan = <Row>(
   // reach the tenant's whole table exactly as an empty chain would, so it is refused as one.
   if (where.every(boundsNothing)) throw unfiltered(entity, op, options?.where !== undefined);
   const { where: _chain, ...rest } = options ?? {};
-  return readPlan(entity, { ...rest, where }, op);
+  const plan = readPlan(entity, { ...rest, where }, op);
+  // Once the plan has judged its columns and operands, and over what the caller wrote: the tenant a
+  // hop is scoped to is no filter of the caller's.
+  const excludesNobody = noneOfNoRow(entity, verbOf(op), where);
+  if (excludesNobody !== undefined) throw excludesNobody;
+  return plan;
 };
 
 /**

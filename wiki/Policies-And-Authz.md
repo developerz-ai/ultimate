@@ -50,6 +50,24 @@ import { canInput } from '@ultimat3/policy';
 export const ownOrg = canInput<{ orgId: string }>('post:read', ({ actor, input }) => input.orgId === actor.orgId);
 ```
 
+## `signedIn()`
+
+Any person who is signed in, with no permission asked for: their own profile, their devices, the authenticator they must add. `As of 2026-12`
+
+```ts
+import { signedIn } from '@ultimat3/policy';
+
+export const enrolOwnMfa = signedIn();
+```
+
+| Caller | Answer |
+|---|---|
+| a user, whatever they hold, so also one [`mfa.requiredFor`](Auth#requiring-an-authenticator-what-it-protects-and-what-it-does-not) holds back | allowed |
+| nobody signed in | `X_UNAUTHENTICATED`, under `not()` too |
+| an agent or a service | `X_FORBIDDEN`: they act by scopes, and this rule names none |
+
+`can()` and `canActor()` refuse somebody with no permission, and `allow()` lets strangers in. Decided before the input parse. It says nothing about whose row: take the id from `ctx.actor`, never from the input, or narrow a read with `scoped()`.
+
 Policies live in `<feature>/policy.ts` and are referenced by name from the feature's `actions/` and `live/` modules. `agent` is a first-class actor kind: an MCP caller goes through this same function, with no separate path.
 
 ## Where a policy is evaluated
@@ -256,6 +274,13 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or undefined fo
   acting actor's tenant and the target's soft delete applied inside; outside a request its `where`
   must name the tenant, as a read of that table must. An untenanted target behind a tenanted source
   must declare `shared:` or `global:`, else `X_TENANCY_UNSCOPED`.
+- **A comparison with no value admits no row**, `As of 2026-12`. `value: actor?.orgId` is `undefined` for a
+  signed-out caller and for one in no org. `eq`, `in`, `gt`, `gte`, `lt` and `lte` now answer it with no row
+  on every read, and an `undefined` in an `in` list is left out of it. `eq` and `in` used to show each row
+  whose column is empty on some reads. To ask for those rows, write `{ column: 'orgId', op: 'is-null' }`.
+- **All but `neq`**: compared with no value it admits every row that has one, as it always has, so "not
+  mine" on a public page keeps its rows. It logs `policy.scope_no_value` once, naming the policy, because the
+  next major admits none. Say which you mean: `op: 'is-not-null'` for those rows, `op: 'in', value: []` for none.
 - **A query read composes it**, `As of 31.11.0`: a `query({ policy: seePost, sql })` whose `sql`
   returns `from()` gets each condition as a filter and each `or`/`and`/`via` node on
   `RowWindow.nodes`, which a repository provider hands to `.andWhereNode(node)` —

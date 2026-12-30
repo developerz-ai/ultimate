@@ -24,6 +24,7 @@ import { resolveAccess, resolvedGrant } from './authorization-server-tokens';
 import type { AuthorizationRequest, LiveGrant, ResolvedGrant } from './authorization-server-types';
 import type { AuthServerRoute } from './authorization-server-wire';
 import { type DeviceReading, decideDevice, readDevice } from './grant-device';
+import { refuseHeldActor } from './mfa-enrolment';
 import { randomToken, sha256Hex } from './tokens';
 
 /** RFC 6749 §4.1.2 says "maximum of 10 minutes"; two is enough for a redirect and a POST. */
@@ -153,6 +154,8 @@ export function authorizationServer(options: AuthorizationServerOptions): Author
     metadata: authServerMetadata(config),
     readRequest: (url, options) => read(new URL(url).searchParams, options?.callerKey),
     async approve(input) {
+      // A grant acts for its subject with no code asked, long after this request.
+      refuseHeldActor();
       const subject = subjectOf(input.subject);
       const request = await rescreen(input.request, input.callerKey);
       const scopes = [...new Set(input.scopes ?? request.scopes)];
@@ -200,12 +203,14 @@ export function authorizationServer(options: AuthorizationServerOptions): Author
       });
     },
     readDevice: (input) => readDevice(config, input.userCode, input.key),
-    approveDevice: (input) =>
-      decideDevice(config, {
+    async approveDevice(input) {
+      refuseHeldActor();
+      return await decideDevice(config, {
         userCode: input.userCode,
         key: input.key,
         approve: { subject: subjectOf(input.subject), scopes: input.scopes },
-      }),
+      });
+    },
     denyDevice: (input) =>
       decideDevice(config, { userCode: input.userCode, key: input.key, approve: null }),
     registerClient: (input) => storeClient(config, input),

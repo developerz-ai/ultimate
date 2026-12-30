@@ -24,10 +24,19 @@ import {
 } from './redis-buckets';
 import type { DeadlinedRedis } from './redis-deadline';
 import { DEFAULT_REDIS_COMMAND_TIMEOUT_MS, withinDeadline } from './redis-deadline';
-import { bumpGenerations, sampleGenerations } from './redis-fence';
+import type { BuiltUnder } from './redis-fence';
+import {
+  builtUnder,
+  bumpGenerations,
+  overtaken,
+  readGenerations,
+  sampledBy,
+  sampleGenerations,
+} from './redis-fence';
 import type { CacheTag } from './tags';
 import { parseTag, serializeTag } from './tags';
 import { assertFiniteCapacity, assertFiniteDurationMs } from './tier-bounds';
+import type { TierFence } from './tier-fence';
 import type {
   CacheEntry,
   CacheSetOptions,
@@ -130,6 +139,8 @@ const currentBuild = (): string => {
 interface StoredEntry {
   readonly v: unknown;
   readonly t: readonly string[];
+  /** The generations it was built under. A release before 33.5 wrote none, and reads past it. */
+  readonly g?: BuiltUnder;
 }
 
 /**
@@ -237,13 +248,16 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
      * `PTTL` rather than an `expiresAt` written into the payload: the server owns the clock, so
      * this survives skew between the node that wrote and the node that reads, and no stored
      * shape changes under a running deployment. Issued alongside the `GET` rather than after
-     * it — Bun pipelines the pair, so the expiry costs no extra round trip.
+     * it — Bun pipelines them, so the expiry costs no extra round trip, and nor do the generations
+     * of the tags the reader declares: an entry a bust has `overtaken` is a miss, though its value
+     * is still there.
      */
-    async get<T>(key: string): Promise<CacheEntry<T> | undefined> {
+    async get<T>(key: string, tags: readonly CacheTag[] = []): Promise<CacheEntry<T> | undefined> {
       const stored = valueKey(key);
-      const [raw, pttl] = await Promise.all([
+      const [raw, pttl, current] = await Promise.all([
         conn().get(stored),
         conn().send('PTTL', [stored]) as Promise<unknown>,
+        readGenerations(conn(), ns, tags),
       ]);
       if (raw === null) return undefined;
       const lease = leaseFrom(pttl);
@@ -255,6 +269,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
         // `decodeCacheValue`, not `JSON.parse`: the LRU decodes with the same codec, so a `Date`
         // promoted out of here is a `Date` there too. Plain JSON written before the codec reads as-is.
         const parsed = decodeCacheValue(raw) as StoredEntry;
+        if (overtaken(parsed.g, current)) return undefined;
         return {
           value: parsed.v as T,
           tags: parsed.t.map(parseTag),
@@ -279,11 +294,26 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
      * value key, so a membership gone by the time the `SET` lands means this write was busted
      * while it was in the air — and the value goes with it, because a row nothing can reach by
      * tag is one no later bust can clear either.
+     *
+     * The entry keeps the generations its `fence` sampled before the load, so a reader can tell that
+     * a bust came after (`get`); one that could not sample leaves it a miss under any that lives. Only
+     * with no fence is the value the caller's word as of now.
      */
-    async set<T>(key: string, value: T, setOptions?: CacheSetOptions): Promise<void> {
+    async set<T>(
+      key: string,
+      value: T,
+      setOptions?: CacheSetOptions,
+      fence?: TierFence,
+    ): Promise<void> {
       const tags = setOptions?.tags ?? [];
       const ttlMs = assertTtl(key, setOptions?.ttlMs ?? defaultTtlMs, 'redis', jitter);
-      const payload: StoredEntry = { v: value, t: tags.map(serializeTag) };
+      const built =
+        fence === undefined ? await readGenerations(conn(), ns, tags) : sampledBy(fence);
+      const payload: StoredEntry = {
+        v: value,
+        t: tags.map(serializeTag),
+        ...(tags.length === 0 ? {} : { g: builtUnder(built) }),
+      };
       // Before any bucket is joined: an unencodable or oversized value is refused with nothing
       // left behind.
       const text = encodeCacheValue(payload, { key, tier: 'redis' });

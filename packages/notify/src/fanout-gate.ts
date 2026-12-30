@@ -8,6 +8,13 @@ import type { NotifyEvent, Recipient } from './notification';
 import type { ResolvedDelivery } from './plan';
 import { notifyStores } from './stores';
 
+/**
+ * The org `event` is of, and not always the run's: a digest window is one PERSON's, so it holds the
+ * events of every org they are in, and no answer about one org's event is an answer about another's.
+ */
+const orgOf = <Params>(walk: Walk<Params>, event: NotifyEvent<Params>): string | undefined =>
+  walk.plan.tenantFor(event.params);
+
 /** Whether this entry still wants to send `event`. */
 export type EventGate<Params> = (event: NotifyEvent<Params>) => Promise<boolean>;
 
@@ -28,8 +35,9 @@ export function eventGate<Params>(
     return delivery.unless === undefined || !(await delivery.unless(gate));
   };
   return (event) => {
-    const answered = answers.get(event.key) ?? ask(event);
-    answers.set(event.key, answered);
+    const id = JSON.stringify([orgOf(walk, event) ?? null, event.key]);
+    const answered = answers.get(id) ?? ask(event);
+    answers.set(id, answered);
     return answered;
   };
 }
@@ -42,15 +50,58 @@ export async function allowedBy<Params>(
   walk: Walk<Params>,
   channel: string,
   chunk: readonly Recipient[],
+  event: NotifyEvent<Params> = walk.event,
 ): Promise<readonly Recipient[]> {
   const ids = new Set(
     await notifyStores().preferences.allowsMany({
       recipients: chunk,
       notifier: walk.plan.name,
       channel,
-      event: walk.event,
+      event,
       ctx: walk.ctx,
     }),
   );
   return chunk.filter((recipient) => ids.has(recipient.id));
+}
+
+/** One person's closed window, oldest event first. */
+export interface ClosedWindow<Params> {
+  readonly recipient: Recipient;
+  readonly events: readonly NotifyEvent<Params>[];
+}
+
+/**
+ * The preference gate over a chunk of closed windows: what is left of each, by recipient, and nobody
+ * who has nothing left. One read for every org with an event in them, about the people who have one:
+ * the run's own org is asked about the run's event, another about its newest.
+ */
+export async function allowedEvents<Params>(
+  walk: Walk<Params>,
+  channel: string,
+  windows: readonly ClosedWindow<Params>[],
+): Promise<ReadonlyMap<Recipient, readonly NotifyEvent<Params>[]>> {
+  const orgs = new Map<
+    string | undefined,
+    { event: NotifyEvent<Params>; people: Set<Recipient> }
+  >();
+  for (const { recipient, events } of windows) {
+    for (const event of events) {
+      const org = orgs.get(orgOf(walk, event)) ?? { event, people: new Set() };
+      if (event.at >= org.event.at) org.event = event;
+      org.people.add(recipient);
+      orgs.set(orgOf(walk, event), org);
+    }
+  }
+  const own = orgOf(walk, walk.event);
+  const allowed = new Map<string | undefined, ReadonlySet<Recipient>>();
+  for (const [org, { event, people }] of orgs) {
+    const asked = org === own ? walk.event : event;
+    allowed.set(org, new Set(await allowedBy(walk, channel, [...people], asked)));
+  }
+  return new Map(
+    windows.flatMap(({ recipient, events }) => {
+      const left = events.filter((event) => allowed.get(orgOf(walk, event))?.has(recipient));
+      return left.length === 0 ? [] : [[recipient, left] as const];
+    }),
+  );
 }

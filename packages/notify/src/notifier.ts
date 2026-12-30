@@ -141,6 +141,10 @@ export function notifier<Params>(
     ),
     deliveries,
     keyFor: (params) => definition.key(params),
+    tenantFor: (params) =>
+      typeof definition.tenant === 'function'
+        ? (definition.tenant as (params: Params) => string)(params)
+        : undefined,
     parseParams: (raw) => parse(definition.input, raw) as Params,
     // Bound to the definition rather than torn off it, so an author who writes `recipients` as a
     // method rather than an arrow still gets the right `this`. An enqueue that names no audience

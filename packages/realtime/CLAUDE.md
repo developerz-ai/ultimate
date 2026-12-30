@@ -131,12 +131,13 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `X_TRANSPORT_UNAVAILABLE`; `'publish'` dials in background. Never `waitOnFirstConnect`
   (retries forever). A publish with no live connection is refused.
 - **`nats` is imported by `nats-lib-{client,transport}.ts` alone**; its reconnect re-subscribes. GIVEN UP
-  (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; the backoff wait is armed on
-  its `scheduler` option, so a test fires it by hand (`ManualScheduler`) and never sleeps.
+  (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; a test fires the wait
+  (`ManualScheduler`).
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
-- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects (README).
+- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects.
+- **A key lasts its TTL** (`nats-kv-bucket.ts`): `max_age` is raised, never to `0`, then re-read.
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or
@@ -162,8 +163,8 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The grant is recorded BEFORE `server.upgrade`**; `onUngranted` is REQUIRED on `UpgradeDeps`. †
 - **A grant expires; a socket does not**: expired grants are re-decided on an interval
   (`hub.onActorChange`, `registry.reauthorize`). No `refresh` = close `1008`; one that raises retries,
-  except a session refusal, which closes `1008` like `null`. So does a re-decision silent for
-  the deadline: some seats still stand on the old actor's answer.
+  to `reauthFailureLimitMs` if set, but a session refusal closes `1008` like `null`. So does a re-decision
+  silent for the deadline: some seats are the old one's.
 - **Inbound frames run in a lane, never the socket**: `subscribe` is `sub:<sid>` or `topic:<name>`,
   everything else unlaned (`frame-lanes.ts`).
 - **A dropped `records` frame is counted AND repaired**: per-node `seq`/`epoch` per channel; a refused

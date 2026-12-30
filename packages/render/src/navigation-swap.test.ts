@@ -88,6 +88,16 @@ describe('stylesheets', () => {
     expect(await loadStylesheets(dom(doc), ['https://app.test/b.css'], owned)).toBe(true);
     expect(await loadStylesheets(dom(doc), [], owned)).toBe(true);
   });
+
+  // Every later `refresh()` yields to a navigation in flight, so one that never ended stopped them all.
+  test('a sheet that never answers is a sheet that failed, once the wait is over', async () => {
+    const doc = new FakeDocument();
+    const hrefs = ['https://app.test/ok.css', 'https://app.test/stalled.css'];
+    expect(await loadStylesheets(dom(doc), hrefs, new WeakSet(), 5)).toBe(false);
+    expect(doc.head.querySelectorAll('link').map((l) => l.getAttribute('href'))).toEqual([
+      'https://app.test/ok.css',
+    ]);
+  });
 });
 
 describe('persisted elements', () => {
@@ -181,6 +191,22 @@ describe('runScripts', () => {
       'https://app.test/seen.js',
     ]);
     expect(body.querySelector('script[type="module"]')?.nonce).toBe('n0nce');
+  });
+});
+
+describe('runScripts, over a script that never answers', () => {
+  test('the ones after it run once the wait is over, and it stays to run late', async () => {
+    const doc = new FakeDocument();
+    const body = h('body', {}, [h('script', { src: '/stalled.js' }), h('script', {}, 'after()')]);
+    doc.documentElement.replaceChild(doc.adoptNode(body), doc.body);
+    await runScripts(
+      body.querySelectorAll('script') as unknown as HTMLScriptElement[],
+      new Set(),
+      (fresh, inert) => inert.replaceWith(fresh),
+      5,
+    );
+    expect(doc.ran).toEqual(['/stalled.js', 'after()']);
+    expect(body.querySelectorAll('script[src]')).toHaveLength(1);
   });
 });
 

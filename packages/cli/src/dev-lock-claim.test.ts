@@ -66,7 +66,8 @@ describe('claim · the lock is never visible half-written', () => {
       }
       expect(parseLock(fs.readFileSync(watched, 'utf8'))?.pid).toBe(process.pid);
       // Nothing but the lock is left in the state directory: the staging file is gone.
-      expect(fs.readdirSync(dir)).toEqual(['dev.lock']);
+      // The lock and its presence, and no staging file.
+      expect(fs.readdirSync(dir).sort()).toEqual(['dev.lock', 'dev.lock.held']);
       claim.release();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

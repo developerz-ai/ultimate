@@ -65,7 +65,7 @@ export interface ActorPolicyArgs {
 
 export type ActorPredicate = (args: ActorPolicyArgs) => boolean | PolicyDecision;
 
-export type PolicyKind = 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not';
+export type PolicyKind = 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not' | 'signed-in';
 
 export interface TraceEntry {
   readonly label: string;
@@ -96,7 +96,7 @@ export interface Policy<I = unknown, R = unknown> {
   readonly scope?: PolicyScope | undefined;
 }
 
-const record = (
+export const record = (
   recorder: Recorder | undefined,
   policy: { kind: PolicyKind; label: string },
   depth: number,

@@ -1,8 +1,14 @@
 // Single responsibility: the bounded batch queue the per-item OTLP exporters (spans, logs) share —
 // at most one POST in flight, drop-OLDEST past `maxQueueSize`, a full batch sent at once and the
-// rest on an unref'd timer. One copy, because the span exporter's held 100k spans once.
+// rest on an unref'd timer. One copy, because the span exporter's held 100k spans once. What it
+// drops it counts and says: a collector that answers, slower than the process speaks, looks healthy.
+
+import { counter } from './metrics';
+import { outageLog } from './outage-log';
 
 export interface OtlpBatcherOptions<T> {
+  /** Which signal the items are: the label of what is dropped. */
+  readonly signal: 'traces' | 'logs';
   readonly maxBatchSize: number;
   readonly maxQueueSize: number;
   readonly flushIntervalMs: number;
@@ -19,8 +25,12 @@ export interface OtlpBatcher<T> {
 }
 
 export function otlpBatcher<T>(options: OtlpBatcherOptions<T>): OtlpBatcher<T> {
-  const { maxBatchSize, maxQueueSize, flushIntervalMs, post } = options;
+  const { signal, maxBatchSize, maxQueueSize, flushIntervalMs, post } = options;
   const queue: T[] = [];
+  /** Dropped since the last tick. Reported per tick, never per item: a drop is the hot path. */
+  let dropped = 0;
+  // `otlp …`, so the logs exporter never queues the line for the collector that is behind.
+  const overflow = outageLog({ event: 'otlp queue overflow', level: 'warn' });
   /** The ONE batch in flight, or `undefined`. Never a chain: see `pump`. */
   let sending: Promise<void> | undefined;
 
@@ -56,22 +66,48 @@ export function otlpBatcher<T>(options: OtlpBatcherOptions<T>): OtlpBatcher<T> {
     }
   };
 
+  /**
+   * One tick's drops into `otlp_dropped_total`, and a line on ticks 1, 2, 4, 8, … of an overflow.
+   * One batch in flight is a ceiling (`maxBatchSize` per round trip): past it items were dropped with
+   * every POST answering 200, and the only sign was a trace with spans missing.
+   */
+  const reportDrops = (): void => {
+    if (dropped === 0) {
+      overflow.recovered({ signal });
+      return;
+    }
+    const lost = dropped;
+    dropped = 0;
+    counter('otlp_dropped_total', {
+      unit: '{item}',
+      description: 'Spans or log records dropped from a full export queue, by signal',
+    }).add(lost, { signal });
+    overflow.failed({ signal, dropped: lost, maxQueueSize, maxBatchSize });
+  };
+
   // Unref'd, so a pending flush never holds a draining process open — `shutdown()` decides the
   // last batch leaves. `pump`, never `drainQueue`: while a POST is stalled `pump` answers the send
   // already in flight and allocates nothing.
-  const timer = setInterval(() => void pump(), flushIntervalMs);
+  const timer = setInterval(() => {
+    reportDrops();
+    void pump();
+  }, flushIntervalMs);
   timer.unref();
 
   return {
     push(item: T): void {
       // Drop the OLDEST: the items an operator wants during an incident are the ones happening now.
-      if (queue.length >= maxQueueSize) queue.shift();
+      if (queue.length >= maxQueueSize) {
+        queue.shift();
+        dropped += 1;
+      }
       queue.push(item);
       if (queue.length >= maxBatchSize) void pump();
     },
     flush: drainQueue,
     async shutdown(): Promise<void> {
       clearInterval(timer);
+      if (dropped > 0) reportDrops();
       await drainQueue();
     },
   };

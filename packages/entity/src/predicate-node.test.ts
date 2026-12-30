@@ -7,6 +7,7 @@ import { isUltimateError } from '@ultimat3/core';
 import { recordingClient } from '@ultimat3/db';
 import { text, uuid } from './columns';
 import { database, memoryDriver } from './database';
+import { storeFixture } from './driver-store-fixture';
 import { entity } from './entity';
 import { postgresDriver } from './pg-driver';
 import { MAX_PREDICATE_DEPTH, nodePredicate } from './predicate-node';
@@ -92,6 +93,31 @@ describe('andWhereNode — refused before any driver', () => {
     expect(await codeOf(() => sealedInside)).toBe(INVALID);
   });
 
+  test('a none hop is screened as a via is, and an undefined inside it is refused', async () => {
+    const people = { column: 'authorId', entity: 'predicate_node_people', target: 'id' } as const;
+    const none = (hop: object, where: readonly unknown[]) =>
+      codeOf(() => db.notes.andWhereNode({ none: hop, where } as never).all());
+    expect(await none(people, [])).toBe('resolved');
+    expect(await none({ column: 'authorId' }, [])).toBe(INVALID);
+    expect(await none({ ...people, entity: 'predicate_node_nobody' }, [])).toBe(INVALID);
+    expect(await none({ ...people, target: 'nope' }, [])).toBe(INVALID);
+    expect(await none({ ...people, column: 'secret' }, [])).toBe('X_ENTITY_SEALED_PREDICATE');
+    // No row matches `= undefined`, so "every note with none" would be every note there is.
+    const unset = { column: 'kind', op: 'eq', value: undefined };
+    expect(await none(people, [unset])).toBe(INVALID);
+    expect(await none(people, [{ or: [leaf, unset] }])).toBe(INVALID);
+    expect(await none(people, [{ column: 'kind', op: 'is-null' }])).toBe('resolved');
+  });
+
+  test('a custom store refuses a none hop: no capability answers one, and ignoring it would', async () => {
+    const { driver, reads } = storeFixture();
+    const store = database({ notes, people }, { driver });
+    const hop = { column: 'authorId', entity: 'predicate_node_people', target: 'id' } as const;
+    const read = () => store.notes.andWhereNode({ none: hop, where: [] }).all();
+    expect(await codeOf(read)).toBe('X_DRIVER_UNSUPPORTED');
+    expect(reads).toEqual([]);
+  });
+
   test('a via built by hand, past readPlan, is refused by the driver — never compiled unscoped', async () => {
     const forged = {
       column: 'authorId',
@@ -128,6 +154,21 @@ describe('andWhereNode — one statement on Postgres', () => {
       '("kind" = $1 or "author_id" in (select "id" from "predicate_node_people" where "kind" = $2))',
     );
     expect(statement?.values.slice(0, 2)).toEqual(['a', 'staff']);
+  });
+
+  test('a none hop is one not exists, the target read under a name no column can shadow', async () => {
+    const client = recordingClient();
+    const db = database({ notes, people }, { driver: postgresDriver({ client }) });
+    await db.notes
+      .andWhereNode({
+        none: { column: 'authorId', entity: 'predicate_node_people', target: 'id' },
+        where: [{ column: 'kind', op: 'eq', value: 'staff' }],
+      })
+      .all();
+    expect(client.statements).toHaveLength(1);
+    expect(client.statements[0]?.text).toContain(
+      'not exists (select 1 from (select "id" as "$hop" from "predicate_node_people" where "kind" = $1) as "hop" where "$hop" = "author_id")',
+    );
   });
 
   test('an empty or is no row in SQL as in memory', async () => {

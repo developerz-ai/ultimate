@@ -8,6 +8,12 @@
 import type { Ctx } from '@ultimat3/core';
 import type { NotifyEvent, Recipient } from './notification';
 
+/** The org `event` is of, for a channel that files or names something by it. */
+export const eventTenant = <Params>(
+  { ctx, tenantOf }: Pick<DeliveryArgs<Params>, 'ctx' | 'tenantOf'>,
+  event: NotifyEvent<Params>,
+): string | undefined => tenantOf?.(event) ?? ctx.actor?.orgId ?? undefined;
+
 /** What every `deliver` gets, whichever arity. */
 interface DeliveryCommon<Params> {
   readonly ctx: Ctx;
@@ -26,6 +32,11 @@ interface DeliveryCommon<Params> {
 
 export interface DeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {
   readonly recipient: Recipient;
+  /**
+   * The org an event of `batch` is of. Handed over with a digest, whose window is the person's and may
+   * hold events of two of their orgs; absent, every event is of the run's own, `ctx.actor.orgId`.
+   */
+  tenantOf?(event: NotifyEvent<Params>): string | undefined;
 }
 
 export interface BulkDeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {

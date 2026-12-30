@@ -44,7 +44,23 @@ const HEALTH_RARELY_WHY =
 const BIOME_PIN_WHY =
   'new apps pin Biome 2.6.11 and its matching schema; existing apps can keep the old pair and stay green. Replacing their formatter on upgrade would make previously formatted type aliases fail lint';
 
+const HARDCODED_SECRET_WHY =
+  "the new guard runs built in, as a warning, in an existing app; only x new writes its error row into guards/shipped.json, because a stricter row written on upgrade would turn a green app red on a minor. The AGENTS.md row and the 200 B its budget grew by come with it: an app's brief and its budget are its own";
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...['docker/Dockerfile', 'packages/cli/src/templates/scaffold-container.ts'].map((template) => ({
+    template,
+    since: '33.5.0',
+    codemod: 'docker-patches',
+  })),
+  ...[
+    'AGENTS.md',
+    'CLAUDE.md',
+    'guards/shipped.json',
+    'packages/cli/src/templates/scaffold-docs.ts',
+    'packages/cli/src/templates/scaffold-guards.ts',
+    'x.verify.json',
+  ].map((template) => ({ template, since: '33.5.0', none: HARDCODED_SECRET_WHY })),
   ...['biome.json', 'package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map(
     (template) => ({ template, since: '33.4.1', none: BIOME_PIN_WHY }),
   ),

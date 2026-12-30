@@ -34,6 +34,7 @@ import type {
 import { ToolRegistry } from './registry';
 import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
+import { wireContent } from './result-json';
 import { argumentDepthIssue } from './server-argument-depth';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
 import { catalogRefusal, viewOf } from './server-catalog';
@@ -463,7 +464,7 @@ export class McpServer {
     });
     if (asked !== undefined) return resultResponse(id, asked);
     // `code` is audit-only and never reaches the wire: it is already inside the rendered body.
-    const payload: Record<string, unknown> = { content: result.content };
+    const payload: Record<string, unknown> = { content: wireContent(result.content) };
     // Through `manage_resource` too, byte for byte: the meta door answers what the flat one does,
     // and MCP allows `structuredContent` beside a tool (the dispatcher) that publishes no schema.
     if (result.structuredContent !== undefined && result.isError !== true) {

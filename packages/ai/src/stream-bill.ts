@@ -10,6 +10,7 @@ import { exactCostOf } from './cost';
 import type { ModelId } from './models';
 import type { GenerateRequest } from './provider';
 import { estimateInputTokens } from './provider';
+import { estimatedCounts } from './token-usage';
 import { ZERO_USAGE } from './wire';
 
 const running = new WeakMap<GenerateRequest, () => Billed | undefined>();
@@ -52,6 +53,6 @@ export function trackSent(request: GenerateRequest, model: ModelId): void {
 export function sentBillOf(request: GenerateRequest): Billed | undefined {
   const model = sent.get(request);
   if (model === undefined) return undefined;
-  const usage = { ...ZERO_USAGE, inputTokens: estimateInputTokens(request) };
+  const usage = estimatedCounts({ ...ZERO_USAGE, inputTokens: estimateInputTokens(request) });
   return billedCall(usage, exactCostOf(model, usage));
 }

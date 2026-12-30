@@ -85,7 +85,7 @@ type Handlers = Map<string, ((payload: unknown) => void)[]>;
 
 export interface FakeCdpBrowser
   extends CompleteCdpBrowser,
-    Pick<FakeBrowserTarget, 'emitTargetRequest' | 'emitDownload' | 'browserFetch'> {
+    Pick<FakeBrowserTarget, 'emitTargetRequest' | 'emitDownload' | 'emitBrowser' | 'browserFetch'> {
   /** Fire a request event, as a real browser would when the page fetches a subresource. */
   emitRequest(url: string, resourceType: string): void;
   /**
@@ -94,6 +94,10 @@ export interface FakeCdpBrowser
    * and the target reads it defensively either way.
    */
   emitPageError(payload: unknown): void;
+  /** Fire any other page event the library has: `dialog`, `popup`, `error`. */
+  emitPage(event: string, payload: unknown): void;
+  /** Tabs closed one by one, of a browser still open: this page's own `close()`. */
+  readonly pageClosed: boolean;
   readonly aborted: readonly string[];
   readonly closed: boolean;
   /** What `page.setOfflineMode()` last set, so a test asserts on the CONDITION, not on a call. */
@@ -161,6 +165,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
   let url = init.url;
   let html = init.html;
   let closed = false;
+  let pageClosed = false;
   let offline = false;
   let colorScheme: string | null = null;
   const covered = new Set(init.covered ?? []);
@@ -343,11 +348,13 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       handlers.set(event, listeners);
       return undefined;
     },
+    listenerCount: (event: string) => handlers.get(event)?.length ?? 0,
     // The MAIN frame first, then the children — puppeteer's own order, which a frame lookup and
     // the accessibility read's twin ordinal both have to survive.
     frames: (): readonly CdpFrameLike[] => [mainFrame, ...children],
     close: () => {
       closed = true;
+      pageClosed = true;
       return Promise.resolve();
     },
   };
@@ -357,6 +364,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     target: () => browserTarget.target,
     emitTargetRequest: (...args) => browserTarget.emitTargetRequest(...args),
     emitDownload: (download) => browserTarget.emitDownload(download),
+    emitBrowser: (event, payload) => browserTarget.emitBrowser(event, payload),
     browserFetch: browserTarget.browserFetch,
     cookies: () => Promise.resolve(cookies),
     // As a real jar does: one entry per name, domain and path, and a past `expires` removes it.
@@ -393,6 +401,12 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     },
     emitPageError(payload: unknown): void {
       for (const handler of handlers.get('pageerror') ?? []) handler(payload);
+    },
+    emitPage(event: string, payload: unknown): void {
+      for (const handler of handlers.get(event) ?? []) handler(payload);
+    },
+    get pageClosed(): boolean {
+      return pageClosed;
     },
     aborted,
     get closed(): boolean {

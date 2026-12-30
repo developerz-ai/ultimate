@@ -5,8 +5,8 @@ version is burned, the next patch is the release.** `release-tag.yml` stops quie
 already exists (PUBLISHING.md § Ongoing releases, step 2), so a squatted tag blocks a release
 without a red anywhere.
 
-No ruleset covers tags, `As of 2026-11-15`: `gh api repos/developerz-ai/ultimate/rulesets --jq '.[] | {name, target}'`
-lists one, `main-protection`, target `branch`. Anyone with write access can push `v*`. The
+No ruleset covers tags, `As of 2026-12-30`: `gh api repos/developerz-ai/ultimate/rulesets --jq '.[] | {name, target}'`
+lists three, each with target `branch`. Anyone with write access can push `v*`. The
 `npm-publish` environment admits any `v*` tag
 (`gh api repos/developerz-ai/ultimate/environments/npm-publish/deployment-branch-policies --jq '.branch_policies[] | {name, type}'`).
 
@@ -34,4 +34,4 @@ fetched it, and a deleted-then-recreated tag is exactly what provenance exists t
 ## The gap
 
 A tag ruleset restricting `refs/tags/v*` creation to the release workflow would make this page
-mostly unnecessary. It is a repository setting, set by an admin; not set `As of 2026-11-15`.
+mostly unnecessary. It is a repository setting, set by an admin; not set `As of 2026-12-30`.

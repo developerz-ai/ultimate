@@ -165,7 +165,7 @@ describe('unit · test weights · the committed file and ci.yml', () => {
       .map(toPosix)
       .filter((file) => !file.includes('node_modules'));
     const unknown = files.filter((file) => !Object.hasOwn(weights, file));
-    // A new suite weighs the median until the next measurement; a file full of strangers is stale.
+    // A new suite weighs the mean until the next measurement; a file full of strangers is stale.
     expect(unknown.length / files.length).toBeLessThan(0.2);
     const [one = 0, two = 0] = predictedLoads({ e2e: files }, weights, 2, true);
     expect(Math.max(one, two) / Math.min(one, two)).toBeLessThan(1.15);
@@ -225,7 +225,7 @@ describe.skipIf(process.platform !== 'linux')('unit · test weights · how old t
 
 describe('unit · test weights · weighted shards are still one corpus exactly once', () => {
   const FILES = ['a.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts', 'e.test.ts', 'new.test.ts'];
-  const WEIGHTS = { 'a.test.ts': 90, 'b.test.ts': 50, 'c.test.ts': 40, 'd.test.ts': 30 };
+  const WEIGHTS = { 'a.test.ts': 90, 'b.test.ts': 50, 'c.test.ts': 40, 'd.test.ts': 10 };
   const slice = (index: number, weights?: Record<string, number>) => ({
     file: `unit-${String(index)}.json`,
     durationMs: 1,
@@ -258,16 +258,16 @@ describe('unit · test weights · weighted shards are still one corpus exactly o
     expect(result.ok).toBe(false);
   });
 
-  test('the predicted loads are what shardFiles deals, costed by the weights and the median', () => {
-    // The dealer's own answer, summed: a file the weights do not know costs their median, 50.
+  test('the predicted loads are what shardFiles deals, costed by the weights and their mean', () => {
+    // The dealer's own answer, summed: a file the weights do not know costs their mean, 47.5.
     const loads = predictedLoads({ unit: FILES }, WEIGHTS, 3, true);
     const dealt = [1, 2, 3].map((index) =>
       shardFiles(FILES, { index, total: 3 }, WEIGHTS).files.reduce(
-        (sum, file) => sum + ((WEIGHTS as Record<string, number>)[file] ?? 50),
+        (sum, file) => sum + ((WEIGHTS as Record<string, number>)[file] ?? 47.5),
         0,
       ),
     );
     expect(loads).toEqual(dealt);
-    expect(predictedLoads({ unit: FILES }, WEIGHTS, 3, false)).toEqual([120, 100, 90]);
+    expect(predictedLoads({ unit: FILES }, WEIGHTS, 3, false)).toEqual([100, 97.5, 87.5]);
   });
 });

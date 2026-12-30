@@ -6,6 +6,7 @@ import { decidesWithoutRow, policyScope } from '@ultimat3/policy';
 import type { KindOf } from './column-kinds';
 import { compoundIn, kindsOf } from './column-kinds';
 import { QueryScopeUncomposableError } from './errors';
+import { warnLiveTextRange } from './live-range';
 import type { QueryPolicy, QuerySubject, QuerySurface } from './policy-gate';
 import { queryRowAdmitted } from './policy-gate';
 import { warnScopeAfterCut } from './policy-warnings';
@@ -83,7 +84,7 @@ export function assertLiveScope(
   subject: ScopeSubject,
   relation: ReadRelation = UNDECLARED,
 ): void {
-  liveConditions(policy, subject, relation);
+  warnLiveTextRange(subject.query, relation.name, liveConditions(policy, subject, relation));
 }
 
 /** Whose scope, and the query it narrows. */

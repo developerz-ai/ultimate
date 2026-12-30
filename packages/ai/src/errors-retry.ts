@@ -62,6 +62,9 @@ export const AI_ERROR_RETRY = {
   // attempt and every provider. Was the transport code, `retryable`, until 2026-11 — an `agentJob`
   // re-bought every turn of the run to reach the same 400 three times.
   X_AI_CONTEXT_OVERFLOW: 'terminal',
+  // A parked run waits for an answer from outside. An attempt that starts it over buys every turn
+  // again and asks the person a second time; the job that ran it stores the handle and ends.
+  X_AGENT_PARKED: 'terminal',
 } as const satisfies Readonly<Partial<Record<AiErrorCode, ErrorRetry>>>;
 
 // `Partial`, so the table may be a subset — but every key is still checked against the declared set,

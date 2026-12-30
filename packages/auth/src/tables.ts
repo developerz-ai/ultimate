@@ -101,7 +101,9 @@ create index if not exists x_accounts_user_id_idx on x_accounts (user_id)`;
 /** `AuthAccount.unprovenEmail`, on `X_USERS_UPGRADE`'s rule: additive and nullable. */
 const X_ACCOUNTS_UPGRADE = 'alter table x_accounts add column if not exists unproven_email text';
 
-// One live token per (purpose, identifier): issuing a new one overwrites the old.
+// One live token per (purpose, identifier): issuing a new one overwrites the old. The index is the
+// hourly sweep's, and its WHERE is that statement's own (`verification-purge.ts`), letter for letter: over
+// `expires_at` alone it holds every `joined:` mark, which no sweep takes, and each pass reads them all.
 const X_VERIFICATIONS_TABLE = `create table if not exists x_verifications (
   id                    text primary key,
   purpose               text not null,
@@ -111,7 +113,9 @@ const X_VERIFICATIONS_TABLE = `create table if not exists x_verifications (
   consumed_at           timestamptz,
   created_at            timestamptz not null default now(),
   unique (purpose, identifier)
-)`;
+);
+create index if not exists x_verifications_expires_at_idx on x_verifications (expires_at)
+  where consumed_at is not null or (token_hash not like 'joined:%' and purpose not like '%:joined')`;
 
 // The first index is `listApiKeysByOrg`'s order, term by term, its `id collate "C"` tiebreak included:
 // a page is a range of the index, wherever in the list it starts. The second is what ending a person's

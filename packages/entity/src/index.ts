@@ -12,6 +12,7 @@ export type { Infer } from '@ultimat3/schema';
 export { t } from '@ultimat3/schema';
 export type { AggregateFn } from './aggregate';
 export { AVG_SCALE } from './aggregate';
+export type { AggregateBucket, AggregateBySpec } from './aggregate-by';
 // Append-only entities: the same kind of seam, wrapped OUTSIDE `sealedRepo` by both drivers — a
 // driver written outside this package returns through `appendOnlyRepo(entity, sealedRepo(…))`.
 export type { AppendOnlySource } from './append-only';
@@ -133,6 +134,7 @@ export type {
   PredicateAnd,
   PredicateLeaf,
   PredicateNode,
+  PredicateNone,
   PredicateOr,
   PredicateVia,
   ScopedNode,
@@ -145,7 +147,9 @@ export type { Preloaded, ReadBuilder, Table } from './query';
 export { tableFor } from './query';
 export type { ChainWrites, Returned, TableBulkWrites, Unreturned } from './query-write';
 export type {
+  AggregateByRow,
   ChainMeasure,
+  GroupColumn,
   MeasureFilter,
   MeasureValueOf,
   ReadAggregates,

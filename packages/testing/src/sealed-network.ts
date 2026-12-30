@@ -4,6 +4,7 @@
 
 import { isSelfOrigin, peerAddressClass } from '@ultimat3/core';
 import { NetworkOfflineError, NetworkRaceError, NetworkSealedError } from './errors';
+import { answerMock, signalOf } from './mock-answer';
 import type { MockHandler, MockRoute } from './mock-route';
 import { mockRoute, routeMatches, routeNamesHost } from './mock-route';
 import type { Made } from './network-owner';
@@ -250,7 +251,7 @@ export function sealNetwork(): void {
       const logged = hasStreamBody(init) ? request.clone() : probe;
       // Asked before the body is awaited: an answer list goes in CALL order, so a slow POST made
       // first cannot let a later GET take its 503. A thrown answer rejects; it is awaited below.
-      const answered = (async () => mock.handler(request))();
+      const answered = answerMock(mock.handler, request, signalOf(input, init));
       answered.catch(() => undefined);
       await logBody(logged);
       return answered;

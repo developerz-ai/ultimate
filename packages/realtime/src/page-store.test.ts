@@ -6,6 +6,7 @@ import { rescope } from '@ultimat3/core';
 import { bootPage } from './boot';
 import { resetPage } from './hooks-fixture';
 import { pageLocalStore } from './local-store-idb';
+import { standInNavigator } from './navigator-fixture';
 import { pageOutbox } from './page-outbox';
 import { pageRealtime, pageStore } from './page-store';
 import { turns, untilTurn } from './turns-fixture';
@@ -184,7 +185,7 @@ describe('a reload taken offline', () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }) as typeof fetch;
     const navigator = { onLine: false };
-    Reflect.set(globalThis, 'navigator', navigator);
+    const putBack = standInNavigator(navigator);
     host.document = {};
     try {
       void bootPage();
@@ -200,7 +201,7 @@ describe('a reload taken offline', () => {
       await turns(20);
       expect(sent).toEqual(['likePost:k7']);
     } finally {
-      Reflect.deleteProperty(globalThis, 'navigator');
+      putBack();
     }
   });
 });

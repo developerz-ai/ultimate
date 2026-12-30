@@ -134,6 +134,18 @@ export interface UserStore {
    */
   replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean>;
   /**
+   * Its rule for the whole second factor, and for an account that has none: write the secret AND the recovery
+   * codes only while the row still holds `expected`, `null` for none, in ONE atomic step, waiting for whoever
+   * holds the row. `null` says it did not. What `confirmTotpEnrolment` writes through, so of two enrolments
+   * at once the first counts and the second is told. Optional until the next major: without it the row is
+   * read again and then written, two steps another enrolment can still land between.
+   */
+  replaceSecondFactor?(
+    userId: string,
+    expected: string | null,
+    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+  ): Promise<AuthUser | null>;
+  /**
    * Remove one recovery-code hash from one user, and answer whether it was there — in ONE atomic
    * step. Single-use is a storage guarantee, exactly as `takeVerification`'s is: two concurrent
    * redemptions of one code must not both find it, which a read followed by a write lets happen.
@@ -317,7 +329,7 @@ export interface ApiKeyStore {
   /**
    * One page of the keys issued to an org, newest first, ties by id descending (byte order); revoked
    * and expired ones included. Optional, so an adapter written before it still binds:
-   * `listOrgApiKeys(auth, orgId)` then refuses with `X_NOT_IMPLEMENTED`, naming this method.
+   * `listOrgApiKeys` then cuts the page from `listApiKeys(orgId)`, every key read for each page.
    */
   listApiKeysByOrg?(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>>;
   touchApiKey(id: string, at: Date): Promise<void>;

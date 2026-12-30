@@ -22,12 +22,16 @@ import { bodyFailed, bodyReturned, heldNoMore } from './step-scope';
 import type { EventLookup, StepApi, StepRunOptions } from './steps-api';
 import { DEFAULT_EVENT_POLL_MS, WAKING_EVENT_POLL_MS } from './steps-api';
 import type { RunnerCore } from './steps-core';
+import type { DraftStep } from './steps-draft';
+import { draftStep } from './steps-draft';
 import type { LeaveBounds, LeftBehind } from './steps-in-flight';
 import { stepsInFlight } from './steps-in-flight';
 import { stepOrder } from './steps-order';
 import type { StepOutput } from './steps-output';
 import { stepOutputCeiling } from './steps-output';
 import { OWES_UNDO, OWES_UNDO_ONCE } from './steps-owed';
+import type { PollStep } from './steps-poll';
+import { pollStep } from './steps-poll';
 import type { StepFence, StepRecord, StepStore } from './steps-store';
 import { StepSuspension, UnwindReached } from './steps-suspension';
 import { stepNames, trace } from './steps-trace';
@@ -104,6 +108,10 @@ export interface StepRunnerOptions {
 
 export interface StepRunner {
   readonly step: StepApi;
+  /** A step that asks until it is answered, the run parked in between: what `jobBatch` waits by. */
+  readonly poll: PollStep;
+  /** A step that records what it is about to do, and does that on every attempt: what it sends by. */
+  readonly draft: DraftStep;
   /**
    * Names used in THIS attempt, in order — the trace shown by `x jobs show`. Bounded at
    * `MAX_TRACE_NAMES`, oldest dropped: duplicate detection reads its own set, so this is a
@@ -434,6 +442,8 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   }
 
   const waitForEvent = waitForEventStep(core);
+  const polled = pollStep(core);
+  const drafted = draftStep(core, writes, unstartable);
   const step: StepApi = {
     run,
     sleep: (a: string | DurationInput, b?: DurationInput) => {
@@ -447,6 +457,10 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
 
   return {
     step,
+    poll: (name, ask, after) =>
+      inFlight.track(name, () => polled(name, ask, after), { wakes: true }),
+    draft: (name, fn) =>
+      inFlight.track(name, () => compensations.track(() => drafted(name, fn)), { again: true }),
     usedNames: names.used,
     replayedNames: () => [...replayed],
     leave: inFlight.leave,

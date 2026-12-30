@@ -101,6 +101,19 @@ export interface PwaConfig {
    * which is what a browser computes from the default locale's `start_url` anyway.
    */
   readonly id?: string;
+  /**
+   * Where an installed app opens, e.g. `/panel`: the DEFAULT locale's path, spelled in its own by
+   * each locale's manifest. Absent, that locale's home.
+   */
+  readonly startUrl?: string;
+  /** The pages an installed app shows in its own window, by path prefix. Absent, all of them (`/`). */
+  readonly scope?: string;
+  /**
+   * Icons the app drew, in place of the generated ones of the same `purpose`: a launcher that cuts a
+   * circle wants another picture than one that cuts nothing. A purpose not named here is generated
+   * from `apps/web/site/icon.png` as before. `src` under `/assets/` is a file of the site's.
+   */
+  readonly icons?: readonly PwaImage[];
   /** The install sheet's description. One string, or one per locale (`{ 'es-co': …, en: … }`). */
   readonly description?: PwaText;
   /** `categories`, e.g. `['business', 'productivity']` — W3C's list is a hint, not an enum. */
@@ -351,11 +364,61 @@ const texts = (value: unknown): readonly unknown[] =>
 const isTextList = (value: unknown): boolean =>
   Array.isArray(value) && (value as readonly unknown[]).every((entry) => typeof entry === 'string');
 
+const ICON_PURPOSES: readonly unknown[] = [undefined, 'any', 'maskable', 'monochrome'];
+
+/** A browser drops an icon it cannot read, and says nothing: each entry is judged here. */
+function iconIssues(icons: unknown, issues: string[]): void {
+  if (icons === undefined) return;
+  if (!Array.isArray(icons)) {
+    issues.push(`pwa.icons must be a list, not ${describeValue(icons)}`);
+    return;
+  }
+  for (const [i, icon] of (icons as readonly (Partial<PwaImage> | null | undefined)[]).entries()) {
+    // Not `absolute`: `//host/icon.png` starts with a slash and is another site's.
+    if (!isSameOriginPath(icon?.src)) {
+      issues.push(
+        `pwa.icons[${i}].src must be an absolute path like "/assets/icon-512.png", and is ${describeValue(icon?.src)}`,
+      );
+    }
+    for (const key of ['sizes', 'type'] as const) {
+      const value: unknown = icon?.[key];
+      if (typeof value === 'string' && value.trim() !== '') continue;
+      issues.push(
+        `pwa.icons[${i}].${key} must be text like ${key === 'sizes' ? '"512x512"' : '"image/png"'}, and is ${describeValue(value)}`,
+      );
+    }
+    if (!ICON_PURPOSES.includes(icon?.purpose)) {
+      issues.push(
+        `pwa.icons[${i}].purpose must be 'any', 'maskable' or 'monochrome', and is ${describeValue(icon?.purpose)}`,
+      );
+    }
+  }
+}
+
 /** The optional manifest members, screened for the one mistake a browser drops them for silently. */
 function manifestIssues(pwa: PwaConfig, issues: string[]): void {
   if (pwa.id !== undefined && !absolute(pwa.id)) {
     issues.push(`pwa.id must be an absolute path like "/", and is ${describeValue(pwa.id)}`);
   }
+  for (const key of ['startUrl', 'scope'] as const) {
+    const path: unknown = pwa[key];
+    if (path === undefined || isSameOriginPath(path)) continue;
+    issues.push(
+      `pwa.${key} must be an absolute path on this origin like "/panel", and is ${describeValue(path)}`,
+    );
+  }
+  const opens: unknown = pwa.startUrl ?? '/';
+  // Only two paths can be compared: a value of any other kind was refused above, under its own key.
+  if (
+    isSameOriginPath(pwa.scope) &&
+    isSameOriginPath(opens) &&
+    !pathnameOf(opens).startsWith(pathnameOf(pwa.scope))
+  ) {
+    issues.push(
+      `pwa.startUrl must be under pwa.scope, or an installed app opens outside its own window: ${pathnameOf(opens)} is not under ${pathnameOf(pwa.scope)}`,
+    );
+  }
+  iconIssues(pwa.icons, issues);
   const categories: unknown = pwa.categories;
   if (categories !== undefined && !isTextList(categories)) {
     issues.push(`pwa.categories must be a list of strings, not ${describeValue(categories)}`);
@@ -394,6 +457,9 @@ function manifestIssues(pwa: PwaConfig, issues: string[]): void {
 
 /** An origin no relative path can reach: a value that resolves anywhere else left this origin. */
 const PROBE_ORIGIN = 'http://x.invalid';
+
+/** The pathname a browser compares with a scope: dot segments resolved, no query, no fragment. */
+const pathnameOf = (path: string): string => new URL(path, PROBE_ORIGIN).pathname;
 
 /**
  * A path on THIS origin, as a browser will resolve it — the one predicate for every URL the worker

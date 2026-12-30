@@ -15,7 +15,7 @@ import type { ScrapeFetch } from './http';
 import { redirectHop } from './http-redirect';
 import { interceptVerdict } from './intercept';
 import type { HostResolve } from './pinned-host';
-import { dialTarget } from './pinned-host';
+import { dialTarget, isFetchedScheme } from './pinned-host';
 import type { RobotsAnswer, RobotsFetch } from './robots';
 
 /**
@@ -70,7 +70,7 @@ export interface RobotsFetchInit {
 }
 
 const onList = (url: string, allowHosts: readonly HostRule[]): boolean =>
-  interceptVerdict(url, 'fetch', { allowHosts }) === 'allow';
+  isFetchedScheme(url) && interceptVerdict(url, 'fetch', { allowHosts }) === 'allow';
 
 /** Same hostname over http(s) — the port may change with the scheme. Unparseable is not same. */
 const sameHost = (from: string, to: string): boolean => {

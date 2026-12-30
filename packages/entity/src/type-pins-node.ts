@@ -29,3 +29,12 @@ export type _NodeViaInnerTakesTheTarget = Assert<
     ? true
     : false
 >;
+/** `none` names the row's own column too, and says nothing about `via` beside it. */
+export type _NodeNoneNamesTheRow = Assert<
+  {
+    readonly none: { readonly column: 'nope'; readonly entity: string; readonly target: string };
+    readonly where: readonly [];
+  } extends NodeOf<NodeRow>
+    ? false
+    : true
+>;

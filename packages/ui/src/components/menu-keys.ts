@@ -6,22 +6,13 @@ import type { Direction } from '@ultimat3/i18n';
 import { focusRoving, rovingTabindex } from '../a11y';
 import { MENU_ITEM_SELECTOR } from '../roving';
 import { normalizeQuery } from './combobox-filter';
+import { typeaheadStart, typedWord } from './typed-word';
 
-/** Characters typed within this many ms of each other are one word. */
-export const TYPEAHEAD_MS = 500;
-
-/**
- * The item a typed word moves to, `-1` for none. One character — or the same one repeated — starts
- * AFTER the current item, so pressing it again walks its matches; a longer word starts at the
- * current item, so it stays there while it still fits.
- */
+/** The item a typed word moves to (`typeaheadStart`'s rule), `-1` for none. */
 export function typeaheadIndex(labels: readonly string[], current: number, typed: string): number {
-  const characters = [...normalizeQuery(typed)];
-  const first = characters[0];
-  if (first === undefined) return -1;
-  const walking = characters.every((character) => character === first);
-  const word = walking ? first : characters.join('');
-  const from = walking ? current + 1 : Math.max(current, 0);
+  const { word, walks } = typeaheadStart(normalizeQuery(typed));
+  if (word === '') return -1;
+  const from = walks ? current + 1 : Math.max(current, 0);
   for (let step = 0; step < labels.length; step += 1) {
     const index = (from + step) % labels.length;
     if (normalizeQuery(labels[index] ?? '').startsWith(word)) return index;
@@ -45,15 +36,13 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
   const items = (): HTMLElement[] =>
     Array.from(options.list()?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) ?? []);
   const roving = rovingTabindex(items, { orientation: 'vertical', dir: options.dir });
-  let typed = '';
-  let typedAt = 0;
+  const typing = typedWord();
 
   return (event) => {
     if (event.key === 'Tab') {
       options.close();
       return;
     }
-    if (event.timeStamp - typedAt > TYPEAHEAD_MS) typed = '';
     const character = [...event.key].length === 1;
     if (!character || event.ctrlKey || event.metaKey || event.altKey) {
       roving(event);
@@ -61,7 +50,7 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
     }
     const all = items();
     const at = all.indexOf(document.activeElement as HTMLElement);
-    if (event.key === ' ' && typed === '') {
+    if (event.key === ' ' && typing.at(event) === '') {
       // A button's press is the platform's. A link has none for Space, and the page would scroll.
       if (all[at]?.tagName !== 'A') return;
       event.preventDefault();
@@ -69,9 +58,7 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
       return;
     }
     event.preventDefault();
-    typed += event.key;
-    typedAt = event.timeStamp;
-    const next = typeaheadIndex(all.map(labelOf), at, typed);
+    const next = typeaheadIndex(all.map(labelOf), at, typing.add(event));
     if (next >= 0) focusRoving(all, next);
   };
 }

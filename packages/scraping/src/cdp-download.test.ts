@@ -274,7 +274,7 @@ describe('unit · a file is stamped when it BEGAN, not when its bytes arrived', 
       },
     });
     willBegin({ url: 'blob:https://shop.test/1', suggestedFilename: 'old.txt' });
-    catcher.mark();
+    catcher.mark(page);
     answer(btoa('old'));
     await Promise.resolve();
     expect(await codeOf(catcher.next(100, URL_A))).toBe('X_SCRAPE_DOWNLOAD_TIMEOUT');

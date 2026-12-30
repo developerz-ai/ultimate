@@ -188,6 +188,6 @@ describe('pg: the same two refusals, before the statement', () => {
     expect(SQL_JOB_REQUEUE).toContain('delete from x_job_steps s');
     expect(SQL_JOB_REQUEUE).toContain('using requeued r');
     expect(SQL_JOB_REQUEUE).toContain('s.run_id = r.run_id');
-    expect(SQL_JOB_REQUEUE).toContain('$2::text is not null');
+    expect(SQL_JOB_REQUEUE).toContain('t.name = $2::text');
   });
 });

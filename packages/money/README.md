@@ -156,6 +156,38 @@ scale, and `parseAmount` takes the currency's places: for an amount held at more
 and the round trip holds in every locale `Intl` knows. An amount too large to hold is refused as
 typed text too: `X_MONEY_INPUT_INVALID`.
 
+The error's `cause` is the developer's English in every locale. `amountRefusal(error)` is the same
+reason as data, and `@ultimat3/i18n` ships a sentence for each in `en`, `es`, `pt-BR` and `ro`:
+
+```ts
+import type { Translator } from '@ultimat3/i18n';
+import { amountRefusal, type Money, parseAmount } from '@ultimat3/money';
+
+const priceOf = (text: string, t: Translator): Money | string => {
+  try {
+    return parseAmount(text, { currency: 'USD', locale: 'en' });
+  } catch (error) {
+    const refusal = amountRefusal(error);
+    if (refusal === undefined) throw error;
+    return t(`money.refused.${refusal.reason}`, refusal.values); // “.” is there twice. …
+  }
+};
+```
+
+| `reason` | `values` | When |
+|---|---|---|
+| `notText` | | not a string at all |
+| `noDigits` | | no digit in it |
+| `unexpectedMark` | `mark` | a character the locale does not use in a number |
+| `repeatedDecimalMark` | `mark` | a second decimal mark |
+| `groupAfterDecimalMark` | `mark` | a group mark after the decimal mark |
+| `misplacedGroupMark` | `mark` | group marks where the locale puts none |
+| `secondSign` | `mark` | a minus inside the accounting parentheses |
+| `tooManyDecimals` | `digits`, `places`, `currency` | more decimals than the currency, or the named `scale`, takes |
+| `tooLarge` | | past what an amount can hold |
+
+`mark` is the character, or its number (`U+0007`) where it would draw nothing.
+
 ## Every export
 
 `src/index.ts`, explicit. As of 2026-12; `CURRENCIES` holds 53 ISO-4217 rows.
@@ -166,7 +198,7 @@ typed text too: `X_MONEY_INPUT_INVALID`.
 | arithmetic (`arithmetic.ts`) | `add` · `subtract` · `sum(amounts, currency?)` · `multiply(m, factor, mode?)` · `divide(m, divisor, mode?)` · `negate` · `absolute` · `compare` (`-1 \| 0 \| 1`) · `isZero` · `isNegative` · `isPositive` · `greaterThan` · `lessThan` · `min` · `max` · `assertSameCurrency` |
 | split (`allocate.ts`) | `allocate(m, parts)` · `allocateByRatios(m, ratios)` · `allocateByPercentages(m, percentages)` · `MAX_ALLOCATION_PARTS` (1,000,000) |
 | format (`format.ts`) | `formatMoney(m, locale, options?)` · `formatMoneyParts` (`Intl.NumberFormatPart[]`, for styling the symbol apart) · `formatMoneyDecimal` · `FormatMoneyOptions` (`display`, `accounting`, `trimZeroFraction`, `fractionDigits`, `grouping`) · `MAX_FRACTION_DIGITS` (100) |
-| input (`parse-input.ts`) | `parseAmount` · `ParseAmountOptions` |
+| input (`parse-input.ts`, `amount-refusal.ts`) | `parseAmount` · `ParseAmountOptions` · `amountRefusal(error)` (`undefined` for any other error) · `AmountRefusal` (`reason`, `values`) · `AmountRefusalReason` |
 | currencies (`currency.ts`) | `CURRENCIES` · `currencyCodes()` · `currencyInfo(code)` · `CurrencyInfo` (`code`, `exponent`, `name`) · `CurrencyCode` · `registerCurrency` · `isValidCurrency` · `assertCurrency` · `exponentOf` (digits) · `scaleOf` (multiplier: 100 for EUR) |
 | scale (`scale.ts`, `rescale.ts`) | `moneyScale(m)` (digits, the amount's own) · `commonScale(a, b)` (the finer) · `minorAt(m, scale)` (widening only, a `bigint`) · `rescale(m, scale, mode?)` |
 | rounding (`rounding.ts`) | `RoundingMode` · `ROUNDING_MODES` (`half-up`, `half-even`, `down`, `up`) · `DEFAULT_ROUNDING` (`half-up`) · `roundToInteger(value, mode?)` · `roundToDigits(value, digits, mode?)` — exact on the decimal the number names: `roundToDigits(1.005, 2)` is `1.01` |
@@ -186,7 +218,7 @@ typed text too: `X_MONEY_INPUT_INVALID`.
 | `X_RATE_MISSING` | no rate for the pair — never assumes parity — or one whose `rate`, `at` or `ratio` is unusable (`rateUnusable`) |
 | `X_CURRENCY_INVALID` | a `registerCurrency` declaration that cannot become a currency (the rules above) |
 | `X_CURRENCY_REDEFINED` | one code registered twice with different meanings, or a shipped ISO row redefined |
-| `X_MONEY_INPUT_INVALID` | `parseAmount` could not read the typed text in that locale — nothing rounded or guessed |
+| `X_MONEY_INPUT_INVALID` | `parseAmount` could not read the typed text in that locale — nothing rounded or guessed; `amountRefusal(error)` says which rule it broke |
 
 ### Error classes
 

@@ -4,7 +4,13 @@
 // fake — two fakes drifting apart would be two providers, agreeing only by construction.
 
 import type { S3ClientLike, S3FileLike, S3ListResultLike, S3StatLike } from './driver-s3-client';
-import { copyObjectAnswer, headAnswer, partCopyBytes, xmlError } from './driver-s3-copy-fixture';
+import {
+  copyObjectAnswer,
+  headAnswer,
+  partCopyBytes,
+  recordedHeaders,
+  xmlError,
+} from './driver-s3-copy-fixture';
 import type { S3FetchLike } from './driver-s3-signed';
 import { isStorageError, objectNotFound } from './errors';
 
@@ -359,6 +365,7 @@ export class FakeS3Client implements S3ClientLike {
     return new Response(body, {
       status: 206,
       headers: {
+        ...recordedHeaders(this, key),
         'content-range': `bytes ${start}-${end}/${size}`,
         'content-type': entry.type ?? 'application/octet-stream',
         etag: fakeEtagOf(entry),

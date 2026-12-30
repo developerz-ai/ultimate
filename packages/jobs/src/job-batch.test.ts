@@ -1,0 +1,180 @@
+// A batch on the memory driver, and what `jobBatch` refuses.
+
+import { describe, expect, test } from 'bun:test';
+import { ctxOf, frozenClock } from '@ultimat3/core';
+import { t } from '@ultimat3/schema';
+import type { JobDriver } from './driver';
+import { installJobDriver } from './driver';
+import { memoryJobDriver } from './driver-memory';
+import { executeJob } from './execute';
+import type { JobRunArgs } from './job';
+import { getJob, job, resetJobs } from './job';
+import { jobBatch } from './job-batch';
+import { batches } from './job-batch-fixture';
+
+const clock = frozenClock('2026-12-29T00:00:00.000Z');
+
+describe('a batch of jobs', () => {
+  batches('memory', {
+    clock,
+    driver: () => Promise.resolve(memoryJobDriver({ clock })),
+    elapse: (ms) => {
+      clock.advance(ms);
+      return Promise.resolve();
+    },
+  });
+
+  const child = () =>
+    job({
+      ...{ name: 'child', tenant: 'none', input: t.object({ part: t.string }) },
+      idempotencyKey: ({ part }) => part,
+      retry: { attempts: 1 },
+      run: () => Promise.resolve(),
+    });
+
+  /** One attempt of a job whose body is `run`. */
+  const attempt = async (
+    run: (args: JobRunArgs<{ readonly part: string }>) => Promise<unknown>,
+    over: Partial<JobDriver> = {},
+    declared: { readonly stepOutputMax?: number } = {},
+  ) => {
+    const driver: JobDriver = { ...memoryJobDriver({ clock }), ...over };
+    installJobDriver(driver);
+    const handle = job({
+      ...{ name: 'parent', tenant: 'none', input: t.object({ part: t.string }), ...declared },
+      idempotencyKey: ({ part }) => part,
+      retry: { attempts: 5 },
+      run,
+    });
+    await handle.enqueue({ part: 'k' });
+    const [claimed] = await driver.claim({
+      ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+    });
+    if (claimed === undefined) return expect.unreachable('the row was claimable');
+    const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+    const execution = await executeJob({ driver, claimed, handle, ctx, clock });
+    return { execution, waiting: (await driver.stats())[0]?.ready ?? 0 };
+  };
+
+  test('called outside a job, or inside a step, it is refused with the edit', async () => {
+    const sends = child();
+    await expect(jobBatch('all', sends, [{ part: 'a' }])).rejects.toMatchObject({
+      code: 'X_JOB_DECLARATION_INVALID',
+      fix: expect.stringContaining('child.enqueueMany(inputs)'),
+    });
+    const { execution, waiting } = await attempt(({ step }) =>
+      step.run('fan-out', () => jobBatch('all', sends, [{ part: 'a' }])),
+    );
+    expect(execution).toMatchObject({
+      outcome: 'dead-lettered',
+      code: 'X_JOB_DECLARATION_INVALID',
+    });
+    expect(execution.error).toContain('step "fan-out"');
+    expect(waiting).toBe(0);
+  });
+
+  test('beside a sleep of weeks and another batch, the run still wakes to look', async () => {
+    const sends = child();
+    const { execution, waiting } = await attempt(({ step }) =>
+      Promise.all([
+        step.sleep('30d'),
+        jobBatch('some', sends, [{ part: 'a' }]),
+        jobBatch('more', sends, [{ part: 'b' }]),
+      ]),
+    );
+    expect(execution.outcome).toBe('suspended');
+    expect(execution.resumeAt).toBe(clock.now().getTime() + 1_000);
+    expect(waiting).toBe(2);
+  });
+
+  test('a run that would wait for itself is refused, not parked for good', async () => {
+    const { execution, waiting } = await attempt(async () => {
+      const self = getJob('parent') ?? expect.unreachable('it is running');
+      await jobBatch('all', self, [{ part: 'other' }, { part: 'k' }]);
+    });
+    // Nor is the one beside it: it would run with nobody waiting.
+    expect(waiting).toBe(0);
+    expect(execution).toMatchObject({
+      outcome: 'dead-lettered',
+      code: 'X_JOB_DECLARATION_INVALID',
+    });
+    expect(execution.error).toContain('wait for itself');
+  });
+
+  test('ids past the declared stepOutputMax are refused before a job is sent', async () => {
+    const sends = child();
+    const inputs = [{ part: 'a' }, { part: 'b' }];
+    const small = await attempt(() => jobBatch('all', sends, inputs), {}, { stepOutputMax: 20 });
+    expect(small.execution).toMatchObject({ code: 'X_STEP_OUTPUT_TOO_LARGE' });
+    expect(small.waiting).toBe(0);
+  });
+
+  test('what is refused for its size is refused before a job is sent, whatever the store says after', async () => {
+    const inputs = Array.from({ length: 40 }, (_, at) => ({ part: `p${at}` }));
+    // Every key is held by a run a cancel is undoing: no job of the batch has a row yet.
+    const tally: JobDriver['tally'] = (ids) =>
+      Promise.resolve({ done: 0, failed: 0, cancelled: 0, live: 0, missing: ids, endings: [] });
+    const sized = (stepOutputMax: number) => {
+      resetJobs();
+      const sends = child();
+      return attempt(() => jobBatch('all', sends, inputs), { tally }, { stepOutputMax });
+    };
+    const asked = Number(/answered (\d+) bytes/.exec((await sized(20)).execution.error ?? '')?.[1]);
+    expect(asked).toBeGreaterThan(40 * 16);
+    const under = await sized(asked - 1);
+    expect(under.execution).toMatchObject({ code: 'X_STEP_OUTPUT_TOO_LARGE' });
+    expect(under.waiting).toBe(0);
+    const exact = await sized(asked);
+    expect(exact.execution.outcome).toBe('suspended');
+    expect(exact.waiting).toBe(40);
+  });
+
+  test('inputs too large to keep on record are refused before a job is sent', async () => {
+    const sends = child();
+    const page = 'x'.repeat(1_048_576);
+    const inputs = Array.from({ length: 33 }, (_, at) => ({ part: `${at}${page}` }));
+    const { execution, waiting } = await attempt(() => jobBatch('all', sends, inputs));
+    expect(execution).toMatchObject({
+      outcome: 'dead-lettered',
+      code: 'X_JOB_DECLARATION_INVALID',
+    });
+    expect(execution.error).toContain('33554432');
+    expect(waiting).toBe(0);
+  });
+
+  test('a driver that cannot say what became of a job refuses the batch', async () => {
+    const sends = child();
+    const inputs = [{ part: 'a' }];
+    const bare = await attempt(() => jobBatch('all', sends, inputs), { tally: undefined } as never);
+    expect(bare.execution).toMatchObject({ code: 'X_JOB_INTROSPECTION_UNSUPPORTED' });
+    expect(bare.waiting).toBe(0);
+  });
+
+  test('a row deleted under the batch has ended: it is counted gone, and holds nothing up', async () => {
+    const driver = memoryJobDriver({ clock });
+    installJobDriver(driver);
+    const sends = child();
+    let answered: unknown;
+    const handle = job({
+      ...{ name: 'parent', queue: 'parent', tenant: 'none', input: t.object({}) },
+      idempotencyKey: () => 'k',
+      retry: { attempts: 1 },
+      run: async () => {
+        answered = await jobBatch('all', sends, [{ part: 'a' }]);
+      },
+    });
+    await handle.enqueue({});
+    const run = async () => {
+      const [claimed] = await driver.claim({
+        ...{ queues: ['parent'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+      });
+      if (claimed === undefined) return expect.unreachable('the row was claimable');
+      return executeJob({ driver, claimed, handle, ctx: ctxOf({ role: 'worker' }), clock });
+    };
+    expect((await run()).outcome).toBe('suspended');
+    await driver.introspect?.removeMany({ state: 'ready', name: 'child' });
+    clock.advance(5_000);
+    expect((await run()).outcome).toBe('completed');
+    expect(answered).toMatchObject({ total: 1, completed: 0, gone: 1, unfinished: 0 });
+  });
+});

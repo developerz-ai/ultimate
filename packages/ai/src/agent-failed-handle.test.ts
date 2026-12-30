@@ -10,6 +10,9 @@ import { allow } from '@ultimat3/policy';
 import { agent } from './agent';
 import { transcriptOf } from './agent-continue';
 import { ANSWER, INPUT, Input, model, Output } from './agent-continue-fixture';
+import { parkedOf } from './agent-deferred';
+import { askOwner } from './agent-deferred-fixture';
+import { DEFERRED } from './deferred-tool';
 import { useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
 import type { AiMessage } from './provider';
@@ -112,6 +115,57 @@ describe('a failed run’s handle', () => {
     const [only] = Object.values(resultsOf(handle.messages));
     expect(only).toMatch(/^Interrupted/);
     expect(only).not.toMatch(/Not run/);
+  });
+
+  // Recorded as "Not answered … do not call it again", the model finished without a person nobody
+  // had asked: the run stopped before it could park.
+  test('a deferred call beside one the deadline cut off is told as never asked, and is asked again', async () => {
+    let cut = true;
+    const slow = tool('charge', () =>
+      cut ? new Promise<never>(() => {}) : Promise.resolve('charged'),
+    );
+    const ask = { call: 'askOwner', input: { question: 'Publish it?' } };
+    model({ calls: [ask, { call: 'charge' }] });
+    const writer = declare([askOwner, slow], { deadlineMs: 20 });
+    const error = await failed(
+      writer.run(INPUT, { ctx: ctxOf({ actor: userActor({ id: 'u-1' }) }) }),
+    );
+    expect(error).toMatchObject({ code: 'X_AGENT_DEADLINE' });
+    const handle = transcriptOf(error) ?? expect.unreachable('no handle');
+    expect(handle.pending).toBeUndefined();
+    const [asked, charged] = Object.values(resultsOf(handle.messages));
+    expect(asked).toMatch(/^Not asked: .*Call it again/);
+    expect(charged).toMatch(/^Interrupted/);
+
+    cut = false;
+    model(ask);
+    const again = await failed(
+      writer.continue(
+        INPUT,
+        { transcript: handle, user: 'Carry on.' },
+        { ctx: ctxOf({ actor: userActor({ id: 'u-1' }) }) },
+      ),
+    );
+    expect(parkedOf(again)?.pending.map((call) => call.name)).toEqual(['askOwner']);
+  });
+
+  test('a turn that only got as far as a deferred call did nothing: the handle is the request', async () => {
+    const stop = new AbortController();
+    const asking = tool('askOwner', () => {
+      stop.abort();
+      return Promise.resolve(DEFERRED);
+    });
+    let charged = 0;
+    const charge = tool('charge', () => Promise.resolve(++charged));
+    model({ calls: [{ call: 'askOwner' }, { call: 'charge' }] });
+    const error = await failed(
+      declare([asking, charge]).run(INPUT, {
+        ctx: ctxOf({ actor: userActor({ id: 'u-1' }), signal: stop.signal }),
+      }),
+    );
+    expect(error).toMatchObject({ code: 'X_ABORTED' });
+    expect(transcriptOf(error)?.messages).toHaveLength(1);
+    expect(charged).toBe(0);
   });
 
   test('a refused tool loop keeps the results of the turn that tripped it', async () => {

@@ -6,7 +6,7 @@
 
 import { currentLocale, translatorFor } from '@ultimat3/i18n';
 import type { DeliveryArgs, NotifyChannel } from './channel';
-import { deliveryChannel } from './channel';
+import { deliveryChannel, eventTenant } from './channel';
 import type { Recipient } from './notification';
 import type { PushTranslate } from './push-message';
 import type { SmsTransport } from './sms-transport';
@@ -36,14 +36,20 @@ export interface SmsChannelOptions<Params> {
 
 /**
  * The key a provider dedupes on: the same for every attempt of one (notification, channel,
- * recipient) — the delivery ledger's own key — and holding no number.
+ * recipient) — the delivery ledger's own key — and holding no number. `tenant` is the org the run acts
+ * under: two orgs may answer one event key, and one key at the provider is one message.
  */
 export const smsIdempotencyKey = (
   notifier: string,
   eventKey: string,
   channel: string,
   recipient: string,
-): string => JSON.stringify([notifier, eventKey, channel, recipient]);
+  tenant?: string | undefined,
+): string =>
+  JSON.stringify([
+    ...[notifier, eventKey, channel, recipient],
+    ...(tenant === undefined ? [] : [tenant]),
+  ]);
 
 export function smsChannel<Params = unknown>(
   options: SmsChannelOptions<Params>,
@@ -65,7 +71,10 @@ export function smsChannel<Params = unknown>(
     await (options.transport ?? smsTransport()).send({
       to,
       body,
-      idempotencyKey: smsIdempotencyKey(event.notifier, event.key, name, recipient.id),
+      idempotencyKey: smsIdempotencyKey(
+        ...([event.notifier, event.key, name, recipient.id] as const),
+        eventTenant(args, event),
+      ),
       signal,
     });
   });

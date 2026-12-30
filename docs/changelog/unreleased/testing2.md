@@ -1,0 +1,18 @@
+### Added
+
+- `@ultimat3/testing`: `storageDriverConformance` asks that `stat()` and `get()` tell the `metadata` and `cacheControl` a file was stored with. A disk of your own that does not is told in a `test warning` and stays green until the next major.
+
+### Fixed
+
+- `@ultimat3/testing`: two test runs at once on one Postgres, two checkouts or two agents, no longer take each other's databases. Both number their workers from 1, and the second run dropped what the first one was using ([how](https://github.com/developerz-ai/ultimate/wiki/Testing#parallel-by-database-clone)).
+- `@ultimat3/scraping`: a worker that was killed no longer leaves the browser's profile, with the cookies of the session in it, on the disk for good. The next browser started on that machine removes it ([what a browser leaves behind](https://github.com/developerz-ai/ultimate/wiki/Scraping)).
+- `@ultimat3/scraping`: a run stopped while its browser is still starting ends at once. A Chrome that hung as it started held the worker for three minutes, and a stopped run then went on to do its work.
+
+### Security
+
+- `@ultimat3/scraping`: a scraped site that asked for a password was sent the user and password of the `egress` proxy. Only the proxy is, now. **If you scrape through a proxy with a password and a site you do not trust, change that password.**
+- `@ultimat3/scraping`: a site could redirect `http.request()` to `s3://bucket/key`, which Bun opens with the worker's own `AWS_*` keys. The HTTP leg opens `http:` and `https:` addresses only, else `X_SCRAPE_HOST_BLOCKED`.
+- `@ultimat3/scraping`: in a browser started by `localBrowser()` or `pdf()`, a page's WebSocket and what it has loaded ahead of a click (`speculationrules`) reach no host off `allowHosts`. With `'*'`, `remoteBrowser()` or an exit they still do ([which session holds what](https://github.com/developerz-ai/ultimate/wiki/Scraping#robots-hosts-rate)).
+- `@ultimat3/scraping`: a declared secret in an address no longer reaches the error a run ends with, and from there the log, the dead letter and a `recover` hook.
+- `@ultimat3/scraping`: `page.answerDialogs()` with a `Secret` refuses a later screenshot, as typing one into a field does.
+- `@ultimat3/core`: a host rule admits web addresses only, `'*'` included. `chrome://version` was opened by a scrape under `'*'`, and `javascript:` with a line break or a space hidden in it passed as a listed host. `x shot` and `x design research` hold the page's WebSockets to their hosts too.

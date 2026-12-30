@@ -1,5 +1,6 @@
 // The limit of a short run, on real processes: what it ends, what a killed wrapper leaves, and that no
 // wall clock moves it. Every process here is asked for by the pid it printed.
+// slow: real processes that ignore the stop are given their whole time before they are ended, in each kind of group.
 
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 // why: a temp ledger and the descriptor a command prints into; Bun ships neither primitive.

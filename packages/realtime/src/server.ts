@@ -180,7 +180,6 @@ export { FakeNatsBroker, type FakeNatsOptions, fakeNatsConnect } from './nats-fa
 export {
   assertBucket,
   assertServerVersion,
-  ensureKvBucket,
   type JsError,
   type KvRecord,
   kvGet,
@@ -188,6 +187,7 @@ export {
   kvWrite,
 } from './nats-jetstream';
 export { decodeToken, encodeToken, NatsKvSet, type NatsKvSetOptions } from './nats-kv';
+export { ensureKvBucket } from './nats-kv-bucket';
 export { openNatsClient } from './nats-open';
 export { NatsTransport, type NatsTransportOptions } from './nats-transport';
 export {

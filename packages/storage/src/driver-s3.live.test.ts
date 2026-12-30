@@ -300,6 +300,7 @@ describe.skipIf(target === undefined)('live · s3 · the driver against a real s
         S3_ACCESS_KEY_ID: target.accessKeyId,
         S3_SECRET_ACCESS_KEY: target.secretAccessKey,
       },
+      clock: wallClock,
     });
 
     const stat = await disk.stat(at('capped.txt'));

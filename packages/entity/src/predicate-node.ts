@@ -51,9 +51,24 @@ export interface PredicateVia<Row = unknown> {
   readonly where: readonly PredicateNode[];
 }
 
+/**
+ * No row of `entity` matching `where` has the row's `column` as its `target`: the parents with no
+ * child, the invoices never paid. `via`'s negation, and not an `or` of it: a `NULL` in `column`
+ * names nothing, so such a row is answered — `not in (select …)` would leave it out, and every row
+ * with it as soon as one `target` is NULL.
+ */
+export interface PredicateNone<Row = unknown> {
+  readonly none: PredicateVia<Row>['via'];
+  readonly where: readonly PredicateNode[];
+}
+
 /** A tree over `Row`'s columns. A `via`'s inner `where` is over the target's, typed `unknown`. */
 export type PredicateNode<Row = unknown> =
-  PredicateLeaf<Row> | PredicateOr<Row> | PredicateAnd<Row> | PredicateVia<Row>;
+  | PredicateLeaf<Row>
+  | PredicateOr<Row>
+  | PredicateAnd<Row>
+  | PredicateVia<Row>
+  | PredicateNone<Row>;
 
 declare const scopedNode: unique symbol;
 
@@ -64,18 +79,27 @@ declare const scopedNode: unique symbol;
  */
 export type ScopedNode = PredicateNode & { readonly [scopedNode]: true };
 
-/** The planned form of a `via`, as `Predicate.value`. `where` is planned against the target. */
+/** The planned form of a hop, `via` or `none`, as `Predicate.value`. `where` is planned against the target. */
 export interface ViaValue {
   readonly entity: string;
   readonly target: string;
   readonly where: readonly Predicate[];
 }
 
-/** The ops a node plans to: never in `OPERATORS`, so `andWhere` cannot name one. */
-export type NodeOperator = 'or' | 'and' | 'via';
+/**
+ * The ops a node plans to: never in `OPERATORS`, so `andWhere` cannot name one. `none` is an op of
+ * its own and not a flag on `via`: an executor that knows only `via` refuses it, where an unread
+ * flag would answer the opposite rows.
+ */
+export type NodeOperator = 'or' | 'and' | 'via' | 'none';
 
 export const isNodeOp = (op: unknown): op is NodeOperator =>
-  op === 'or' || op === 'and' || op === 'via';
+  op === 'or' || op === 'and' || isHopOp(op);
+
+/** Whether an op reads a second table: both are scoped, screened and settled as one thing. */
+export const isHopOp = (op: unknown): op is 'via' | 'none' => op === 'via' || op === 'none';
+
+export const isHop = (predicate: Predicate): boolean => isHopOp(predicate.op);
 
 /** Whether a planned predicate is an `or` or an `and` group — one walk serves both. */
 export const isGroup = (predicate: Predicate): boolean =>
@@ -86,7 +110,7 @@ export const predicateNodeInvalid = (entityName: string, detail: string): Entity
   new EntityError({
     code: 'X_ENTITY_PREDICATE_NODE_INVALID',
     cause: `${entityName}: andWhereNode() was handed a tree no driver can answer — ${detail}`,
-    fix: `andWhereNode({ or: [{ column, op, value }, …] })   # or { via: { column, entity, target }, where: [ … ] }: entity is a registered entity name, column and target its declared properties, at most ${MAX_PREDICATE_DEPTH} levels deep`,
+    fix: `andWhereNode({ or: [{ column, op, value }, …] })   # or { via: { column, entity, target }, where: [ … ] }, { none: … } for the rows with no such row: entity is a registered entity name, column and target its declared properties, at most ${MAX_PREDICATE_DEPTH} levels deep`,
   });
 
 /**
@@ -97,8 +121,8 @@ export const predicateNodeInvalid = (entityName: string, detail: string): Entity
 export const nodePredicate = (entityName: string, node: unknown, depth = 1): Predicate => {
   if (!isJsonObject(node)) throw predicateNodeInvalid(entityName, 'a node is not an object');
   const group = node['or'] !== undefined ? 'or' : node['and'] !== undefined ? 'and' : undefined;
-  const via = node['via'];
-  if ((group !== undefined || via !== undefined) && depth > MAX_PREDICATE_DEPTH) {
+  const hop = node['via'] !== undefined ? 'via' : node['none'] !== undefined ? 'none' : undefined;
+  if ((group !== undefined || hop !== undefined) && depth > MAX_PREDICATE_DEPTH) {
     throw predicateNodeInvalid(entityName, `it nests deeper than ${MAX_PREDICATE_DEPTH} levels`);
   }
   if (group !== undefined) {
@@ -108,14 +132,15 @@ export const nodePredicate = (entityName: string, node: unknown, depth = 1): Pre
     const planned = members.map((each: unknown) => nodePredicate(entityName, each, depth + 1));
     return { column: group === 'or' ? OR_PROPERTY : AND_PROPERTY, op: group, value: planned };
   }
-  if (via !== undefined) return viaPredicate(entityName, via, node['where'], depth);
+  if (hop !== undefined) return hopPredicate(entityName, hop, node[hop], node['where'], depth);
   const column = node['column'];
   if (typeof column !== 'string') throw predicateNodeInvalid(entityName, 'a leaf has no column');
   return checkedPredicate(entityName, column, node['op'], node['value']);
 };
 
-const viaPredicate = (
+const hopPredicate = (
   entityName: string,
+  op: 'via' | 'none',
   via: unknown,
   where: unknown,
   depth: number,
@@ -124,20 +149,49 @@ const viaPredicate = (
   const entity = isJsonObject(via) ? via['entity'] : undefined;
   const target = isJsonObject(via) ? via['target'] : undefined;
   if (typeof column !== 'string' || typeof entity !== 'string' || typeof target !== 'string') {
-    throw predicateNodeInvalid(entityName, '`via` needs { column, entity, target }, each a string');
+    throw predicateNodeInvalid(
+      entityName,
+      `\`${op}\` needs { column, entity, target }, each a string`,
+    );
   }
-  if (!Array.isArray(where)) throw predicateNodeInvalid(entityName, '`via.where` is not a list');
+  if (!Array.isArray(where))
+    throw predicateNodeInvalid(entityName, `\`${op}.where\` is not a list`);
   const value: ViaValue = {
     entity,
     target,
     where: where.map((each: unknown) => nodePredicate(entity, each, depth + 1)),
   };
-  return { column, op: 'via', value };
+  if (op === 'none') assertDefined(entityName, value.where);
+  return { column, op, value };
+};
+
+/**
+ * An `undefined` under a `none` matches no row of the target, so EVERY row of the source would be
+ * answered: a block list read for a person who came back undefined blocks nobody. Refused in a read
+ * too, where a `via` answers no row and says as much. In a list as well: the driver reads it there as
+ * NULL, which is another question than the one its author asked. An empty list is that author's word.
+ */
+const assertDefined = (entityName: string, where: readonly Predicate[]): void => {
+  for (const predicate of where) {
+    if (isGroup(predicate)) assertDefined(entityName, orMembers(predicate));
+    else if (isHop(predicate)) assertDefined(entityName, viaValue(predicate).where);
+    else if (Array.isArray(predicate.value) && predicate.value.includes(undefined)) {
+      throw predicateNodeInvalid(
+        entityName,
+        `the list for ${predicate.column} inside \`none\` holds an undefined value, so it excludes fewer rows than it names`,
+      );
+    } else if (predicate.value === undefined && !/^is-(not-)?null$/.test(predicate.op)) {
+      throw predicateNodeInvalid(
+        entityName,
+        `the predicate on ${predicate.column} inside \`none\` has an undefined value, which no row matches, so every row would be answered`,
+      );
+    }
+  }
 };
 
 /** A group's members (`or` or `and`), as planned. */
 export const orMembers = (predicate: Predicate): readonly Predicate[] =>
   Array.isArray(predicate.value) ? (predicate.value as readonly Predicate[]) : [];
 
-/** A `via` predicate's planned value. Only `nodePredicate` and `via-scope.ts` build one. */
+/** A hop's planned value. Only `nodePredicate` and `via-scope.ts` build one. */
 export const viaValue = (predicate: Predicate): ViaValue => predicate.value as ViaValue;

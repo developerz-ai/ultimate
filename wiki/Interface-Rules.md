@@ -92,6 +92,13 @@ in a new app's `guards/shipped.json`.
 |---|---|
 | `legacy-jsx-attribute` | a Solid 1 camelCase DOM attribute (`minLength`, `tabIndex`, `readOnly`, …) on a native JSX tag, which Solid 2 passes through unmapped; a component's prop is never read |
 
+**One for credentials, report only** (`As of 2026-12`): `severity: 'warning'` for an app that is there already,
+`"error"` in a new app's `guards/shipped.json`.
+
+| Guard | What it refuses |
+|---|---|
+| `hardcoded-secret` | a credential written into the code or its configuration, known by what its issuer puts in front of it (`ghp_`, `sk_live_`, `AKIA`): the finding names the kind and the line, never the value. Made-up values, test keys and browser keys are left alone |
+
 **One for the app's own tests, report only** (`As of 2026-12`): `severity: 'warning'` for every app,
 `"error"` in a new app's `guards/shipped.json`.
 

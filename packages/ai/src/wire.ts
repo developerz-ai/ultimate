@@ -11,9 +11,11 @@ import { renderThrowable } from '@ultimat3/core';
 import type { DetailScreen, InBandError } from './error-body';
 import { inBandErrorOf, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
-import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
+import type { CacheCounter, StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
 import { streamedTokens } from './stream-bill';
+import type { TokenCounts } from './token-usage';
+import { usageStating } from './token-usage';
 import type { MalformedToolCall } from './tool-arguments';
 import { parseToolArguments } from './tool-arguments';
 import type { LlmToolCall } from './tools';
@@ -25,7 +27,7 @@ export const ZERO_USAGE: TokenUsage = {
   cacheWriteTokens: 0,
 };
 
-const USAGE_FIELDS: Readonly<Record<keyof TokenUsage, string>> = {
+const USAGE_FIELDS: Readonly<Record<keyof TokenCounts, string>> = {
   inputTokens: 'input_tokens',
   outputTokens: 'output_tokens',
   cacheReadTokens: 'cache_read_input_tokens',
@@ -34,19 +36,25 @@ const USAGE_FIELDS: Readonly<Record<keyof TokenUsage, string>> = {
 
 /** Every counter, zero filled — what a completed non-streaming response reports. */
 export function parseUsage(raw: unknown): TokenUsage {
-  return { ...ZERO_USAGE, ...parsePartialUsage(raw) };
+  const reported = parsePartialUsage(raw);
+  return usageStating({ ...ZERO_USAGE, ...reported }, statedIn(reported));
 }
+
+const statedIn = (reported: Partial<TokenCounts>): ReadonlySet<CacheCounter> =>
+  new Set(
+    (['cacheReadTokens', 'cacheWriteTokens'] as const).filter((key) => reported[key] !== undefined),
+  );
 
 /**
  * Only the counters the payload actually carries. A stream reports usage twice — an opening
  * `message_start` and a closing `message_delta` — and zero filling the second would erase the
  * cache counters the first one carried, silently under-reporting spend.
  */
-export function parsePartialUsage(raw: unknown): Partial<TokenUsage> {
+export function parsePartialUsage(raw: unknown): Partial<TokenCounts> {
   const record = asRecord(raw);
   if (record === undefined) return {};
-  const usage: Partial<Record<keyof TokenUsage, number>> = {};
-  for (const [field, wire] of Object.entries(USAGE_FIELDS) as [keyof TokenUsage, string][]) {
+  const usage: Partial<Record<keyof TokenCounts, number>> = {};
+  for (const [field, wire] of Object.entries(USAGE_FIELDS) as [keyof TokenCounts, string][]) {
     const value = record[wire];
     // Floored at zero, and finite: usage is the provider's number, a negative one becomes a
     // negative `cost`, and `MemoryBudgetStore.add` reads a negative debit as a CREDIT — releasing
@@ -75,6 +83,14 @@ const STOP_REASONS: readonly StopReason[] = [
 export function parseStopReason(raw: unknown): StopReason {
   return STOP_REASONS.find((reason) => reason === raw) ?? 'max_tokens';
 }
+
+/**
+ * The model wrote a strict call (or answer) that does not match its schema, and the API ended the
+ * turn: billed, nothing in it to use, and the same request may well succeed when sent again. Not a
+ * `StopReason` — nobody downstream may read such a turn — but a failure the provider raises, with
+ * its bill (`assertSchemaKept`). Sent by models later than Claude 5.5 (read 2026-12-29).
+ */
+export const SCHEMA_MISS = 'schema_enforcement_failed';
 
 /**
  * The refusal detail, when the payload carries one. Populated ONLY on a refusal — every other
@@ -147,6 +163,13 @@ interface PendingTool {
   json: string;
 }
 
+/** The stop reasons that end a turn wherever it stands, a call's arguments included. */
+const CUTS_A_CALL: ReadonlySet<StopReason> = new Set([
+  'max_tokens',
+  'model_context_window_exceeded',
+  'refusal',
+]);
+
 /** What the stream has accumulated so far. `cost` is applied by the provider that owns prices. */
 export interface StreamState {
   readonly text: string;
@@ -156,6 +179,8 @@ export interface StreamState {
   readonly stopReason: StopReason;
   readonly stopDetails: StopDetails | undefined;
   readonly usage: TokenUsage;
+  /** The turn ended as `SCHEMA_MISS`: billed, and nothing in it may be used. */
+  readonly schemaMiss?: boolean;
 }
 
 /**
@@ -169,7 +194,10 @@ export class MessageStream {
   private readonly malformed: MalformedToolCall[] = [];
   private stopReason: StopReason = 'end_turn';
   private stopDetails: StopDetails | undefined;
-  private usage: TokenUsage = ZERO_USAGE;
+  private schemaMiss = false;
+  private counts: TokenCounts = ZERO_USAGE;
+  /** The cache counters some frame carried: the rest are 0 because nobody said. */
+  private readonly stated = new Set<CacheCounter>();
   private readonly pending = new Map<number, PendingTool>();
   /** Each block by its index, grown delta by delta: what `content()` lists. */
   private readonly blocks = new Map<number, Record<string, unknown>>();
@@ -220,9 +248,17 @@ export class MessageStream {
    * died mid-answer — or the stream ended with a call's arguments still open, which drops the call
    * (it is emitted whole or not at all), and for `llm()` that call IS the answer. `openai-wire.ts`
    * refuses the same case.
+   *
+   * One open block is not a cut stream: a STRICT call the turn stopped in the middle of. The API
+   * never closes it, and says why in the stop reason — the ceiling, a refusal, a schema miss — which
+   * is then what the caller has to hear, not that the connection died.
    */
   isComplete(): boolean {
-    return this.stopped && this.pending.size === 0;
+    return this.stopped && (this.pending.size === 0 || this.stoppedEarly());
+  }
+
+  private stoppedEarly(): boolean {
+    return this.schemaMiss || this.stopDetails !== undefined || CUTS_A_CALL.has(this.stopReason);
   }
 
   /**
@@ -234,7 +270,17 @@ export class MessageStream {
   partialUsage(): TokenUsage | undefined {
     if (!this.started) return undefined;
     const streamed = streamedTokens(this.streamedChars);
-    return { ...this.usage, outputTokens: Math.max(this.usage.outputTokens, streamed) };
+    return { ...this.usage(), outputTokens: Math.max(this.counts.outputTokens, streamed) };
+  }
+
+  private usage(): TokenUsage {
+    return usageStating(this.counts, this.stated);
+  }
+
+  private report(raw: unknown): void {
+    const reported = parsePartialUsage(raw);
+    this.counts = { ...this.counts, ...reported };
+    for (const counter of statedIn(reported)) this.stated.add(counter);
   }
 
   state(): StreamState {
@@ -247,7 +293,8 @@ export class MessageStream {
       // REASON, so the pair would read as a cut-off answer to continue rather than a refusal.
       stopReason: this.stopDetails === undefined ? this.stopReason : 'refusal',
       stopDetails: this.stopDetails,
-      usage: this.usage,
+      usage: this.usage(),
+      ...(this.schemaMiss ? { schemaMiss: true } : {}),
     };
   }
 
@@ -285,7 +332,7 @@ export class MessageStream {
   private onMessageStart(payload: Record<string, unknown>): readonly StreamChunk[] {
     const message = asRecord(payload['message']);
     this.started = true;
-    this.usage = { ...this.usage, ...parsePartialUsage(message?.['usage']) };
+    this.report(message?.['usage']);
     return [];
   }
 
@@ -383,11 +430,12 @@ export class MessageStream {
     const reported = delta?.['stop_reason'];
     if (delta !== undefined && reported !== null && reported !== undefined) {
       this.stopReason = parseStopReason(reported);
+      this.schemaMiss = reported === SCHEMA_MISS;
       // A refusal mid-stream keeps whatever was already streamed, so the reason alone reads as
       // a complete answer that simply stopped. The detail is what says it is not one.
       this.stopDetails = parseStopDetails(delta['stop_details']);
     }
-    this.usage = { ...this.usage, ...parsePartialUsage(payload['usage']) };
+    this.report(payload['usage']);
     return [];
   }
 

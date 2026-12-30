@@ -13,6 +13,8 @@ import { BRANCHES_COMMAND, judgeBranches } from './lib/health-branches';
 import { COMPAT_COMMAND, judgeCompat } from './lib/health-compat';
 import { DOCS_ORIGIN_COMMAND, judgeDocsOrigin } from './lib/health-docs-origin';
 import { FLAKE_HUNT_COMMAND, judgeFlakeHunt } from './lib/health-flake-hunt';
+import type { ReleaseEvidence } from './lib/health-in-flight';
+import { demoRunToJudge, npmInFlight, tagInFlight } from './lib/health-in-flight';
 import {
   narrowAudit,
   narrowChildDoc,
@@ -89,7 +91,7 @@ const unreadable = (row: string, command: string, detail: string): Finding => ({
 // what its refusal quotes, so a reader can always re-run exactly what the row ran.
 export const ROW_COMMANDS: Readonly<Record<RowId, string>> = Object.assign(Object.create(null), {
   'main-green':
-    'bun run x -- ci --workflow ci.yml --event push --branch main --json; git rev-parse origin/main',
+    'bun run x -- ci --workflow ci.yml --event push --branch main --json; git ls-remote origin refs/heads/main',
   'last-tag-published':
     "git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main; git rev-parse <tag>^{commit}; gh run list --workflow release.yml --limit 1 --json conclusion,headBranch,event,headSha,url",
   'stamped-version-tagged': 'bun run scripts/release-due.ts --json',
@@ -100,7 +102,7 @@ export const ROW_COMMANDS: Readonly<Record<RowId, string>> = Object.assign(Objec
   'dependabot-not-stuck':
     'gh pr list --app dependabot --limit 5 --state open --json number,createdAt,updatedAt,statusCheckRollup',
   'demo-shipped':
-    'gh run list --workflow deploy-social-demo.yml --limit 1 --json databaseId,event,status,conclusion,headBranch,displayTitle,url,createdAt',
+    'gh run list --workflow deploy-social-demo.yml --limit 10 --json databaseId,event,status,conclusion,headBranch,displayTitle,url,createdAt',
   'release-exists': RELEASE_EXISTS_COMMAND,
   'tutorials-run': TUTORIALS_RUN_COMMAND,
   'flake-hunt': FLAKE_HUNT_COMMAND,
@@ -153,7 +155,7 @@ const judgeLastTag = (read: LastTagRead): Judgement => {
   return lastTagVerdict({ tagCommit: read.tagCommit, run: narrowRuns(read.runs)[0] });
 };
 
-const judgeStampedTagged = (read: StampedTaggedRead): Judgement => {
+const judgeStampedTagged = (read: StampedTaggedRead, evidence: ReleaseEvidence): Judgement => {
   const doc = narrowChildDoc(read.releaseDue);
   if (doc === undefined) {
     return unreadable(
@@ -180,7 +182,7 @@ const judgeStampedTagged = (read: StampedTaggedRead): Judgement => {
       'release-due answered with no readable data',
     );
   }
-  return stampedTaggedVerdict(data);
+  return stampedTaggedVerdict({ ...data, inFlight: tagInFlight(evidence) });
 };
 
 /**
@@ -223,7 +225,7 @@ const judgeTagRuns = (read: TagRunsRead): Judgement => {
   return { ...verdict, ...pending };
 };
 
-const judgeNpmTree = (read: NpmTreeRead): Judgement => {
+const judgeNpmTree = (read: NpmTreeRead, evidence: ReleaseEvidence): Judgement => {
   const audit = narrowAudit(read.audit);
   if (audit === undefined) {
     return unreadable(
@@ -232,7 +234,7 @@ const judgeNpmTree = (read: NpmTreeRead): Judgement => {
       'registry-audit printed no JSON document',
     );
   }
-  return npmTreeVerdict({ audit });
+  return npmTreeVerdict({ audit, inFlight: npmInFlight(audit, evidence) });
 };
 
 /**
@@ -282,7 +284,7 @@ const judgeDemoShipped = (read: DemoShippedRead, mainGreen: Verdict): Judgement 
   if (read.runs === undefined) {
     return unreadable('demo-shipped', ROW_COMMANDS['demo-shipped'], 'gh printed no JSON document');
   }
-  return demoShippedVerdict({ run: narrowRuns(read.runs)[0] }, mainGreen);
+  return demoShippedVerdict({ run: demoRunToJudge(narrowRuns(read.runs)) }, mainGreen);
 };
 
 /**
@@ -318,9 +320,19 @@ export const healthAt = async (
   const green = (): Verdict => judged.get('main-green')?.verdict ?? 'unverdicted';
   await judge('main-green', readers['main-green'], judgeMainGreen);
   await judge('last-tag-published', readers['last-tag-published'], judgeLastTag);
-  await judge('stamped-version-tagged', readers['stamped-version-tagged'], judgeStampedTagged);
+  // Before the two rows a release still on its way would turn red.
   await judge('tag-runs-ended-well', readers['tag-runs-ended-well'], judgeTagRuns);
-  await judge('npm-serves-tree', readers['npm-serves-tree'], judgeNpmTree);
+  const evidence: ReleaseEvidence = {
+    mainGreen: judged.get('main-green'),
+    tagRuns: judged.get('tag-runs-ended-well'),
+    lastTag: judged.get('last-tag-published'),
+  };
+  await judge('stamped-version-tagged', readers['stamped-version-tagged'], (read) =>
+    judgeStampedTagged(read, evidence),
+  );
+  await judge('npm-serves-tree', readers['npm-serves-tree'], (read) =>
+    judgeNpmTree(read, evidence),
+  );
   await judge('automation-alarms', readers['automation-alarms'], (read) =>
     judgeAlarms(read, nowMs),
   );

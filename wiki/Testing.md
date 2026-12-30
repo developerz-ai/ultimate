@@ -21,6 +21,7 @@ x test unit --workers 4        # one bun test --parallel=4: Bun's workers 1..4
 | Per worker | the clone an earlier run left is dropped, [once its mark proves it is one](#whose-a-workers-database-is), then `CREATE DATABASE … TEMPLATE` the template — Postgres file-copies |
 | Per test file | the worker's database with its DATA reset to the template's (`reusableDatabase`, below) |
 | No `TEST_DATABASE_URL` / `DATABASE_URL` | PGlite in memory behind the same handle |
+| Two runs at once on one server, two checkouts or two agents | each has its own databases (`As of 33.5`). Both number their workers from 1, so a run that finds `…_w1` in use by a process that lives takes `…_w1_2`. Before, it dropped the other's in the middle of its tests |
 | Teardown | `drop()` on the worker's handle. There is no keep-the-database flag, `As of 2026-11` |
 
 ### Rejected approaches
@@ -140,7 +141,8 @@ Any test that can pass twice and fail the third time is worse than no test — i
 |---|---|
 | **Seeds** | `seed(name)` builds a named, deterministic fixture graph via entity factories. Same input → identical rows, identical UUIDs |
 | **Frozen clock** | time starts at a fixed instant. `clock.advance('3d')` moves it and makes a `step.sleep` due. It fires no cron: a task test reads `task.entries(occurrenceMs)` |
-| **Seeded RNG** | `Math.random`, `crypto.randomUUID`, and Bun's RNG are seeded per test file from its path — reproducible, distinct across files |
+| **Seeded RNG** | `Math.random` runs from one fixed seed, the same on every machine and in every time zone (`ULTIMATE_TEST_SEED` sets another). `crypto.randomUUID()`, `crypto.getRandomValues()` and `Bun.randomUUIDv7()` are **not** seeded: a row that needs the same id each run takes it from a factory (`ids.uuid()`) |
+| **What the frozen clock does not reach** | `Date` is frozen. `Temporal.Now`, `Intl.DateTimeFormat().format()` with no date, `performance`, the time inside `Bun.randomUUIDv7()` and `setTimeout` are real: pass the instant, `Temporal.Instant.fromEpochMilliseconds(Date.now())`. `clock.advance()` fires no timer; `jest.useFakeTimers()` does, and leaves `Date` where the test put it |
 | **Sealed network** | a `fetch`, a `new WebSocket(…)`, a `Bun.connect(…)` or a `node:net` / `node:tls` / `node:http` / `node:https` / `node:http2` connection (all dial through `net.Socket#connect`, sealed there) to anywhere not explicitly mocked or allowed **fails the test** with `X_TEST_NETWORK_SEALED`, naming the URL and the fix — every dial shares one gate, so the allow-list (`allowHost('host:port')` for a socket) and `offline()` apply to all of them — `offline()` refuses a loopback dial too (`X_TEST_NETWORK_OFFLINE`). A `node:*` refusal is the socket's `error` event, as a failed real dial is. A `mockFetch` route answers `fetch` only: a `node:http` request to a mocked host is refused, never dialled. A `Bun.udpSocket` send (and `node:dgram`, which sends through it) asks the same gate per datagram, the connected peer included: a refusal throws from `send`/`sendMany` as Bun's own UDP failures do, a refused `connect` option rejects, and `dgram` hands it to the send callback — or emits `error` when there is none. A unix socket is never sealed |
 | **Sealed names** | Every resolution path asks the same gate — `lookup`, every `resolve*`, `reverse`, `lookupService` (by `node:dns`, `node:dns/promises` or `Bun.dns`, a named import bound before the seal included), both `Resolver` classes and `Bun.dns.prefetch`: a host a `mockFetch` route names answers an address query (`lookup`, `A`, `ANY`) with `MOCKED_HOST_ADDRESS` (`11.11.11.11`, public, so an SSRF screen such as `screenDial` passes it and the dial it pins still meets the mock by its `Host`) and any other record type (`MX`, `TXT`, …) with `X_TEST_NETWORK_SEALED` — a mock declares an endpoint, not a zone; this machine, an `allowHost` name and a `lookup` of an address literal resolve for real (a `reverse` of a public address is sealed: it is a query); offline refuses every name (`X_TEST_NETWORK_OFFLINE`); any other name is `X_TEST_NETWORK_SEALED` — its fix opens with `mockFetch(…)` for an address query and with `allowHost('<name>')` for a record or reverse query, which no mock answers. A RegExp route names a host it matches at the origin or spells in its source |
 | **Fixed timezone + locale** | `UTC` and `en-US` unless a test declares otherwise; a tz-dependent bug fails deterministically |
@@ -177,6 +179,7 @@ expect(second?.body).toBe(first?.body);
 - `match`: an exact URL, a prefix ending in `*`, or a RegExp, every verb. A string may name one verb first, `'POST https://…'`. An address-literal URL carrying a `host` header also matches a route on that name, so a pinned dial answers the mock of its host.
 - `answer`: a handler, or a list of `Response | Error` answered in order with the last repeated. An `Error` is thrown. An empty list is `X_INVARIANT`.
 - `requestLog()`: `{ method, url, headers, body }[]`, in call order, refused calls and socket dials included, unredacted. Header names are lowercase. `body` is UTF-8 text or `null`; a `ReadableStream` on its way to a real server is never read and logs `null`. A stream body or a `Request`'s own is captured beside the call, never ahead of the answer: it is in the entry once it ends, `null` until then.
+- An abort: `As of 33.5` a mocked call ends as a real one does, refused with its signal's reason, whether it was aborted before it was sent or while it waits. A vendor that hangs is `mockFetch(url, () => new Promise(() => {}))`, and the code's own deadline ends it.
 
 **A vendor's answers, recorded once** — `cassette(dir, name, options)`, `As of 2026-11`. Replay is
 `mockFetch`: each recorded URL becomes one route answered in call order, so anything else is still
@@ -601,6 +604,35 @@ expect(row).toEqualRow({ id: row.id, label: 'primary', password: 'hunter2' }); /
 
 A failure names each property that differs. A server-only one is named and never printed — not its
 value, not its length.
+
+### What a call was refused with, and waiting for a condition
+
+`As of 33.5`, two functions every app had written for itself:
+
+```ts
+import { expect, failureOf, unitTest, until } from '@ultimat3/testing';
+
+declare const publish: (id: string) => Promise<void>; // yours
+declare const sent: () => readonly { to: string }[];
+
+unitTest('a draft is refused by name, and a post is announced', async () => {
+  const refused = await failureOf(publish('draft'));
+  expect(refused).toBeUltimateError('X_POST_NOT_READY');
+  expect(refused.meta?.['missing']).toEqual(['title']);
+
+  await publish('post');
+  const mail = await until(() => sent()[0]);
+  expect(mail.to).toBe('ada@example.com');
+});
+```
+
+| | |
+|---|---|
+| `failureOf(call)` | the error itself, off a promise or a function. A call that **answered** is a failed test saying what it answered: `.catch((error) => error)` hands that answer over as if it were the error |
+| `until(check, { timeout? })` | the check's first truthy answer: at once, then turns of the event loop, then every 10 ms. A throw is "not yet", so an assertion can be the check. At the bound (2 s, under bun's 5 for one test) the test fails with the check's own text and what it last answered or threw |
+
+`until` replaces a counted `await Promise.resolve()` or a sleep: a guess that is long enough on one
+machine and short on another. To show that something does **not** happen, wait for what comes after it.
 
 ## Rendering a page in a unit test
 
@@ -1098,6 +1130,7 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 |---|---|
 | a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
 | `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
+| a mock answered a `301`, `302`, `303`, `307` or `308` with a `location` to a call that did not ask for `redirect: 'manual'` | the real `fetch` follows it, or refuses it under `redirect: 'error'`: the code read an answer production never hands it. `As of 33.5` |
 | an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
 | the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only. Said in production's log too |
 | the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
@@ -1106,7 +1139,7 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 | `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
 | `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
 | `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+| a conformance suite: a driver, store or adapter of your own breaks a rule the suite gained since the last major † | it was proved before the rule existed |
 
 † `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
 too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files

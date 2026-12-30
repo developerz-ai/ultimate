@@ -29,11 +29,13 @@ import { egressInPayload } from './error-throws-session';
 import type { ScrapeEventFields } from './events';
 import { scrapeLogger, withStepEvent } from './events';
 import { guardYield } from './expect';
+import { failureLevel } from './failure-level';
 import { burnsSession, errorCode, neverRetried } from './failures';
 import { pageTimeoutMs } from './page-timeout';
 import { DEFAULT_NAVIGATION_RATE, scrapePacer } from './rate';
 import { runRecovery } from './recover';
 import { robotsGate } from './robots';
+import { safeFailure } from './safe-failure';
 import type { ScrapeDefinition, ScrapeReport } from './scrape';
 import { containsSecret } from './secret-scan';
 import { MIN_REDACTABLE_LENGTH, secretBag } from './secrets';
@@ -138,34 +140,45 @@ export async function runScrape<I, Row>(
   let sessionProxy: string | undefined;
   // Before `open()`: the time a rented browser takes to arrive is time it was held.
   const usage = usageMeter(clock);
-  const session = await driver.open({
-    name: definition.name,
-    logger,
-    runId: args.runId,
-    ...(egress === undefined ? {} : { proxy: egress }),
-    usage,
-    rules,
-    clock,
-    timeoutMs,
-    secrets,
-    // The gate reads `/robots.txt` over the network, so it gets the run's deadline, the run's
-    // cancellation and the run's exit, like every other call this package makes. Without the
-    // first two a hung origin parks every later navigation to it on one cached promise,
-    // unreachable by `ctx.signal`; without the third the read leaves from a different IP than
-    // every page load, and an origin reachable only through the proxy answers nothing — which
-    // this gate reads as "no restrictions".
-    robots: robotsGate({
-      policy: definition.robots ?? 'obey',
-      // Every hop of the read screened by the run's own host rule, as the HTTP leg's are.
-      allowHosts: rules.allowHosts,
+  // `async`, so a third-party driver that throws before it returns a promise is caught below too.
+  const open = async (): Promise<ScrapeSession> =>
+    driver.open({
+      name: definition.name,
+      logger,
+      runId: args.runId,
+      ...(egress === undefined ? {} : { proxy: egress }),
+      usage,
+      rules,
+      clock,
       timeoutMs,
+      secrets,
+      // The gate reads `/robots.txt` over the network, so it gets the run's deadline, the run's
+      // cancellation and the run's exit, like every other call this package makes. Without the
+      // first two a hung origin parks every later navigation to it on one cached promise,
+      // unreachable by `ctx.signal`; without the third the read leaves from a different IP than
+      // every page load, and an origin reachable only through the proxy answers nothing — which
+      // this gate reads as "no restrictions".
+      robots: robotsGate({
+        policy: definition.robots ?? 'obey',
+        // Every hop of the read screened by the run's own host rule, as the HTTP leg's are.
+        allowHosts: rules.allowHosts,
+        timeoutMs,
+        signal: args.ctx.signal,
+        proxy: () => sessionProxy,
+      }),
       signal: args.ctx.signal,
-      proxy: () => sessionProxy,
-    }),
-    signal: args.ctx.signal,
-    restore: restored,
-    pace: (signal) => pace(signal),
-    watchdog: definition.watchdog,
+      restore: restored,
+      pace: (signal) => pace(signal),
+      watchdog: definition.watchdog,
+    });
+  // Nothing to close and no session to save here, but the run failed all the same: its one line.
+  const session = await open().catch((raw: unknown) => {
+    const thrown = safeFailure(raw, secrets);
+    const level = failureLevel(thrown, args.ctx.signal, definition.failureLevels);
+    const used = usageFields(usage.snapshot());
+    // info: only a run somebody stopped, once per attempt (`failure-level.ts`).
+    logger[level]('scrape.failed', { step: 'open', code: errorCode(thrown), ...used });
+    throw thrown;
   });
   sessionProxy = session.proxy;
   // The VERSION of the stored record this run is on — the one it found (restorable or not), or the
@@ -173,9 +186,12 @@ export async function runScrape<I, Row>(
   // it, so a record another run on the key saved meanwhile is not destroyed by this run's failure
   // (`auth.ts`'s `stillSeen`).
   let seen = observed.seen;
+  // Where the run is, for its failure line.
+  let step: 'auth' | 'body' | 'extract' = 'body';
 
   try {
     if (definition.auth !== undefined) {
+      step = 'auth';
       const loggedIn = await withStepEvent(
         { name: 'auth', logger, clock, attempt: args.attempt },
         () =>
@@ -212,7 +228,9 @@ export async function runScrape<I, Row>(
       }
     }
 
+    step = 'body';
     const raw = await bodyWithRecovery(definition, args, session, logger, artifact, secrets);
+    step = 'extract';
     const rows = raw.map((row): Row => {
       try {
         return parse(definition.extract, row);
@@ -242,11 +260,14 @@ export async function runScrape<I, Row>(
       networkDropped,
       usage: used,
     };
-  } catch (thrown) {
+  } catch (raw) {
+    const thrown = safeFailure(raw, secrets);
     // A failed run has no report, and it was billed all the same: the counts ride the one line
-    // every failure already writes.
+    // every failure already writes. The job's own line says what comes next, never this again.
     const used = usage.snapshot(session.browserCost);
-    logger.error('scrape.failed', { code: errorCode(thrown), ...usageFields(used) });
+    const level = failureLevel(thrown, args.ctx.signal, definition.failureLevels);
+    // info: only a run somebody stopped, once per attempt (`failure-level.ts`).
+    logger[level]('scrape.failed', { step, code: errorCode(thrown), ...usageFields(used) });
     // Kept for `onSettled`, and only when somebody declared one to read it.
     if (definition.onSettled !== undefined) rememberFailedUsage(args.runId, used);
     if (errorCode(thrown) === 'X_SCRAPE_AUTH_FAILED') {
@@ -327,7 +348,9 @@ async function bodyWithRecovery<I, Row>(
       { name: 'body', logger, clock: definition.clock ?? ambientClock(), attempt: args.attempt },
       body,
     );
-  } catch (thrown) {
+  } catch (raw) {
+    // Before the hook reads it: one that asks a model sends the failure to it.
+    const thrown = safeFailure(raw, secrets);
     if (definition.recover === undefined || neverRetried(thrown)) throw thrown;
     const recovered = await runRecovery(definition.recover, {
       scrape: definition.name,

@@ -25,11 +25,12 @@ export type JobOutcome =
 export interface JobExecution {
   readonly outcome: JobOutcome;
   /**
-   * The run was cancelled after it had completed a step with a compensator: this attempt undid the
-   * last of them and ended the row `cancelled` (`cancel-end.ts`). Present, and `true`, only there.
+   * The run was cancelled: this attempt undid the last of its completed steps and ended the row
+   * (`cancel-end.ts`), or its body threw once it was, and `outcome` is what that throw would have
+   * come to. Present, and `true`, only there: nothing failed.
    *
-   * @deprecated Gone in the next major, which answers `outcome: 'cancelled'` for this run instead of
-   * `'interrupted'`. Read both until then:
+   * @deprecated Gone in the next major, which answers `outcome: 'cancelled'` for this run.
+   * Read both until then:
    * `execution.cancelled === true || (execution.outcome as string) === 'cancelled'`.
    */
   readonly cancelled?: true;

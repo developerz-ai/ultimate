@@ -1,0 +1,174 @@
+// Single responsibility: a run PARKED on a deferred tool — which of a turn's calls it waits on, the
+// reader that takes the handle off `X_AGENT_PARKED`, and the resume: the answers screened against the
+// ids the signed handle waits on, then laid beside the results that turn already had.
+//
+// The transcript up to and including the turn that asked is sent back byte for byte, so a
+// provider's prompt cache still reads it; only the message answering that turn is new. Nothing here
+// holds state: the handle is the whole wait, so it outlives the process that made it.
+
+import { isUltimateError, renderCauseValue } from '@ultimat3/core';
+import type {
+  AgentContinuation,
+  AgentToolContinuation,
+  AgentTranscript,
+  TranscriptBinding,
+} from './agent-continue';
+import { continued, screenTranscript, transcriptOf } from './agent-continue';
+import { AgentTranscriptInvalidError, PENDING_META } from './agent-errors';
+import { toolResultTurn } from './agent-transcript';
+import { isDeferredResult } from './deferred-tool';
+import type { AiContentBlock, AiMessage } from './provider';
+import { RESPOND } from './respond';
+import type { LlmToolCall, LlmToolResult } from './tools';
+
+/** What a parked run leaves: the handle to resume from, and the calls it waits on. Plain JSON. */
+export interface AgentParked {
+  readonly transcript: AgentTranscript;
+  /**
+   * The deferred calls, in the order the model made them: `id` is the `toolUseId` an answer names,
+   * `input` the arguments as the model sent them, already accepted by the tool's own `input`.
+   */
+  readonly pending: readonly LlmToolCall[];
+}
+
+/**
+ * The park `error` carries, or `undefined` when it is any other failure — or a park of a plain call,
+ * which keeps no handle (`.run()` and `.continue()` do). Read it in the `catch` around the run,
+ * store it, and end: nothing is left running.
+ */
+export function parkedOf(error: unknown): AgentParked | undefined {
+  if (!isUltimateError(error) || error.code !== 'X_AGENT_PARKED') return undefined;
+  const transcript = transcriptOf(error);
+  const pending = error.meta?.[PENDING_META];
+  return transcript === undefined || !Array.isArray(pending)
+    ? undefined
+    : { transcript, pending: pending as readonly LlmToolCall[] };
+}
+
+/**
+ * The calls of one turn a run parks on, or none. None on the run's LAST turn: no turn is left to
+ * read an answer, so asking a person for one would be asking for nothing — the call keeps its
+ * "not answered" result and the run ends at its ceiling. None either when an endpoint gave two
+ * calls of the turn one id: an answer could not say which it is for.
+ */
+export function waitingOn(
+  requested: readonly LlmToolCall[],
+  results: readonly LlmToolResult[],
+  lastTurn: boolean,
+): readonly LlmToolCall[] {
+  if (lastTurn || new Set(requested.map((call) => call.id)).size !== requested.length) return [];
+  return requested.filter((_, index) => {
+    const result = results[index];
+    return result !== undefined && isDeferredResult(result);
+  });
+}
+
+/** A resume, screened: the transcript it goes on from and the answers it brought. */
+export interface Resumed {
+  readonly prior: AgentTranscript;
+  readonly answers: readonly LlmToolResult[];
+}
+
+/**
+ * What `.continue()` was handed, screened before anything is loaded, reserved or sent: the handle
+ * (`screenTranscript`), then that what came with it is what the handle waits for — `toolResults` for
+ * a parked run, a user turn for a finished one, never the other way round. A wait is not dropped by
+ * talking past it: to call it off, answer it with `isError: true`.
+ */
+export function screenResume(
+  binding: TranscriptBinding,
+  resume: AgentContinuation | AgentToolContinuation,
+): Resumed {
+  const refuse = (reason: string, fix?: string): never => {
+    throw new AgentTranscriptInvalidError({
+      agent: binding.agent,
+      reason,
+      ...(fix === undefined ? {} : { fix }),
+    });
+  };
+  const given = 'toolResults' in resume ? resume.toolResults : undefined;
+  if ((given === undefined || resume.user !== undefined) && (resume.user ?? '').trim() === '') {
+    refuse('the user turn is empty');
+  }
+  const prior = screenTranscript(binding, resume.transcript);
+  const pending = prior.pending ?? [];
+  const shown = pending.map((id) => renderCauseValue(id)).join(', ');
+  const fix = `toolResults: [${pending.map(() => '{ toolUseId, content }').join(', ')}]   # in agent.continue(input, { transcript, toolResults }) — one per call in parkedOf(error).pending, by its id; isError: true to refuse one`;
+  if (given === undefined) {
+    return pending.length === 0
+      ? { prior, answers: [] }
+      : refuse(`it waits for the answer of tool call ${shown}, and no toolResults came`, fix);
+  }
+  if (pending.length === 0) {
+    refuse(
+      'toolResults came for a run that waits on no tool call',
+      'agent.continue(input, { transcript, user })   # a finished run goes on with a user turn',
+    );
+  }
+  const answers = (Array.isArray(given) ? given : refuse('toolResults is not a list', fix)).map(
+    (one: Partial<LlmToolResult> | null): LlmToolResult => {
+      const { toolUseId, content, isError } = one ?? {};
+      if (typeof toolUseId !== 'string' || typeof content !== 'string') {
+        return refuse('a tool result is not { toolUseId, content } with text in both', fix);
+      }
+      return { toolUseId, content, ...(isError === true ? { isError: true } : {}) };
+    },
+  );
+  const ids = answers.map((answer) => answer.toolUseId);
+  for (const id of ids) {
+    if (!pending.includes(id)) {
+      refuse(`toolResults answers ${renderCauseValue(id)}, and it waits on ${shown}`, fix);
+    }
+  }
+  if (new Set(ids).size !== ids.length) refuse('toolResults answers one call twice', fix);
+  if (ids.length !== pending.length) {
+    refuse(`toolResults answers ${ids.length} of the ${pending.length} calls it waits on`, fix);
+  }
+  return { prior, answers };
+}
+
+/** What a resume sends first: the transcript with its answers in place, or with the user turn. */
+export const resumedMessages = (
+  { prior, answers }: Resumed,
+  user: string,
+  chars: number,
+  redact: (text: string) => string,
+): readonly AiMessage[] =>
+  answers.length === 0 ? continued(prior, user) : answeredTurn(prior, answers, user, chars, redact);
+
+/**
+ * The parked transcript with its open turn answered: every result in the order the model made the
+ * calls, whichever half it came from, the unaccepted `respond` last, then `user` when there is one.
+ */
+function answeredTurn(
+  { messages }: AgentTranscript,
+  answers: readonly LlmToolResult[],
+  user: string,
+  chars: number,
+  redact: (text: string) => string,
+): readonly AiMessage[] {
+  const partial = messages.at(-1)?.role === 'user' ? messages.at(-1) : undefined;
+  const before = partial === undefined ? messages : messages.slice(0, -1);
+  const results = new Map(
+    [...blocksOf(partial), ...blocksOf(toolResultTurn(answers, chars, [], redact))].flatMap(
+      (block) => (block.type === 'tool_result' ? [[block.tool_use_id, block] as const] : []),
+    ),
+  );
+  const calls = blocksOf(before.at(-1)).flatMap((block) =>
+    block.type === 'tool_use' ? [block] : [],
+  );
+  const ordered = [
+    ...calls.filter((call) => call.name !== RESPOND),
+    ...calls.filter((call) => call.name === RESPOND),
+  ].flatMap((call) => results.get(call.id) ?? []);
+  return [
+    ...before,
+    {
+      role: 'user',
+      content: [...ordered, ...(user === '' ? [] : [{ type: 'text' as const, text: user }])],
+    },
+  ];
+}
+
+const blocksOf = (message: AiMessage | undefined): readonly AiContentBlock[] =>
+  message === undefined || typeof message.content === 'string' ? [] : message.content;

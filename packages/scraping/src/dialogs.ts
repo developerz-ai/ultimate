@@ -1,0 +1,83 @@
+// JavaScript dialogs, driver-blind: what was asked, what it was answered, and the answers a run may
+// choose. A dialog nobody answers holds the whole page: on Chrome 159 one `alert()` hung the click
+// that raised it and every call after it, until the watchdog ended the run two minutes later. So
+// one is ALWAYS answered, the moment it opens.
+
+import type { Secret } from '@ultimat3/core';
+import { isSecret, revealSecret } from '@ultimat3/core';
+import type { Ring } from './rings';
+
+export type DialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+
+/** One dialog, as `page.dialogs()` lists it. On some sites the alert IS the error report. */
+export interface PageDialog {
+  readonly type: DialogType;
+  readonly message: string;
+  /** Absent when a listener of the launcher's own answered it, which this package leaves alone. */
+  readonly answer?: 'accept' | 'dismiss' | undefined;
+  readonly at: number;
+}
+
+export type DialogRing = Ring<PageDialog>;
+
+/**
+ * What the next dialogs are answered. An `alert` has one button and no row. Left out, a question
+ * is answered NO: a run that did not expect it must not agree to it.
+ */
+export interface DialogAnswers {
+  /** Default `'dismiss'`. */
+  readonly confirm?: 'accept' | 'dismiss' | undefined;
+  /** Default `'dismiss'`. The text is typed into the dialog and never read back out of it. */
+  readonly prompt?: 'dismiss' | { readonly accept: string | Secret } | undefined;
+  /** "Leave this page?" Default `'accept'`: the run is the one that navigated. */
+  readonly beforeunload?: 'accept' | 'dismiss' | undefined;
+}
+
+/** What a driver is handed: every row answered, no `Secret`. `promptText` is what a prompt gets. */
+export interface ResolvedDialogAnswers {
+  readonly confirm: 'accept' | 'dismiss';
+  readonly prompt: 'accept' | 'dismiss';
+  readonly promptText?: string | undefined;
+  readonly beforeunload: 'accept' | 'dismiss';
+}
+
+export const DEFAULT_DIALOG_ANSWERS: ResolvedDialogAnswers = {
+  confirm: 'dismiss',
+  prompt: 'dismiss',
+  beforeunload: 'accept',
+};
+
+export function resolveDialogAnswers(answers: DialogAnswers): ResolvedDialogAnswers {
+  const prompt = answers.prompt ?? 'dismiss';
+  return {
+    confirm: answers.confirm ?? DEFAULT_DIALOG_ANSWERS.confirm,
+    beforeunload: answers.beforeunload ?? DEFAULT_DIALOG_ANSWERS.beforeunload,
+    ...(prompt === 'dismiss'
+      ? { prompt }
+      : {
+          prompt: 'accept',
+          promptText: isSecret(prompt.accept) ? revealSecret(prompt.accept) : prompt.accept,
+        }),
+  };
+}
+
+/** One dialog's answer. `promptText` rides only on an accepted prompt. */
+export interface DialogAnswer {
+  readonly answer: 'accept' | 'dismiss';
+  readonly promptText?: string | undefined;
+}
+
+/** The one decision both kinds of driver make. */
+export const answerFor = (type: DialogType, answers: ResolvedDialogAnswers): DialogAnswer => {
+  if (type === 'alert') return { answer: 'accept' };
+  const answer = answers[type];
+  return type === 'prompt' && answer === 'accept'
+    ? { answer, promptText: answers.promptText }
+    : { answer };
+};
+
+const DIALOG_TYPES: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload'];
+
+/** A type nobody knows is a question, so it gets a question's answer. */
+export const asDialogType = (raw: string | undefined): DialogType =>
+  DIALOG_TYPES.find((type) => type === raw) ?? 'confirm';

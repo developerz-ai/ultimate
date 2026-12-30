@@ -22,6 +22,10 @@ test('a drained attempt is counted as interrupted, a cancelled run as nothing', 
   const untouched = tally.snapshot();
   tally.count(attempt({ outcome: 'interrupted', cancelled: true }));
   expect(tally.snapshot()).toEqual(untouched);
+  // Nor one whose body threw as it was stopped: it kept the word for the throw.
+  tally.count(attempt({ outcome: 'dead-lettered', cancelled: true }));
+  tally.count(attempt({ outcome: 'retried', cancelled: true }));
+  expect(tally.snapshot()).toEqual(untouched);
   tally.count(attempt({ outcome: 'interrupted' }));
   expect(tally.snapshot()).toEqual({ ...untouched, interrupted: 1 });
   // Neither is a finished job, nor a failed one, in `jobs_total`.

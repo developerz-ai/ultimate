@@ -1,6 +1,6 @@
 // A bar chart of one series — clicks per day, signups per week — two stacked (done, and failed on
-// top), or n side by side over shared keys: SVG bars, HTML axis labels. Signed: a loss hangs below
-// a drawn zero line, a gap is no bar. No charting library: `<rect>` bars cost nothing to hydrate,
+// top), or n over shared keys, side by side or `stacked`: SVG bars, HTML axis labels. Signed: a loss
+// hangs below a drawn zero line, a gap is no bar. No charting library: `<rect>` bars cost nothing to hydrate,
 // so the server-rendered shell IS the chart. It stands in a `ChartFrame`: legend, hidden table.
 
 import type { JSX } from '@solidjs/web';
@@ -18,6 +18,8 @@ import {
   groupedBarRects,
   secondaryRects,
   seriesExtent,
+  stackedBarRects,
+  stackedExtent,
   valueY,
   zeroY,
 } from './bar-chart-view';
@@ -67,13 +69,19 @@ export interface BarChartPointsProps extends BarChartBase {
   tone?: Tone | undefined;
   keys?: undefined;
   series?: undefined;
+  stacked?: undefined;
 }
 
-/** n series side by side over shared keys; each series' `tone` overrides its slot colour. */
+/** n series over shared keys; each series' `tone` overrides its slot colour. */
 export interface BarChartSeriesProps extends BarChartBase {
   keys: readonly string[];
   /** `values[i]` belongs to `keys[i]`, exactly one per key — `null` for a gap. */
   series: readonly ChartSeries[];
+  /**
+   * One bar per key, each series a segment on the ones before it — runs per hour by outcome; the axis
+   * reads the total. Default off: the series stand side by side.
+   */
+  stacked?: boolean | undefined;
   points?: undefined;
   seriesLabels?: undefined;
   tone?: undefined;
@@ -119,8 +127,9 @@ export function BarChart(props: BarChartProps): JSX.Element {
   };
   const extent = (): BarExtent => {
     const also = referenceValues(props.references);
-    return props.series === undefined
-      ? barExtent(props.points, also)
+    if (props.series === undefined) return barExtent(props.points, also);
+    return props.stacked === true
+      ? stackedExtent(props.series, also)
       : seriesExtent(props.series, also);
   };
   const highlight = (index: number): boolean =>
@@ -130,7 +139,8 @@ export function BarChart(props: BarChartProps): JSX.Element {
   const marks = (): readonly BarMark[] => {
     const scale = extent();
     if (props.series !== undefined) {
-      const grid = groupedBarRects(props.keys.length, series(), scale);
+      const rectsOf = props.stacked === true ? stackedBarRects : groupedBarRects;
+      const grid = rectsOf(props.keys.length, series(), scale);
       return props.keys.flatMap((key, k) =>
         series().flatMap((one, s): BarMark[] => {
           const rect = grid[s]?.[k] ?? null;
@@ -234,7 +244,8 @@ export function BarChart(props: BarChartProps): JSX.Element {
         y={mark.rect.y}
         width={mark.rect.width}
         height={mark.rect.height}
-        rx={2}
+        rx={props.stacked === true ? 0 : 2}
+        data-stacked={props.stacked === true ? 'true' : undefined}
         data-bar={secondary ? undefined : 'true'}
         data-series={
           secondary

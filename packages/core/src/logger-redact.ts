@@ -6,7 +6,9 @@ import { renderCauseValue } from './error-render';
 import { isUltimateError } from './errors';
 import {
   addValueMatchers,
+  type FieldFrame,
   type RedactValueMatcher,
+  redactedNumber,
   redactedStrings,
   redactedValue,
 } from './redact-values';
@@ -14,6 +16,13 @@ import { isSecret, REDACTED } from './secret';
 
 /** What a `Date` this file cannot render says instead — the line survives, the value is named. */
 export const INVALID_DATE = 'an invalid Date';
+
+/**
+ * What bytes say instead of themselves. Walked as a record, a typed array is one KEY per byte: a
+ * 1 MB upload in a log field, or a `bytes()` column in a failure bundle, held the event loop for
+ * five seconds and wrote ten times its size.
+ */
+export const describeBytes = (value: ArrayBufferView): string => `[${value.byteLength} bytes]`;
 
 /** A caller's field record. Declared here, re-exported by `logger.ts`, so neither imports a cycle. */
 export interface LogFields {
@@ -170,9 +179,11 @@ export function redactKeys(keys: Iterable<string>): void {
 /**
  * Mark VALUES as secret everywhere: every match of each `pattern` becomes its `replace`, in every
  * string a log line, the monitor envelope or an error's rendering carries. The key list cannot see
- * an account number inside a message; this can. Each pattern needs `g`; one repeating a group
- * that holds a repeating quantifier, `y`, or an empty match is refused (`X_REDACT_PATTERN_UNSAFE`)
- * and the whole list with it. Call once at boot, beside `defineEnv`. The framework registers none.
+ * an account number inside a message; this can. A matcher's `when(match, path)` is told the field a
+ * match sits under and may leave it; `numbers: true` offers it number fields as text. Each pattern
+ * needs `g`; one repeating a group that holds a repeating quantifier, `y`, or an empty match is
+ * refused (`X_REDACT_PATTERN_UNSAFE`) and the whole list with it. Call once at boot, beside
+ * `defineEnv`. The framework registers none.
  */
 export function redactValues(list: readonly RedactValueMatcher[]): void {
   addValueMatchers(list);
@@ -222,9 +233,14 @@ export function isRedactedKey(key: string): boolean {
  * Degradation is per KEY, the same shape `renderMetaRecord` uses: one hostile getter must not
  * cost a reader the fields beside it.
  */
-function serialiseValue(value: unknown, depth: number): unknown {
+function serialiseValue(
+  value: unknown,
+  depth: number,
+  key: string,
+  parent: FieldFrame | undefined,
+): unknown {
   try {
-    return serialise(value, depth);
+    return serialise(value, depth, key, parent);
   } catch {
     // `instanceof`, `Object.keys` and `toJSON` are all property reads on a value the framework
     // did not build; `renderCauseValue` is the one renderer that cannot itself throw.
@@ -232,10 +248,19 @@ function serialiseValue(value: unknown, depth: number): unknown {
   }
 }
 
-function serialise(value: unknown, depth: number): unknown {
+/** `key` under `parent` is the field `value` was read from: what a `redactValues` `when` is told. */
+function serialise(
+  value: unknown,
+  depth: number,
+  key: string,
+  parent: FieldFrame | undefined,
+): unknown {
+  if (typeof value === 'string') return redactedValue(value, key, parent);
+  if (typeof value === 'number') return redactedNumber(value, key, parent) ?? value;
   // `JSON.stringify` raises a `TypeError` on a bigint, so the whole line died for one field.
-  if (typeof value === 'bigint') return renderCauseValue(value);
-  if (typeof value === 'string') return redactedValue(value);
+  if (typeof value === 'bigint') {
+    return redactedNumber(value, key, parent) ?? renderCauseValue(value);
+  }
   if (value === null || typeof value !== 'object') return value;
   // Before every other branch: a `Secret` is redacted by VALUE, so it stays redacted under a key
   // nobody listed — `{ dsn: secret(url) }` is the leak key-name redaction cannot see.
@@ -246,25 +271,40 @@ function serialise(value: unknown, depth: number): unknown {
     return Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
   }
   if (isUltimateError(value)) {
-    // `meta` is caller data under caller keys: the same key walk as a plain field, then by value.
+    // `meta` is caller data under caller keys: the same key walk as a plain field, matchers
+    // included. Everything beside it is the error's own text, rewritten by value alone.
     const json = value.toJSON();
-    return redactedStrings({ ...json, meta: serialiseValue(json.meta, depth + 1) });
+    const frame: FieldFrame = { key, parent };
+    const own = redactedStrings({ ...json, meta: undefined }, frame);
+    return { ...own, meta: serialiseValue(json.meta, depth + 1, 'meta', frame) };
   }
-  if (value instanceof Error) return { name: value.name, message: redactedValue(value.message) };
+  if (value instanceof Error) {
+    return { name: value.name, message: redactedValue(value.message, 'message', { key, parent }) };
+  }
+  if (ArrayBuffer.isView(value)) return describeBytes(value);
   if (depth >= 6) return '[depth-limit]';
-  if (Array.isArray(value)) return value.map((item) => serialiseValue(item, depth + 1));
+  // A list adds no name: `ids[0]` is still the field `ids`.
+  if (Array.isArray(value)) {
+    return value.map((item) => serialiseValue(item, depth + 1, key, parent));
+  }
   const source = value as Record<string, unknown>;
+  const frame: FieldFrame = { key, parent };
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(source)) {
-    out[key] = isRedactedKey(key) ? REDACTED : entryValue(source, key, depth);
+  for (const name of Object.keys(source)) {
+    out[name] = isRedactedKey(name) ? REDACTED : entryValue(source, name, depth, frame);
   }
   return out;
 }
 
 /** One field. The `try` covers the property READ — `serialiseValue` above is already total. */
-function entryValue(source: Record<string, unknown>, key: string, depth: number): unknown {
+function entryValue(
+  source: Record<string, unknown>,
+  key: string,
+  depth: number,
+  parent: FieldFrame | undefined,
+): unknown {
   try {
-    return serialiseValue(source[key], depth + 1);
+    return serialiseValue(source[key], depth + 1, key, parent);
   } catch {
     return 'a value that cannot be read';
   }
@@ -281,7 +321,7 @@ export function redactFields(fields: LogFields): Record<string, unknown> {
   // `Object.keys` before the values, so the read of each value is its own guarded step: a field
   // record is the caller's object, and enumerating it eagerly threw on the first hostile getter.
   for (const key of ownKeys(source)) {
-    out[key] = isRedactedKey(key) ? REDACTED : entryValue(source, key, 0);
+    out[key] = isRedactedKey(key) ? REDACTED : entryValue(source, key, 0, undefined);
   }
   return out;
 }

@@ -16,6 +16,7 @@ import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import { redisTier } from './redis';
 import { BUST_PAGE_SIZE, rejoinBuckets, TAG_GRACE_MS } from './redis-buckets';
+import { DEFAULT_REDIS_COMMAND_TIMEOUT_MS } from './redis-deadline';
 import { tag } from './tags';
 import type { CacheTier } from './tiers';
 import { cacheStack, nowMs } from './tiers';
@@ -396,7 +397,7 @@ describe.skipIf(!hasRedis)(
         }
       };
 
-      test('CLIENT KILL: the read is its load inside 50 ms, recorded, and the next one hits', async () => {
+      test('CLIENT KILL: the read is its load at once, recorded, and the next one hits', async () => {
         const failures: CacheTierFailureEvent[] = [];
         const off = subscribe('cache.tier_failure', (event) => void failures.push(event.payload));
         // core's client, the one the tier takes when none is handed in, on a path of its own. It is
@@ -414,8 +415,10 @@ describe.skipIf(!hasRedis)(
           const stack = cacheStack([tier]);
           const started = performance.now();
           expect(await stack.read('outage-feed', () => Promise.resolve('loaded'))).toBe('loaded');
-          expect(performance.now() - started).toBeLessThan(50);
+          // The refusal is the proof that nothing was queued for the reconnect; the limit, that the
+          // tier's own deadline did not have to end it. 50 ms was missed by a loaded machine, at 56.
           expect(failures[0]?.message).toContain('offline queue is disabled');
+          expect(performance.now() - started).toBeLessThan(DEFAULT_REDIS_COMMAND_TIMEOUT_MS);
 
           await until(
             async () =>

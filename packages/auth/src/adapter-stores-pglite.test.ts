@@ -170,6 +170,25 @@ describe.each(ADAPTERS)('%s', (_name, make) => {
     expect((await adapter.findUserById(ADA))?.passwordHash).toBe('h2');
   });
 
+  test('a second factor is written, codes and all, only over the one that was read', async () => {
+    const adapter = await make();
+    const first = { mfaSecret: 'x1.first', recoveryCodeHashes: ['a', 'b'] };
+    const second = { mfaSecret: 'x1.second', recoveryCodeHashes: ['c'] };
+    const none = { mfaSecret: null, recoveryCodeHashes: [] };
+    await adapter.updateUser(ADA, none);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.other', first)).toBeNull();
+    expect(await adapter.replaceSecondFactor?.(ADA, null, first)).toMatchObject({
+      id: ADA,
+      ...first,
+    });
+    // Read before that write: nothing of it lands, and the codes are still the first one's.
+    expect(await adapter.replaceSecondFactor?.(ADA, null, second)).toBeNull();
+    expect(await adapter.findUserById(ADA)).toMatchObject(first);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.first', second)).toMatchObject(second);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.second', none)).toMatchObject(none);
+    expect(await adapter.replaceSecondFactor?.(crypto.randomUUID(), null, first)).toBeNull();
+  });
+
   test('a patch decided for one org is not written once the account is in another', async () => {
     const adapter = await make();
     const roles = async () => (await adapter.findUserById(ADA))?.roles;

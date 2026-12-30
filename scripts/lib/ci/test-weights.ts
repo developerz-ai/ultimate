@@ -6,7 +6,7 @@
 // why: Bun ships no path-join primitive.
 import { join } from 'node:path';
 import type { Timings } from '../../../packages/cli/src/verify-shard';
-import { shardFiles } from '../../../packages/cli/src/verify-shard';
+import { costBy, shardFiles } from '../../../packages/cli/src/verify-shard';
 
 /** Repo-relative: the file every gate shard passes to `--timings`, and the slow-test guard reads. */
 export const WEIGHTS_FILE = 'scripts/lib/ci/test-weights.json';
@@ -201,8 +201,7 @@ export async function readMeasuredParts(
 
 /**
  * Each shard's summed cost over every step's corpus (`{ step: files }`), dealt as the gate deals:
- * by the weights (`weighted`) or round-robin. A file the weights do not know costs their median
- * over that step's files, as in `shardFiles`.
+ * by the weights (`weighted`) or round-robin, each file at what the dealer itself takes it to cost.
  */
 export function predictedLoads(
   corpus: Readonly<Record<string, readonly string[]>>,
@@ -212,15 +211,7 @@ export function predictedLoads(
 ): number[] {
   const loads = Array.from({ length: total }, () => 0);
   for (const files of Object.values(corpus)) {
-    const known = files
-      .map((file) => (Object.hasOwn(weights, file) ? weights[file] : undefined))
-      .filter(finiteMs)
-      .sort((a, b) => a - b);
-    const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
-    const cost = (file: string): number => {
-      const ms = Object.hasOwn(weights, file) ? weights[file] : undefined;
-      return finiteMs(ms) ? ms : median;
-    };
+    const cost = costBy(files, weights);
     for (let index = 1; index <= total; index += 1) {
       const dealt = shardFiles(files, { index, total }, weighted ? weights : undefined).files;
       loads[index - 1] = (loads[index - 1] as number) + dealt.reduce((s, f) => s + cost(f), 0);

@@ -109,6 +109,22 @@ const wire = (request: Stated, at: number) => ({
   enqueuedBy: request.enqueuedBy,
 });
 
+/** `JobDriver.holderIds`: the resolve alone, before anything is inserted. It reads no input. */
+export async function pgHolderIds(
+  exec: PgExecutor,
+  requests: readonly EnqueueRequest[],
+): Promise<readonly (string | undefined)[]> {
+  if (requests.length === 0) return [];
+  const asked = requests.map(({ id, name, idempotencyKey, tenantId }, ord) => ({
+    ...{ ord, id, name, idempotencyKey, tenantId },
+  }));
+  const found = await exec.query<Resolved>(SQL_ENQUEUE_MANY_RESOLVE, [JSON.stringify(asked)]);
+  const ids = new Map(
+    found.filter((row) => row.stopping !== true).map((row) => [Number(row.ord), row.id]),
+  );
+  return requests.map((_, ord) => ids.get(ord));
+}
+
 /**
  * `enqueueMany` over `exec`. `enqueueOne` is the driver's own `enqueue`, for the one request
  * whose answer moved between the two statements. Answers in request order.

@@ -3,9 +3,13 @@
 // stored in the clear. One writer, one reader, and the one-shot that seals what predates them.
 
 import { isSealed, openText, type SealKeySource, seal } from '@ultimat3/core';
-import type { UserStore } from './adapter';
+import type { UserPatch, UserStore } from './adapter';
+import { sweepAfterCommit } from './after-commit';
+import type { Auth } from './auth';
 import { authWriteFailed, mfaSecretInvalid, mfaSecretUnsealed } from './errors';
 import { base32Decode } from './mfa';
+import { owesFactor } from './mfa-enrolment';
+import { endUserSessions } from './session-events';
 
 /** The slice of the seam this file reads and writes — what a CLI holding only a database can supply. */
 export interface MfaSecretStore {
@@ -16,25 +20,54 @@ export interface MfaSecretStore {
 export const MFA_SECRET_PURPOSE = 'auth:x_users.mfa_secret';
 
 /**
- * Enrolment's write: the base32 secret `enrolTotp` answered, sealed, onto the user's row. The
- * ONLY way a secret should reach `x_users.mfa_secret` — a value written past this is refused by
- * every reader until `sealMfaSecrets` has sealed it.
+ * A secret as the column holds it. One nothing can derive a code from is refused before it is sealed:
+ * sealed, it would be an opaque value nobody could tell was a lockout.
+ */
+export async function sealedTotpSecret(
+  secret: string,
+  keys: SealKeySource,
+  asker: string,
+): Promise<string> {
+  if (typeof secret !== 'string' || base32Decode(secret).length === 0) {
+    throw mfaSecretInvalid(asker);
+  }
+  return await seal(secret, { ...keys, purpose: MFA_SECRET_PURPOSE });
+}
+
+/**
+ * The bare write: the base32 secret, sealed, onto the user's row, for an import or a script. A page a
+ * person enrols on calls `confirmTotpEnrolment`, which asks for a code and keeps their session. A value
+ * written past the two is refused by every reader until `sealMfaSecrets` has sealed it.
+ *
+ * Which session is enrolling is not said here. So for somebody `mfa.requiredFor` names, who had no
+ * authenticator, EVERY session ends and any recovery code made before is dropped: a session held back
+ * would otherwise be opened by an enrolment it had no part in. Anybody else's stand, as they always did.
  */
 export async function saveTotpSecret(
-  auth: MfaSecretStore,
+  auth: Auth | MfaSecretStore,
   userId: string,
   secret: string,
   keys: SealKeySource = {},
 ): Promise<void> {
-  // A secret nothing can derive a code from is refused before it is sealed: sealed, it would be
-  // an opaque value nobody could tell was a lockout.
-  if (typeof secret !== 'string' || base32Decode(secret).length === 0) {
-    throw mfaSecretInvalid('saveTotpSecret');
+  const mfaSecret = await sealedTotpSecret(secret, keys, 'saveTotpSecret');
+  if ('sessions' in auth) {
+    const user = await auth.adapter.findUserById(userId);
+    if (user !== null && (await owesFactor(auth.mfa, user))) {
+      sweepAfterCommit(auth.adapter, userId, null);
+      await endUserSessions(auth.adapter, userId, null);
+      await store(auth, userId, { mfaSecret, recoveryCodeHashes: [] });
+      // And what was opened between the two, on the account as it was.
+      await endUserSessions(auth.adapter, userId, null);
+      return;
+    }
   }
-  const sealed = await seal(secret, { ...keys, purpose: MFA_SECRET_PURPOSE });
-  const user = await auth.adapter.updateUser(userId, { mfaSecret: sealed });
-  if (user === null) throw authWriteFailed('updateUser', 'x_users');
+  await store(auth, userId, { mfaSecret });
 }
+
+const store = async (auth: MfaSecretStore, userId: string, patch: UserPatch): Promise<void> => {
+  const user = await auth.adapter.updateUser(userId, patch);
+  if (user === null) throw authWriteFailed('updateUser', 'x_users');
+};
 
 /**
  * The base32 secret behind a stored value. A value that is not sealed is REFUSED, never read as

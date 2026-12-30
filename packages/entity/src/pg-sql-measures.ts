@@ -6,7 +6,7 @@ import { identifier, join, type SqlFragment, sql } from '@ultimat3/db';
 import { moneyColumns } from './column';
 import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
-import type { PlannedMeasure } from './measures';
+import { isCount, type PlannedMeasure } from './measures';
 import { columnRef, conditions, predicatesSql, type ReadShape } from './pg-sql';
 import { averageSql } from './pg-sql-aggregate';
 import type { Predicate, QueryPlan } from './tenancy';
@@ -40,6 +40,8 @@ const measureSql = <Row>(
   switch (measure.fn) {
     case 'count':
       return sql`count(${target})${filter}`;
+    case 'countDistinct':
+      return sql`count(distinct ${target})${filter}`;
     case 'sum':
       return sql`sum(${target})${filter}`;
     case 'avg':
@@ -77,26 +79,31 @@ const unitsOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, property
 const isMoney = (measure: PlannedMeasure): boolean => measure.column?.$meta.kind === 'money';
 
 /**
- * One row: `m<i>` per measure as TEXT (decoded by the column's kind, as `aggregate()` decodes),
- * and `u<i>` beside every money measure that sums or compares — a count of money has no unit.
+ * The select list: `m<i>` per measure as TEXT (decoded by the column's kind, as `aggregate()`
+ * decodes), and `u<i>` beside every money measure that sums or compares — a count has no unit.
  */
+export const measureOutputs = <Row>(
+  entity: EntityCore<Row>,
+  measures: readonly PlannedMeasure[],
+): readonly SqlFragment[] =>
+  measures.flatMap((measure, index) => {
+    const property = measure.property;
+    const money = isMoney(measure);
+    const path = property === undefined ? undefined : money ? `${property}.minor` : property;
+    const value = sql`${measureSql(entity, measure, path)}::text as ${identifier(valueAlias(index))}`;
+    if (!money || isCount(measure.fn) || property === undefined) return [value];
+    return [value, sql`${unitsOf(entity, measure, property)} as ${identifier(unitAlias(index))}`];
+  });
+
+/** One row holding every measure over the rows the chain matched. */
 export const measuresStatement = <Row>(
   entity: EntityCore<Row>,
   plan: QueryPlan,
   shape: ReadShape,
   measures: readonly PlannedMeasure[],
-): SqlFragment => {
-  const outputs = measures.flatMap((measure, index) => {
-    const property = measure.property;
-    const money = isMoney(measure);
-    const path = property === undefined ? undefined : money ? `${property}.minor` : property;
-    const value = sql`${measureSql(entity, measure, path)}::text as ${identifier(valueAlias(index))}`;
-    if (!money || measure.fn === 'count' || property === undefined) return [value];
-    return [value, sql`${unitsOf(entity, measure, property)} as ${identifier(unitAlias(index))}`];
-  });
-  return sql`select ${join(outputs)} from ${identifier(entity.$table)} where ${conditions(
+): SqlFragment =>
+  sql`select ${join(measureOutputs(entity, measures))} from ${identifier(entity.$table)} where ${conditions(
     entity,
     plan,
     shape,
   )}`;
-};

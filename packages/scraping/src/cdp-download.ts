@@ -37,13 +37,14 @@ export interface DownloadCatcher {
    * A TRIGGER happened — a click, a key, a navigation (`cdp-target.ts`). Every file that began
    * before it is dropped: it belongs to an earlier trigger nobody asked about, or to a `download()`
    * that already timed out, and handing it to this one is an answer off by one from then on.
+   * `page` is the tab it happened on: a `blob:` its script mints can be read there.
    */
-  mark(): void;
+  mark(page: CdpPageLike): void;
   /**
    * The NEWEST file begun since the last trigger, every older one cleared — the file the last
    * click produced, the same answer the offline drivers give — or `X_SCRAPE_DOWNLOAD_TIMEOUT`.
    */
-  next(timeoutMs: number, url: string): Promise<ScrapeDownloadFile>;
+  next(timeoutMs: number, url: string, signal?: AbortSignal): Promise<ScrapeDownloadFile>;
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -134,6 +135,7 @@ export function downloadCatcher(init: {
   // one before the begin.
   let sequence = 0;
   let trigger = 0;
+  let triggered = init.page;
   const ready: { readonly stamp: number; readonly file: ScrapeDownloadFile }[] = [];
   const finish = (stamp: number, file: ScrapeDownloadFile): void => {
     if (stamp < trigger) return;
@@ -157,7 +159,7 @@ export function downloadCatcher(init: {
       return;
     }
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return;
-    const encoded = await init.page.evaluate(blobReadExpression(url, maxBytes));
+    const encoded = await triggered.evaluate(blobReadExpression(url, maxBytes));
     if (typeof encoded === 'string') finish(stamp, { filename, bytes: bytesOf(encoded, true) });
   };
 
@@ -197,11 +199,12 @@ export function downloadCatcher(init: {
       // per download nobody deletes. `eventsEnabled` is what makes `downloadWillBegin` fire.
       await session.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true });
     },
-    mark(): void {
+    mark(page): void {
+      triggered = page;
       trigger = ++sequence;
       ready.length = 0;
     },
-    async next(timeoutMs, url): Promise<ScrapeDownloadFile> {
+    async next(timeoutMs, url, signal): Promise<ScrapeDownloadFile> {
       const budget = deadline(init.clock, timeoutMs, 'page.download()');
       for (;;) {
         // Newest wins and the rest are cleared, so a second `download()` with no new trigger
@@ -210,7 +213,7 @@ export function downloadCatcher(init: {
         ready.length = 0;
         if (newest !== undefined) return newest.file;
         if (budget.expired()) throw downloadTimeout(timeoutMs, url);
-        await init.clock.sleep(Math.min(POLL_MS, budget.remainingMs()));
+        await init.clock.sleep(Math.min(POLL_MS, budget.remainingMs()), signal);
       }
     },
   };

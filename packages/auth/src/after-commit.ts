@@ -4,7 +4,7 @@
 // Inside `withTransaction` a write is committed by the outermost one, so the look is taken there again.
 
 import { asyncContext, isUltimateError, logger, retry, runToCompletion } from '@ultimat3/core';
-import { currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
+import { beforeAnswer, currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
 import type { AuthSession, SessionStore } from './adapter';
 import { endSession } from './session-events';
 
@@ -23,23 +23,32 @@ const isTransaction = (client: DbClient): client is DbTx =>
 export const clientNow = (client: DbClient): DbClient =>
   LOOKING.get() === true && isTransaction(client) ? client.origin : client;
 
-/**
- * `look` once the transaction open here has committed: at once, in the order asked for, and never after
- * a rollback. Nothing with no transaction open, where the caller's own look came after its write. Nobody
- * awaits it, so the request's end does not end it, and a failure is the log's.
- */
-function afterCommit(userId: string, look: () => Promise<unknown>): void {
-  currentTx()?.onCommit(() => {
-    LOOKING.run(true, () => runToCompletion(() => retry(look, AGAIN))).catch((error: unknown) => {
-      logger.error('auth.session.check_after_commit_failed', {
-        userId,
-        // The code alone: a store's own words may carry what was asked of it.
-        code: isUltimateError(error) ? error.code : undefined,
-        fix: "await revokeUserSessions(auth, userId, '<why>')   // a session opened on the password or the account as it was may still be live",
-      });
+/** `look`, asked again while the store is away. The request's end does not end it, and a failure is the log's. */
+async function taken(userId: string, look: () => Promise<unknown>): Promise<void> {
+  try {
+    await LOOKING.run(true, () => runToCompletion(() => retry(look, AGAIN)));
+  } catch (error) {
+    logger.error('auth.session.check_after_commit_failed', {
+      userId,
+      // The code alone: a store's own words may carry what was asked of it.
+      code: isUltimateError(error) ? error.code : undefined,
+      fix: "await revokeUserSessions(auth, userId, '<why>')   // a session opened on the password or the account as it was may still be live",
     });
-  });
+  }
 }
+
+/** How long whoever made the change waits for a store that does not answer. The change itself is made. */
+export const LISTED_WITHIN_MS = 2_000;
+
+const atMost = async (ms: number, ended: Promise<unknown>): Promise<void> => {
+  const late = Promise.withResolvers<void>();
+  const timer = setTimeout(late.resolve, ms);
+  try {
+    await Promise.race([ended, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 /**
  * A look that waits for the open transaction, and the sessions of its user written there since: what a
@@ -91,18 +100,26 @@ export function checkAfterCommit(
   const here = wait(tx, { userId, ids, sweep: false });
   const kept = (one: string): boolean =>
     [...here].some((look) => look.sweep && look.userId === userId && look.ids.has(one));
-  afterCommit(userId, async () => {
-    if (await check()) return;
-    for (const one of ids) if (!kept(one)) await endSession(store, { id: one, userId });
+  // Nobody awaits it: it ends sessions it knows by id, whatever was opened since.
+  tx.onCommit(() => {
+    void taken(userId, async () => {
+      if (await check()) return;
+      for (const one of ids) if (!kept(one)) await endSession(store, { id: one, userId });
+    });
   });
 }
 
 /**
  * The second sweep of a change that ends a user's sessions, for one made inside a transaction: whoever
  * signed in while it was open saw the account as it was, and no sweep inside it can count on seeing
- * them. It ends what its first statement finds, sent as the COMMIT is answered, but for what this
- * transaction opened after the change (a reset that signs the person in) and `keepSessionId`: a sign-in
- * with the new password comes after that statement.
+ * them. It ends what its first list finds, but for what this transaction opened after the change (a reset
+ * that signs the person in) and `keepSessionId`.
+ *
+ * A list tells no session of the new password from one of the old, so it has to come first: the caller of
+ * `withTransaction` is not answered before it is, and whoever is told that the password is new signs in
+ * after it, on this server or another. Not covered: a sign-in with the new password by somebody who did not
+ * wait to be told, and one after a store that gave no list in `LISTED_WITHIN_MS`. Either may have to be made
+ * again. What was opened on the account as it was ends in every case.
  */
 export function sweepAfterCommit(
   store: Pick<SessionStore, 'listSessions' | 'deleteSession'>,
@@ -113,9 +130,15 @@ export function sweepAfterCommit(
   if (tx === undefined) return;
   const ids = new Set(keepSessionId === null ? [] : [keepSessionId]);
   wait(tx, { userId, ids, sweep: true });
-  let found: readonly AuthSession[] | undefined;
-  afterCommit(userId, async () => {
-    found ??= await store.listSessions(userId);
-    for (const session of found) if (!ids.has(session.id)) await endSession(store, session);
+  beforeAnswer(async () => {
+    const listed = Promise.withResolvers<void>();
+    let found: readonly AuthSession[] | undefined;
+    const swept = taken(userId, async () => {
+      found ??= await store.listSessions(userId);
+      listed.resolve();
+      for (const session of found) if (!ids.has(session.id)) await endSession(store, session);
+    });
+    // The list and not the deletes, which know their sessions by id. Or the end of it all, with no list.
+    await atMost(LISTED_WITHIN_MS, Promise.race([listed.promise, swept]));
   });
 }

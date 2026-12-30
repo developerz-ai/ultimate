@@ -22,7 +22,7 @@ import { flagBool, parseScriptArgs } from './lib/args';
 import { olderMajor, servingTag } from './lib/dist-tag';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
-import { ONLY_LATEST_MAJOR } from './lib/release-preflight';
+import { compareReleaseVersions, ONLY_LATEST_MAJOR } from './lib/release-preflight';
 import { repoRoot, run } from './lib/run';
 import type { Workspace } from './lib/workspaces';
 import { listWorkspaces, publishFloorFindings, publishOrder } from './lib/workspaces';
@@ -250,12 +250,14 @@ const dispatch = (version: string): string =>
 
 const behindFix = (state: PublishState): string => {
   const tag = `v${state.version}`;
+  // No tag by hand: release-tag.yml cuts it from a green release commit, and a red one is not released.
   if (state.tagged === false) {
-    return `git tag -a ${tag} -m ${tag} && git push origin ${tag} && gh release create ${tag} --verify-tag --notes "${tag}"   # PUBLISHING.md "Ongoing releases" steps 2–3, once ci.yml is green on the bump commit; the Release triggers the publish`;
+    return `gh run list --workflow release-tag.yml --limit 5   # ci.yml's green run on the release commit tags it and starts the publish; that run red, or a cut step that failed: docs/ops/maintainer-runbooks/release-commit-red.md`;
   }
-  const alone = `   # when the run aborts EPUBLISHCONFLICT on a sibling already at ${state.version}, publish this one alone: npm publish -w ${state.name} --access public --provenance=false`;
-  if (state.tagged === true) return `${dispatch(state.version)}${alone}`;
-  return `git ls-remote --exit-code --tags origin refs/tags/${tag} && ${dispatch(state.version)}${alone}`;
+  // The run again, for a half-published set too: release.yml skips every package npm already holds.
+  const again = `${dispatch(state.version)}   # it skips the packages npm already holds`;
+  if (state.tagged === true) return again;
+  return `git ls-remote --exit-code --tags origin refs/tags/${tag} && ${again}`;
 };
 
 const behindFinding = (state: PublishState): Finding => ({
@@ -300,8 +302,19 @@ const latestSplitFinding = (state: PublishState): Finding | undefined =>
           code: 'X_REGISTRY_LATEST_DRIFT',
           at: state.name,
           cause: `${state.name}@${state.version} is on the registry and attested, but npm's default latest tag is ${state.latest ?? 'none'} — so npm install and bunx create-ultimate resolve ${state.latest ?? 'none'}, not the version this tree stamps`,
-          fix: `npm dist-tag add ${quoteArg(state.name)}@${quoteArg(state.version)} latest   # when ${state.latest ?? 'none'} is the real release instead, bump the tree: bun run scripts/release.ts --bump patch`,
+          fix: latestFix(state),
         };
+
+/**
+ * A `latest` newer than the tree is most often a checkout that did not pull, and the tag command
+ * would then take every install back a release: the pull leads, and the tag is a person's to move.
+ */
+const latestFix = ({ name, version, latest }: PublishState): string => {
+  const move = `npm dist-tag add ${quoteArg(name)}@${quoteArg(version)} latest`;
+  return latest !== undefined && latest !== 'none' && compareReleaseVersions(latest, version) > 0
+    ? `git switch main && git pull --ff-only && bun run scripts/registry-audit.ts --json   # still ${version} on main's tip: ${latest} is no release of this tree; bump past it (bun run scripts/release.ts --bump patch), or a person moves the tag: ${move}`
+    : move;
+};
 
 /** Whether the audited tag names the stamped version — two public version strings, no secret. */
 const servedStamped = ({ served, version }: PublishState): boolean => served === version;

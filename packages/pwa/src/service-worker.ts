@@ -35,7 +35,7 @@ import type { VapidConfig } from './push';
 import { pushSource } from './push';
 import type { RouteRule } from './route-rules';
 import { assetRules, routeRules, staticPagePatterns } from './route-rules';
-import type { PwaRoute } from './strategies';
+import type { PwaRoute, StrategyName } from './strategies';
 import { NETWORK_SOURCE, STRATEGY_FN_NAMES, STRATEGY_SOURCE } from './strategies';
 import { assertBuildId, cacheNamespace } from './version-skew';
 
@@ -138,7 +138,10 @@ export function generateServiceWorker(
     ...(config.precacheWarnBytes === undefined ? {} : { warnBytes: config.precacheWarnBytes }),
   });
 
-  const usedStrategies = [...new Set(rules.map((rule) => rule.strategy))].sort();
+  const copyFirst = rules.some(answersFromCopy);
+  // A refresh of a copy-first page is answered by the network first, whatever else uses that one.
+  const used: readonly StrategyName[] = copyFirst ? ['network-first'] : [];
+  const usedStrategies = [...new Set([...used, ...rules.map((rule) => rule.strategy)])].sort();
   // This build's caches only: an earlier build's files are the server's to keep (`assets.retain`).
   const retained = [buildId];
 
@@ -153,7 +156,7 @@ export function generateServiceWorker(
     offlineFallbackSource(fallback, config.localePrefixes ?? []),
     precacheFillSource(),
     activateBlock(),
-    fetchBlock(fallback.personalPages),
+    fetchBlock(fallback.personalPages, copyFirst),
     messageBlock(hasCapability(capabilities, 'backgroundSync')),
   ];
 
@@ -172,6 +175,12 @@ export function generateServiceWorker(
     warnings: precache.warnings,
   };
 }
+
+/** The strategies that answer a page from the kept copy while the network could. */
+const COPY_FIRST: readonly StrategyName[] = ['cache-first', 'stale-while-revalidate'];
+
+const answersFromCopy = (rule: RouteRule): boolean =>
+  rule.asset !== true && COPY_FIRST.includes(rule.strategy);
 
 function header(buildId: string): string {
   // `x build`, `As of 2026-08-27`, and it took until then to become true. This said
@@ -336,10 +345,23 @@ const SKEW_STATUS = 409;
  * Still needed after the install block's `skipWaiting()` (22.3.2): that removes the WAITING half,
  * but the server can roll forward before the browser has fetched the new `sw.js` at all, and a
  * worker from before 22.3.2 is the one answering in between.
+ *
+ * `copyFirst`: some page is answered from its copy while the network could. What such a page needs is
+ * emitted for it alone, so any other app's worker is byte for byte what it was.
  */
-function fetchBlock(personalPages: PersonalPages): string {
+function fetchBlock(personalPages: PersonalPages, copyFirst: boolean): string {
   // Only the mode that keeps a member's pages has to know who answered.
   const told = personalPages === 'last-member' ? '.then(whose(event))' : '';
+  const strategies = copyFirst
+    ? `
+// A refresh() asks for the page as it is now, after a write or a release: never for the kept copy.
+const COPY_FIRST=new Set(${JSON.stringify(COPY_FIRST.map((name) => STRATEGY_FN_NAMES[name]))});
+const strategyOf=(rule,req)=>COPY_FIRST.has(rule.s)&&req.headers.has(OFFLINE_REFRESH_HEADER)?networkFirst:STRATEGIES[rule.s];`
+    : '';
+  const pick = copyFirst ? 'strategyOf(rule,req)' : 'STRATEGIES[rule.s]';
+  // A copy answers before the preload does, and then nothing else listens to it: offline it rejects
+  // into nobody, and online it is where a new build is noticed (seenBuild), once the page is drawn.
+  const heardOut = copyFirst ? '\n  if(pre)event.waitUntil(pre.catch(()=>{}));' : '';
   return `
 function ruleFor(url){
   for(const r of ROUTE_RULES){if(new RegExp(r.p).test(url.pathname))return r}
@@ -350,7 +372,7 @@ ${pagesCacheSource(personalPages)}
 const STRATEGIES={cacheFirst:typeof cacheFirst==='function'?cacheFirst:null,
   networkFirst:typeof networkFirst==='function'?networkFirst:null,
   staleWhileRevalidate:typeof staleWhileRevalidate==='function'?staleWhileRevalidate:null,
-  networkOnly:typeof networkOnly==='function'?networkOnly:null};
+  networkOnly:typeof networkOnly==='function'?networkOnly:null};${strategies}
 self.addEventListener('fetch',(event)=>{
   const req=event.request;
   if(req.method!=='GET')return;
@@ -362,14 +384,14 @@ self.addEventListener('fetch',(event)=>{
   if(asset!==undefined)return event.respondWith(precachedAsset(req,asset));
   const rule=ruleFor(url);
   if(!rule)return passThrough(event);
-  const fn=STRATEGIES[rule.s];
+  const fn=${pick};
   if(!fn)return passThrough(event);
   // Every proxied DOCUMENT carries the client's build id so the server can detect skew. An asset
   // goes as the browser asked: a no-cors request's headers cannot be extended.
   const tagged=rule.a?req:new Request(req,{headers:withBuild(req.headers)});
   // A navigation's preload is the browser's own request, so it carries no build id: skew is read
   // off the ANSWER instead (seenBuild), which is the new build's document in one round trip.
-  const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;
+  const pre=req.mode==='navigate'&&event.preloadResponse?Promise.resolve(event.preloadResponse).then((r)=>{if(r)seenBuild(r);return r}):undefined;${heardOut}
   const answer=fn(tagged,cacheName(rule.c),fallbackFor(rule,req),(p)=>event.waitUntil(p),pre).then((res)=>{if(!rule.a&&FROM_NETWORK.has(res))heard(res);return healSkew(req,res)})${told};
   event.respondWith(answer);
   // After the answer, never before it: a visit THIS build served is when a missing entry can be had.

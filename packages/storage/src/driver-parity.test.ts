@@ -177,24 +177,26 @@ describe('put refuses what its disk cannot honour', () => {
     expect(fake.headersOf.get(KEY)?.['x-amz-server-side-encryption']).toBe('AES256');
   });
 
-  test('metadata and cacheControl are STORED by both; only the local disk reads them back', async () => {
-    // The write half agrees: the local disk keeps both in its sidecar, the s3 disk sends them as
-    // `x-amz-meta-*` / `Cache-Control` on a signed PUT (it used to refuse, `X_NOT_IMPLEMENTED`,
-    // while `Bun.S3Client` was its only transport). Both report them on the returned object.
-    //
-    // KNOWN DIVERGENCE on the read half, pinned: `get()`/`stat()` on s3 go through Bun's HEAD,
-    // whose `stat()` exposes no user metadata and no cache-control — so they are absent there,
-    // never invented. The day the read moves onto the signed wire, the s3 line fails.
+  test('metadata and cacheControl are stored by both, and both read them back', async () => {
+    // One divergence is the wire's own: a header name has no case, so s3 answers a metadata name
+    // lower-case however `put()` spelled it, and the local sidecar keeps the spelling. No `client`:
+    // an injected one answers for itself, and the disk under test is the one production builds.
     const options = { cacheControl: 'public, max-age=60', metadata: { uploadedBy: 'user-1' } };
-    const signedS3 = s3Driver({ bucket: 'b', client: fake, fetch: fake.fetch, env: FAKE_ENV });
-    for (const disk of [local, signedS3]) {
-      const object = await disk.put(KEY, bytesOf('x'), options);
-      expect(object.cacheControl).toBe('public, max-age=60');
-      expect(object.metadata).toEqual({ uploadedBy: 'user-1' });
+    const signedS3 = s3Driver({ bucket: 'b', fetch: fake.fetch, env: FAKE_ENV });
+    for (const [disk, name] of [
+      [local, 'uploadedBy'],
+      [signedS3, 'uploadedby'],
+    ] as const) {
+      const put = await disk.put(KEY, bytesOf('x'), options);
+      expect([put.cacheControl, put.metadata]).toEqual([options.cacheControl, options.metadata]);
+      const ranged = await disk.get(KEY, { range: [0, 0] });
+      for (const object of [await disk.stat(KEY), (await disk.get(KEY)).object, ranged.object]) {
+        expect([object?.cacheControl, object?.metadata]).toEqual([
+          'public, max-age=60',
+          { [name]: 'user-1' },
+        ]);
+      }
     }
-    expect((await local.get(KEY)).object.metadata).toEqual({ uploadedBy: 'user-1' });
-    expect((await signedS3.get(KEY)).object.metadata).toBeUndefined();
-    expect(fake.headersOf.get(KEY)?.['x-amz-meta-uploadedby']).toBe('user-1');
   });
 
   test('a locked object: the local disk refuses the delete, s3 hands it to the provider', async () => {

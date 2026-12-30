@@ -388,7 +388,7 @@ describe('unit · the scaffolded image installs from manifests, not from source'
     expect(copies).toEqual(['COPY --from=manifests /app ./', 'COPY bun.lock ./']);
     // ...and the manifests stage keeps exactly the files the install reads.
     expect(stage(dockerfile, 'manifests')).toContain(
-      "find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' -delete",
+      "find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' ! -name '*.patch' -delete",
     );
   });
 

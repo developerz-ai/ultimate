@@ -8,7 +8,7 @@ import {
   lineAsShown,
   redactedText,
 } from '../../packages/cli/src/verify-stalled-redact';
-import { type FailedTest, failedTests } from '../flake-hunt-parse';
+import { type FailedTest, failedTests, fileSections } from '../flake-hunt-parse';
 import type { Finding } from './log';
 
 /** The last `lines` of `output`. All of it is cut first: half of a credential is what no rule knows. */
@@ -26,17 +26,22 @@ const issueName = (name: string): string =>
 /**
  * The failing tests `output` names. They are read out of it as it was printed, for a line that hides
  * the rest would hide who failed.
+ *
+ * Cut one test file at a time: a value left open hides the rest of what ITS file printed, and Bun's
+ * next header ends it. Cut as one text, a suite of thousands of files showed no failure at all, for
+ * one of them always prints a line that reads like an open value.
  */
-export function issueFailures(output: string): readonly FailedTest[] {
-  const failed = failedTests(output);
-  if (failed.length === 0) return failed;
-  const asShown = lineAsShown(output, redactedText(output));
-  return failed.map((one) => ({
-    file: issueName(one.file),
-    test: issueName(one.test),
-    excerpt: one.excerpt.split('\n').map(asShown).join('\n'),
-  }));
-}
+export const issueFailures = (output: string): readonly FailedTest[] =>
+  fileSections(output).flatMap((section) => {
+    const failed = failedTests(section);
+    if (failed.length === 0) return [];
+    const asShown = lineAsShown(section, redactedText(section));
+    return failed.map((one) => ({
+      file: issueName(one.file),
+      test: issueName(one.test),
+      excerpt: one.excerpt.split('\n').map(asShown).join('\n'),
+    }));
+  });
 
 /** A finding of the run's own document, each field cut as output is: a check may quote what was printed. */
 export const issueFinding = ({ code, cause, fix }: Finding): Finding => ({

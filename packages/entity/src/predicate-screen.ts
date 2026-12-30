@@ -8,7 +8,7 @@ import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { type EntityError, invariantViolated } from './errors';
 import { isOperator, operatorUnknown } from './operator';
-import { isGroup, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
+import { isGroup, isHop, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { settledOperand } from './predicate-operand';
 import { getEntity } from './registry';
 import { sealedFields } from './sealed';
@@ -29,7 +29,7 @@ export const screenPredicates = <Row>(
       screenPredicates(entity, orMembers(predicate));
       continue;
     }
-    if (predicate.op === 'via') {
+    if (isHop(predicate)) {
       screenVia(entity, predicate);
       continue;
     }
@@ -89,7 +89,7 @@ export const settledWhere = (
 ): readonly Predicate[] =>
   where.map((leaf) => {
     if (isGroup(leaf)) return { ...leaf, value: settledWhere(entity, orMembers(leaf), lost) };
-    if (leaf.op !== 'via') {
+    if (!isHop(leaf)) {
       return settledOperand(entity, leaf, lost && ((each, emptied) => lost(entity, each, emptied)));
     }
     const hop = viaValue(leaf);
@@ -134,7 +134,7 @@ const leafColumns = (where: readonly Predicate[]): readonly string[] =>
   where.flatMap((predicate) =>
     isGroup(predicate)
       ? leafColumns(orMembers(predicate))
-      : predicate.op === 'via'
+      : isHop(predicate)
         ? [predicate.column]
         : [predicate.column.split('.')[0] ?? predicate.column],
   );

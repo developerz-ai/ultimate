@@ -13,6 +13,14 @@ export const CONSUMED_ONLY: Readonly<Record<string, string>> = Object.freeze({
     "why: every Table is entity's tableFor over a Repo (query.ts), reached as database()'s or db's handle; an app's store implements the Repo port (defineDriver), whose new members stay optional (repo.ts), never Table",
   '@ultimat3/db#PostgresClient':
     "why: every PostgresClient is postgresClient()'s (client.ts), and no app, the dummy apps and @ultimat3/testing included, builds one — they hold the one postgresClient() returns; what an app may implement is the narrower port it extends (DbClient, ReservableClient, ListeningClient, CopyInClient), never the pool's own handle",
+  '@ultimat3/scraping#ScrapePage':
+    "why: every ScrapePage is pageOverTarget()'s (page-over-target.ts); a third-party driver implements ScrapeTarget, whose new members are optional, and an app's test doubles are partial casts",
+  '@ultimat3/scraping/adapter#ScrapePage':
+    'why: the same interface at the entry a driver is written against, which hands a ScrapeTarget in and gets this page back',
+  '@ultimat3/ai#AgentCheckpoint':
+    "why: every AgentCheckpoint is agent()'s (agent-checkpoint.ts), handed to the app's onCheckpoint, which reads it; nothing takes one back",
+  '@ultimat3/entity#ReadAggregates':
+    "why: the aggregates of every chain tableFor builds (read-aggregates.ts), as Table's; an app's store implements the Repo port, whose aggregateBy is optional",
 });
 
 export const isConsumedOnly = (specifier: string, name: string): boolean =>

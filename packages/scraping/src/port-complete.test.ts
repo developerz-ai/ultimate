@@ -18,6 +18,7 @@ const HTML_A = `<html><body>
   <select id="sort"><option value="new">Newest</option></select>
   <button id="go" aria-label="Run search">Go</button>
   <button id="export" type="button">Export</button>
+  <button id="print" type="button">Print</button>
   <iframe name="login" src="/login"></iframe>
 </body></html>`;
 const FRAME_HTML = '<input id="user" name="user">';
@@ -28,24 +29,33 @@ const recording: PageRecording = {
   evaluate: { '1 + 1': '2' },
   frames: { login: FRAME_HTML },
   downloads: { '#export': 'orders.csv:a,b' },
+  popups: { '#print': '/print' },
 };
+const PRINT = { url: 'https://shop.test/print', html: '<h1>Print</h1>' };
 
 interface Subject {
   readonly name: string;
   readonly target: ScrapeTarget;
   /** Makes the browser produce a file, the way the driver's own trigger would. */
   readonly trigger: () => Promise<void>;
+  /** Makes the page open a tab. */
+  readonly openTab: () => Promise<void>;
 }
 
 const html = (): Subject => {
   const target = htmlTarget({
     driver: 'fake',
-    lookup: (url) => Promise.resolve(url === URL_A ? recording : undefined),
+    lookup: (url) => Promise.resolve([recording, PRINT].find((page) => page.url === url)),
     rules: { allowHosts: ['shop.test'] },
     clock: frozenClock(),
     source: 'port-complete',
   });
-  return { name: 'fake', target, trigger: () => target.click('#export') };
+  return {
+    name: 'fake',
+    target,
+    trigger: () => target.click('#export'),
+    openTab: () => target.click('#print'),
+  };
 };
 
 const cdp = async (): Promise<Subject> => {
@@ -78,6 +88,7 @@ const cdp = async (): Promise<Subject> => {
         contentType: 'text/csv',
         disposition: 'attachment; filename="orders.csv"',
       }),
+    openTab: async () => browser.emitPage('popup', await fakeCdpBrowser(PRINT).newPage()),
   };
 };
 
@@ -141,6 +152,16 @@ const PAGE_CALLS: PageCalls = {
     await subject.trigger();
     const file = await t.download({ timeoutMs: 1_000 });
     expect([file.filename, new TextDecoder().decode(file.bytes)]).toEqual(['orders.csv', 'a,b']);
+  },
+  dialogs: (t) => expect(t.dialogs?.entries()).toEqual([]),
+  answerDialogs: (t) => {
+    if (t.answerDialogs === undefined) expect.unreachable('no answerDialogs()');
+    t.answerDialogs({ confirm: 'accept', prompt: 'dismiss', beforeunload: 'accept' });
+  },
+  popup: async (t, subject) => {
+    await subject.openTab();
+    const tab = await t.popup?.({ timeoutMs: 1_000 });
+    expect([tab?.url(), (await tab?.query('h1'))?.[0]?.text]).toEqual([PRINT.url, 'Print']);
   },
   session: (t) => t.session(),
   restore: async (t) => t.restore(await t.session()),

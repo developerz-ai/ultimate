@@ -52,6 +52,8 @@ const OUTCOME_BY_KIND = Object.freeze<Record<PolicyKind, (policy: PolicyTree) =>
     deny: () => 'denied',
     // `can()` denies with X_UNAUTHENTICATED before its predicate, for every permission.
     permission: () => 'unauthenticated',
+    // `signedIn()` refuses nobody signed in the same way.
+    'signed-in': () => 'unauthenticated',
     // First non-allowance wins, left to right — `and`'s own short-circuit.
     and: (policy) => {
       for (const child of policy.children) {

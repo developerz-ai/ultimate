@@ -2,8 +2,9 @@
 // bound on the queue and not on memory: every drain moved the whole queue into a promise chain
 // behind the hung POST, so 100k spans exported with `maxQueueSize: 2048` were all retained.
 
-import { describe, expect, test } from 'bun:test';
-import type { MetricCollection } from './metrics';
+import { describe, expect, jest, test } from 'bun:test';
+import { installLogSink } from './logger';
+import { collectMetrics, type MetricCollection } from './metrics';
 import { otlpMetricExporter } from './otlp-metric-exporter';
 import { otlpSpanExporter } from './otlp-span-exporter';
 import type { ReadableSpan } from './telemetry';
@@ -154,5 +155,47 @@ describe('a stalled collector', () => {
     await exporter.flush();
     expect(collector.bodies).toHaveLength(2);
     expect(collector.bodies[1]).toContain('"asDouble":10000');
+  });
+});
+
+describe('what a full queue drops is said', () => {
+  test('counted by signal, one line while it lasts and one when it ends', async () => {
+    const lines: Record<string, unknown>[] = [];
+    const release = installLogSink((line) => lines.push(JSON.parse(line)));
+    const collector = stalledCollector();
+    const droppedNow = (): number =>
+      collectMetrics()
+        .metrics.find((metric) => metric.descriptor.name === 'otlp_dropped_total')
+        ?.points.find((point) => point.attributes['signal'] === 'traces')?.value ?? 0;
+    const said = (msg: string) => lines.filter((line) => line['msg'] === msg);
+    const before = droppedNow();
+    jest.useFakeTimers();
+    try {
+      const exporter = otlpSpanExporter({
+        endpoint: 'http://collector:4318/v1/traces',
+        maxQueueSize: 10,
+        maxBatchSize: 5,
+        flushIntervalMs: 1_000,
+        timeoutMs: 60_000,
+        fetch: collector.fetch,
+      });
+      // Five in flight, ten queued, and the other eighty-five gone.
+      for (let index = 0; index < 100; index += 1) exporter.export(span(index));
+      jest.advanceTimersByTime(1_000);
+      expect(droppedNow() - before).toBe(85);
+      expect(said('otlp queue overflow')).toMatchObject([
+        { level: 'warn', signal: 'traces', dropped: 85, maxQueueSize: 10, maxBatchSize: 5 },
+      ]);
+      expect(said('otlp queue overflow recovered')).toEqual([]);
+      jest.advanceTimersByTime(1_000);
+      expect(said('otlp queue overflow')).toHaveLength(1);
+      expect(said('otlp queue overflow recovered')).toHaveLength(1);
+      collector.release();
+      await exporter.shutdown();
+      expect(droppedNow() - before).toBe(85);
+    } finally {
+      jest.useRealTimers();
+      release();
+    }
   });
 });

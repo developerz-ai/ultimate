@@ -5,7 +5,7 @@ import '../theme/ambient';
 import { describe, expect, test } from 'bun:test';
 import { byTag, renderNodes, withAttr } from '@ultimat3/core/render-nodes';
 import { UI_ERROR_CODES } from '../errors';
-import { Tabs } from './Tabs';
+import { stripShift, Tabs } from './Tabs';
 
 const items = [
   { id: 'profile', label: 'Profile' },
@@ -34,6 +34,13 @@ describe('Tabs, link mode', () => {
     expect(withAttr(nodes, 'aria-current', 'page').map((a) => a.props['href'])).toEqual([
       '/settings/billing',
     ]);
+  });
+
+  test('the strip moves only as far as the tab is outside it, on either side', () => {
+    const box = { left: 100, right: 300 };
+    expect(stripShift(box, { left: 120, right: 200 })).toBe(0);
+    expect(stripShift(box, { left: 40, right: 90 })).toBe(-60);
+    expect(stripShift(box, { left: 280, right: 360 })).toBe(60);
   });
 
   test('a non-string href is X_UI_INVALID_VALUE', () => {

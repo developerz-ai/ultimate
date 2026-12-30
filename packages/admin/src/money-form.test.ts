@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, keyedFingerprint, runWithContext, userActor } from '@ultimat3/core';
 import { clearRegistry, database, entity, memoryDriver, money, text, uuid } from '@ultimat3/entity';
+import { FRAMEWORK_CATALOGS, registerCatalog } from '@ultimat3/i18n';
 import {
   defineRoles,
   knownPermissions,
@@ -230,15 +231,37 @@ describe('unit · an amount that cannot be read is refused, never guessed', () =
   });
 });
 
-// Pinned from wiki/Known-Gaps.md: the sentence is the parser's own, and no catalog holds it.
-test('known gap: the reason beside a refused amount is the same English in every locale', async () => {
-  const id = await planAt({ minor: 100, currency: 'USD' });
-  for (const locale of ['en', 'es']) {
-    const form = { ...(await drawn(id, locale)), price: 'abc' };
-    expect((await ask(edit(id), locale, form)).html).toContain(
-      'the amount typed could not be read as USD',
-    );
-  }
+describe('unit · the reason beside a refused amount', () => {
+  // What an app's boot registers for a locale it ships.
+  beforeAll(() => {
+    registerCatalog('es', FRAMEWORK_CATALOGS['es'] ?? {});
+  });
+
+  const refusedIn = async (locale: string, price: string): Promise<string> => {
+    const id = await planAt({ minor: 100, currency: 'USD' });
+    return (await ask(edit(id), locale, { ...(await drawn(id, locale)), price })).html;
+  };
+
+  test("is a sentence in the operator's language, naming what was typed", async () => {
+    const said = {
+      en: ['is not part of an amount here', 'The most this amount in USD takes: 2'],
+      es: ['no forma parte de un importe aquí', 'El máximo para este importe en USD: 2'],
+    };
+    for (const [locale, [mark, places]] of Object.entries(said)) {
+      const comma = locale === 'en' ? '.' : ',';
+      expect(await refusedIn(locale, '12a')).toContain(`“a” ${mark}`);
+      expect(await refusedIn(locale, `19${comma}999`)).toContain(places ?? '');
+      // Never the parser's own line, which is a developer's, and never a key nobody translated.
+      expect(await refusedIn(locale, 'abc')).not.toContain('could not be read as');
+      expect(await refusedIn(locale, 'abc')).not.toContain('⟦money');
+    }
+  });
+
+  test('what was typed is text in it, whatever it spells', async () => {
+    const html = await refusedIn('en', '1<img src=x>');
+    expect(html).toContain('“&lt;”');
+    expect(html).not.toContain('<img src=x>');
+  });
 });
 
 describe('unit · a form keeps the meaning it was drawn with', () => {
@@ -329,8 +352,11 @@ describe('unit · a form keeps the meaning it was drawn with', () => {
       expect(refused.status).toBe(422);
       expect(await priceOf(id)).toEqual(USD);
       expect(refused.html).toContain('aria-invalid="true"');
-      // It names the notation of the box it is beside, never the one it refused.
-      expect(refused.html).toContain(`for example ${shown}`);
+      // It names the notation of the box it is beside, never the one it refused, and by key: this app
+      // has the framework's English alone.
+      expect(refused.html).toContain(
+        locale === 'en' ? `for example ${shown}` : '⟦admin.error.amount-minor-units⟧',
+      );
       expect(refused.html).not.toContain('expected integer');
 
       const again = (await browserForm(refused.html)).entries;

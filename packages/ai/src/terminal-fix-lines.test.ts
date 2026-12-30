@@ -13,6 +13,7 @@ import {
 } from './answer-errors';
 import { LlmOutputInvalidError } from './errors';
 import { AI_ERROR_RETRY } from './errors-retry';
+import { SCHEMA_MISS } from './wire';
 
 const billed = {
   usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
@@ -26,6 +27,8 @@ const TERMINAL = [
   new LlmToolArgumentsError({ provider: 'p', model: 'm', tool: 'respond', chars: 9, billed }),
   new AgentTranscriptInvalidError({ agent: 'a@1', reason: 'r' }),
   new AiProviderUnexpectedError({ provider: 'p', model: 'm', reason: 'weird', billed }),
+  new AiProviderUnexpectedError({ provider: 'p', model: 'm', reason: SCHEMA_MISS, billed }),
+  new LlmTruncatedError({ prompt: 'p@1', maxTokens: 100, reason: 'model_context_window_exceeded' }),
 ];
 
 describe('a terminal failure never advises a retry policy', () => {

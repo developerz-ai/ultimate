@@ -62,11 +62,15 @@ describe('unit · registry-audit.yml runs daily and holds the write its alarm ne
     expect(workflow.on?.schedule?.[0]?.cron).toBe('17 6 * * *');
   });
 
-  test('nothing at the top; contents: read + issues: write on the job whose steps need them', () => {
+  test('nothing at the top; on the job, what its steps need and no more', () => {
     expect(workflow.permissions).toEqual({});
     // The label and the issue are written by steps of the audit job; its block without
     // `issues: write` would break both with nothing else red.
-    expect(workflow.jobs?.['audit']?.permissions).toEqual({ contents: 'read', issues: 'write' });
+    expect(workflow.jobs?.['audit']?.permissions).toEqual({
+      contents: 'read',
+      issues: 'write',
+      actions: 'read',
+    });
   });
 
   test('every --label the step writes is the one the health row reads', () => {

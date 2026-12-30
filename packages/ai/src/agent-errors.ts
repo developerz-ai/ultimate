@@ -3,6 +3,7 @@
 // titles and the single `registerErrorCodes` call stay in ./error-codes.
 
 import { UltimateError } from '@ultimat3/core';
+import type { LlmToolCall } from './tools';
 
 /**
  * The loop asked for the same tool calls and read the same results, turn after turn.
@@ -126,3 +127,26 @@ export class AgentContextExhaustedError extends UltimateError {
     });
   }
 }
+
+/**
+ * The run ended because the model called a deferred tool (`inProcessTool({ defer: true })`), whose
+ * answer comes from outside it. Thrown because every way of calling an agent — a plain call, its
+ * route, a job, another agent's tool — is owed an `output` and there is none yet; `.run()` and
+ * `.continue()` put the signed handle on it, and `parkedOf(error)` reads both halves back.
+ */
+export class AgentParkedError extends UltimateError {
+  constructor(input: { agent: string; pending: readonly LlmToolCall[]; kept: boolean }) {
+    const waiting = input.pending.map((call) => call.name).join(', ');
+    super({
+      code: 'X_AGENT_PARKED',
+      cause: `agent "${input.agent}" stopped to wait for ${input.pending.length === 1 ? 'the answer' : `${input.pending.length} answers`} of a deferred tool (${waiting})`,
+      fix: input.kept
+        ? 'const parked = parkedOf(error)   # store parked.transcript and parked.pending; when the answer is known: agent.continue(input, { transcript, toolResults: [{ toolUseId, content }] })'
+        : 'agent.run(input, { ctx })   # instead of agent(input): .run() leaves the handle parkedOf(error) reads; for a job or a route that cannot, store it from onCheckpoint',
+      meta: { agent: input.agent, [PENDING_META]: input.pending },
+    });
+  }
+}
+
+/** The `meta` key `X_AGENT_PARKED` lists the calls it waits on under. */
+export const PENDING_META = 'pending';

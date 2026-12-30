@@ -96,6 +96,7 @@ export type {
 } from './scope';
 export { policyScope, scoped } from './scope';
 export { decidesWithoutRow, scopedFix } from './scope-fix';
+export { signedIn } from './signed-in';
 export type {
   DenialStatus,
   HttpDenial,

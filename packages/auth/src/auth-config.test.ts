@@ -26,9 +26,9 @@ describe('defineAuth', () => {
   });
 
   /**
-   * `mfa: { required: true }` reads as "this deployment requires a second factor" and nothing in
-   * this package could ever have made it true: `login()` branches on `user.mfaSecret` alone, so an
-   * un-enrolled user was handed a fully-privileged session under it. A declaration whose guarantee
+   * `mfa: { required: true }` reads as "this deployment requires a second factor" and never made it
+   * true: `login()` branches on `user.mfaSecret` alone, so an un-enrolled user was handed a
+   * fully-privileged session under it (`requiredFor` is the rule that holds). A declaration whose guarantee
    * cannot be shown to hold is refused where it is made — `assertAuthLimiterPolicy`, called three
    * lines above it in `defineAuth`, is the same refusal for the same reason.
    */
@@ -44,8 +44,8 @@ describe('defineAuth', () => {
     // from a config that set it must read a refusal about `required`, not an unknown-key error
     // about a field that was deleted.
     expect(error?.cause).toContain('required');
-    // The fix has to be executable: it names the check an app writes instead.
-    expect(error?.fix).toContain('mfaSecret');
+    // The fix has to be executable: it names the rule that does hold.
+    expect(error?.fix).toStartWith('defineAuth({ mfa: { requiredFor: () => true } })');
   });
 });
 

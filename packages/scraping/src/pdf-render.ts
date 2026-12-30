@@ -225,14 +225,19 @@ export function chromePdfRenderer(options: ChromePdfRendererOptions = {}): PdfRe
     ),
     clock: () => options.clock ?? ambientClock(),
   });
-  const launch =
-    options.launch ??
-    (() => launchFoundChrome(process.env, timeoutMs, pdfLaunchOptions(timeoutMs, options.sandbox)));
+  // The fence pauses no WebSocket and nothing a page loads ahead of a click, so the browser is
+  // also launched able to dial the route's host and no other.
+  const launch = (url: string): Promise<PdfBrowser> =>
+    options.launch?.() ??
+    launchFoundChrome(process.env, timeoutMs, {
+      ...pdfLaunchOptions(timeoutMs, options.sandbox),
+      onlyHosts: [new URL(url).hostname],
+    });
   return {
     async render(request) {
       const release = await slots.acquire(request.signal);
       try {
-        return await renderOn(await launch(), request, timeoutMs);
+        return await renderOn(await launch(request.url), request, timeoutMs);
       } finally {
         release();
       }

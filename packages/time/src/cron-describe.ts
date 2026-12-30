@@ -45,7 +45,7 @@ export function describeCron(
   const tag = assertLocale(locale);
   const cron = parseCronOnce(expression);
   if (cron.seconds.length !== 1 || cron.seconds[0] !== 0) throw cronNotDescribable(cron);
-  const list = new Intl.ListFormat(tag, { style: 'long', type: 'conjunction' });
+  const list = listFormatter(tag, 'conjunction');
   const segments: string[] = [];
 
   const minuteStep = uniformStep(cron.minutes, 60);
@@ -100,7 +100,7 @@ function clockTimes(
   if (times.length <= MAX_LISTED_TIMES) return list.format(times);
   // A cut list is not a closed one, so it drops the conjunction: `… and 09:25` would promise
   // 09:25 is the last time there is. `unit` is ICU's comma-only list for exactly that reason.
-  const open = new Intl.ListFormat(locale, { style: 'long', type: 'unit' });
+  const open = listFormatter(locale, 'unit');
   const shown = open.format(times.slice(0, MAX_LISTED_TIMES));
   return `${shown} ${fill(phrases.andMore, { n: times.length - MAX_LISTED_TIMES })}`;
 }
@@ -133,10 +133,19 @@ function fill(template: string, vars: Readonly<Record<string, string | number>>)
  * `@ultimat3/money`'s formatter all need the same rule, and a hazard documented in one file is a
  * hazard every other one repeats.
  *
- * Both caches are fed the canonical `tag` by `describeCron` alone, never a caller string.
+ * All three caches are fed the canonical `tag` by `describeCron` alone, never a caller string.
  */
 const monthFormatters = new Map<string, Intl.DateTimeFormat>();
 const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+const listFormatters = new Map<string, Intl.ListFormat>();
+
+const listFormatter = (tag: string, type: 'conjunction' | 'unit'): Intl.ListFormat =>
+  cachedFormatter(
+    listFormatters,
+    `${tag}|${type}`,
+    () => new Intl.ListFormat(tag, { style: 'long', type }),
+  );
 
 function monthName(month: number, locale: string): string {
   const formatter = cachedFormatter(

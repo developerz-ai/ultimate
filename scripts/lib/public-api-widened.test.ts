@@ -47,13 +47,34 @@ describe('unit · a member reviewed as accepting more', () => {
     ).toEqual(['member `value` changed its type']);
   });
 
-  test('every row names a member the lock holds at exactly the reviewed type', async () => {
+  test('an alias reviewed whole is let through at that one hash, and judged again at the next', () => {
+    const alias = (hash: string): ApiSymbol => ({
+      hash,
+      shape: { kind: 'declaration', keyword: 'type', head: hash.slice(0, 8) },
+    });
+    const rows = { '@ultimat3/x#Fn': { code: 'b'.repeat(16), why: 'why: one more word' } };
+    const was = alias('a'.repeat(16));
+    const reviewed = alias('b'.repeat(16));
+    const later = alias('c'.repeat(16));
+    expect(withWidened('@ultimat3/x', 'Fn', was, reviewed, rows)).toEqual(reviewed);
+    expect(withWidened('@ultimat3/x', 'Fn', was, later, rows)).toEqual(was);
+    expect(withWidened('@ultimat3/y', 'Fn', was, reviewed, rows)).toEqual(was);
+  });
+
+  test('every row names a type the lock holds exactly as reviewed', async () => {
     const lock = parseLock(await Bun.file(`${repoRoot()}/${LOCK_PATH}`).json());
     if (typeof lock === 'string') return expect.unreachable(lock);
     const stale = Object.entries(WIDENED).filter(([key, { code, why }]) => {
-      const [, specifier = '', symbol = '', member = ''] = /^(.+)#(\w+)\.(\w+)$/.exec(key) ?? [];
-      const shape = own(own(lock.entries, specifier), symbol)?.shape;
-      const held = shape?.kind === 'members' ? own(shape.members, member) : undefined;
+      const [, specifier = '', symbol = '', member] = /^(.+)#(\w+)(?:\.(\w+))?$/.exec(key) ?? [];
+      const entry = own(own(lock.entries, specifier), symbol);
+      const shape = entry?.shape;
+      const members = shape?.kind === 'members' ? shape.members : undefined;
+      const held =
+        member === undefined
+          ? entry?.hash
+          : members === undefined
+            ? undefined
+            : own(members, member);
       return held !== code || !why.startsWith('why: ');
     });
     expect(stale).toEqual([]);

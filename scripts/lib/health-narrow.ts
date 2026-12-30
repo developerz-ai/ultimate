@@ -91,7 +91,11 @@ export function narrowCiDoc(value: unknown): CiDoc | undefined {
   };
 }
 
-/** Runs out of a `gh run list` / `x ci` document; an entry with no readable conclusion is dropped. */
+/**
+ * Runs out of a `gh run list` / `x ci` document; an entry with no readable conclusion is dropped. `gh`
+ * prints `""` for a run still going, where `x ci` and the API say null: read as it stood, it was a run
+ * that had ended, and not in `success`.
+ */
 export function narrowRuns(value: unknown): readonly RunRow[] {
   return (Array.isArray(value) ? value : []).flatMap((one) => {
     const row = rec(one);
@@ -99,7 +103,7 @@ export function narrowRuns(value: unknown): readonly RunRow[] {
     if (row === undefined || !(conclusion === null || typeof conclusion === 'string')) return [];
     return [
       {
-        conclusion,
+        conclusion: conclusion === '' ? null : conclusion,
         status: str(row['status']),
         headSha: str(row['headSha']),
         event: str(row['event']),

@@ -11,6 +11,7 @@ import { useUi } from '../theme/context';
 import styles from './Dialog.module.scss';
 import { IconButton } from './IconButton';
 import { modalDialog } from './modal-dialog';
+import { slotOnce } from './slot-once';
 
 export interface DialogProps {
   open: boolean;
@@ -26,6 +27,7 @@ export interface DialogProps {
 }
 
 export function Dialog(props: DialogProps): JSX.Element {
+  const footer = slotOnce(() => props.footer);
   const ui = useUi();
   const titleId = useId('dialog-title');
   let element: HTMLDialogElement | undefined;
@@ -72,9 +74,7 @@ export function Dialog(props: DialogProps): JSX.Element {
           </IconButton>
         </header>
         <div class={styles['body']}>{props.children}</div>
-        {props.footer === undefined ? null : (
-          <footer class={styles['footer']}>{props.footer}</footer>
-        )}
+        {footer() === undefined ? null : <footer class={styles['footer']}>{footer()}</footer>}
       </div>
     </dialog>
   );

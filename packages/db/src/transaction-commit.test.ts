@@ -1,17 +1,37 @@
 // Single responsibility: `onCommit` — work that must happen only once a transaction's writes are
 // durable. The dev row observer reported a write the moment the repository made it, so a live
-// query saw a row its transaction then rolled back.
+// query saw a row its transaction then rolled back. And `beforeAnswer`, the same for a read the caller of
+// `withTransaction` waits for.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { installLogSink } from '@ultimat3/core';
 import { setDbClient } from './client';
+import { dbUnavailable } from './errors';
 import { recordingClient } from './fake';
+import { reservableOver } from './fake-reservable-fixture';
 import { withTransaction } from './transaction';
+import { beforeAnswer } from './transaction-answer';
 
 beforeEach(() => {
   setDbClient(recordingClient());
 }); // The ambient client is process state: left installed, the next file on a shared worker
 // starts with this file's fake as its `db()`.
 afterEach(() => setDbClient(undefined));
+
+/** `after` and the message of each effect that failed while `run` did. */
+const failedDuring = async (run: () => Promise<void>): Promise<readonly string[]> => {
+  const said: string[] = [];
+  const restore = installLogSink((line) => said.push(line));
+  try {
+    await run();
+  } finally {
+    restore();
+  }
+  return said
+    .filter((line) => line.includes('db.transaction.effect_failed'))
+    .map((line) => JSON.parse(line) as { after: string; error: string })
+    .map(({ after, error }) => `${after}: ${error}`);
+};
 
 describe('onCommit', () => {
   test('fires after COMMIT, in registration order, and not before', async () => {
@@ -48,17 +68,33 @@ describe('onCommit', () => {
     expect(fired).toEqual(['kept']);
   });
 
-  test('a throwing effect does not fail a transaction that already committed', async () => {
+  test('a throwing effect does not fail a transaction that already committed, and is said', async () => {
     const fired: string[] = [];
-    const answer = await withTransaction(async (tx) => {
-      tx.onCommit(() => {
-        throw new RangeError('observer failed');
+    const said = await failedDuring(async () => {
+      const answer = await withTransaction(async (tx) => {
+        tx.onCommit(() => {
+          throw new RangeError('observer failed');
+        });
+        tx.onCommit(() => fired.push('still'));
+        return 42;
       });
-      tx.onCommit(() => fired.push('still'));
-      return 42;
+      expect(answer).toBe(42);
     });
-    expect(answer).toBe(42);
     expect(fired).toEqual(['still']);
+    expect(said).toEqual([expect.stringMatching(/^commit: .*observer failed/)]);
+  });
+
+  test('a throwing undo leaves the caller the error that rolled it back, and is said', async () => {
+    const said = await failedDuring(async () => {
+      const failed = withTransaction(async (tx) => {
+        tx.onRollback(() => {
+          throw dbUnavailable('undo failed');
+        });
+        throw dbUnavailable('the unit of work failed');
+      });
+      await expect(failed).rejects.toThrow('the unit of work failed');
+    });
+    expect(said).toEqual([expect.stringMatching(/^rollback: .*undo failed/)]);
   });
 
   test('a straggler registering after COMMIT runs at once; after ROLLBACK it is dropped', async () => {
@@ -74,5 +110,83 @@ describe('onCommit', () => {
     }).catch(() => undefined);
     late?.(() => fired.push('after-rollback'));
     expect(fired).toEqual(['after-commit']);
+  });
+});
+
+describe('beforeAnswer', () => {
+  /** Long past any turn of the loop a finished transaction still owes. */
+  const turns = async (): Promise<void> => {
+    for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(0);
+  };
+
+  test('holds the answer until it has ended, with the connection already back in the pool', async () => {
+    const said: string[] = [];
+    const { client: pinned, pins } = reservableOver(recordingClient());
+    const { promise: go, resolve: open } = Promise.withResolvers<void>();
+    const answered = withTransaction(
+      async (tx) => {
+        beforeAnswer(async () => {
+          said.push(`started, ${pins.releases} released`);
+          await go;
+          said.push('ended');
+        });
+        tx.onCommit(() => said.push('committed'));
+      },
+      { client: pinned },
+    ).then(() => said.push('answered'));
+    await turns();
+    expect(said).toEqual(['committed', 'started, 1 released']);
+    open();
+    await answered;
+    expect(said).toEqual(['committed', 'started, 1 released', 'ended', 'answered']);
+  });
+
+  test("is not run after a rollback, a savepoint's included, nor outside a transaction", async () => {
+    const ran: string[] = [];
+    const ask = (name: string) => beforeAnswer(async () => ran.push(name));
+    await withTransaction(async () => {
+      ask('root rolled back');
+      throw dbUnavailable('the unit of work failed');
+    }).catch(() => undefined);
+    await withTransaction(async () => {
+      await withTransaction(async () => ask('savepoint kept'));
+      await withTransaction(async () => {
+        ask('savepoint rolled back');
+        throw dbUnavailable('savepoint rolled back');
+      }).catch(() => undefined);
+      expect(ran).toEqual([]);
+    });
+    ask('no transaction');
+    await turns();
+    expect(ran).toEqual(['savepoint kept']);
+  });
+
+  test('one that fails changes neither the answer nor the others, and is said', async () => {
+    const ran: string[] = [];
+    const said = await failedDuring(async () => {
+      const answer = await withTransaction(async () => {
+        beforeAnswer(async () => {
+          throw dbUnavailable('the read failed');
+        });
+        beforeAnswer(async () => ran.push('still'));
+        return 42;
+      });
+      expect(answer).toBe(42);
+    });
+    expect(ran).toEqual(['still']);
+    expect(said).toEqual([expect.stringMatching(/^commit: .*the read failed/)]);
+  });
+
+  test('asked for by a promise the body forgot to await, it still runs', async () => {
+    const ran: string[] = [];
+    const { promise: go, resolve: open } = Promise.withResolvers<void>();
+    let forgotten: Promise<void> | undefined;
+    await withTransaction(async () => {
+      forgotten = go.then(() => beforeAnswer(async () => ran.push('late')));
+    });
+    open();
+    await forgotten;
+    await turns();
+    expect(ran).toEqual(['late']);
   });
 });

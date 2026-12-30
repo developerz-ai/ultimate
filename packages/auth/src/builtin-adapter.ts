@@ -30,7 +30,6 @@ import {
   type Row,
   SESSION_WITH_USER_COLUMNS,
   sessionWithUserOf,
-  text,
   toAccount,
   toSession,
   toUser,
@@ -40,6 +39,12 @@ import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { onPrimary } from './primary-client';
+import {
+  mfaSecretsStored,
+  swapMfaSecret,
+  swapSecondFactor,
+  takeRecoveryCode,
+} from './second-factor-postgres';
 import { defaultAuthTimeFrom } from './store-clock';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 import { canonicalUuid } from './uuid-spelling';
@@ -204,31 +209,23 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async listUsersWithMfaSecret(): Promise<readonly StoredMfaSecret[]> {
-    const rows = await this.#db.query<Row>(
-      sql`select id, mfa_secret from x_users where mfa_secret is not null order by id`,
-    );
-    return rows.map((row) => ({ userId: text(row, 'id'), mfaSecret: text(row, 'mfa_secret') }));
+    return await mfaSecretsStored(this.#db);
   }
 
   async replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(sql`
-      update x_users set mfa_secret = ${next}
-       where id = ${userId} and mfa_secret = ${expected}
-      returning id`);
-    return row !== null;
+    return await swapMfaSecret(this.#db, userId, expected, next);
   }
 
-  /**
-   * One conditional UPDATE: the row is locked, and the `where` is re-checked against the version
-   * a concurrent redemption just committed, so the second of two finds the hash already gone.
-   */
+  async replaceSecondFactor(
+    userId: string,
+    expected: string | null,
+    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+  ): Promise<AuthUser | null> {
+    return await swapSecondFactor(this.#db, userId, expected, next);
+  }
+
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(sql`
-      update x_users
-         set recovery_code_hashes = array_remove(recovery_code_hashes, ${codeHash})
-       where id = ${userId} and ${codeHash} = any(recovery_code_hashes)
-      returning id`);
-    return row !== null;
+    return await takeRecoveryCode(this.#db, userId, codeHash);
   }
 
   /**

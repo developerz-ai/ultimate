@@ -107,6 +107,7 @@ export const searchedRepo = <Row>(entity: EntityCore<Row>, repo: Repo<Row>): Rep
   const core = entity as EntityCore<unknown>;
   const series = repo.series;
   const aggregates = repo.aggregates;
+  const aggregateBy = repo.aggregateBy;
   const latestBy = repo.latestBy;
   return {
     ...repo,
@@ -128,6 +129,12 @@ export const searchedRepo = <Row>(entity: EntityCore<Row>, repo: Repo<Row>): Rep
               measures,
               searching(args) ? await resolved(core, args ?? {}) : args,
             ),
+        }),
+    ...(aggregateBy === undefined
+      ? {}
+      : {
+          aggregateBy: async (spec, args) =>
+            aggregateBy.call(repo, spec, searching(args) ? await resolved(core, args ?? {}) : args),
         }),
     ...(latestBy === undefined
       ? {}

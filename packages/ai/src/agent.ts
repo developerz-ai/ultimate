@@ -29,10 +29,11 @@ import { compactor } from './agent-compact';
 import type { CompactPlan } from './agent-compact-def';
 import { screenCompact } from './agent-compact-def';
 import type { AgentAction, TranscriptBinding } from './agent-continue';
-import { continued, screenTranscript, sealTranscript, withTranscript } from './agent-continue';
+import { sealTranscript, withTranscript } from './agent-continue';
 import { factsOf, limitsOf, SUBJECT, screenBounds } from './agent-declared';
 import type { AgentDef } from './agent-def';
-import { AgentTranscriptInvalidError } from './agent-errors';
+import { resumedMessages, screenResume } from './agent-deferred';
+import { AgentParkedError } from './agent-errors';
 import { registerAgentFact } from './agent-facts';
 import { runDeadline, toolLoopGuard } from './agent-guards';
 import { screenModels } from './agent-models';
@@ -57,7 +58,7 @@ import { reportedCall } from './llm-instrument';
 import { declaredFallbacks } from './model-fallback';
 import type { PromptVars } from './prompt';
 import { promptCacheHint } from './prompt-cache';
-import type { AiMessage, GenerateRequest } from './provider';
+import type { AiMessage, GenerateRequest, GenerateResult } from './provider';
 import { estimateCost } from './provider';
 import { screenProviderOptions } from './provider-options';
 import { assertNoSecrets } from './redaction';
@@ -67,6 +68,7 @@ import { runMeter } from './run-meter';
 import { aiGateway, aiRedactor, installedGateway } from './runtime';
 import type { Sampling } from './sampling';
 import { ignoredSamplingAttribute, screenSampling } from './sampling';
+import type { LlmToolCall } from './tools';
 import { isOfferedTool, toolLabel } from './tools';
 
 export type { AgentCompaction, AgentCompactOption, AgentCompactRule } from './agent-compact-def';
@@ -184,9 +186,6 @@ async function run<
   const session = claimAgentSession(fixed.owner);
   const { adapted, model, bounds } = picked;
   const resume = session?.resume;
-  if (resume !== undefined && resume.user.trim() === '') {
-    throw new AgentTranscriptInvalidError({ agent: name, reason: 'the user turn is empty' });
-  }
   // What a handle is bound to, read off the declaration and the request — never off the handle:
   // the run's own model and the tools THIS run is offered.
   const binding: TranscriptBinding = {
@@ -195,7 +194,8 @@ async function run<
     tools: [...adapted.tools.map((tool) => tool.name), RESPOND],
     org: args.ctx.actor.orgId ?? null,
   };
-  const prior = resume === undefined ? undefined : screenTranscript(binding, resume.transcript);
+  const resumed = resume === undefined ? undefined : screenResume(binding, resume);
+  const prior = resumed?.prior;
   const limits = limitsOf(picked.budget, prior?.usage);
   const costPerRun = picked.budget?.costPerRun;
   // Armed before anything is loaded: `vars()` is part of the run a deadline bounds.
@@ -203,7 +203,7 @@ async function run<
   const redact = aiRedactor();
   // A continuation does not render the prompt again: the transcript holds what was sent, and
   // `vars()` — the load — is not run a second time. Its own turn is the caller's text.
-  let rawPrompt = resume?.user;
+  let rawPrompt = resume === undefined ? undefined : (resume.user ?? '');
   if (rawPrompt === undefined) {
     const vars = await deadline.guard(Promise.resolve(def.vars(args)));
     assertNoSecrets(name, vars);
@@ -313,15 +313,28 @@ async function run<
     };
     // Seals and hands over a handle between turns — `undefined`, and free, without the hook.
     const checkpoint = checkpointer(def.onCheckpoint?.bind(def), args, binding, span);
-    const landed = (turn: number, messages: readonly AiMessage[], model: string) =>
+    const landed = (
+      turn: number,
+      messages: readonly AiMessage[],
+      added: number,
+      answered: GenerateResult,
+      pending: readonly LlmToolCall[] = [],
+    ) =>
       checkpoint?.({
         turn,
         messages,
-        run: runTotal(model, prior?.usage, meter.total(), meter.below()),
+        added,
+        pending,
+        // As `onTurn`'s total is: a turn a fallback answered must not re-price the rest at its rate.
+        run: runTotal(pricedOn(answered), prior?.usage, meter.total(), meter.below()),
         compacted: compacting?.count() ?? prior?.compacted ?? 0,
       });
     // Where a failure would resume from: the request in flight, and the turns answered so far.
-    const at = { messages: [] as readonly AiMessage[], turns: prior?.turns ?? 0 };
+    const at = {
+      messages: [] as readonly AiMessage[],
+      turns: prior?.turns ?? 0,
+      pending: [] as readonly string[],
+    };
     const loop = async (): Promise<InferOutput<TOutput>> => {
       // The actor is read ONCE, from the context the request established, and is the only
       // identity any tool runs as. Nothing below reads an actor out of `result` — a model cannot
@@ -344,7 +357,9 @@ async function run<
         },
       };
       let messages: readonly AiMessage[] =
-        prior === undefined ? [{ role: 'user', content: rendered }] : continued(prior, rendered);
+        resumed === undefined
+          ? [{ role: 'user', content: rendered }]
+          : resumedMessages(resumed, rendered, chars, redact);
       let calls = 0;
       let issues: string | undefined;
       // The issues of the answer the turn in flight is repairing — `onTurn`'s `repairOf`.
@@ -395,13 +410,21 @@ async function run<
         assertAnswerable(result, name, base);
 
         if (requested.length > 0) {
-          messages = await toolTurn(tools, turn, result, requested, answers, messages);
+          const before = messages.length;
+          const done = await toolTurn(tools, turn, result, requested, answers, messages);
+          messages = done.messages;
           // Before anything else can throw (`onCheckpoint`): a failed run's handle holds these results.
           at.messages = messages;
+          at.pending = done.pending.map((call) => call.id);
           calls += requested.length;
           rejected = undefined;
-          await landed(turn, messages, result.model);
-          continue;
+          await landed(turn, messages, messages.length - before, result, done.pending);
+          if (done.pending.length === 0) continue;
+          throw new AgentParkedError({
+            agent: name,
+            pending: done.pending,
+            kept: session !== undefined,
+          });
         }
 
         const parsed = await validateAsync(def.output, respond.read(result));
@@ -429,7 +452,7 @@ async function run<
         issues = rejected.join('; ');
         messages = [...messages, assistantTurn(result), repairTurn(answers, issues)];
         at.messages = messages;
-        await landed(turn, messages, result.model);
+        await landed(turn, messages, 2, result);
       }
 
       at.messages = messages;

@@ -41,6 +41,7 @@ the wide shape and answer with the row type.
 | `format.ts` | `Intl.NumberFormat` only, digits from the exponent |
 | `convert.ts` | explicit rate + `RateProvider`, records provenance |
 | `parse-input.ts` | `parseAmount`: an amount a person typed, in their locale, into `Money` or `X_MONEY_INPUT_INVALID` |
+| `amount-refusal.ts` | why `parseAmount` refused, as data: the reason slugs (`AMOUNT_REFUSALS`), the error that carries one in `meta`, `amountRefusal` that reads it back. A new reason needs `money.refused.<reason>` in all four framework catalogs: `amount-refusal.test.ts` compares the lists |
 | `parse-numerals.ts` | what a locale writes around an amount, off `Intl`: every currency form's separator set, then the plain number's, minus any set that would read one text as two amounts (`en-DE`) |
 | `index.ts` | the app API only (v31): no code list, no internal assert, and no error factory except five — `currencyUnknown`, `decimalNotNumeric`, `decimalTooPrecise`, `moneyNotInteger`, `rateUnusable` — the refusals an app's own `RateProvider` or amount parser raises, so it throws money's cause rather than a copy (README, Conversion). Match an error on `MoneyError` + its `code` |
 

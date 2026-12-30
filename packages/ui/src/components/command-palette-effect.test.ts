@@ -172,7 +172,19 @@ describe('CommandPalette markup', () => {
   test('loading says so in a status in place of the list', () => {
     const nodes = renderNodes(CommandPalette, { ...base, open: true, loading: true });
     expect(byTag(nodes, 'ul')).toHaveLength(0);
-    expect(withAttr(nodes, 'role', 'status')).toHaveLength(1);
+    expect(one(withAttr(nodes, 'role', 'status'), 'the region').props['children']).toBe('Loading…');
+  });
+
+  // A region put on the page with its words already in it is one most screen readers do not read, so
+  // it is there, empty, beside the list too. "No matches" was in none.
+  test.each([
+    ['a list', {}, 1, ''],
+    ['nothing found', { items: [] }, 0, 'No matches'],
+    ['loading, with nothing yet', { items: [], loading: true }, 0, 'Loading…'],
+  ])('%s: one status region says what is in place of the list', (_state, props, lists, words) => {
+    const nodes = renderNodes(CommandPalette, { ...base, open: true, ...props });
+    expect(byTag(nodes, 'ul')).toHaveLength(lists);
+    expect(one(withAttr(nodes, 'role', 'status'), 'the region').props['children']).toBe(words);
   });
 
   test('grouped items render under one labelled group per run; the ungrouped run is a bare list', () => {

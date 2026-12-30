@@ -23,17 +23,17 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `provider.ts` | `Provider` interface, the request half; re-exports the Anthropic names |
 | `anthropic-provider.ts` / `-strict.ts` | `anthropicProvider()`, `requiresStreaming`, message parse; which tools keep `strict` |
 | `echo-provider.ts` | `echoProvider()`, the deterministic double. A fixture that needs a tool call uses `scriptedProvider`, never a hand-rolled `Provider` |
-| `scripted-provider.ts` | `scriptedProvider()`, the scripted double that calls tools, and `X_AI_SCRIPT_EXHAUSTED`: one call past the script is refused, never answered with the last turn again |
+| `scripted-provider.ts` | `scriptedProvider()`, the double that calls tools; a call past its script is `X_AI_SCRIPT_EXHAUSTED` |
 | `content-blocks.ts` | the `image` / `document` block shapes, the screen every request runs them through, their token estimate |
-| `content-errors.ts` | the `X_AI_CONTENT_UNSUPPORTED` class; its code and title belong in `error-codes.ts` |
+| `content-errors.ts` | the `X_AI_CONTENT_UNSUPPORTED` class |
 | `wire.ts` | the response half: `usage` / `stop_reason` shapes, and the SSE `MessageStream` |
 | `error-body.ts` | what a failure body SAYS (`detailOf`) and what must never survive into it (`withoutKey`) — one copy, both transports |
 | `sse.ts` | Server-Sent Events framing — protocol only, knows nothing about Anthropic |
-| `openai-provider.ts` | `openAiProvider()` — the socket, the credential and the errors for any endpoint speaking the OpenAI chat-completions FORMAT |
-| `openai-messages.ts` | the format mapping's request half: `AiMessage` blocks → OpenAI messages, `LlmTool` → functions, `tool_choice` |
+| `openai-provider.ts` | `openAiProvider()` — socket, credential and errors for any endpoint speaking chat-completions |
+| `openai-messages.ts` | its request half: `AiMessage` blocks → OpenAI messages, `LlmTool` → functions, `tool_choice` |
 | `openai-body.ts` | one chat-completions body, and the per-model reasoning mapping |
-| `openai-wire.ts` / `openai-wire-stream.ts` | its response half: one completion and the field readers; `ChatCompletionStream` (fragmented tool calls, trailing usage, `[DONE]`) |
-| `gateway.ts` / `gateway-settle.ts` | routing, cache, budget wiring; a failed settle, the cache key |
+| `openai-wire.ts` / `openai-wire-stream.ts` | its response half: one completion and the field readers; `ChatCompletionStream` |
+| `gateway.ts` / `gateway-settle.ts` | routing, cache, budgets; a failed settle, the cache key |
 | `model-fallback.ts` / `provider-options.ts` | `MODEL_FALLBACK_ON`, the chain walk; the `providerOptions` screen |
 | `gateway-providers.ts`/`transport-codes.ts` | retry loop, `backoffMs`, `isRetryable`, breakers; socket codes |
 | `budget*.ts` | ledgers per request/actor/org, ALS carrier; `BudgetStore`, `memoryBudgetStore()`; the refusal's fix |
@@ -42,9 +42,9 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `embeddings.ts` | `Embedder`, `hashEmbedder()`, cosine helpers |
 | `remote-embedder.ts` | `remoteEmbedder()` — the production `/v1/embeddings` client |
 | `evals.ts` | `defineEval`, the run, the baseline gate, prompt coverage |
-| `eval-agent.ts` | the agent arm of `defineEval`: one case is one `agent.run()` in the eval scope; `agentPrompt` reads the prompt off `agentFactsOf` |
+| `eval-agent.ts` | the agent arm of `defineEval`: one case is one `agent.run()` in the eval scope |
 | `eval-agent-fixture.ts` | the agent-arm suites' harness. Not shipped |
-| `eval-baseline.ts` | the recorded scores: path, read/write, what counts as a regression |
+| `eval-baseline.ts` | the recorded scores, and what counts as a regression |
 | `scorers.ts` | what a `Scorer` is, the built-in ones, and `llmJudge` |
 | `vector.ts` | `VectorStore`, in-memory cosine + BM25, RRF hybrid |
 | `pg-vector.live.test.ts` | the same store against a real pgvector — DDL, fusion, scope, plan |
@@ -54,16 +54,17 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `rag.ts` | chunker, retriever, reranker, budgeted context assembler |
 | `tools.ts` | action → LLM tool definition; the `AgentTool` union and `asProjectableAction`; `runLlmToolCall` |
 | `tools-gate.ts` | a tool's way to `run`: actor half, the name's gate, the tool |
-| `tool-idempotency.ts` | an idempotent action's reserved `idempotencyKey` tool argument — MCP's, restated (same tier), held equal by the parity test |
+| `tool-idempotency.ts` | an idempotent action's reserved `idempotencyKey` argument — MCP's, restated, held equal by the parity test |
 | `tool-arguments.ts` / `answer-errors.ts` | one argument-string reader for both wires and what an unreadable one means (`assertToolArguments`); `X_LLM_TRUNCATED` + `X_LLM_TOOL_ARGUMENTS_INVALID` |
-| `billed.ts` / `run-meter.ts` | `meta.billed` + `billedOf`; the meter every `llm()`/`agent()` provider call goes through, and `meteredRun`, its one public total (`RunMeter` stays internal) |
-| `failure-disclosure.ts` | `discloseFailure` — the ONE rule for what of a throw a remote reader sees (tool result, hive member); the withheld half is logged, never its message or cause |
-| `llm.ts` / `llm-answer.ts` | `llm()` — the model call, declared as an `action`; one answered turn's span, `onCall`, fit, and what a streamed answer must satisfy |
-| `llm-instrument.ts` | what one `llm()` call reports when it settles: gen_ai usage on the span, `ai.llm` on the bus |
+| `token-usage.ts` / `schema-miss.ts` | `TokenUsage`'s one sum and reader; `schema_enforcement_failed`, billed and sent once more |
+| `billed.ts` / `run-meter.ts` | `meta.billed` + `billedOf`; the meter of every `llm()`/`agent()` provider call, and `meteredRun`, its one public total |
+| `failure-disclosure.ts` | `discloseFailure` — the ONE rule for what of a throw a remote reader sees (tool result, hive member) |
+| `llm.ts` / `llm-answer.ts` | `llm()`, declared as an `action`; one answered turn's span, `onCall`, fit; what a streamed answer must satisfy |
+| `llm-instrument.ts` | what one settled `llm()` call reports: gen_ai usage, `ai.llm` on the bus |
 | `respond.ts` | the `respond` tool for one `output` (a non-object one wrapped in `{ value }`), its reader, and `parseJsonish` |
 | `llm-stream.ts` | `.stream()`'s plumbing: the sink, the ambient mark, the one-turn drive |
 | `agent.ts` / `agent-tools.ts` | `agent()` — the tool loop, declared as an `action`; one turn's bounded tool fan-out |
-| `agent-def.ts` / `agent-declared.ts` / `agent-system.ts` / `agent-usage.ts` | the declaration's types; its defaults, bound screen, limits and fact row; the system one run sends; its running usage |
+| `agent-def.ts` / `agent-declared.ts` / `agent-system.ts` / `agent-usage.ts` | the declaration's types; its defaults, bounds and fact row; one run's system; its usage |
 | `llm-def.ts` / `cost.ts` | `llm()`'s declaration types and `LlmCall`; the money arithmetic (`costOf`, `exactCostOf`) |
 | `agent-guards.ts` / `agent-errors.ts` | the repeated-turn detector and the run deadline; their two classes |
 | `prompt-cache.ts` / `-rows.ts` | PROVIDER prompt caching, `PROMPT_CACHE_RULES` (sources in its header); the provider-rows screen |
@@ -72,18 +73,19 @@ Keep `policy` dev-only: tests and `*-fixture.ts` harnesses import `allow`. The
 | `agent-compact{,-def,-measure,-request,-text}.ts` | trigger, cut; option, event; head; ratio; summary request, text if long |
 | `agent-send.ts` / `context-overflow.ts` / `agent-checkpoint.ts` | a turn sent, an overflow compacted once; `X_AI_CONTEXT_OVERFLOW`'s phrases; `onCheckpoint` |
 | `agent-continue.ts` / `agent-session.ts` / `agent-turn.ts` | the transcript handle and its screen; the `.run()` / `.continue()` session; one turn's report and refusals |
+| `deferred-tool.ts` / `agent-deferred.ts` | a deferred call's placeholder; what a run parks on, `parkedOf`, the resume |
 | `agent-transcript.ts` / `thinking-blocks.ts` | one turn in the transcript; its thinking, and when that goes back |
-| `agent-facts.ts` | `describeAgents()` — the agent registry, and the row a manifest WOULD publish (its consumer has to be `cli`, tier 5) |
+| `agent-facts.ts` | `describeAgents()` — the agent registry |
 | `agent-job.ts` | `agentJob()` — an agent as a real `JobHandle`, composed from `job()` |
 | `hive.ts` | `hive()` — one action fanned out over many inputs, declared as an `action` |
-| `hive-result.ts` | `HiveMember` / `HiveResult`, and the SCHEMA built from the member's own `output` |
-| `hive-errors.ts` | the `X_HIVE_*` class; its code and title stay in `error-codes.ts` |
+| `hive-result.ts` | `HiveMember` / `HiveResult`, and its schema |
+| `hive-errors.ts` | `X_HIVE_*` |
 | `redaction.ts` | the `Secret` gate between `vars()` and the provider |
-| `eval-errors.ts` | the six `X_EVAL_*` classes; their codes and titles stay in `error-codes.ts` |
-| `error-codes.ts` | the codes this package owns, their titles and the one `registerErrorCodes` call (`new-error-code --package ai` writes here); `errors.ts` holds the core classes |
-| `llm-cache.ts` | the semantic cache half of `llm()`: what a declaration may partition on, and the store it reaches |
+| `eval-errors.ts` | the six `X_EVAL_*` classes |
+| `error-codes.ts` | every code this package owns, its title (never beside its class) and the one `registerErrorCodes` call (`new-error-code --package ai` writes here); `errors.ts` holds the core classes |
+| `llm-cache.ts` | the semantic cache half of `llm()`: its scopes, and the store it reaches |
 | `llm-fixture.ts` / `bounds-fixture.ts` | the `llm()` harness; the one `refusal`/`asyncRefusal` of every bound suite. Not shipped (`!src/**/*-fixture.ts`) |
-| `runtime.ts` | the ambient gateway / embedder / semantic caches an `llm()` reaches, and the private agent-eval scope (`withEvalScope`): `aiGateway`/`installedGateway` read its gateway first; `runLlmToolCall` resolves its doubles |
+| `runtime.ts` | the ambient gateway / embedder / semantic caches, and the private agent-eval scope (`withEvalScope`), read first |
 | `fix-line*` | the package's dogfood eval — proof the baseline convention fails a build |
 
 ## Invariants — bounds and budget
@@ -158,6 +160,9 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
   tool is `respond`); a throwing cache read or write is logged, never a failure.
 - **An unknown stop reason FAILS CLOSED as `max_tokens` on the Anthropic wire; on chat-completions
   it is UNKNOWN** (`readFinishReason`): a whole turn is a stop, else `X_AI_PROVIDER_UNEXPECTED`.
+- **A STRICT call's block stays open when its turn is cut** (`isComplete`): the stop reason speaks,
+  never "the stream was cut". `schema_enforcement_failed` is no `StopReason`: no caller may read it.
+- **A cache counter a provider left out is named in `usage.unreported`**, sums included.
 - **One failure-body reader** (`error-body.ts`: `detailOf`, and `inBandErrorOf`, whose stated `code`
   outranks the `type`) and one `withoutKey` scrub — the embedder included.
 - **`attempt` collects TRANSPORT failures only**: an `UltimateError` other than
@@ -165,7 +170,7 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **The gateway's reads of a provider's throw are total**: `isRetryable` fails closed; the line goes
   through `renderThrowable`.
 - **`X_AI_PROVIDER_UNAVAILABLE` is the one code classified `retryable`** (`AI_ERROR_RETRY`); per
-  instance `terminal` when `unserved`, `retry-after` when the host named a wait. Nine
+  instance `terminal` when `unserved`, `retry-after` when the host named a wait. Ten
   deterministic failures are `terminal` (`errors-retry.ts`); the rest stay UNREGISTERED on purpose.
 - **One breaker per provider** (`gateway-providers.ts`, `DEFAULT_GATEWAY_BREAKER` `{ failures: 5,
   cooldownMs: 30_000 }`, `breaker: 'off'` declines). Every settle carries the `admit()` ticket.
@@ -243,6 +248,9 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **`.run()`/`.continue()` are the SAME action**, marked by an ambient session only the declaring
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.
+- **A deferred tool ENDS the run** (`X_AGENT_PARKED`, `As of 2026-12`): the signed `pending` ids are
+  the only calls a handle may leave open; `toolResults` answers all of them or is refused. Never on
+  the last turn, never two calls of one id.
 - **`compact` (default `'auto'`) acts BEFORE a turn on the MEASURED estimate; an overflow gets one
   forced compaction and a re-send**;
   never truncated (`X_AGENT_CONTEXT_EXHAUSTED`). Full rule: `docs/history/ai.md`.

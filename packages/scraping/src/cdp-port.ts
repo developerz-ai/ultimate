@@ -131,17 +131,22 @@ export interface CdpPageLike {
     features: readonly { readonly name: string; readonly value: string }[],
   ): Promise<void>;
   /**
-   * `event` stays a bare `string` — a union of the four names this package subscribes to would be
+   * `event` stays a bare `string` — a union of the names this package subscribes to would be
    * this file naming somebody else's event vocabulary, which is the thing it exists not to do, and
    * a launcher whose emitter is wider would then fail to satisfy the port for no reason.
    *
-   * Those four, and the pair that is easy to confuse: `request`, `console`, `pageerror` — an
-   * uncaught exception INSIDE the page, which leaves the session perfectly usable — and `error`,
-   * which is the renderer CRASHING and is what `X_SCRAPE_PAGE_CRASHED` is raised from. Every
+   * `request`, `console`, `dialog` (`cdp-dialogs.ts`), `popup` (`cdp-popups.ts`), and the pair
+   * that is easy to confuse: `pageerror` — an uncaught exception INSIDE the page, which leaves the
+   * session perfectly usable — and `error`, which is the renderer CRASHING and is what `X_SCRAPE_PAGE_CRASHED` is raised from. Every
    * payload arrives `unknown` and is read defensively in `cdp-target.ts`; nothing here may name
    * the library's own types for them.
    */
   on(event: string, handler: (payload: unknown) => void): unknown;
+  /**
+   * How many handlers an event has: `cdp-dialogs.ts` leaves a dialog to a launcher that answers its
+   * own. OPTIONAL and not checked at open: without it this driver is the only listener it knows of.
+   */
+  listenerCount?(event: string): number;
   /** OPTIONAL, checked at open, for `setOfflineMode`'s reason. */
   readonly keyboard?: CdpKeyboardLike | undefined;
   /** `page.focus(selector)`. OPTIONAL, checked at open, for `setOfflineMode`'s reason. */
@@ -161,11 +166,8 @@ export interface CdpPageLike {
    */
   createCDPSession?(): Promise<CdpSessionLike>;
   /**
-   * `page.authenticate(credentials)`: answers the PROXY's own auth challenge. It is the only way a
-   * launched browser dials a credentialed exit — `--proxy-server` takes no userinfo, and one
-   * written there would sit in the process list. OPTIONAL and NOT checked at open — no
-   * `ScrapeTarget` member forwards to it; a credentialed
-   * exit on a launcher without it is `X_SCRAPE_EGRESS_UNSUPPORTED`, never a direct connection.
+   * Not called by this package since 33.5 (`cdp-proxy-auth.ts`): the library's own answers a site's
+   * challenge with the proxy's password. Kept, so a launcher typed with it still fits.
    */
   authenticate?(credentials: {
     readonly username: string;

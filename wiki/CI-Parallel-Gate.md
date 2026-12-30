@@ -47,7 +47,7 @@ x verify --only unit --shard 2/4 --json > part-unit-2.json
   laptop. `--timings <file>` — `{ "path": ms }`, or any JSON object whose `files` is that map
   (Bun's own `--update-timings` file is one) — deals longest-first instead: every file, heaviest
   first (ties by path), to the lightest shard so far (ties to the lowest index). A file the timings
-  do not know costs their median; timings that know none of the step's files deal exactly
+  do not know costs their mean; timings that know none of the step's files deal exactly
   round-robin. **Commit the file** and pass the same path to every shard: the deal is then as
   reproducible as round-robin. A per-run cache (`.x/test-timings.json`) restored in one job and not
   another splits two ways — `merge` names the file that ran twice or nowhere. Stale timings cost

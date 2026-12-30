@@ -155,6 +155,8 @@ export type DataTableProps<Row> = DataTableCallbackProps<Row> | DataTableLinkPro
 export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
   const ui = useUi();
   const rt = solid();
+  /** Read once per change: inline, they were built again for every row, twice. */
+  const columns = rt.createMemo(() => props.columns);
 
   const sortLabel = (key: string): string =>
     ariaSortFor(props.sort, key) === 'ascending'
@@ -246,7 +248,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
 
   /** One `<tr>` per key, built once; only what reads `row()` redraws when its object changes. */
   const rowNode = (row: Accessor<Row>, key: string): JSX.Element => {
-    const more = moreColumn(props.columns);
+    const more = moreColumn(columns());
     return (
       <tr
         role={TABLE_ROLES.row}
@@ -255,7 +257,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
         ref={pressable ? bindPress(row) : undefined}
       >
         {selectable ? selectCell(select.box(row, key)) : null}
-        {props.columns.map((column) => (
+        {columns().map((column) => (
           <td
             role={TABLE_ROLES.cell}
             class={cx(styles['cell'], column.numeric === true && styles['numeric'])}
@@ -281,11 +283,11 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
       // neither, because `NaN` is not nullish. 0 stays legal: a loading table with no placeholders
       // is a choice, and it is a visible one.
       const placeholders = finiteCount('DataTable', 'skeletonRows', props.skeletonRows ?? 5, 0);
-      const more = moreColumn(props.columns);
+      const more = moreColumn(columns());
       return Array.from({ length: placeholders }, () => (
         <tr role={TABLE_ROLES.row} class={styles['row']}>
           {selectable ? selectCell(null) : null}
-          {props.columns.map((column) => (
+          {columns().map((column) => (
             <td role={TABLE_ROLES.cell} class={styles['cell']} data-priority={priorityOf(column)}>
               <Skeleton height="1.1em" />
             </td>
@@ -366,14 +368,14 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
   // An array, not a fragment: this package's `.tsx` compiles to two factories (Solid's and render's
   // `h`), and only an array means the same sibling list to both.
   const header = (): JSX.Element => {
-    const more = moreColumn(props.columns);
+    const more = moreColumn(columns());
     return (
       <thead
         role={TABLE_ROLES.rowgroup}
         class={styles['head']}
         // A narrow card list shows the header only when it holds a control — a sort chip or the
         // tick-all box — and hides it otherwise, where a control would be an invisible Tab stop.
-        data-controls={pageBoxShown() || props.columns.some(hasSortControl) ? '' : undefined}
+        data-controls={pageBoxShown() || columns().some(hasSortControl) ? '' : undefined}
       >
         <tr role={TABLE_ROLES.row}>
           {selectable ? (
@@ -381,7 +383,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): JSX.Element {
               {pageBoxShown() ? select.pageBox() : null}
             </th>
           ) : null}
-          {props.columns.map((column) => (
+          {columns().map((column) => (
             <th
               scope="col"
               role={TABLE_ROLES.columnheader}

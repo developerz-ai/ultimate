@@ -88,6 +88,7 @@ export type Authenticator = NonNullable<ServerHooks['authenticate']>;
  */
 let configured: Authenticator | undefined;
 let credentialTtl: number | undefined;
+let reauthFailureLimit: number | undefined;
 
 /**
  * The longest `credentialTtlMs` may be: the `sync` node's own re-check window. The option may only
@@ -105,6 +106,15 @@ export interface AuthenticatorOptions {
    * (the `sync` node's five minutes). A whole number of milliseconds, 1 to `MAX_CREDENTIAL_TTL_MS`.
    */
   readonly credentialTtlMs?: number;
+  /**
+   * How long a long-lived connection outlives this function when it only raises or never answers,
+   * counted from the last answer it gave for that connection. Past it the host closes the connection
+   * and the page dials again by itself, signed in as before; nobody is signed out. Refused unless it
+   * is above `credentialTtlMs` (or its five minutes): an answer is that old before it is asked for
+   * again, so three times that leaves room for a failure that passes. Omitted, the connection stays
+   * for as long as the failure lasts. A whole number of milliseconds.
+   */
+  readonly reauthFailureLimitMs?: number;
 }
 
 /**
@@ -121,13 +131,30 @@ export const configureAuthenticator = (
     options.credentialTtlMs === undefined
       ? undefined
       : finiteCount('configureAuthenticator', 'credentialTtlMs', options.credentialTtlMs, 1);
+  const limit =
+    options.reauthFailureLimitMs === undefined
+      ? undefined
+      : finiteCount(
+          'configureAuthenticator',
+          'reauthFailureLimitMs',
+          options.reauthFailureLimitMs,
+          1,
+        );
   assert(
     ttl === undefined || ttl <= MAX_CREDENTIAL_TTL_MS,
     `configureAuthenticator credentialTtlMs is ${String(ttl)}, past the ${String(MAX_CREDENTIAL_TTL_MS)}ms re-check window — a longer grant keeps a revoked actor's websocket open for as long as the token lives`,
     `credentialTtlMs: ${String(MAX_CREDENTIAL_TTL_MS)}   # or less: it shortens the sync re-check, never lengthens it`,
   );
+  // Omitted, the host's default is the ceiling itself (`@ultimat3/cli`'s `sync-authenticator.ts`).
+  const lives = ttl ?? MAX_CREDENTIAL_TTL_MS;
+  assert(
+    limit === undefined || limit > lives,
+    `configureAuthenticator reauthFailureLimitMs is ${String(limit)}, and a credential lives ${String(lives)}ms${ttl === undefined ? ' (the default, no credentialTtlMs is declared)' : ' (credentialTtlMs)'}. The limit counts from the last answer, which is that old when the next one is asked for, so the first failure would close every open socket`,
+    `configureAuthenticator(authenticate, { credentialTtlMs: ${String(lives)}, reauthFailureLimitMs: ${String(3 * lives)} })   # above credentialTtlMs, with room for a failure that passes`,
+  );
   configured = authenticate;
   credentialTtl = ttl;
+  reauthFailureLimit = limit;
 };
 
 /** What a host passes as `hooks.authenticate`. `undefined` means every request is anonymous. */
@@ -136,8 +163,12 @@ export const configuredAuthenticator = (): Authenticator | undefined => configur
 /** The declared `credentialTtlMs`, or `undefined` for "the host's default". */
 export const configuredCredentialTtlMs = (): number | undefined => credentialTtl;
 
+/** The declared `reauthFailureLimitMs`, or `undefined` for none. */
+export const configuredReauthFailureLimitMs = (): number | undefined => reauthFailureLimit;
+
 /** Test seam. Production configures once at boot and never unconfigures. */
 export const resetAuthenticator = (): void => {
   configured = undefined;
   credentialTtl = undefined;
+  reauthFailureLimit = undefined;
 };

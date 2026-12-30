@@ -27,10 +27,11 @@ export interface RunMeter {
   /** The run's bill, or `undefined` when no provider call was ever started. */
   billed(): Billed | undefined;
   /**
-   * What was billed at ANOTHER model's price, added and never re-priced: runs underneath this one —
-   * a tool that itself calls `llm()` or an `agent()` — and answers a `fallbackModels` model gave.
-   * Their failures are read by the model as tool results and never thrown here, so this is the
-   * only way that spend reaches the run that caused it.
+   * What the run was billed BESIDE `total()`, added and never re-priced: runs underneath this one —
+   * a tool that itself calls `llm()` or an `agent()` — answers a `fallbackModels` model gave, and
+   * the bills of calls that failed and the run went on past (a model a chain fell over from after
+   * it had billed, an answer discarded and asked for again). Their failures are read by the model as
+   * tool results, or swallowed by the retry, so this is the only way that spend reaches the run.
    */
   below(): Billed | undefined;
   /** Run `fn` with this meter as the one nested runs report to. */
@@ -136,7 +137,10 @@ export function runMeter(): RunMeter {
     },
     total: () => own,
     billed,
-    below: () => nested,
+    below: () => {
+      if (carried === undefined) return nested;
+      return nested === undefined ? carried : addBilled(nested, carried);
+    },
     within: (fn) => meters.run({ report }, fn),
     fail(error) {
       absorb(error);

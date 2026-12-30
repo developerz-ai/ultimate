@@ -1,6 +1,6 @@
-// What an account in flight needs of the adapter, for `authAdapterConformance`: a hash replaced only over
-// the one that was read, and a membership that ends with what was held in it. Both are optional members
-// until the next major; an adapter without one is not asked.
+// What an account in flight needs of the adapter, for `authAdapterConformance`: a hash or a second factor
+// replaced only over the one that was read, and a membership that ends with what was held in it. Each is
+// an optional member until the next major; an adapter without one is not asked.
 
 import { expect } from 'bun:test';
 import { issueApiKey } from '@ultimat3/auth';
@@ -25,6 +25,36 @@ export const AUTH_ADAPTER_RACE_CHECKS: readonly AuthAdapterCheck[] = [
       const landed = wrote.filter((hash) => hash !== null);
       expect(landed).toHaveLength(1);
       expect((await adapter.findUserById(ada))?.passwordHash).toBe(landed[0] ?? '');
+    },
+  },
+  {
+    name: `${WRITERS} concurrent enrolments of one account, and of one that has a factor: exactly one is written`,
+    async run({ adapter }) {
+      if (adapter.replaceSecondFactor === undefined) return;
+      const ada = await seedUser(adapter);
+      const factor = (name: string) => ({ mfaSecret: name, recoveryCodeHashes: [`${name}-code`] });
+      expect(await adapter.replaceSecondFactor(userId(), null, factor('nobody'))).toBeNull();
+      let held: string | null = null;
+      // The first over none, the second over the one the first left.
+      for (const round of ['first', 'second']) {
+        expect(
+          await adapter.replaceSecondFactor(ada, 'not-what-is-there', factor('no')),
+        ).toBeNull();
+        const wrote = await Promise.all(
+          Array.from({ length: WRITERS }, (_, at) =>
+            adapter.replaceSecondFactor?.(ada, held, factor(`${round}-${at}`)),
+          ),
+        );
+        const landed = wrote.filter((user) => user !== null && user !== undefined);
+        expect(landed).toHaveLength(1);
+        const name = landed[0]?.mfaSecret ?? '';
+        // The secret and the codes that open it, of one writer: never one's secret with another's codes.
+        expect(landed[0]).toMatchObject(factor(name));
+        expect(await adapter.findUserById(ada)).toMatchObject(factor(name));
+        held = name;
+      }
+      // An account that has one is not one that has none.
+      expect(await adapter.replaceSecondFactor(ada, null, factor('no'))).toBeNull();
     },
   },
   {

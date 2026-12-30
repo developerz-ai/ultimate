@@ -6,6 +6,7 @@
 // claim that already reads `sent` answers `false` and the fan-out skips.
 
 import { finiteCount, uuidV7 } from '@ultimat3/core';
+import { isForeign, placeApart } from './tenant-key';
 
 export const DELIVERY_STATUSES = ['sending', 'sent', 'failed'] as const;
 
@@ -29,6 +30,11 @@ export interface DeliveryClaim {
   readonly key: string;
   readonly recipient: string | null;
   readonly channel: string;
+  /**
+   * The org the run acts under; absent for `tenant: 'none'`. Two orgs may answer one `key`, and theirs
+   * are two deliveries: a ledger that ignores this tells the second org's audience nothing.
+   */
+  readonly tenant?: string | undefined;
 }
 
 export interface DeliveryRecord extends DeliveryClaim {
@@ -151,6 +157,16 @@ export function memoryDeliveryLedger(
     rows.set(id, row);
   };
 
+  /** Where `claim` is kept: under its own key, or apart when another org has that one. */
+  const placeOf = (claim: DeliveryClaim): string => {
+    const own = keyOf(claim);
+    if (claim.tenant === undefined) return own;
+    const at = placeApart(claim.tenant, { key: claim.key, name: claim.channel });
+    const apart = keyOf({ ...claim, key: at.key, channel: at.name });
+    const held = rows.get(own)?.record;
+    return rows.has(apart) || (held !== undefined && isForeign(held, claim)) ? apart : own;
+  };
+
   return {
     get size(): number {
       return rows.size;
@@ -159,7 +175,7 @@ export function memoryDeliveryLedger(
       return dropped;
     },
     claim(claim, at) {
-      const id = keyOf(claim);
+      const id = placeOf(claim);
       const existing = rows.get(id)?.record;
       if (existing?.status === 'sent') return Promise.resolve({ outcome: 'sent' });
       const reclaimAt = (existing?.at.getTime() ?? 0) + reclaimAfterMs;
@@ -169,7 +185,8 @@ export function memoryDeliveryLedger(
       const claimId = uuidV7();
       // The row it found keeps its own identity, as the pg `on conflict do update` does.
       const record: DeliveryRecord = {
-        ...(existing ?? claim),
+        ...claim,
+        ...existing,
         status: 'sending',
         attempts: (existing?.attempts ?? 0) + 1,
         at,
@@ -179,7 +196,7 @@ export function memoryDeliveryLedger(
       return Promise.resolve({ outcome: 'owned', claimId });
     },
     settle(claim, status, at, claimId) {
-      const id = keyOf(claim);
+      const id = placeOf(claim);
       const existing = rows.get(id);
       // No claim, no row: the pg `update` matches nothing, and a row written here would refuse
       // the claim after it — a notification dev never sends and production does.
@@ -190,7 +207,7 @@ export function memoryDeliveryLedger(
       return Promise.resolve(true);
     },
     find(claim) {
-      return Promise.resolve(rows.get(keyOf(claim))?.record);
+      return Promise.resolve(rows.get(placeOf(claim))?.record);
     },
     clear() {
       rows.clear();

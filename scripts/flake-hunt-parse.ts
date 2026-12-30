@@ -16,9 +16,19 @@ const FAIL = /^\s*\(fail\)\s+(.*?)(?:\s+\[[\d.]+m?s\])?\s*$/;
 /** Bun's end-of-run repeat of a batch's failures, under no file header: never a second failure. */
 const REPEAT = /^\s*\d+ tests? failed:?\s*$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an ANSI escape IS a control character.
-const ANSI = /\u001b\[[0-9;]*m/g;
+export const ANSI = /\u001b\[[0-9;]*m/g;
 /** An excerpt is for a reader, never a log: the lines nearest the failure carry the assertion. */
 const EXCERPT_LINES = 12;
+
+/** `output` cut in front of each file header, so each piece is what one test file printed. */
+export function fileSections(output: string): readonly string[] {
+  const sections: string[][] = [[]];
+  for (const line of output.split('\n')) {
+    if (HEADER.test(line.replace(ANSI, ''))) sections.push([]);
+    sections.at(-1)?.push(line);
+  }
+  return sections.map((lines) => lines.join('\n'));
+}
 
 export function failedTests(output: string): readonly FailedTest[] {
   const found: FailedTest[] = [];

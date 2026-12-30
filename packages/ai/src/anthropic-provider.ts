@@ -22,6 +22,7 @@ import { screenCacheRows } from './prompt-cache-rows';
 import type { GenerateRequest, GenerateResult, Provider, StreamChunk } from './provider';
 import { providerOptionsBody } from './provider-options';
 import { samplingBody } from './sampling';
+import { assertSchemaKept } from './schema-miss';
 import { readSse } from './sse';
 import { trackSent, trackStreamBill } from './stream-bill';
 import type { ThinkingScope } from './thinking-blocks';
@@ -34,6 +35,7 @@ import {
   parseStopDetails,
   parseStopReason,
   parseUsage,
+  SCHEMA_MISS,
   throwInBandError,
 } from './wire';
 
@@ -181,8 +183,9 @@ export class AnthropicProvider implements Provider {
           'the stream ended before message_stop, or with a tool call still open — the answer is truncated',
       });
     }
-    const { malformed, ...state } = message.state();
+    const { malformed, schemaMiss = false, ...state } = message.state();
     const cost = costOf(model, state.usage);
+    assertSchemaKept({ provider: this.name, model, schemaMiss, usage: state.usage, cost });
     // After usage is known, so a finished turn with unreadable arguments fails WITH its bill.
     assertToolArguments({ provider: this.name, model, ...state, malformed, cost });
     const content = message.content();
@@ -341,6 +344,9 @@ export function parseMessage(
     }
   }
   const usage = parseUsage(raw['usage']);
+  const cost = costOf(model, usage);
+  const schemaMiss = raw['stop_reason'] === SCHEMA_MISS;
+  assertSchemaKept({ provider: 'anthropic', model, schemaMiss, usage, cost });
   const stopDetails = parseStopDetails(raw['stop_details']);
   const turn = scope === undefined ? undefined : thinkingTurn(content, scope);
   return {
@@ -355,7 +361,7 @@ export function parseMessage(
     stopReason: stopDetails === undefined ? parseStopReason(raw['stop_reason']) : 'refusal',
     stopDetails,
     usage,
-    cost: costOf(model, usage),
+    cost,
     costExact: exactCostOf(model, usage),
   };
 }

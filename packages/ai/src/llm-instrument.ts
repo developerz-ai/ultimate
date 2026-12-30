@@ -36,7 +36,8 @@ export function llmReport(span: Span, model: string, meter: RunMeter): LlmReport
     meter: watched,
     settle({ cacheHit, error }) {
       // The RUN's usage — every attempt, repair turns and fallback answers included — not the last
-      // answer's. `below` is a fallback model's answers: an `llm()` runs nothing underneath it.
+      // answer's. `below` is a fallback model's answers and any billed call the run went on past: an
+      // `llm()` runs nothing underneath it.
       const usage = meter.total()?.usage;
       const apart = meter.below()?.usage;
       const inputTokens = (usage?.inputTokens ?? 0) + (apart?.inputTokens ?? 0);

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Does a deploy workflow publish this commit? Only when a path the app ships changed since the
-// last green publish — read from GitHub's compare of the two commits — and on every doubt. The
-// paths an app never ships are listed; anything else, a new top-level directory included, ships.
+// last green publish — read from GitHub's compare of the two commits — and on every doubt. A commit
+// older than that publish never does: it would take the newer one down. The paths an app never ships
+// are listed; anything else, a new top-level directory included, ships.
 //
 //   bun run scripts/lib/ci/deploy-due.ts --app social|docs <compare.json>
 
@@ -74,6 +75,10 @@ export function deployDue(app: DeployApp, compare: unknown): DeployVerdict {
   if (typeof status !== 'string') return publish('no comparison with the last publish');
   if (status === 'identical')
     return { due: false, reason: 'the last publish is this tree', shipped: [] };
+  // Two merges' ci runs end in any order, and a release's is the long one: the older commit's deploy
+  // then ran second and put the older site back up, twice in 374 publishes, until the next merge.
+  if (status === 'behind')
+    return { due: false, reason: 'the last publish holds this commit and newer ones', shipped: [] };
   if (status !== 'ahead') return publish(`this commit is ${status} of the last publish`);
   const files = doc?.['files'];
   if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) {

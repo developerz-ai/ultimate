@@ -375,6 +375,10 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
     const path = 'apps/web/app/auth/authenticator.ts';
     return { [path]: undo(today(authFiles(names('shop')), path), [VIEWER_CAUSE]) };
   },
+  'docker-patches': () => ({
+    'docker/Dockerfile':
+      "RUN find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' -delete\n",
+  }),
   'dockerignore-tests': () => ({ 'docker/Dockerfile.dockerignore': '**/.env\nnode_modules\n' }),
 };
 

@@ -54,6 +54,7 @@ import {
   REDIS_ENQUEUE,
   REDIS_ENQUEUE_MANY,
   REDIS_HEARTBEAT,
+  REDIS_HOLDER_IDS,
   REDIS_HOLDS,
   REDIS_NACK,
   REDIS_STATS,
@@ -64,6 +65,7 @@ import { REDIS_START_STRANDED } from './driver-redis-stranded';
 import { JobDuplicateError } from './errors';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { redisTenantJobs } from './job-status-redis';
+import { redisTally } from './job-tally-redis';
 
 /** The slice of Bun's Redis client this driver uses — `redisClient()` and `new Bun.RedisClient()`. */
 export interface RedisSender {
@@ -234,6 +236,7 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
     name: 'redis',
     steps: redisStepStore({ ns, run, client }),
     tenantJobs: redisTenantJobs({ run, stamp, endedTtlMs: deadTtlMs }),
+    tally: (ids) => redisTally(run, ids),
     startStranded: async (_names, limit) =>
       Number(await run(REDIS_START_STRANDED, [stamp(), limit])),
     settleDebt: redisSettleDebt({
@@ -256,6 +259,13 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
         ...(tenantId === undefined ? {} : { tenantId }),
       });
       return Number(await run(REDIS_HOLDS, [field])) === 1;
+    },
+
+    async holderIds(requests) {
+      if (requests.length === 0) return [];
+      const asked = requests.flatMap((request) => [request.id ?? '', namespaceField(request)]);
+      const found = list(await run(REDIS_HOLDER_IDS, asked)).map(String);
+      return requests.map((_, at) => found[at] || undefined);
     },
 
     async enqueue(request): Promise<EnqueueResult> {

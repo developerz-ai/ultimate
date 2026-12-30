@@ -5,6 +5,7 @@
 
 import type { CaptureFraming } from './capture-clip';
 import type { ColorScheme } from './color-scheme';
+import type { DialogRing, ResolvedDialogAnswers } from './dialogs';
 import type { PdfLayout } from './pdf-request';
 import type { ConsoleRing, NetworkRing, PageErrorRing } from './rings';
 import type { SessionSnapshot } from './session-state';
@@ -107,6 +108,17 @@ export interface GotoOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
+export interface DownloadOptions {
+  readonly timeoutMs: number;
+  /** The run's: a stopped run ends the wait at once. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+export interface PopupOptions {
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal | undefined;
+}
+
 /**
  * `CaptureFraming`, under the port's own name: `fullPage` for the whole document, or a `clip` to
  * crop to one rectangle, never both. ONE declaration for the port and the vocabulary — the two
@@ -154,6 +166,21 @@ export interface ScrapeTarget {
    * which is the whole enforcement.
    */
   readonly pageErrors: PageErrorRing;
+  /**
+   * The dialogs the session's tabs opened, each one already answered. OPTIONAL with the two below,
+   * so a driver written before 33.5 still compiles: `page.dialogs()` is empty on one without it.
+   * The next major requires all three, and every target of this package has them.
+   */
+  readonly dialogs?: DialogRing | undefined;
+  /** What the next dialogs of EVERY tab are answered, a `confirm` and a `prompt` with NO until set. */
+  answerDialogs?(answers: ResolvedDialogAnswers): void;
+  /**
+   * The first tab the page opened since the last trigger (a click, a key, a navigation) that was
+   * not handed out yet, as a target of its own, or `X_SCRAPE_TIMEOUT`. It keeps this session's
+   * rules, network ring and dialogs; its document, console and errors are its own, and its
+   * `close()` ends that tab alone.
+   */
+  popup?(options: PopupOptions): Promise<ScrapeTarget>;
   url(): string;
   goto(url: string, options: GotoOptions): Promise<void>;
   /** Serialised HTML of THIS target — the document for a page, the subtree for a frame. */
@@ -246,7 +273,7 @@ export interface ScrapeTarget {
    * answers the same on a launched browser and on a remote one whose disk is not ours — and never
    * buffers past `BrowserOptions.maxDownloadBytes`.
    */
-  download(options: { readonly timeoutMs: number }): Promise<ScrapeDownloadFile>;
+  download(options: DownloadOptions): Promise<ScrapeDownloadFile>;
   frames(): Promise<readonly FrameRef[]>;
   /**
    * Everything that makes this client THIS client: cookies, storage, the headers the site now

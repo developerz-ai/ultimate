@@ -5,7 +5,7 @@
 
 import { logger } from '@ultimat3/core';
 import { cancelledUnder } from './cancel-end';
-import type { ClaimedJob, JobDriver, JobRecord } from './driver';
+import type { ClaimedJob, JobDriver, JobRecord, JobState } from './driver';
 
 /** The longest a missed settle waits on the row read that names it. */
 export const SETTLE_MISS_READ_MAX_MS = 5_000;
@@ -15,6 +15,11 @@ export interface SettleMiss {
   readonly claimed: ClaimedJob;
   /** What the settle would have written: `completed`, `retried`, `dead-lettered`, … */
   readonly settling: string;
+  /**
+   * `false` for a job with nothing to undo: no cancel turns its run round, so a row back in the queue
+   * is there for its retry, and says nothing of a cancel.
+   */
+  readonly undoes?: boolean | undefined;
   readonly maxWaitMs?: number;
 }
 
@@ -39,9 +44,10 @@ async function rowWithin(options: SettleMiss, ms: number): Promise<JobRecord | u
  * `jobs.settle.cancelled` at info when the row was cancelled under THIS claim; `jobs.settle.unowned`
  * at warn otherwise. The claim ordinal is the difference: a row whose lease lapsed, went to another
  * worker and was cancelled there reads `cancelled` too, and that attempt did run beside another. A
- * row nobody could read is not assumed cancelled. Never throws: theirs is the verdict.
+ * row nobody could read is not assumed cancelled. Never throws: theirs is the verdict. Answers
+ * what a cancel left the row as — `cancelled`, or `ready` to undo its steps — and nothing for the rest.
  */
-export async function reportSettleMiss(options: SettleMiss): Promise<void> {
+export async function reportSettleMiss(options: SettleMiss): Promise<JobState | undefined> {
   const { claimed, settling } = options;
   // Screened and not asserted: `setTimeout(fn, NaN)` fires at once, and this reports, never throws.
   const asked = options.maxWaitMs;
@@ -53,13 +59,15 @@ export async function reportSettleMiss(options: SettleMiss): Promise<void> {
     workerId: claimed.claimedBy,
     settling,
   };
-  if (cancelledUnder(row, claimed)) {
+  const turnedRound = row?.state === 'ready';
+  if (cancelledUnder(row, claimed) && !(turnedRound && options.undoes === false)) {
     // info: a rare outcome — the job was cancelled while it ran, and this is what its body ended as.
     logger.info('jobs.settle.cancelled', line);
-    return;
+    return row?.state;
   }
   logger.warn('jobs.settle.unowned', {
     ...line,
     ...(row === undefined ? {} : { state: row.state }),
   });
+  return undefined;
 }

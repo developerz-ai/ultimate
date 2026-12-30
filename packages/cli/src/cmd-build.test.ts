@@ -21,6 +21,7 @@ import {
 import { planNewApp } from './cmd-new';
 import type { CommandContext } from './command';
 import type { ExecResult, Runner } from './exec';
+import { exec as spawned } from './exec';
 import type { CommandResult } from './output';
 import { renderHuman, renderJson } from './output';
 import { parseArgs } from './parse';
@@ -237,9 +238,10 @@ test('x build runs the static gate FIRST and only then the builder', async () =>
     const result = await buildCommand.run(buildContext(['build', '--tag', 'app:ci'], dir, runner));
     expect(result.ok).toBe(true);
     expect(result.command).toBe('build');
-    // The gate's own two subprocesses come first; the docker build is last.
+    // Whether there is a docker, then the gate's own two subprocesses; the docker build is last.
+    expect(ran[0]).toEqual(['docker', '--version']);
     // `-p .`: the fixture root declares no `references`, so the typecheck is content-hashed (#450).
-    expect(ran[0]).toEqual(['bunx', '--no-install', 'tsc', '-p', '.', '--pretty', 'false']);
+    expect(ran[1]).toEqual(['bunx', '--no-install', 'tsc', '-p', '.', '--pretty', 'false']);
     expect(ran.at(-1)?.slice(0, 2)).toEqual(['docker', 'build']);
     expect(ran.at(-1)).toContain('app:ci');
     expect(ran.at(-1)?.some((arg) => /^BUILD_ID=\S+$/.test(arg))).toBe(true);
@@ -257,8 +259,28 @@ test('a red static gate blocks the build — the builder is never spawned', asyn
     expect(result.ok).toBe(false);
     // Reported as the command the caller ran, and the artifact was never attempted.
     expect(result.command).toBe('build');
-    expect(ran.some((command) => command[0] === 'docker')).toBe(false);
+    expect(ran.some((command) => command[0] === 'docker' && command[1] === 'build')).toBe(false);
     expect(result.steps?.find((step) => step.name === 'typecheck')?.ok).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// Minutes of typecheck and lint, and then: there is no docker here.
+test('no docker on the box is said before the gate runs, by the fix that names it', async () => {
+  const dir = await buildRoot();
+  try {
+    const ran: string[][] = [];
+    // The real runner over a PATH that holds nothing: its own refusal is the one the reader gets.
+    const runner: Runner = (command, options) => {
+      ran.push([...command]);
+      return spawned(command, { ...options, env: { PATH: dir } });
+    };
+    const refused = await buildCommand
+      .run(buildContext(['build'], dir, runner))
+      .catch((error: unknown) => error);
+    expect(ran).toEqual([['docker', '--version']]);
+    expect(refused).toMatchObject({ fix: expect.stringContaining('docker') });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

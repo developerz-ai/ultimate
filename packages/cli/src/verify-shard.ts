@@ -103,23 +103,26 @@ export const corpusHash = (files: readonly string[]): string => {
 /** Per-file durations in ms — `{ "path": ms }`, as in Bun's `--timings` file's `files`. */
 export type Timings = Readonly<Record<string, number>>;
 
-/** What a file costs by `timings`; one they do not know, their median. Without timings, 1. */
+/**
+ * What a file costs by `timings`; one they do not know, their mean. Without timings, 1. Not the median:
+ * most test files are quick and a few are slow, so a unit whose new files weighed the median was dealt
+ * a third less than it took, and its last shard ended the run.
+ */
 export function costBy(files: readonly string[], timings: Timings): (file: string) => number {
   const known = files
     .map((file) => timings[file])
-    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
-    .sort((a, b) => a - b);
-  const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
+  const mean = known.length === 0 ? 1 : known.reduce((sum, ms) => sum + ms, 0) / known.length;
   return (file) => {
     const ms = Object.hasOwn(timings, file) ? timings[file] : undefined;
-    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : median;
+    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : mean;
   };
 }
 
 /**
  * Which files shard `index` of `total` runs. Greedy longest-first: each group, costliest first (ties
  * by path), goes to the shard with the least total so far (ties to the lowest index). A group costs
- * the sum of its files by `timings`; a file they do not know costs their median, so a new file
+ * the sum of its files by `timings`; a file they do not know costs their mean, so a new file
  * cannot pile onto one job. Without timings every file costs the same.
  *
  * `groups` are files no split may part, and default to one file each — without timings that is

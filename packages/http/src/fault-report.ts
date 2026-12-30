@@ -14,6 +14,7 @@ import {
 } from '@ultimat3/core';
 import type { RequestContext } from './context';
 import { type ErrorFacts, factsOf } from './error-facts';
+import { errorLogLevel } from './error-log-level';
 import type { ServerHooks } from './hooks';
 import { refusalLogLevel } from './refusal-log';
 
@@ -52,9 +53,10 @@ export const answerableError = (error: unknown, ctx: RequestContext): unknown =>
 
 /**
  * This package's ONE error-reporting call site, and it is the framework's own — `onError` stays
- * the APP's sink. 5xx only: a 404 or a 422 is the caller's mistake, the problem document already
- * told them, and a monitor that also holds those is a log nobody reads. The `operation` is the
- * route PATTERN for the same reason `recordRequest` uses it.
+ * the APP's sink. What is logged at `error` and nothing else (`errorLogLevel`): a 404 or a 422 is the
+ * caller's mistake, the problem document already told them, a 503 the app marked `routineRefusal` is
+ * a refusal that worked, and a monitor that also holds those is a log nobody reads. The `operation`
+ * is the route PATTERN for the same reason `recordRequest` uses it.
  */
 export const recordFault = (
   hooks: ServerHooks,
@@ -63,7 +65,7 @@ export const recordFault = (
 ): ErrorFacts => {
   const facts = factsOf(error);
   const route = ctx.route?.path ?? UNMATCHED_ROUTE;
-  if (facts.status >= 500) {
+  if (errorLogLevel(facts.status, error) === 'error') {
     reportError(error, {
       source: 'http',
       scope: {
@@ -107,7 +109,7 @@ export const bindLateFault = (ctx: RequestContext, hooks: ServerHooks): void => 
 
 /**
  * Records a fault that surfaced after the response was handed over — a streamed body's producer —
- * exactly as the `error-map` stage would have: monitor (5xx), `hooks.onError`, the log line. ONCE
+ * exactly as the `error-map` stage would have: monitor (a fault), `hooks.onError`, the log line. ONCE
  * per request; a second call records nothing. `false` only when no pipeline request is behind
  * `ctx`: nothing is recorded, since a producer driven outside the pipeline is a test.
  *

@@ -23,12 +23,23 @@ export interface IsrRendered {
    * flag: it is never stored whatever this says.
    */
   readonly noStore?: boolean;
+  /**
+   * With `noStore`: the copy the store holds of this page stays, and is answered while later requests
+   * try again — what `noStore(data, { keepStored: true })` becomes. Read as a 5xx is, but for the
+   * status: a visitor who had no copy to fall back on is answered this page, a 200.
+   */
+  readonly keepStored?: boolean;
 }
 
 /** One regeneration's outcome: the entry it rendered, and whether that entry was kept. */
 export interface Generation {
   readonly entry: IsrEntry;
   readonly cacheable: boolean;
+  /**
+   * An answer about this moment and not the page: a 5xx, or one that keeps the stored copy. It
+   * answers for the cooldown, so the requests right behind it are not each a render that fails.
+   */
+  readonly failed: boolean;
   /**
    * A page that WOULD have been kept, refused because something invalidated it while it rendered.
    * The request that led the render predates that and is answered it, uncached; a request that

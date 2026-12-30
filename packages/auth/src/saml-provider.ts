@@ -47,6 +47,12 @@ interface SamlProviderBase {
   /** Requested in the AuthnRequest's NameIDPolicy. Default persistent; transient is refused. */
   readonly nameIdFormat?: string | undefined;
   readonly skewMs?: number | undefined;
+  /**
+   * `true`: a sign-in through this IdP ends when the IdP says its own session does
+   * (`SessionNotOnOrAfter`), if that is sooner than `session.absoluteTtlMs`; an assertion whose session
+   * is already over is refused. Default `false`: the assertion's end is ignored.
+   */
+  readonly honourSessionEnd?: boolean | undefined;
 }
 
 /**
@@ -86,10 +92,25 @@ const firstOf = (assertion: SamlAssertion, names: readonly string[]): string | n
   return null;
 };
 
+/** The end our session is held to: only where the app asked for it, and the assertion names one. */
+function sessionEnd(config: SamlIdentityProviderConfig, assertion: SamlAssertion, now: Date) {
+  const endsAt = assertion.sessionNotOnOrAfter;
+  if (config.honourSessionEnd !== true || endsAt === null) return undefined;
+  if (now.getTime() >= endsAt.getTime()) {
+    throw samlResponseInvalid(
+      config.id,
+      'expired',
+      'its SessionNotOnOrAfter has passed, so the session it asserts is already over',
+    );
+  }
+  return endsAt;
+}
+
 function identityOf(
   config: SamlIdentityProviderConfig,
   trusted: ReadonlySet<string>,
   assertion: SamlAssertion,
+  sessionEndsAt: Date | undefined,
 ): VerifiedIdentity {
   const email =
     firstOf(assertion, config.emailAttributes ?? DEFAULT_SAML_EMAIL_ATTRIBUTES) ??
@@ -103,6 +124,7 @@ function identityOf(
       name: firstOf(assertion, config.nameAttributes ?? DEFAULT_SAML_NAME_ATTRIBUTES),
     },
     expiresAt: assertion.sessionNotOnOrAfter,
+    ...(sessionEndsAt === undefined ? {} : { sessionEndsAt }),
     claims: {
       issuer: assertion.issuer,
       nameIdFormat: assertion.nameIdFormat,
@@ -167,12 +189,13 @@ export function samlIdentityProvider(config: SamlIdentityProviderConfig): Identi
         now,
         skewMs,
       });
+      const endsAt = sessionEnd(config, assertion, now);
       const horizon = new Date(assertion.notOnOrAfter.getTime() + skewMs);
       const subject = `saml:${config.idp.entityId}:${assertion.id}`;
       if (!(await replay.claim(subject, replayStepFor(horizon), now))) {
         throw samlResponseInvalid(id, 'replay', 'this assertion was already consumed');
       }
-      return identityOf(config, trusted, assertion);
+      return identityOf(config, trusted, assertion, endsAt);
     },
   };
   return Object.freeze(provider);

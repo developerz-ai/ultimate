@@ -3,13 +3,14 @@
 // one found by port or by name, so agents sharing a box cannot end each other's servers.
 
 import { drainDeadlineMs, renderThrowable, stringField, UltimateError } from '@ultimat3/core';
-import { realPerformanceNow } from '@ultimat3/testing';
 import { parseDuration } from '@ultimat3/time';
 import { requireAppRoot } from './app-root';
 import { stopSpec } from './cmd-stop-spec';
 import type { CliCommand, CommandContext } from './command';
 import { clearStaleLock, reusedPid } from './dev-lock';
 import { type DevLock, isProcessAlive, type LockedProcess, writtenLock } from './dev-lock-file';
+import { heldElsewhere, stopThereFix, whoElsewhere } from './dev-lock-presence';
+import { elapsedClockMs } from './elapsed-clock';
 import { BadFlagError } from './errors';
 import { MIN_RELEASE_MS } from './hold';
 import { msg } from './messages';
@@ -31,6 +32,18 @@ export class DevStopDeniedError extends UltimateError {
       cause: `x stop may not signal pid ${String(input.pid)}, the x dev this checkout's lock names: another user owns it (EPERM)`,
       fix: `ps -o user= -p ${String(input.pid)}   # then, as that user: x stop --json`,
       meta: { pid: input.pid },
+    });
+  }
+}
+
+/** The `x dev` runs in a container over this folder: no signal from here reaches it. */
+export class DevStopElsewhereError extends UltimateError {
+  constructor(lock: DevLock) {
+    super({
+      code: 'X_DEV_STOP_DENIED',
+      cause: `x stop may not signal ${whoElsewhere(lock)}, the x dev this checkout's lock names: a pid means nothing outside its own host`,
+      fix: stopThereFix(lock),
+      meta: { pid: lock.pid, host: lock.host },
     });
   }
 }
@@ -119,6 +132,7 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   const supervisor = await supervisorOf(lock, alive);
   const held = await isRunning(lock, alive);
   if (!held && supervisor === undefined) {
+    if (await heldElsewhere(input.stateDir, lock)) throw new DevStopElsewhereError(lock);
     if (!alive(lock.pid)) return { stopped: false };
     // Nothing is signalled. The lock is cleared, under `preflight`'s own guard and only while it
     // still holds the bytes judged here (`stealStale`): `x stop` returning means nothing holds the
@@ -127,10 +141,10 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
     return { stopped: false, stale: true };
   }
   const windows = (input.platform ?? process.platform) === 'win32';
-  const started = realPerformanceNow();
+  const started = elapsedClockMs();
   const target = supervisor ?? lock.pid;
   signal(target, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
-  const waited = (): number => Math.round(realPerformanceNow() - started);
+  const waited = (): number => Math.round(elapsedClockMs() - started);
   // The drain gives the lock up AFTER it stopped the server (`cmd-dev.ts`), so the pids are waited
   // for and never the lock: one whose drain never ran left it behind, which the clear below finishes.
   while (alive(target) || (held && alive(lock.pid))) {

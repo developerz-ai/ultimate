@@ -239,6 +239,9 @@ export type {
   TraitMap,
   WriteBound,
 } from './factory-types';
+// What a call was refused with, and the wait for a condition: the two helpers every app hand-rolled.
+export type { Failure } from './failure-of';
+export { failureOf } from './failure-of';
 export type {
   FakeIdentityProvider,
   FakeIdentityProviderInput,
@@ -581,3 +584,5 @@ export {
 export type { TestService } from './test-types-services';
 export { TEST_SERVICE_ENV, TEST_SERVICES_START } from './test-types-services';
 export { testWarningsIn } from './test-warning';
+export type { UntilOptions } from './until';
+export { until } from './until';

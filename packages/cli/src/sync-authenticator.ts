@@ -12,6 +12,7 @@ import {
   asCtx,
   configuredAuthenticator,
   configuredCredentialTtlMs,
+  configuredReauthFailureLimitMs,
   defineHttpConfig,
   MAX_CREDENTIAL_TTL_MS,
   requestContext,
@@ -50,6 +51,12 @@ const CREDENTIAL_HEADERS = ['cookie', 'authorization'] as const;
  */
 function upgradeConfig(buildId: string): HttpConfig {
   return defineHttpConfig({ buildId, rateLimit: { enabled: false, scope: 'process' } });
+}
+
+/** What the app declared beside its authenticator of how long a socket outlives it when it fails. */
+export function reauthFailureLimit(): { readonly reauthFailureLimitMs?: number } {
+  const limitMs = configuredReauthFailureLimitMs();
+  return limitMs === undefined ? {} : { reauthFailureLimitMs: limitMs };
 }
 
 /** What the closure keeps: enough to ask the app's resolver the same question a second time. */

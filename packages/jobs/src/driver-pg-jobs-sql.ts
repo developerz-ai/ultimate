@@ -3,8 +3,8 @@
 // none decodes `timestamptz` as TEXT, so `toJobRecord` read `Number('2026-01-01 00:00:00+00')`
 // and `x jobs list` / `show` / `cancel` printed `NaN` for every timestamp.
 
-import { NEXT_RUN_STEP } from './driver-enqueue';
 import { JOBS_WAKE_CHANNEL } from './driver-pg-wake-sql';
+import { dropOnRequeue } from './requeue-steps';
 
 /**
  * The `JobRow` shape as a projection. Asking Postgres for epoch ms is what makes the decoding
@@ -117,16 +117,10 @@ select ${JOB_ROW_COLUMNS}
  * or raced to live in between. `woke` announces the row in the statement that made it claimable
  * (`driver-pg-wake-sql.ts`): `x jobs retry` is a job starting now, not at an idle worker's poll.
  *
- * $2 is `fromStep`, or null — and the steps are dropped HERE, off the row this statement moved.
- * They were a statement of their own, sent first: a requeue that then matched nothing (the row
- * raced to live) had already deleted a running job's steps, and a crash between the two left a
- * dead letter with its steps gone and no retry queued.
- *
- * "From that step onward": the step `fromStep` names and every step that started AFTER it.
- * Deleting the named step alone left later steps replaying results computed from the old run.
- * Strictly after, plus the step itself: a step sharing the target's millisecond is not provably
- * later, and re-running an EARLIER step — the charge before the receipt — is the worse mistake.
- * Never the edit that waits on the run (`NEXT_RUN_STEP`): it is no step of it.
+ * $2 is `fromStep`, or null, and $3 whether the row had ended `cancelled`. The steps are dropped HERE,
+ * off the row this statement moved (`requeue-steps.ts` says which). They were a statement of their own,
+ * sent first: a requeue that then matched nothing (the row raced to live) had already deleted a running
+ * job's steps, and a crash between the two left a dead letter with its steps gone and no retry queued.
  */
 export const SQL_JOB_REQUEUE = `
 with requeued as (
@@ -142,13 +136,7 @@ with requeued as (
   returning ${JOB_ROW_COLUMNS},
             pg_notify('${JOBS_WAKE_CHANNEL}', queue)::text as woke
 ), dropped as (
-  delete from x_job_steps s
-   using requeued r
-   where $2::text is not null
-     and s.run_id = r.run_id and s.name <> '${NEXT_RUN_STEP}'
-     and (s.name = $2::text
-          or s.started_at > (select t.started_at from x_job_steps t
-                              where t.run_id = r.run_id and t.name = $2::text))
+  ${dropOnRequeue('requeued', { fromStep: '$2', cancelled: '$3::boolean' })}
 )
 select ${JOB_ROW_NAMES}, woke from requeued
 `.trim();

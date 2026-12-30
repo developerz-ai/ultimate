@@ -70,6 +70,56 @@ export async function bumpGenerations(
   await Promise.all(keys.map((key) => client.send('SET', [key, token, 'PX', lease])));
 }
 
+/** A generation key → the generation a bust left there, `null` when none did inside the lease. */
+export type Generations = ReadonlyMap<string, string | null>;
+
+/** What `tags` watch, as it stands. One command a key, issued together: one round trip. */
+export async function readGenerations(
+  client: GenerationClient,
+  ns: string,
+  tags: readonly CacheTag[],
+): Promise<Generations> {
+  const keys = unique(tags.flatMap(generationKeys(ns).watchedBy));
+  const held = await Promise.all(keys.map((key) => client.get(key)));
+  return new Map(keys.map((key, i) => [key, held[i] ?? null]));
+}
+
+/**
+ * The generations an entry was built under, as it is stored beside its value: the ones a bust had
+ * moved, by key. Empty is "none had", or that nobody could say: a live generation overtakes either.
+ */
+export type BuiltUnder = Readonly<Record<string, string>>;
+
+export const builtUnder = (generations: Generations): BuiltUnder =>
+  Object.fromEntries(
+    [...generations].flatMap(([key, moved]) => (moved === null ? [] : [[key, moved]])),
+  );
+
+/**
+ * Whether a bust has overtaken an entry that is still there to be read: it moves its generations
+ * first and deletes last, and a fill writes first and asks its fence after. What is read in between
+ * goes into other entries and other tiers, where nothing clears it before its `ttlMs`.
+ *
+ * A generation is written once and by a bust alone, so one the entry was not built under is a bust that
+ * came after its sample. An absent one says nothing and is no evidence: it expired with its lease.
+ */
+export const overtaken = (built: unknown, current: Generations): boolean => {
+  const held = typeof built === 'object' && built !== null ? (built as BuiltUnder) : {};
+  return [...current].some(([key, moved]) => moved !== null && held[key] !== moved);
+};
+
+/** Fence → what it sampled, for the `set` of the fill it guards (`sampledBy`). */
+const samples = new WeakMap<TierFence, Generations>();
+
+const UNSAMPLED: Generations = new Map();
+
+/**
+ * What the fill's `fence` sampled before its load. Nothing, for a fence this module did not take (the
+ * tier could not be asked): never a sample taken now, which is after the load, and would call a value
+ * read before a bust built under it. Unknown is a miss under any generation that lives.
+ */
+export const sampledBy = (fence: TierFence): Generations => samples.get(fence) ?? UNSAMPLED;
+
 /** The read half: sample now, and answer later whether anything covered moved in between. */
 export async function sampleGenerations(
   client: GenerationClient,
@@ -77,22 +127,16 @@ export async function sampleGenerations(
   clock: Clock,
   scope: FenceScope,
 ): Promise<TierFence> {
-  const keysFor = (tags: readonly CacheTag[] | undefined): string[] =>
-    unique((tags ?? []).flatMap(generationKeys(ns).watchedBy));
   const sampledAt = nowMs(clock);
-  const sampled = new Map<string, string | null>();
-  await Promise.all(
-    keysFor(scope.tags).map(async (key) => {
-      sampled.set(key, await client.get(key));
-    }),
-  );
+  const sampled = await readGenerations(client, ns, scope.tags ?? []);
   let coveredUnsampled = false;
 
-  return {
+  const fence: TierFence = {
     cover(next: FenceScope): void {
       // Unlike the in-process ring there is no history to reach back into: a tag that arrives
       // after the sample was never read, so nothing can be said about it.
-      if (keysFor(next.tags).some((key) => !sampled.has(key))) coveredUnsampled = true;
+      const watched = (next.tags ?? []).flatMap(generationKeys(ns).watchedBy);
+      if (watched.some((key) => !sampled.has(key))) coveredUnsampled = true;
     },
 
     async verdict(): Promise<FenceVerdict> {
@@ -106,4 +150,6 @@ export async function sampleGenerations(
       return current.every(Boolean) ? 'valid' : 'busted';
     },
   };
+  samples.set(fence, sampled);
+  return fence;
 }

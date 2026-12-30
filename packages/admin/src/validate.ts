@@ -8,6 +8,8 @@ export interface ValidationIssue {
   readonly message: string;
   /** Set only on an issue the ADMIN raised: the i18n key a screen renders instead of `message`. */
   readonly messageKey?: string;
+  /** What `messageKey`'s sentence is filled with: the mark that was typed, the places it may have. */
+  readonly messageValues?: Readonly<Record<string, string | number>>;
 }
 
 interface StandardResult {

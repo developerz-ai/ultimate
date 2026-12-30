@@ -8,11 +8,16 @@ import type { AgentCheckpoint, TranscriptBinding } from './agent-continue';
 import { sealTranscript } from './agent-continue';
 import type { AgentRunUsage } from './agent-usage';
 import type { AiMessage } from './provider';
+import type { LlmToolCall } from './tools';
 
 /** What one checkpoint is cut from: the transcript after turn `turn`, and the run's total. */
 export interface CheckpointState {
   readonly turn: number;
   readonly messages: readonly AiMessage[];
+  /** How many of `messages` are this turn's own — the tail the event hands over as `appended`. */
+  readonly added: number;
+  /** The deferred calls the turn parked the run on; empty for a turn the run goes on from. */
+  readonly pending: readonly LlmToolCall[];
   readonly run: AgentRunUsage;
   /** Compactions so far, continuations included — signed, like a finished handle's. */
   readonly compacted: number;
@@ -31,14 +36,19 @@ export function checkpointer<A>(
   span: Span,
 ): Checkpointer | undefined {
   if (hook === undefined) return undefined;
-  return async ({ turn, messages, run, compacted }) => {
+  return async ({ turn, messages, added, pending, run, compacted }) => {
     const transcript = sealTranscript(binding, {
       messages,
       turns: turn,
       usage: run.usage,
       ...(compacted > 0 ? { compacted } : {}),
+      pending: pending.map((call) => call.id),
     });
     span.addEvent('agent.checkpoint', { 'agent.checkpoint.turn': turn });
-    await hook({ turn, transcript, run }, args);
+    const appended = messages.slice(messages.length - added);
+    await hook(
+      { turn, transcript, run, appended, ...(pending.length === 0 ? {} : { pending }) },
+      args,
+    );
   };
 }

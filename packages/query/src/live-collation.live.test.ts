@@ -79,6 +79,22 @@ describe.skipIf(!hasPostgres)('live · postgres · text order under a non-C coll
     });
   });
 
+  // What `live-range.ts` says of a `gt` on text, and of a scope that asks one.
+  test('a range on that column admits other rows in Postgres than in the matcher', async () => {
+    const above = async (column: 'word' | 'code') => ({
+      postgres: (
+        (await sql.unsafe(`select "id" from "${TABLE}" where "${column}" > 'B' order by "id"`)) as {
+          id: string;
+        }[]
+      ).map((row) => row.id),
+      matcher: (await from<Word>(TABLE, WORDS).compare(column, '>', 'B').execute()).map(
+        (row) => row.id,
+      ),
+    });
+    expect(await above('word')).toEqual({ postgres: ['2'], matcher: ['1', '2'] });
+    expect(await above('code')).toEqual({ postgres: ['1', '2'], matcher: ['1', '2'] });
+  });
+
   test('a collate("C") column orders as the matcher does, so it is not', async () => {
     const builder = from<Word>(TABLE, WORDS).orderBy('code');
     const matched = await builder.execute();

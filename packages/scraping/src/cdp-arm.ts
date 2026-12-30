@@ -16,6 +16,10 @@ import type {
   CdpRequestLike,
   CdpSessionLike,
 } from './cdp-port';
+import type { ProxyCredentials } from './cdp-proxy-auth';
+import { answerProxyChallenges } from './cdp-proxy-auth';
+import type { TabWatch } from './cdp-site-tabs';
+import { watchSiteTabs } from './cdp-site-tabs';
 import type { InterceptRules } from './intercept';
 import { interceptVerdict, refusalEntry } from './intercept';
 import type { HostResolve } from './pinned-host';
@@ -46,6 +50,8 @@ export interface CdpWatchInit {
    * and each hop of a redirect. Never an `<iframe>`, which is a part of the page that embeds it.
    */
   readonly onDocument?: DocumentWatch | undefined;
+  /** What the session's exit asks for, on a browser this driver launched. No site is sent it. */
+  readonly proxyAuth?: ProxyCredentials | undefined;
 }
 
 /** What `arm()` reads: the page it subscribes to, the rules it judges by, the clock it stamps with. */
@@ -129,7 +135,7 @@ const consoleLevel = (type: string): ConsoleLine['level'] => {
  * (`readString(request.method)`) drops the receiver, so the accessor answers against `undefined`:
  * on one build that throws inside the interception handler, on another it answers wrong.
  */
-const readStringFrom = (owner: unknown, key: string): string | undefined => {
+export const readStringFrom = (owner: unknown, key: string): string | undefined => {
   if (typeof owner !== 'object' || owner === null) return undefined;
   const value = (owner as Record<string, unknown>)[key];
   if (typeof value === 'string') return value;
@@ -322,9 +328,11 @@ export async function armBrowser(
     },
   network: NetworkRing,
   responses?: ResponseHook,
+  watch?: TabWatch,
 ): Promise<CdpBrowserSessionLike> {
   const screen = dialScreen(init);
   const session = await init.browser.target().createCDPSession();
+  const tabs = watch === undefined ? undefined : await watchSiteTabs(session, watch);
   session.on('Fetch.requestPaused', (payload) => {
     // A RESPONSE-stage pause is a request this handler already released at the request stage;
     // it is asked of the hook (a download's body is readable only now) and released, never judged.
@@ -362,7 +370,13 @@ export async function armBrowser(
       paused.url,
       screen,
       () => {
-        session.send('Fetch.continueRequest', requestId).catch(() => undefined);
+        const go = (): void => {
+          session.send('Fetch.continueRequest', requestId).catch(() => undefined);
+        };
+        // A tab the site just opened waits for its answers to be in place (`cdp-site-tabs.ts`).
+        const arming = type === 'document' ? tabs?.ready(paused.frameId) : undefined;
+        if (arming === undefined) go();
+        else arming.then(go, go);
         const { onDocument } = init;
         if (onDocument === undefined || type !== 'document') return;
         void isTab(session, paused.frameId).then((tab) => {
@@ -372,7 +386,9 @@ export async function armBrowser(
       () => refuse('host'),
     );
   });
+  if (init.proxyAuth !== undefined) answerProxyChallenges(session, init.proxyAuth);
   await session.send('Fetch.enable', {
+    ...(init.proxyAuth === undefined ? {} : { handleAuthRequests: true }),
     patterns: [
       { urlPattern: '*' },
       // Documents only: a download is a navigation Chrome turns into a file, and pausing every

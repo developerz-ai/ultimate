@@ -231,6 +231,8 @@ export {
   MFA_CHALLENGE_TTL_MS,
   mfaChallengeRequired,
 } from './mfa-challenge';
+export type { MfaRequiredFor } from './mfa-enrolment';
+export { owesMfaEnrolment, refuseHeldActor } from './mfa-enrolment';
 export {
   clearMfaChallengeCookie,
   MFA_CHALLENGE_COOKIE,
@@ -485,6 +487,8 @@ export {
   randomToken,
   sha256Hex,
 } from './tokens';
+export type { ConfirmedTotpEnrolment, ConfirmTotpEnrolmentInput } from './totp-enrolment';
+export { confirmTotpEnrolment } from './totp-enrolment';
 export { findUsersByIds, MAX_USERS_BY_IDS } from './users-by-ids';
 export type { VerificationsPurgeOptions, VerificationsPurgeTarget } from './verification-purge';
 export { VERIFICATION_RETENTION_MS, verificationsPurgeTarget } from './verification-purge';

@@ -17,6 +17,7 @@ import { SQL_BURY_NEXT } from './driver-pg-next-run-sql';
 import type { JobRow, StepRow } from './driver-pg-rows';
 import { toJobRecord, toStepRecord } from './driver-pg-rows';
 import { COUNTER_BUCKET_MS } from './introspection';
+import type { StepRecord } from './steps-store';
 
 /** What both arms of the claim return: a `JobRow`, read off the updated row `j`. */
 const CLAIM_ROW_COLUMNS = `j.id, j.name, j.queue, j.input, j.idempotency_key, j.run_id, j.attempt,
@@ -67,7 +68,7 @@ const HORIZON = `select (extract(epoch from (min(n.at) - now())) * 1000)::bigint
 /** The row `SQL_CLAIM_IDLE` adds when nothing was taken: every claim column null, then the horizon. */
 const HORIZON_ARM = `
 union all
-select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, null, (${HORIZON})
+select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, null, null, (${HORIZON})
  where not exists (select 1 from taken)`;
 
 /**
@@ -119,7 +120,11 @@ select ${CLAIM_ROW_NAMES.replace(/[a-z_]+/g, 'null')}, null, null, null, (${HORI
  * from a lapsed lease: the steps are read from the snapshot the statement began with, the row lock is
  * newer, and a record its old worker committed in between was in neither — the step ran again, or a
  * charge was left standing. The worker lists those once this has committed (`worker-takeover.ts`). A
- * waiting row has no such writer: whoever recorded its steps handed it back afterwards.
+ * waiting row has one such writer, a cancel: it records `unwinding` on a run that waits, and the claim
+ * that locked the row a moment later handed out the steps without it, so the cancelled run went on.
+ * `cancelUndo` leaves `debounced_id` set, a column, which the row lock reads as it now is: a run with
+ * that and a claim behind it is `relist`ed, by `pgClaim` once this has committed. A debounced run's
+ * retry pays the one read for nothing.
  *
  * A row to bury that an edit may wait on (`NO_NEXT_RUN`) is only NAMED here, `followed` and otherwise
  * untouched: ending it must start the edit in the same write, and those CTEs cost every claim 0.7 ms
@@ -135,14 +140,14 @@ with open as (
      select 1 from x_job_pauses p where p.kind = 'queue' and p.name = q.queue
    )
 ), picked as (
-  select id, exhausted, expired, taken_over,
+  select id, exhausted, expired, taken_over, relist,
          exhausted and debounced_id is not null and debounced_id <> id as followed
     from (
       select due.id, due.run_at, due.expired as exhausted, due.expired, due.debounced_id,
-             false as taken_over
+             false as taken_over, due.claims > 0 and due.debounced_id is not null as relist
         from open
        cross join lateral (
-         select id, run_at, debounced_id,
+         select id, run_at, debounced_id, claims,
                 case when state <> 'suspended' and attempt = 0 and expires_at <= now()
                      then (select 1 from x_job_steps s
                             where s.run_id = x_jobs.run_id and s.name <> '${NEXT_RUN_STEP}'
@@ -158,7 +163,7 @@ with open as (
        ) due
       union all
       select lapsed.id, lapsed.run_at, lapsed.exhausted, false as expired,
-             lapsed.debounced_id, true as taken_over
+             lapsed.debounced_id, true as taken_over, false as relist
         from open
        cross join lateral (
          select id, run_at, debounced_id, attempt >= max_attempts as exhausted
@@ -191,7 +196,7 @@ with open as (
          updated_at       = now()
     from picked p
    where j.id = p.id and not p.followed
-  returning ${CLAIM_ROW_COLUMNS}, p.taken_over
+  returning ${CLAIM_ROW_COLUMNS}, p.taken_over, p.relist
 ), counted as (
   insert into x_job_counters (job, bucket_ms, bucket_start, dead, failed, duration_ms)
   select name, ${COUNTER_BUCKET_MS}, date_trunc('minute', now()),
@@ -204,15 +209,15 @@ with open as (
      set dead   = x_job_counters.dead + excluded.dead,
          failed = x_job_counters.failed + excluded.failed
 )
-select ${CLAIM_ROW_NAMES}, st.steps, false as followed, taken_over${horizon ? ', null::bigint as due_in_ms' : ''}
+select ${CLAIM_ROW_NAMES}, st.steps, false as followed, taken_over, relist${horizon ? ', null::bigint as due_in_ms' : ''}
   from taken t
   left join lateral (
     select json_agg(json_build_object(${STEP_FIELDS}) order by s.started_at) as steps
       from x_job_steps s
-     where s.run_id = t.run_id and t.state = 'running' and not t.taken_over and s.name <> '${NEXT_RUN_STEP}'
+     where s.run_id = t.run_id and t.state = 'running' and not (t.taken_over or t.relist) and s.name <> '${NEXT_RUN_STEP}'
   ) st on true
 union all
-select id, ${CLAIM_ROW_NAMES.replace(/^id, /, '').replace(/[a-z_]+/g, 'null')}, null, true, null${horizon ? ', null' : ''}
+select id, ${CLAIM_ROW_NAMES.replace(/^id, /, '').replace(/[a-z_]+/g, 'null')}, null, true, null, null${horizon ? ', null' : ''}
   from picked where followed${horizon ? HORIZON_ARM : ''}
 `.trim();
 
@@ -234,15 +239,32 @@ type ClaimRow = Omit<JobRow, 'id'> & {
   readonly followed?: boolean | null;
   /** Taken from a lapsed lease: `steps` is null because it was not read, and not for want of any. */
   readonly taken_over?: boolean | null;
+  /** Waiting, and maybe turned round by a cancel since the snapshot: `steps` is null, and read next. */
+  readonly relist?: boolean | null;
   readonly due_in_ms?: number | string | null;
 };
 
 const taken = (row: ClaimRow): row is ClaimRow & JobRow => row.id !== null;
 
+/** What a claimed row answers of its steps: nothing where the worker is to list them. */
+async function claimedSteps(
+  row: ClaimRow & JobRow,
+  stepsOf: (runId: string) => Promise<readonly StepRecord[]>,
+): Promise<Pick<ClaimedJob, 'steps'>> {
+  if (row.taken_over === true) return {};
+  if (row.relist !== true) return { steps: (row.steps ?? []).map(toStepRecord) };
+  // The row is this worker's already: a read that fails is asked again by it, lease and all.
+  return stepsOf(row.run_id).then(
+    (steps) => ({ steps }),
+    () => ({}),
+  );
+}
+
 export async function pgClaim(
   exec: () => PgExecutor,
   clock: Clock | undefined,
   claimOptions: ClaimOptions,
+  stepsOf: (runId: string) => Promise<readonly StepRecord[]>,
 ): Promise<readonly ClaimedJob[]> {
   assertClaimQueues('pg', claimOptions);
   assertClaimBounds('pg', claimOptions);
@@ -282,7 +304,7 @@ export async function pgClaim(
       claim: record.claim ?? 0,
       claimedAt: at,
       visibleAt: record.visibleAt ?? at + claimOptions.visibilityTimeoutMs,
-      ...(row.taken_over === true ? {} : { steps: (row.steps ?? []).map(toStepRecord) }),
+      ...(await claimedSteps(row, stepsOf)),
     });
   }
   for (const row of followed) {

@@ -588,6 +588,20 @@ export async function review(ctx: Ctx, input: { postId: string }) {
 }
 ```
 
+The event also carries `appended`, the messages this turn added as the model reads them (redacted,
+cut), for a live view or a table of your own.
+
+### A tool answered later
+
+`inProcessTool({ name, description, input, defer: true })` has no `execute`. A call to it ends the run
+as `X_AGENT_PARKED`: the turn's other calls ran, and nothing is left waiting in this process.
+`parkedOf(error)` → `{ transcript, pending: [{ id, name, input }] }`, plain JSON to store; when the
+answer arrives, `agent.continue(input, { transcript, toolResults: [{ toolUseId: id, content }] })`.
+One answer per pending call, all at once; any other id is `X_AGENT_TRANSCRIPT_INVALID` before a
+provider is asked. The transcript is signed and re-sent byte for byte. A plain call parks too and
+keeps no handle: use `.run()`, or read `pending` in `onCheckpoint`.
+[Agents → A tool answered later](https://github.com/developerz-ai/ultimate/wiki/Agents#a-tool-answered-later-defer).
+
 ### Auto-compaction
 
 ```ts
@@ -706,7 +720,8 @@ provider is built.
 
 Usage: the chat-completions reader takes `prompt_tokens_details.cached_tokens` and
 `.cache_write_tokens` out of `prompt_tokens` (which includes both) and reports them as
-`cacheReadTokens` / `cacheWriteTokens`; a missing field is zero. `costOf` prices them at the model
+`cacheReadTokens` / `cacheWriteTokens`; a missing field is zero, and `usage.unreported` names it, so a
+`0` nobody stated is told from "no hit" on both wires and in every total. `costOf` prices them at the model
 row's `cacheReadPerMillion` / `cacheWritePerMillion` (absent: 0.1x / 1.25x input). A token budget
 counts all four counters, one token each. The gateway's pre-flight estimate prices the prompt as a
 write only when a provider serving the model would mark it (`Provider.marksPromptCache`), at the
@@ -1315,6 +1330,9 @@ fail-closed `terminal` default.
 | `X_AI_MODEL_UNKNOWN` | a model id nothing called `registerModel` for; names the registered set |
 | `X_AI_CONTENT_UNSUPPORTED` | an image or document block the role, the model's `input` row or the wire format cannot take; names which, refused before the socket |
 | `X_AI_PROMPT_SECRET` | `vars()` returned a `Secret`, which would render `[redacted]` into the prompt |
+| `X_AGENT_PARKED` | an `agent()` called a deferred tool and ended to wait for its answer (`parkedOf(error)`) |
+| `X_AI_PROVIDER_UNEXPECTED` | a provider ended a turn for a reason that left no usable answer (`meta.reason`) — a strict tool call that broke its schema twice, or a finish reason nobody knows |
+| `X_LLM_TRUNCATED` | an answer was cut off at `maxTokens`, or by a full context window; the cause says which |
 | `X_LLM_OUTPUT_INVALID` | the model failed its `output` schema on the answer and on the repair turn |
 | `X_LLM_STREAM_INVALID` | a streamed answer failed its schema, and a stream cannot take a repair turn |
 | `X_AGENT_MAX_TURNS` | an `agent()` used every turn without answering |
@@ -1342,6 +1360,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `AgentContextExhaustedError` | `X_AGENT_CONTEXT_EXHAUSTED` | `src/agent-errors.ts` |
 | `AgentDeadlineError` | `X_AGENT_DEADLINE` | `src/agent-errors.ts` |
 | `AgentMaxTurnsError` | `X_AGENT_MAX_TURNS` | `src/errors.ts` |
+| `AgentParkedError` | `X_AGENT_PARKED` | `src/agent-errors.ts` |
 | `AgentToolLoopError` | `X_AGENT_TOOL_LOOP` | `src/agent-errors.ts` |
 | `AgentToolUndeclaredError` | `X_AGENT_TOOL_UNDECLARED` | `src/agent-errors.ts` |
 | `AgentTranscriptInvalidError` | `X_AGENT_TRANSCRIPT_INVALID` | `src/agent-errors.ts` |
@@ -1349,6 +1368,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `AiBudgetExceededError` | `X_AI_BUDGET_EXCEEDED` | `src/errors.ts` |
 | `AiContentUnsupportedError` | `X_AI_CONTENT_UNSUPPORTED` | `src/content-errors.ts` |
 | `AiProviderUnavailableError` | `X_AI_PROVIDER_UNAVAILABLE` | `src/errors.ts` |
+| `AiProviderUnexpectedError` | `X_AI_PROVIDER_UNEXPECTED` | `src/answer-errors.ts` |
 | `AiRequestInvalidError` | `X_AI_REQUEST_INVALID` | `src/errors.ts` |
 | `AiTransportError` | `X_AI_PROVIDER_UNAVAILABLE` | `src/errors.ts` |
 | `EmbedderDimMismatchError` | `X_VECTOR_DIM_MISMATCH` | `src/errors.ts` |

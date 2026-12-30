@@ -1,0 +1,77 @@
+// The browser driver's half of `dialogs.ts`: one answerer per SESSION. The page the session opened
+// tells it through the library's own event; a tab the site opened, through `cdp-site-tabs.ts`.
+
+import type { SleepClock } from '@ultimat3/core';
+import { readStringFrom } from './cdp-arm';
+import type { CdpPageLike } from './cdp-port';
+import type { DialogAnswer, DialogRing, PageDialog, ResolvedDialogAnswers } from './dialogs';
+import { answerFor, asDialogType, DEFAULT_DIALOG_ANSWERS } from './dialogs';
+import { boundedRing, clamped } from './rings';
+
+export interface DialogAnswerer {
+  readonly ring: DialogRing;
+  /** From now on, for every tab. */
+  choose(answers: ResolvedDialogAnswers): void;
+  /** Decides one dialog and lists it. */
+  answer(type: string, message: string): DialogAnswer;
+  arm(page: CdpPageLike): void;
+}
+
+/** The library's `Dialog`, read structurally: `accept(text?)` and `dismiss()`. */
+interface DialogLike {
+  accept(text?: string): Promise<void>;
+  dismiss(): Promise<void>;
+}
+
+const asDialog = (payload: unknown): DialogLike | undefined => {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const { accept, dismiss } = payload as Partial<DialogLike>;
+  return typeof accept === 'function' && typeof dismiss === 'function'
+    ? (payload as DialogLike)
+    : undefined;
+};
+
+export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
+  const ring = boundedRing<PageDialog>();
+  let answers = DEFAULT_DIALOG_ANSWERS;
+  let chosen = false;
+  const list = (type: string, message: string, answer?: PageDialog['answer']): void =>
+    ring.push({
+      type: asDialogType(type),
+      message: clamped(message),
+      ...(answer === undefined ? {} : { answer }),
+      at: clock.now().getTime(),
+    });
+  const answerer: DialogAnswerer = {
+    ring,
+    choose(next): void {
+      answers = next;
+      chosen = true;
+    },
+    answer(type, message): DialogAnswer {
+      const said = answerFor(asDialogType(type), answers);
+      list(type, message, said.answer);
+      return said;
+    },
+    arm(page): void {
+      page.on('dialog', (payload) => {
+        const dialog = asDialog(payload);
+        if (dialog === undefined) return;
+        const type = readStringFrom(payload, 'type') ?? '';
+        const message = readStringFrom(payload, 'message') ?? '';
+        // A launcher that answers dialogs itself has done so since before this driver did, and may
+        // still be deciding. It keeps them until the run says otherwise.
+        if (!chosen && (page.listenerCount?.('dialog') ?? 1) > 1) {
+          list(type, message);
+          return;
+        }
+        const { answer, promptText } = answerer.answer(type, message);
+        // Caught, never floated: it rejects when the tab is gone or something else answered first.
+        (answer === 'dismiss' ? dialog.dismiss() : dialog.accept(promptText)).catch(
+          () => undefined,
+        );
+      });
+    },
+  };
+  return answerer;
+}

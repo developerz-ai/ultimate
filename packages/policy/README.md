@@ -89,6 +89,7 @@ missing row to `null`. A surface that has no row passes `{ input, actor, ctx }` 
 | `can(p, predicate?)` | permission first, then the row-level predicate |
 | `canActor(p, predicate)` | `can(p, pred)` whose predicate reads only `{ actor, ctx }`, so it is decided **before the input parse** |
 | `canInput(p, predicate)` | `can(p, pred)` whose predicate reads `{ actor, input, ctx }` and is handed **no row**: a live read whose rule holds nothing else, and no `scoped()`, asks it per read, not per row |
+| `signedIn()` | any person signed in, no permission asked: the policy for somebody who holds none, whom `mfa.requiredFor` holds back. Nobody is `X_UNAUTHENTICATED`, an agent or a service `X_FORBIDDEN`. Decided before the input parse (`As of 2026-12`) |
 | `allow()` / `deny(reason)` | terminal; `allow()` is how "public" is said out loud |
 | `and(...)` | first denial wins, its reason is the reason; **no clauses is `X_POLICY_CLAUSE_EMPTY`** |
 | `or(...)` | first allowance wins; otherwise the last denial — except one carrying `X_UNAUTHENTICATED`, or one from a predicate that gave no answer, which outranks a later one. A clause that throws does not stop the next (`As of 2026-12`): an error is raised only when no clause allows, the first that is not about the row (`isAboutRow`), else the first. **No clauses is `X_POLICY_CLAUSE_EMPTY`** |
@@ -252,6 +253,11 @@ policyScope(seePost, actor); // the tree, frozen at every depth, or `undefined` 
   carry none, a clause's scope not being the scope of the whole: a read under one logs
   `policy.scope_discarded`, once per such clause, naming the read. Scope the outermost policy; beside a scoped clause of an `and()`,
   scope that clause in its place, or the one scope would stand for both.
+- **A comparison with no value admits no row**, but under `neq` (`As of 2026-12`).
+  `value: actor?.orgId` is `undefined` for an actor in no org; `policyScope` hands it down as
+  `{ op: 'in', value: [] }`, no row to the database, to a list and to a live screen alike, and drops an
+  `undefined` from an `in` list. A `neq` still admits every row that has a value, on every read, and logs
+  `policy.scope_no_value` once per policy: the next major admits none. `null` is a value, compared as SQL compares it.
 - **Not tenancy.** Tenant isolation is the entity layer's (`where({ orgId })`, the tenancy guard);
   a scope narrows what one actor sees inside it and never replaces it.
 - A scope that disagrees with its rule on the exercise seed is to be a finding

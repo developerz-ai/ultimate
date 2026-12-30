@@ -16,7 +16,7 @@ import { equalsNoValue } from './operand-value';
 import { operatorUnknown } from './operator';
 import { allColumns, arrayLiteral, columnsOf, physicalName } from './pg-row';
 import { inListSql, jsonBind, NEVER } from './pg-sql-in';
-import { orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
+import { isHop, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { operandFor, operandKind } from './predicate-operand';
 import { viaTarget } from './predicate-screen';
 import type { Predicate, QueryPlan, SortKey } from './tenancy';
@@ -84,7 +84,7 @@ const predicateSql = <Row>(entity: EntityCore<Row>, asked: Predicate): SqlFragme
   if (asked.op === 'matches') return searchSql(entity, asked);
   if (asked.op === 'or') return orSql(entity, asked);
   if (asked.op === 'and') return andSql(entity, asked);
-  if (asked.op === 'via') return viaSql(entity, asked);
+  if (isHop(asked)) return hopSql(entity, asked);
   // The operand memory compares (`predicate-operand.ts`), or the same refusal: a fraction bound to
   // an `int4` parameter was a 500 here and rows there.
   const predicate = operandFor(entity, asked);
@@ -333,17 +333,27 @@ const orSql = <Row>(entity: EntityCore<Row>, predicate: Predicate): SqlFragment 
   return members.length === 0 ? NEVER : sql`(${join(members, ' or ')})`;
 };
 
+/** The one output a `none` hop's derived table has: a name no entity can declare. */
+const HOP_TARGET = identifier('$hop');
+
 /**
- * `"col" in (select "target" from "table" where …)` — one statement, the hop inlined as a semi-join
- * the planner can drive from either side. Only a hop `readPlan` scoped is compiled: its inner where
- * already carries the target's tenant, and the target's soft delete is applied here as a top-level
- * read of it would be. `null` in the target column never matches, as `in` already answers.
+ * `via` is `"col" in (select "target" from "table" where …)` — one statement, the hop inlined as a
+ * semi-join the planner can drive from either side. `null` in the target column never matches, as
+ * `in` already answers.
+ *
+ * `none` is its anti-join, `not exists` and never `not in`: one NULL target makes `not in` answer no
+ * row at all, and Postgres never plans it as a join. The target is read through a derived table with
+ * one output, so the row's own column needs no qualifier — nothing inside can shadow its name, a hop
+ * back into the same table included.
+ *
+ * Only a hop `readPlan` scoped is compiled: its inner where already carries the target's tenant,
+ * and the target's soft delete is applied here as a top-level read of it would be.
  */
-const viaSql = <Row>(entity: EntityCore<Row>, predicate: Predicate): SqlFragment => {
+const hopSql = <Row>(entity: EntityCore<Row>, predicate: Predicate): SqlFragment => {
   if (!isScopedVia(predicate.value)) {
     throw predicateNodeInvalid(
       entity.$name,
-      'a via hop reached the driver without readPlan scoping it',
+      'a hop reached the driver without readPlan scoping it',
     );
   }
   const target = viaTarget(entity as EntityCore, predicate);
@@ -353,7 +363,12 @@ const viaSql = <Row>(entity: EntityCore<Row>, predicate: Predicate): SqlFragment
     parts.push(sql`${identifier(physicalName(target, SOFT_DELETE_COLUMN))} is null`);
   }
   const where = parts.length === 0 ? sql`true` : join(parts, ' and ');
-  return sql`${columnRef(entity, predicate.column)} in (select ${columnRef(target, hop.target)} from ${identifier(target.$table)} where ${where})`;
+  const column = columnRef(entity, predicate.column);
+  const named = columnRef(target, hop.target);
+  const from = sql`from ${identifier(target.$table)} where ${where}`;
+  return predicate.op === 'none'
+    ? sql`not exists (select 1 from (select ${named} as ${HOP_TARGET} ${from}) as "hop" where ${HOP_TARGET} = ${column})`
+    : sql`${column} in (select ${named} ${from})`;
 };
 
 /** `( a and b … )`; no member holds for every row, as an empty conjunction does. */

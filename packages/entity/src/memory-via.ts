@@ -1,4 +1,4 @@
-// Single responsibility: the memory driver's half of a `via` hop. Postgres runs the subselect; here
+// Single responsibility: the memory driver's half of a hop, `via` or `none`. Postgres runs the subselect; here
 // the hop is resolved, before any row is judged, to an `in` list of the target column's values over
 // the target's stored rows that match its (already tenant-scoped) where — its soft delete applied —
 // so both drivers answer one question from one plan.
@@ -6,9 +6,9 @@
 import { columnFor } from './column';
 import { kindOf, valueAt } from './cursor';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
-import { rowMatcher } from './memory-match';
+import { answeredNone, rowMatcher } from './memory-match';
 import type { MemoryTables } from './memory-same-tenant';
-import { isGroup, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
+import { isGroup, isHop, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
 import { viaTarget } from './predicate-screen';
 import type { Predicate, QueryPlan } from './tenancy';
 import { isScopedVia } from './via-scope';
@@ -45,11 +45,11 @@ const resolveLevel = (
     if (isGroup(predicate)) {
       return { ...predicate, value: resolveLevel(source, orMembers(predicate), tables) };
     }
-    if (predicate.op !== 'via') return predicate;
+    if (!isHop(predicate)) return predicate;
     if (!isScopedVia(predicate.value)) {
       throw predicateNodeInvalid(
         source.$name,
-        'a via hop reached the driver without readPlan scoping it',
+        'a hop reached the driver without readPlan scoping it',
       );
     }
     const target = viaTarget(source, predicate);
@@ -74,7 +74,8 @@ const resolveLevel = (
     }
     // NULL never matches `in (select …)`; dropped so `in`'s own null rule cannot reintroduce it.
     const present = values.filter((value) => value !== null && value !== undefined);
-    return { column: predicate.column, op: 'in', value: present };
+    const named: Predicate = { column: predicate.column, op: 'in', value: present };
+    return predicate.op === 'none' ? answeredNone(named) : named;
   });
 
 /** `plan` with every hop answered from this driver's rows. A plan with no hop comes back as is. */
@@ -83,6 +84,6 @@ export const resolveMemoryVias = <Row>(
   plan: QueryPlan,
   tables: MemoryTables,
 ): QueryPlan => {
-  const nodes = plan.where.some((predicate) => isGroup(predicate) || predicate.op === 'via');
+  const nodes = plan.where.some((predicate) => isGroup(predicate) || isHop(predicate));
   return nodes ? { ...plan, where: resolveLevel(entity as EntityCore, plan.where, tables) } : plan;
 };

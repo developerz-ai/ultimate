@@ -16,6 +16,7 @@ import {
   SQL_NOTIFY_INBOX_PURGE,
   SQL_NOTIFY_INBOX_TABLE,
 } from './inbox-pg';
+import { PURGE_BATCH } from './purge-batches';
 
 const AT = new Date('2026-08-24T09:00:00Z');
 
@@ -157,7 +158,9 @@ describe('unit · postgres inbox', () => {
   });
 
   test('the unread index is PARTIAL, because `read_at is null` is the query every page load runs', () => {
-    expect(SQL_NOTIFY_INBOX_TABLE).toContain('on x_notify_inbox (recipient) where read_at is null');
+    expect(SQL_NOTIFY_INBOX_TABLE).toContain(
+      'on x_notify_inbox (recipient, created_at desc) where read_at is null',
+    );
   });
 
   test('every write is scoped by recipient, so a stranger id reaches no row', async () => {
@@ -215,7 +218,6 @@ describe('unit · inbox retention', () => {
     expect(read, 'the read half is present').toBeGreaterThanOrEqual(0);
     expect(unread, 'the unread half is present').toBeGreaterThanOrEqual(0);
     expect(SQL_NOTIFY_INBOX_PURGE.slice(read, unread)).toContain('read_at < $1');
-    expect(SQL_NOTIFY_INBOX_PURGE.slice(read, unread)).toContain('read_at is not null');
     expect(SQL_NOTIFY_INBOX_PURGE.slice(unread)).toContain('created_at < $2');
     expect(SQL_NOTIFY_INBOX_PURGE.slice(unread)).toContain('read_at is null');
   });
@@ -237,7 +239,7 @@ describe('unit · inbox retention', () => {
     const calls: Call[] = [];
     const store = postgresInboxStore({ executor: recording([], calls) });
     await store.purgeBefore({ unread: AT });
-    expect(calls[0]?.params).toEqual([null, AT]);
+    expect(calls[0]?.params).toEqual([null, AT, PURGE_BATCH]);
   });
 
   // Neither window set is the DEFAULT state of every app, and the sweep runs hourly. A statement

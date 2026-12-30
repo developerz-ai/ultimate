@@ -574,7 +574,7 @@ export const likePost = mutator({
 | `X_IDEMPOTENCY_CONFLICT` | key reused with a different payload, or still in flight: the problem document's `meta.reason` says `payload-mismatch` or `in-flight` | send a fresh `Idempotency-Key`, or retry after the first settles |
 | `X_IDEMPOTENT_REPLAY_REDACTED` | a replay of an answer whose secret-named field (`isRedactedKey`, or a `Secret`) was stored as `[redacted]` — the first call ran, its answer is not kept in plaintext (409) | read the effect with a query; a new `Idempotency-Key` runs the call again |
 | `X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE` | a keyed handler's answer holds a value JSON has no form for (a `bigint`), so no retry could replay it. The handler ran, and a retry replays this refusal | return JSON from `handle`: `String(id)` for a `bigint`, then send a fresh `Idempotency-Key` |
-| `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key` |
+| `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key`. A handler that refused before it did anything says so with [`routineRefusal()`](#a-refusal-on-purpose-routinerefusal), and its key is free again |
 | `X_IDEMPOTENCY_RESERVATION_LOST` | an idempotent action inside a transaction outlived the request deadline and a retry took its key; its transaction rolls back (409) | resend with the same `Idempotency-Key` |
 | `X_ACTION_ERRORS_INVALID` | an `errors:` entry is not `X_SCREAMING_SNAKE`, has no registered 4xx status, or repeats | `defineError({ code, status })` first and import it, then list it once |
 | `X_ERROR_UNDECLARED` | a test or dev run threw a 4xx code outside `errors:`, or `.contract()`'s scan found one | add `'<CODE>'` to `errors:`, or stop throwing it there |
@@ -612,6 +612,38 @@ export const PostNotFound = defineError<string>({
 
 A code with no status answers 500 and hides its cause from the caller; `offSocket: true` declares a
 code no response carries. `guards/error-declared.ts` refuses a handwritten `UltimateError` subclass.
+
+### A refusal on purpose: `routineRefusal()`
+
+A breaker is open, a partner is closed for an hour: the write is refused before anything was done, and
+the caller is told when to come back. Say so where you throw it. `As of 33.5`.
+
+```ts
+import { defineError } from '@ultimat3/core/page';
+import { routineRefusal } from '@ultimat3/http';
+
+const PartnerClosed = defineError<{ readonly retryAfterSeconds: number }>({
+  code: 'X_PARTNER_CLOSED',
+  title: 'the partner takes nothing right now',
+  status: 503,
+  cause: 'the breaker for this partner is open, so nothing was sent',
+  fix: 'send the request again after Retry-After',
+  meta: ({ retryAfterSeconds }) => ({ retryAfterSeconds }),
+});
+
+// in handle, before the first write:
+throw routineRefusal(new PartnerClosed({ retryAfterSeconds: 30 }));
+```
+
+| A 503 with `meta.retryAfterSeconds` | As thrown | Through `routineRefusal()` |
+|---|---|---|
+| answer | 503 and `Retry-After: 30` | the same |
+| log line | `error` | `warn` |
+| error monitor | one event | none; `http_refusals_total{code}` counts it |
+| the same `Idempotency-Key`, sent again | the 503 is replayed for the window (24 h) | the action runs |
+
+The last row is why the place matters: mark only what is thrown before a write that may have landed.
+With no `retryAfterSeconds`, or with any other 5xx, the mark changes nothing.
 
 ### Declared refusals (`errors:`)
 

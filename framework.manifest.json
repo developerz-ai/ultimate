@@ -476,6 +476,11 @@
       "at": "packages/ai/src/error-codes.ts"
     },
     {
+      "code": "X_AGENT_PARKED",
+      "owner": "ai",
+      "at": "packages/ai/src/error-codes.ts"
+    },
+    {
       "code": "X_AGENT_TOOL_LOOP",
       "owner": "ai",
       "at": "packages/ai/src/error-codes.ts"

@@ -3,8 +3,9 @@
 // causing the double charge it exists to prevent. Written failure-first: every test here fails
 // against a gate that releases on a post-commit throw.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ctxOf, userActor } from '@ultimat3/core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { ctxOf, UltimateError, userActor } from '@ultimat3/core';
+import { registerErrorStatus, resetErrorStatus, routineRefusal } from '@ultimat3/http';
 import type { Actor as PolicyActor } from '@ultimat3/policy';
 import {
   can,
@@ -162,5 +163,66 @@ describe('a post-commit throw does not release the reservation', () => {
     const retry = await withIdempotency(store, 'k', { a: 1 }, run).catch((error: unknown) => error);
     expect(runs).toBe(1);
     expect((retry as { code?: string }).code).toBe('X_IDEMPOTENCY_CONFLICT');
+  });
+});
+
+// The other promise in a `503` with `Retry-After`: the same request, sent again then, is judged
+// afresh. Settled as a failure, it was the 503 of a breaker long closed for the whole window, and a
+// queued write that waited as told was dropped when it came back.
+describe('a refusal the app marks as routine, that says when to come back', () => {
+  const closedForNow = (meta: Readonly<Record<string, unknown>>) =>
+    new UltimateError({
+      code: 'X_PARTNER_DEGRADED',
+      cause: 'the breaker for this partner is open, so nothing was queued',
+      fix: 'wait for Retry-After, then send the request again',
+      meta,
+    });
+
+  beforeEach(() => registerErrorStatus({ X_PARTNER_DEGRADED: 503 }));
+  afterEach(() => resetErrorStatus());
+
+  /** Refuses the first call with `refusal` and takes the second, both under one key. */
+  const twice = async (refusal: unknown, store: IdempotencyStore = memoryIdempotencyStore()) => {
+    let runs = 0;
+    const run = async (): Promise<string> => {
+      runs += 1;
+      if (runs === 1) throw refusal;
+      return 'taken';
+    };
+    const settle = (attempt: Promise<unknown>) => attempt.catch((error: unknown) => error);
+    const first = await settle(withIdempotency(store, 'k', { a: 1 }, run));
+    const second = await settle(withIdempotency(store, 'k', { a: 1 }, run));
+    return { first, second, runs: () => runs };
+  };
+
+  test('is no outcome of the key: the retry runs, and its answer is the one replayed', async () => {
+    const refusal = routineRefusal(closedForNow({ retryAfterSeconds: 30 }));
+    const store = memoryIdempotencyStore();
+    const { first, second, runs } = await twice(refusal, store);
+    expect(first).toBe(refusal);
+    expect(second).toEqual({ value: 'taken', replayed: false });
+    expect(runs()).toBe(2);
+    expect((await store.get('k'))?.status).toBe('settled');
+  });
+
+  test('unmarked, or with no moment to come back at, it is the outcome of the key', async () => {
+    for (const refusal of [
+      closedForNow({ retryAfterSeconds: 30 }),
+      routineRefusal(closedForNow({})),
+    ]) {
+      const { second, runs } = await twice(refusal);
+      expect(runs()).toBe(1);
+      expect((second as { code?: string }).code).toBe('X_PARTNER_DEGRADED');
+    }
+  });
+
+  // An app that registered no status answers 500, which tells nobody that nothing was done.
+  test('answered as any other 5xx, the mark changes nothing: it does not run twice', async () => {
+    for (const status of [undefined, 500, 502, 504]) {
+      resetErrorStatus();
+      if (status !== undefined) registerErrorStatus({ X_PARTNER_DEGRADED: status });
+      const { runs } = await twice(routineRefusal(closedForNow({ retryAfterSeconds: 30 })));
+      expect(runs()).toBe(1);
+    }
   });
 });

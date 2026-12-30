@@ -6,6 +6,7 @@ import type { Billed } from './billed';
 import { addMoney, costOf, exactCostOf, roundUpCost } from './cost';
 import type { ModelId } from './models';
 import type { GenerateResult, TokenUsage } from './provider';
+import { addTokens } from './token-usage';
 
 /** The run so far, this turn included. */
 export interface AgentRunUsage {
@@ -23,13 +24,6 @@ const ZERO: TokenUsage = {
   cacheWriteTokens: 0,
 };
 
-const plus = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
-  inputTokens: a.inputTokens + b.inputTokens,
-  outputTokens: a.outputTokens + b.outputTokens,
-  cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-  cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
-});
-
 /** `usage` on `model`, priced once: each turn's own cost is rounded up, and ten round-ups is not the price of the run. */
 const priced = (model: ModelId, usage: TokenUsage): AgentRunUsage => ({
   usage,
@@ -39,7 +33,7 @@ const priced = (model: ModelId, usage: TokenUsage): AgentRunUsage => ({
 
 /** The run's total after one more turn, re-priced from the summed usage. */
 export function addUsage(total: AgentRunUsage | undefined, result: GenerateResult): AgentRunUsage {
-  return priced(result.model, plus(total?.usage ?? ZERO, result.usage));
+  return priced(result.model, addTokens(total?.usage ?? ZERO, result.usage));
 }
 
 /**
@@ -53,10 +47,10 @@ export function runTotal(
   /** What runs underneath were billed (`RunMeter.below`): another model's price, so ADDED, never re-priced. */
   below?: Billed,
 ): AgentRunUsage {
-  const base = priced(model, plus(prior ?? ZERO, own?.usage ?? ZERO));
+  const base = priced(model, addTokens(prior ?? ZERO, own?.usage ?? ZERO));
   if (below === undefined || below.cost.currency !== base.cost.currency) return base;
   return {
-    usage: plus(base.usage, below.usage),
+    usage: addTokens(base.usage, below.usage),
     cost: addMoney(base.cost, roundUpCost(below.cost)),
     costExact: addMoney(base.costExact, below.cost),
   };

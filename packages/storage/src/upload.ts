@@ -261,7 +261,11 @@ export function normalizeContentType(value: string): string {
   return ALIASES.get(base) ?? base;
 }
 
-const ZIP_CONTAINERS = new Set<string>([...DOCUMENT_CONTENT_TYPES, 'application/epub+zip']);
+// Every document type but PDF, which is no zip: with it in, any archive passed for one.
+const ZIP_CONTAINERS = new Set<string>([
+  ...DOCUMENT_CONTENT_TYPES.filter((type) => type !== 'application/pdf'),
+  'application/epub+zip',
+]);
 const TEXT_FAMILY = new Set([
   'text/plain',
   'text/csv',

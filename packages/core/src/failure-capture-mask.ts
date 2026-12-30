@@ -3,7 +3,8 @@
 // `REDACTED` and LISTED by path, so `x repro` can say which fields it had to invent.
 
 import { isRedactedKey } from './logger';
-import { redactedValue } from './redact-values';
+import { describeBytes, INVALID_DATE } from './logger-redact';
+import { type FieldFrame, redactedNumber, redactedValue } from './redact-values';
 import { isSecret, REDACTED } from './secret';
 
 /** Deep enough for any input that is a request and not a document; past it the subtree is cut. */
@@ -17,25 +18,42 @@ export interface CapturedValue {
 
 const join = (at: string, key: string): string => (at === '' ? key : `${at}.${key}`);
 
-function walk(value: unknown, at: string, depth: number, masked: string[]): unknown {
+/** `key` under `parent` is the field `value` was read from: what a `redactValues` `when` is told. */
+function walk(
+  value: unknown,
+  at: string,
+  depth: number,
+  masked: string[],
+  key?: string,
+  parent?: FieldFrame,
+): unknown {
   if (value === REDACTED || isSecret(value)) {
     masked.push(at === '' ? '(the value)' : at);
     return REDACTED;
   }
   // A bundle is replayed by `x repro` and shown in the dashboard: the app's value patterns apply.
-  if (typeof value === 'string') return redactedValue(value);
+  if (typeof value === 'string') return redactedValue(value, key, parent);
+  if (typeof value === 'number') return redactedNumber(value, key, parent) ?? value;
+  // JSON-safe is the promise: a bundle holding a bigint could not be stored at all, and an invalid
+  // Date threw out of the read being recorded, a 500 only a captured request answered.
+  if (typeof value === 'bigint') return redactedNumber(value, key, parent) ?? String(value);
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
+  }
+  if (ArrayBuffer.isView(value)) return describeBytes(value);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
-  if (Array.isArray(value)) return value.map((entry) => walk(entry, `${at}[]`, depth + 1, masked));
+  if (Array.isArray(value)) {
+    return value.map((entry) => walk(entry, `${at}[]`, depth + 1, masked, key, parent));
+  }
+  const frame: FieldFrame | undefined = key === undefined ? undefined : { key, parent };
   const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    const path = join(at, key);
-    const kept = isRedactedKey(key)
-      ? walk(REDACTED, path, depth + 1, masked)
-      : walk(entry, path, depth + 1, masked);
+  for (const [name, entry] of Object.entries(value)) {
+    const path = join(at, name);
+    const held = isRedactedKey(name) ? REDACTED : entry;
+    const kept = walk(held, path, depth + 1, masked, name, frame);
     // `defineProperty`, never assignment: an input key named `__proto__` must stay a key.
-    Object.defineProperty(out, key, {
+    Object.defineProperty(out, name, {
       value: kept,
       enumerable: true,
       writable: true,

@@ -1,6 +1,7 @@
-// Single responsibility: the JetStream API calls the bus needs — the KV bucket's stream, and the
+// Single responsibility: the JetStream API calls the bus needs — one API call, the KV write, and the
 // direct reads that answer "what is under this prefix" in one round trip. Every subject here is
 // built from a validated bucket name, because a stream name goes straight into a request subject.
+// The bucket's own stream is `nats-kv-bucket.ts`.
 
 import { renderFixShellArg } from '@ultimat3/core';
 import { TransportProtocolError, TransportUnavailableError } from './errors';
@@ -100,61 +101,8 @@ export async function jsRequest(
   return { data, error: errorOf(data) };
 }
 
-/** `jsRequest`, but a JetStream error is thrown rather than returned. */
-export async function jsCall(
-  client: NatsClient,
-  subject: string,
-  body: unknown,
-): Promise<Record<string, unknown>> {
-  const { data, error } = await jsRequest(client, subject, body);
-  if (error === undefined) return data;
-  throw new TransportUnavailableError({
-    transport: 'nats',
-    reason: `${subject} failed: ${error.description} (code ${error.code}/${error.errCode})`,
-  });
-}
-
 export const kvStream = (bucket: string): string => `KV_${bucket}`;
 export const kvSubject = (bucket: string, key: string): string => `$KV.${bucket}.${key}`;
-
-/**
- * Create the bucket's stream when it is missing, and leave an existing one alone. Doing it here
- * rather than in an ops runbook is what lets `x dev` and a fresh cluster boot the same way.
- */
-export async function ensureKvBucket(
-  client: NatsClient,
-  bucket: string,
-  ttlMs: number,
-): Promise<void> {
-  assertBucket(bucket);
-  assertServerVersion(client.version);
-  const stream = kvStream(bucket);
-  const info = await jsRequest(client, `$JS.API.STREAM.INFO.${stream}`, {});
-  if (info.error === undefined) return;
-  if (info.error.code !== STATUS_NOT_FOUND) {
-    throw new TransportUnavailableError({
-      transport: 'nats',
-      reason: `could not read stream ${stream}: ${info.error.description}`,
-    });
-  }
-  await jsCall(client, `$JS.API.STREAM.CREATE.${stream}`, {
-    name: stream,
-    subjects: [`$KV.${bucket}.>`],
-    // History of one: presence is a current value, never a log. `discard: new` keeps a full
-    // bucket from silently dropping the oldest member instead of refusing the newest write.
-    max_msgs_per_subject: 1,
-    discard: 'new',
-    deny_delete: true,
-    allow_direct: true,
-    allow_rollup_hdrs: true,
-    allow_msg_ttl: true,
-    // A whole-stream ceiling as well as the per-message TTL: a node that dies mid-put must not be
-    // able to leave a member behind forever, whatever happens to its heartbeats.
-    max_age: Math.max(ttlMs, 60_000) * 1_000_000,
-    storage: 'file',
-    num_replicas: 1,
-  });
-}
 
 const recordOf = (message: NatsMessage, bucket: string): KvRecord | undefined => {
   const subject = message.header('Nats-Subject');

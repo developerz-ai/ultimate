@@ -25,6 +25,24 @@ describe('unit · what an issue is told of a run', () => {
     expect(JSON.stringify(failed)).not.toContain(SECRET);
   });
 
+  test('a value one file left open hides nothing of the next file, and stays hidden itself', () => {
+    const output = [
+      '::group::src/a.test.ts:',
+      `API_KEY="${SECRET}`,
+      `more of ${SECRET}`,
+      '(fail) a > one [2ms]',
+      '::endgroup::',
+      '::group::src/b.test.ts:',
+      'Expected: 1',
+      `at ${URL_WITH_ONE}`,
+      '(fail) b > two [2ms]',
+    ].join('\n');
+    const failed = issueFailures(output);
+    expect(failed.map((one) => one.file)).toEqual(['src/a.test.ts', 'src/b.test.ts']);
+    expect(failed[1]?.excerpt).toBe('Expected: 1\nat postgres://app:[redacted]@db.test/a');
+    expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
   test('an ordinary failure is told as it was printed', () => {
     const output = 'src/a.test.ts:\nExpected: 1\nReceived: 2\n(fail) a > one [2ms]';
     expect(issueFailures(output)).toEqual([

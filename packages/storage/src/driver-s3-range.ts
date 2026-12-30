@@ -4,9 +4,9 @@
 // promise that: a write between the two, or an A → B → A overwrite of one length, slips past both.
 
 import { renderThrowable } from '@ultimat3/core';
-import type { StorageObject, StorageRead } from './driver';
-import { DEFAULT_CONTENT_TYPE } from './driver';
+import type { StorageRead } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned } from './driver-s3-signed';
+import { objectOf } from './driver-s3-stream';
 import { rangeTooLarge, rangeUnsatisfiable } from './errors-range';
 import type { ByteRange } from './range';
 
@@ -90,17 +90,4 @@ export async function readS3Range(
     );
   }
   return { object: objectOf(key, size, response.headers), bytes, range: served };
-}
-
-/** The WHOLE object, as the same response describes it — never a second request's view. */
-function objectOf(key: string, size: number, headers: Headers): StorageObject {
-  const modified = new Date(headers.get('last-modified') ?? '');
-  return {
-    key,
-    size,
-    contentType: headers.get('content-type') ?? DEFAULT_CONTENT_TYPE,
-    etag: headers.get('etag') ?? '',
-    // Omitted when the provider sent none, never epoch 0 — `StorageListEntry.lastModified`.
-    ...(Number.isFinite(modified.getTime()) ? { lastModified: modified } : {}),
-  };
 }

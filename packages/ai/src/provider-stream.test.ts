@@ -46,7 +46,8 @@ describe('streaming', () => {
       outputTokens: 25,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
-    };
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
+    } as const;
     expect(done).toEqual({
       type: 'done',
       result: {

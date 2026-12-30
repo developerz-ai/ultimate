@@ -105,7 +105,7 @@ non-string leaf with `X_CATALOG_INVALID`. Registration order is framework then a
 wins, which is how an app overrides `errors.notFound.title` without forking the framework.
 
 `src/catalogs/en.json` ships the framework's own strings: `errors.*`, `auth.*`,
-`pagination.*`, `admin.*`, `validation.*`, `common.*`, `time.cron.*`, `ui.*` — and
+`pagination.*`, `admin.*`, `validation.*`, `money.refused.*`, `common.*`, `time.cron.*`, `ui.*` — and
 `ro.json`, `es.json`, `pt-BR.json` the same keys translated (`FRAMEWORK_CATALOGS`).
 
 **Each is registered under the language it is written in** — the golden rule applies to framework

@@ -491,6 +491,26 @@ again. One that fails as the actor moves to another org ends the live query, ref
 error: the window it was on is the old org's (`live-tenancy.test.ts`). A raised session
 refusal is the exception: it IS a revocation, and closes the socket with `1008` like `null` does.
 
+**How soon a new rule reaches a socket that is open.** An HTTP request asks your authenticator every
+time. A socket asks at its next re-decision: once its grant is over (five minutes under
+`configureAuthenticator`, or your `credentialTtlMs`), at the pass after that (30 s). `mfa.requiredFor` of
+`@ultimat3/auth` is such a rule: somebody it starts to name keeps what their open sockets may read until
+then. And a rule that **throws** fails every HTTP request but closes no socket: the socket goes on as the
+actor it was, asked again at each pass, **for as long as the rule throws**. The node reports each failure as
+`sync.reauthenticate`.
+
+`reauthFailureLimitMs` ends that (`As of 33.5`, opt-in): an app declares it beside its authenticator,
+`configureAuthenticator(resolve, { reauthFailureLimitMs })`, and the boot hands it to `syncNode`. A socket whose `refresh` has only
+raised or gone silent for longer than that is closed `1013 X_SOCKET_AUTH_UNAVAILABLE`:
+
+| | |
+|---|---|
+| counted from | the last time `refresh` (or the upgrade) answered **for that socket**. One answer starts it over. That answer is a whole credential lifetime old before it is asked for again, so set it above that: 15 minutes beside the five. `configureAuthenticator` refuses one that is not |
+| the page | is told to dial again after a delay of its own, spread over `drainSpreadMs` (30 s) as a drain's are. It is **not** signed out: its session, reads and queued writes stay, and it is let in once the authenticator answers |
+| a "no" (`null`, a session refusal) | closes with `1008` at once, as ever |
+| an authenticator that never answers | holds the limit up for nobody: sockets whose turn never came are closed too, unless others were answered meanwhile |
+| the log | one `sync.reauthenticate gave up` line an outage, with how many sockets it closed, once the last has gone or somebody is answered |
+
 **Without `authenticate` this node is single-tenant.** Every actor is `null`, so
 `hub.guard('org.*.feed', ({ actor }) => actor?.orgId === …)` denies everyone and the only guard that
 lets anything through is one that reads no actor at all.
@@ -558,6 +578,7 @@ wire.
 | outbound bytes buffered on one socket | 1 MiB | `syncNode({ maxBufferedBytes })` | the frame is dropped and `send` answers `false` |
 | dropped frames before that socket is closed | 32 | `syncNode({ maxDroppedFrames })` | close `1013` (`overloaded`), reason `backpressure` |
 | time one socket may route no frame | 120s | `syncNode({ idleTimeoutMs })` | close `4001` (`idle`), reason `idle timeout` |
+| time a socket outlives a `refresh()` that has no answer | none | `syncNode({ reauthFailureLimitMs })` | closed `1013`, the page dials again after a delay of its own |
 | time one grant's `refresh()` may hold the re-auth pass | 10s (10 000 ms) | `syncNode({ grantRefreshDeadlineMs })` | reported and skipped: the grant stays expired and is asked again next pass |
 | time a renewed socket's channels and live queries may go without one being re-decided | the same 10s | the same option | reported, and that socket is closed `1008`: it dials again and every seat is decided afresh |
 | retained patch bytes per node | 64 MiB | `new RingChangeBuffer({ maxBytes, maxBytesPerQuery })` | eviction, then a re-snapshot on resume |
@@ -1121,8 +1142,10 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `mode: 'embedded'`. Any other bus is `transport` in `apps/<app>/runtime.ts`, which the boot takes
   instead. `app.config.ts`'s `realtime.transport`/`urlEnv` (22.0.0–30.x) are gone. It returns
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
-  `presenceTtlMs` comes back with it because the bucket's whole-stream age limit was derived from
-  it — a `PresenceRegistry` given a different number would report members leaving that never left.
+  `presenceTtlMs` comes back with it because the registry must be given the same number — a
+  `PresenceRegistry` with a different one would report members leaving that never left. The bucket
+  itself keeps a key for the TTL it was put with, whatever that is: its whole-stream age limit starts
+  at a day and is raised when a put asks for more (`nats-kv-bucket.ts`, `As of 2026-12`).
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for

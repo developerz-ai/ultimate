@@ -33,6 +33,8 @@ import {
 } from './agent-continue-fixture';
 import { useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
+import type { AiMessage } from './provider';
+import { configureAi } from './runtime';
 
 useFixtureModels();
 beforeEach(resetRan);
@@ -216,6 +218,34 @@ describe('the hook', () => {
   });
 });
 
+describe('`appended`: what one turn added, for an app that shows the run live', () => {
+  test('the tool turns and the correction, in order, are the whole transcript after the prompt', async () => {
+    model(READ, { calls: [READ, READ] }, { answer: { title: 7 } }, ANSWER);
+    const events: AgentCheckpoint[] = [];
+    const run = await declare((event) => void events.push(event)).run(INPUT, { ctx: ctx() });
+    expect(events.map((event) => event.appended.map((message) => message.role))).toEqual([
+      ['assistant', 'user'],
+      ['assistant', 'user'],
+      ['assistant', 'user'],
+    ]);
+    // Exactly what the next request sends, so nothing an app shows differs from what the model read.
+    expect(events.flatMap((event) => event.appended)).toEqual(
+      run.transcript.messages.slice(1, -1) as AiMessage[],
+    );
+    expect(events[1]?.appended[1]?.content).toHaveLength(2);
+    expect(events.every((event) => event.pending === undefined)).toBe(true);
+  });
+
+  test('redacted, as the model is sent it', async () => {
+    model(READ, ANSWER);
+    configureAi({ redact: (text) => text.replaceAll('page 1', '[page]') });
+    const events: AgentCheckpoint[] = [];
+    await declare((event) => void events.push(event))(INPUT, { ctx: ctx() });
+    expect(JSON.stringify(events[0]?.appended)).toContain('[page]');
+    expect(JSON.stringify(events[0]?.appended)).not.toContain('page 1');
+  });
+});
+
 describe('after a compaction', () => {
   test('the next checkpoint holds the compacted messages and the signed count', async () => {
     scripted([...Array.from({ length: 7 }, () => COMPACT_READ), COMPACT_ANSWER]);
@@ -224,6 +254,8 @@ describe('after a compaction', () => {
       compact: { keepTurns: 2 },
       onCheckpoint: (event) => void stored.push(event),
     })(INPUT, { ctx: compactCtx() });
+    // The turn's own messages, not the summary that replaced the older ones.
+    expect(stored.every((event) => event.appended.length === 2)).toBe(true);
     const after = stored.find((event) => event.transcript.compacted === 1);
     expect(compactedHead(after?.transcript.messages[0])).toBe(true);
     // Before it, every handle was the whole transcript, uncounted.

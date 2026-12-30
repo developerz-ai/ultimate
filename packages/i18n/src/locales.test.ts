@@ -4,6 +4,7 @@ import { resolveLocale } from './context';
 import {
   assertSupportedLocale,
   isSupportedLocale,
+  MAX_LANGUAGE_RANGES,
   negotiateLocale,
   normalizeLocale,
   parseAcceptLanguage,
@@ -184,5 +185,15 @@ describe('parseAcceptLanguage and a q that is not a number', () => {
       'de',
     ]);
     expect(parseAcceptLanguage('de;q=1.000;x=y')).toEqual([{ tag: 'de', quality: 1 }]);
+  });
+});
+
+describe('a header longer than any browser sends', () => {
+  test('is read for its first ranges, and costs no more than they do', () => {
+    const hostile = 'qq,'.repeat(5_300);
+    expect(parseAcceptLanguage(hostile)).toHaveLength(MAX_LANGUAGE_RANGES);
+    // What a person asked for comes first in every real header, so it is still what answers.
+    expect(negotiateLocale(`es-CO,es;q=0.9,${hostile}`, ['en', 'es'], 'en')).toBe('es');
+    expect(negotiateLocale(`${hostile}es`, ['en', 'es'], 'en')).toBe('en');
   });
 });

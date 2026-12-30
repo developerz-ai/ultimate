@@ -10,11 +10,11 @@
 import { describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { defineHttpConfig, type HttpConfigInput } from './config';
-import { retryAfterOf } from './error-facts';
 import { HttpError } from './errors';
 import { httpPipeline } from './pipeline';
 import { rateLimited } from './rate-limit-errors';
 import { textResponse } from './response';
+import { retryAfterOf } from './retry-after';
 import { httpRouter, type Route, type RouteHandler } from './router';
 
 const routeWith = (handler: RouteHandler): readonly Route[] => [

@@ -205,8 +205,8 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 ## Invariants — idempotency
 
 - **Everything `withIdempotency`'s `run` throws is treated as possibly-committed**: the reservation
-  is SETTLED as a failure and a retry replays it; `release()` is only for a pre-handler failure (a form key's aside). A
-  `settle` that refuses leaves the record in flight. `idempotency-failure.test.ts`.
+  is SETTLED as a failure and a retry replays it; `release()` is for one before the handler, a form key's, or http's `isRefusedForNow`. A
+  refused `settle` leaves it in flight. `idempotency-failure.test.ts`.
 - **A keyed run is owed its end**: `completeTransaction()`, then `runToCompletion(run)` under `idempotencyCeilingMs()`; so is its record (`recordEnd`). `idempotency-orphan.test.ts`.
 - **A lease is judged by the STORE's clock and the record's own length, in one statement (`endLost`)**; a lost run is never repeated under its key. `idempotency-lease.test.ts`.
 - **Both stores FENCE a settlement on the reservation `id` AND `in-flight`**:

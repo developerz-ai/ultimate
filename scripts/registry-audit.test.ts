@@ -159,6 +159,15 @@ describe('absent from the registry names the ordinal and the cost', () => {
     expect(finding?.fix).toContain('npm publish -w @ultimat3/c --access public --provenance=false');
   });
 
+  test('a half-published release is run again, never finished by hand', () => {
+    for (const tagged of [true, undefined]) {
+      const state = { ...target('@ultimat3/core'), ordinal: 1, total: 2, kind: 'behind', tagged };
+      const fix = findingFor(state as PublishState)?.fix;
+      expect(fix).toContain('gh workflow run release.yml');
+      expect(fix).not.toContain('npm publish');
+    }
+  });
+
   test('ordinals read as English, 11th through 13th included', () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 27, 30].map(ordinalLabel)).toEqual([
       '1st',
@@ -238,6 +247,7 @@ describe('present, attested, and npm serving another version by default', () => 
     expect(finding?.code).toBe('X_REGISTRY_LATEST_DRIFT');
     expect(finding?.cause).toContain('3.0.0');
     expect(finding?.cause).toContain('3.1.0');
+    expect(finding?.fix).toStartWith('git switch main && git pull --ff-only');
     expect(finding?.fix).toContain('npm dist-tag add @ultimat3/core@3.0.0 latest');
   });
 
@@ -252,6 +262,7 @@ describe('present, attested, and npm serving another version by default', () => 
     const finding = findingFor(only(states));
     expect(finding?.code).toBe('X_REGISTRY_LATEST_DRIFT');
     expect(finding?.cause).toContain('none');
+    expect(finding?.fix).toBe('npm dist-tag add @ultimat3/core@3.0.0 latest');
   });
 });
 
@@ -341,11 +352,12 @@ describe('behind, and whether its release tag exists yet', () => {
     return { fix: result.findings?.[0]?.fix ?? '', cause: result.findings?.[0]?.cause, asked };
   };
 
-  test('no tag yet: the fix is the release steps, never a dispatch at a missing ref', async () => {
+  test('no tag yet: the fix reads the run that cuts it, never a tag by hand or a dispatch', async () => {
     const { fix, cause, asked } = await fixWith(false);
     expect(asked).toEqual(['v3.0.0']);
-    expect(fix).toContain('git tag -a v3.0.0 -m v3.0.0 && git push origin v3.0.0');
-    expect(fix).toContain('gh release create v3.0.0 --verify-tag');
+    expect(fix).toStartWith('gh run list --workflow release-tag.yml');
+    expect(fix).toContain('docs/ops/maintainer-runbooks/release-commit-red.md');
+    expect(fix).not.toContain('git tag');
     expect(fix).not.toContain('gh workflow run');
     expect(cause).toContain('not tagged');
   });

@@ -15,6 +15,7 @@ export const APP_KEY_SHAPES = {
     'blocks.heading',
     'blocks.paragraph',
     'blocks.button',
+    'blocks.link',
     'blocks.callout',
     'blocks.detail',
   ],

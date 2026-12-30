@@ -41,6 +41,7 @@ import {
 } from './nats-transport-options';
 import { withinStopDeadline } from './replicator-deadline';
 import { policyDelay } from './thundering-herd';
+import { unrefScheduler } from './unref-scheduler';
 
 export type { NatsTransportOptions } from './nats-transport-options';
 
@@ -96,6 +97,11 @@ export class NatsTransport implements Transport {
         options.presenceTtlMs ?? DEFAULT_PRESENCE_TTL_MS,
       ),
       when: options.presenceBucket ?? 'dial',
+      clock: this.#clock,
+      // Unref'd: a limit that is asked about again must not keep a script alive.
+      schedule: options.scheduler ?? unrefScheduler,
+      rng: this.#settings.rng,
+      failed: (error) => this.#reports.outage(error),
     });
     // Every option checked before `NatsReports` opens its lag window: a constructor that throws
     // past it leaves a subscription no `close()` can reach.
@@ -119,7 +125,7 @@ export class NatsTransport implements Transport {
       schedule: this.#settings.schedule,
     });
     this.shared = new NatsKvSet({
-      client: () => this.#presenceClient(),
+      client: (ttlMs) => this.#presenceClient(ttlMs),
       bucket: options.bucket,
       clock: options.clock ?? systemClock,
       namespace: () => this.#namespace(),
@@ -281,6 +287,7 @@ export class NatsTransport implements Transport {
     this.#closed = true;
     this.#announcer.close();
     this.#reports.close();
+    this.#bucket.stop();
     this.#redial.wake();
     // Both read before the first await: a dial resuming in that gap installs its client, and one
     // read after it would find neither (`#dial` refuses to install past `#closed`, too).
@@ -419,10 +426,13 @@ export class NatsTransport implements Transport {
     return new TransportUnavailableError({ transport: this.name, reason: 'transport is closed' });
   }
 
-  /** `shared`'s client: under `'first-use'` this is where the bucket is asserted, once per client. */
-  async #presenceClient(): Promise<NatsClient> {
+  /**
+   * `shared`'s client: under `'first-use'` this is where the bucket is asserted, once per client, and
+   * where a put for longer than it holds a key has it raised.
+   */
+  async #presenceClient(ttlMs?: number): Promise<NatsClient> {
     const client = await this.#ensure();
-    await this.#bucket.onUse(client);
+    await this.#bucket.onUse(client, ttlMs);
     return client;
   }
 
@@ -477,7 +487,7 @@ export class NatsTransport implements Transport {
     const client = this.#client;
     if (client === undefined) return;
     this.#reports.recovered();
-    this.#bucket.onReconnect(client, (error) => this.#reports.outage(error));
+    this.#bucket.onReconnect(client);
     void this.#announcer.announce(client);
   }
 }

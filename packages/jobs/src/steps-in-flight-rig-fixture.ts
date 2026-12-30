@@ -65,9 +65,12 @@ export function inFlightRig(harness: EndingsHarness) {
    * Turns of the event loop, and no time: the store answers when it answers. A round trip to it every
    * tenth turn: 20,000 turns alone are 20 ms, and one commit on a busy server takes longer.
    */
-  const until = async (done: () => boolean | Promise<boolean>): Promise<void> => {
+  const until = async (
+    done: () => boolean | Promise<boolean>,
+    never = 'the condition never held',
+  ): Promise<void> => {
     for (let turns = 1; !(await done()); turns += 1) {
-      if (turns > 20_000) expect.unreachable('the condition never held');
+      if (turns > 20_000) expect.unreachable(never);
       await (turns % 10 === 0 ? ask() : time.flush(1));
     }
   };
@@ -77,7 +80,30 @@ export function inFlightRig(harness: EndingsHarness) {
     declared: Partial<JobDefinition<object, unknown>> = {},
     events?: EventLookup,
   ) => {
-    const base: JobDriver = await harness.driver();
+    /** Calls the store has not answered yet. One a test holds back is none: it was never sent. */
+    let owed = 0;
+    const counted = <T extends object>(store: T): T =>
+      Object.fromEntries(
+        Object.entries(store).map(([name, member]: [string, unknown]) => [
+          name,
+          typeof member !== 'function'
+            ? member
+            : (...args: readonly unknown[]): unknown => {
+                const answer: unknown = Reflect.apply(member, store, args);
+                if (!(answer instanceof Promise)) return answer;
+                owed += 1;
+                return answer.finally(() => {
+                  owed -= 1;
+                });
+              },
+        ]),
+      ) as T;
+    const store: JobDriver = await harness.driver();
+    const base: JobDriver = {
+      ...counted(store),
+      steps: counted(store.steps),
+      ...(store.leases === undefined ? {} : { leases: counted(store.leases) }),
+    };
     // Every driver but Redis keeps leases of its own; that one borrows memory's.
     const driver: JobDriver =
       base.leases === undefined ? { ...base, leases: memoryLeaseStore() } : base;
@@ -118,13 +144,21 @@ export function inFlightRig(harness: EndingsHarness) {
     const claim = (workerId = 'w') =>
       driver.claim({ queues: ['default'], limit: 1, visibilityTimeoutMs: LEASE_MS, workerId });
     let held: { readonly claimed: ClaimedJob; readonly worker: AbortController } | undefined;
+    /** The store has answered all it was asked, and what the answers led to is asked too. */
+    const answered = async (): Promise<void> => {
+      for (let trips = 0; trips === 0 || owed > 0; trips += 1) {
+        if (trips > 5_000) expect.unreachable('the store never answered');
+        await driver.steps.list(runId);
+        await time.flush(1);
+      }
+    };
     /**
-     * Time goes by, with a round trip to the store before each step of it: moved by itself, all of it
-     * was spent before a busy server had answered once, and the wait it was for began after.
+     * Time goes by, but never under a call to the store: moved by itself, all of it was spent before a
+     * busy server had answered once, and a timer won a race that no timer wins against a commit.
      */
     const pass = async (ms: number, step: number): Promise<void> => {
       for (let gone = 0; gone < ms; gone += step) {
-        await driver.steps.list(runId);
+        await answered();
         await time.advance(Math.min(step, ms - gone), step);
       }
     };
@@ -134,10 +168,9 @@ export function inFlightRig(harness: EndingsHarness) {
         over = true;
       });
       watched.catch(() => undefined);
-      for (let spent = 0; !over; spent += step) {
-        if (spent >= limitMs) expect.unreachable(`not over after ${limitMs} ms`);
-        await pass(step, step);
-      }
+      for (let spent = 0; !over && spent < limitMs; spent += step) await pass(step, step);
+      // The limit is on time, which stands still from here: a settle under way is the store's to answer.
+      await until(() => over, `not over after ${limitMs} ms`);
       return watched;
     };
 

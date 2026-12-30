@@ -221,7 +221,7 @@ function assertValid(config: WebManifestInput): void {
     throw new PwaManifestInvalidError(
       `pwa.startUrl ${JSON.stringify(startUrl)} is outside pwa.scope ${JSON.stringify(scope)}, ` +
         'so the installed app would open out of scope',
-      `generateWebManifest({ ...config, startUrl: '${scope}' })   // a start URL under the scope ${scope}`,
+      `pwa: { startUrl: '${scope}' }   // in app.config.ts — a path under pwa.scope, or a wider pwa.scope`,
     );
   }
   for (const scheme of ['light', 'dark'] as const) {

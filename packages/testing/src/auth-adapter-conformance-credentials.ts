@@ -17,7 +17,7 @@ const verification = (identifier: string, issuedAt: Date, tokenHash: string): Au
   createdAt: issuedAt,
 });
 
-const apiKey = (id: string, owner: string, createdAt: string): AuthApiKeyRecord => ({
+const apiKey = (id: string, owner: string | null, createdAt: string): AuthApiKeyRecord => ({
   id,
   prefix: `ult_dev_${id}`,
   keyHash: 'hash',
@@ -166,8 +166,28 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
-    // `name` and `listApiKeysByOrg` are optional on the seam: an adapter written before them is
-    // refused per call (`X_NOT_IMPLEMENTED`), so nothing here is asked of it at all.
+    // `listOrgApiKeys` cuts its pages from this where `listApiKeysByOrg` is absent, so an adapter
+    // that knows a user's keys alone shows an org's admin an empty list.
+    name: 'listApiKeys answers an org’s keys too: its own and its members’, ended ones, no other org',
+    addedInMinor: true,
+    async run({ adapter, clock }) {
+      const [org, other] = [crypto.randomUUID(), crypto.randomUUID()];
+      const [own, member, ended] = [idOf('own'), idOf('member'), idOf('ended')];
+      const at = (id: string, day: string, over: Partial<AuthApiKeyRecord>) =>
+        adapter.putApiKey({ ...apiKey(id, null, `2026-08-0${day}T00:00:00.000Z`), ...over });
+      await at(own, '1', { orgId: org });
+      await at(member, '2', { orgId: org, userId: crypto.randomUUID() });
+      await at(ended, '3', { orgId: org });
+      await at(idOf('elsewhere'), '4', { orgId: other });
+      await adapter.revokeApiKey(ended, clock.now());
+      const keys = await adapter.listApiKeys(org);
+      expect(keys.map((key) => key.id)).toEqual([ended, member, own]);
+      expect(keys.map((key) => key.revokedAt !== null)).toEqual([true, false, false]);
+    },
+  },
+  {
+    // `name` and `listApiKeysByOrg` are optional on the seam: for an adapter written before them
+    // `listOrgApiKeys` pages `listApiKeys(orgId)` itself, so nothing here is asked of it.
     name: 'an org’s keys are paged newest first, named, ended ones included, no hash and no other org',
     async run({ adapter, clock }) {
       if (adapter.listApiKeysByOrg === undefined) return;

@@ -199,8 +199,10 @@ export interface AgentDef<
    * Called after each turn whose tool results (or correction) landed, before the next turn is
    * bought — never after the answer, which `.run()` returns. Its `transcript` is a signed handle:
    * store it, and a worker that died resumes with `.continue(input, { transcript, user })` instead
-   * of re-buying every turn. Awaited; a throw fails the run. Sealed only when declared. `args` is
-   * the run's own input and context, as `vars()` gets them: where the handle goes is the app's row.
+   * of re-buying every turn. `appended` is what the turn added, for an app that shows the run as it
+   * goes. Called for a turn that PARKS the run too, with `pending`: the handle a plain call would
+   * otherwise lose. Awaited; a throw fails the run. Sealed only when declared. `args` is the run's
+   * own input and context, as `vars()` gets them: where the handle goes is the app's row.
    */
   onCheckpoint?(event: AgentCheckpoint, args: AgentVarsArgs<TInput>): void | Promise<void>;
 }

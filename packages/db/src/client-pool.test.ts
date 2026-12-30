@@ -123,7 +123,9 @@ describe('acquireTimeoutMs', () => {
 
     expect(caught.code).toBe('X_DB_POOL_EXHAUSTED');
     expect(caught.cause).toContain('20ms');
-    expect(caught.cause).toContain('4');
+    // One pin asked of a pool of four: the server opened nothing, and nobody holds the other three.
+    expect(caught.cause).toContain('accepted no connection');
+    expect(caught.cause).not.toContain('in use');
 
     // The late pin is given back, never dropped: the pool hands one out whenever one frees, and a
     // pin nobody holds is a connection nobody gets back.

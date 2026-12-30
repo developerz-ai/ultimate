@@ -246,6 +246,12 @@ export class TransportUnavailableError extends RealtimeError {
 }
 
 /**
+ * The server says this user may not: asked again it says the same, where any other refusal may pass.
+ * The code is the one it has always carried.
+ */
+export class TransportForbiddenError extends TransportUnavailableError {}
+
+/**
  * A message over the server's `max_payload`: refused for what it is, by a bus that is up. The code is
  * the one this refusal has always carried; `busAway` tells them apart, because waiting for the bus
  * and sending the same bytes again never ends.

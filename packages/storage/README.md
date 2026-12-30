@@ -97,9 +97,17 @@ honours only the process-wide `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (measure
 sidecar so `get()`/`list()` round-trip everything `put()` was handed; sidecars never appear in
 `list()`. `s3Driver` STORES both — a `put()` carrying `cacheControl`, `metadata`, `retention` or
 `legalHold` goes past the Bun client as one SigV4-signed PUT (`x-amz-meta-*`, `Cache-Control`,
-`Content-MD5`), against the same endpoint, region and credentials — but its `get()`/`stat()` read
-through Bun's HEAD, which exposes neither, so there they are absent rather than invented. A plain
-`put()` stays on the Bun client. A metadata name must be a header token and every value printable
+`Content-MD5`), against the same endpoint, region and credentials — and `stat()` and `get()` read
+both back (`As of 2026-12-29`), `stat()` in one signed HEAD. A header name has no case, so s3 answers a
+metadata name in lower case: write it so. A plain `put()` stays on the Bun client.
+
+**What an s3 disk answers is what it stores** (`As of 2026-12-29`). A presigned PUT does not sign
+`Content-Encoding`, so the uploader chooses it, and Bun's `fetch` and S3 client both inflate such a
+body: 193 bytes came back as 128 MiB, past `maxGetBytes`. Every body read is now a signed GET that
+decodes nothing, so `get()`, `stream()` and `streamRange()` answer the stored bytes, and
+`promoteAttachment` refuses a coded image by them. An object another tool stored with
+`Content-Encoding: gzip` therefore reads as gzip: `Bun.gunzipSync(bytes)`.
+ A metadata name must be a header token and every value printable
 ASCII (`X_INVARIANT` otherwise): S3 carries them as headers. The local and memory disks keep any
 string and warn once per field, in production too (`fake.storage.metadata`, `As of 2026-12-24`):
 34.0.0 refuses it on every disk. Write `encodeURIComponent(value)`, read `decodeURIComponent(value)`.

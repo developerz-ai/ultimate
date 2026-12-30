@@ -4,13 +4,9 @@
 // (`redactValues`) so the redaction generation stays in one place.
 
 import { type CodedErrorInit, UltimateError } from './errors';
+import { applyMatcher, type FieldFrame, type RedactValueMatcher } from './redact-match';
 
-/** One value matcher: every match of `pattern` (which carries `g`) becomes `replace`. */
-export interface RedactValueMatcher {
-  readonly pattern: RegExp;
-  /** `String.prototype.replace`'s replacement: `$1`, `$&` and friends work. */
-  readonly replace: string;
-}
+export type { FieldFrame, RedactValueMatcher } from './redact-match';
 
 export class RedactPatternUnsafeError extends UltimateError {
   static readonly code = 'X_REDACT_PATTERN_UNSAFE';
@@ -21,6 +17,8 @@ export class RedactPatternUnsafeError extends UltimateError {
 }
 
 const matchers: RedactValueMatcher[] = [];
+/** The ones that asked for numbers: apart, so a line of counts costs one compare per number. */
+const numberMatchers: RedactValueMatcher[] = [];
 
 /**
  * A REPEATING quantifier at `index`: `*`, `+`, or a brace count whose upper bound exceeds one —
@@ -106,26 +104,60 @@ export function addValueMatchers(list: readonly RedactValueMatcher[]): void {
     });
   }
   matchers.push(...list);
+  numberMatchers.push(...list.filter((matcher) => matcher.numbers === true));
 }
 
-/** `text` with every registered match replaced. No matcher registered: `text`, at one compare. */
-export function redactedValue(text: string): string {
+/**
+ * `text` with every registered match replaced. No matcher registered: `text`, at one compare. `key`
+ * is the field the text was found under and `parent` the records around it; neither is a message.
+ */
+export function redactedValue(text: string, key?: string, parent?: FieldFrame): string {
   if (matchers.length === 0) return text;
   let out = text;
-  for (const { pattern, replace } of matchers) out = out.replace(pattern, replace);
+  for (const matcher of matchers) out = applyMatcher(matcher, out, key, parent);
   return out;
 }
 
-/** Every string leaf of an already JSON-safe value (an error's `toJSON()`), rewritten. */
-export function redactedStrings(value: unknown, depth = 0): unknown {
-  if (matchers.length === 0) return value;
-  if (typeof value === 'string') return redactedValue(value);
+/**
+ * A number's text after the matchers that asked for numbers, or `undefined` when none of them
+ * matched it: the caller then keeps the NUMBER, so a count stays one in the log line's JSON.
+ */
+export function redactedNumber(
+  value: number | bigint,
+  key?: string,
+  parent?: FieldFrame,
+): string | undefined {
+  if (numberMatchers.length === 0) return undefined;
+  const text = String(value);
+  let out = text;
+  for (const matcher of numberMatchers) out = applyMatcher(matcher, out, key, parent);
+  return out === text ? undefined : out;
+}
+
+/** Every string leaf of an already JSON-safe record (an error's `toJSON()`), rewritten. */
+export function redactedStrings(
+  record: Readonly<Record<string, unknown>>,
+  parent: FieldFrame | undefined,
+  depth = 0,
+): Readonly<Record<string, unknown>> {
+  if (matchers.length === 0) return record;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record))
+    out[key] = leaves(entry, key, parent, depth + 1);
+  return out;
+}
+
+function leaves(
+  value: unknown,
+  key: string,
+  parent: FieldFrame | undefined,
+  depth: number,
+): unknown {
+  if (typeof value === 'string') return redactedValue(value, key, parent);
   if (value === null || typeof value !== 'object') return value;
   // Cut, never passed through: a string below the limit would leave unredacted. Same marker and
   // the same limit as `serialise` (`logger-redact.ts`).
   if (depth >= 6) return '[depth-limit]';
-  if (Array.isArray(value)) return value.map((item) => redactedStrings(item, depth + 1));
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) out[key] = redactedStrings(entry, depth + 1);
-  return out;
+  if (Array.isArray(value)) return value.map((item) => leaves(item, key, parent, depth + 1));
+  return redactedStrings(value as Record<string, unknown>, { key, parent }, depth);
 }

@@ -313,6 +313,20 @@ export interface SessionCookieOptions {
 }
 
 /**
+ * The cookie of a sign-in whose session may have been given an end of its own (`endsAt`: an identity
+ * provider's): it lives what is left of that session. With none it is the policy's, as ever.
+ */
+export function signInCookie(
+  { session, token }: IssuedSession,
+  runtime: SessionRuntime,
+  endsAt: Date | undefined,
+): string {
+  if (endsAt === undefined) return sessionCookie(token, runtime.policy);
+  const maxAgeSeconds = remainingMaxAgeSeconds(session, runtime.clock.now());
+  return sessionCookie(token, runtime.policy, { maxAgeSeconds });
+}
+
+/**
  * Every attribute is load-bearing:
  * - `HttpOnly`  — script cannot read it, so an XSS cannot exfiltrate the session.
  * - `Secure`    — never sent over plaintext, so a network attacker cannot lift it.

@@ -20,12 +20,13 @@ import { parse } from '@ultimat3/schema';
 import { decodePage } from './charset';
 import { cookieHeaderFor } from './cookie-scope';
 import { bodyTooLarge, hostBlocked, httpFailed, redirectLoop, scrapeTimeout } from './error-throws';
+import { schemeRefused } from './error-throws-session';
 import type { RedirectHop } from './http-redirect';
 import { MAX_REDIRECT_HOPS, redirectHop } from './http-redirect';
 import type { InterceptRules } from './intercept';
 import { interceptVerdict } from './intercept';
 import type { DialTarget, HostResolve } from './pinned-host';
-import { dialTarget } from './pinned-host';
+import { dialTarget, isFetchedScheme } from './pinned-host';
 import type { NetworkRing } from './rings';
 import type { RobotsGate } from './robots';
 import type { ScrapeSecrets } from './secrets';
@@ -294,6 +295,7 @@ export function httpOverFetch(init: HttpTransportInit): ScrapeHttp {
     if (interceptVerdict(target, 'fetch', init.rules) !== 'allow') {
       throw hostBlocked(target, init.rules.allowHosts);
     }
+    if (!isFetchedScheme(target)) throw schemeRefused(target);
     // Through a proxy the PROXY resolves the name, from its own network, so an answer from this
     // box's resolver says nothing about where the request lands — and pinning would hand the
     // proxy an address where it expects the name.

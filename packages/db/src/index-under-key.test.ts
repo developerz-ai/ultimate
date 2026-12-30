@@ -1,49 +1,66 @@
-// Pins a row of wiki/Known-Gaps.md: a unique index that a foreign key uses cannot change its shape in
-// one migration. When the first test here goes red because the gap was closed, that row goes too.
+// A unique index that foreign keys stand on, given another shape in one migration. Each case runs what
+// `x db gen` writes as `x db migrate` runs it, on a real engine: forwards, back and forwards again. After
+// each the keys stand on the index that is declared, validated, and both rules still refuse a bad row.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { checkDrift } from './drift';
 import type { EntityDescriptionLike, IndexDescriptionLike } from './entity-shape';
-import { generateMigration, snapshotOf } from './generate';
-import { LEDGER_TABLE, type Migration, migrate } from './migrate';
+import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
+import { keysUnderIndexes } from './index-under-key';
+import { LEDGER_TABLE, type Migration, migrate, rollback } from './migrate';
 import { pgliteClient } from './pglite';
 import { tableOf, textColumn } from './rolling-fixture';
 import { raw } from './sql';
+import { sqlState } from './sqlstate';
+import { statementsOf } from './statement-split';
 
 const PGLITE_BOOT_MS = 60_000;
 
-const OLD: IndexDescriptionLike = {
-  name: 'posts_a_key',
-  columns: ['a'],
-  unique: true,
-  where: null,
-  order: null,
-};
-const WIDE: IndexDescriptionLike = { ...OLD, name: 'posts_a_wide_key', include: ['z'] };
+const unique = (
+  name: string,
+  columns: readonly string[],
+  more: Partial<IndexDescriptionLike> = {},
+): IndexDescriptionLike => ({ name, columns, unique: true, where: null, order: null, ...more });
 
-const BOTH = ['posts_a_key (a)', 'posts_a_wide_key (a) INCLUDE (z)'];
+const OLD = unique('posts_a_key', ['a']);
+const WIDE = unique('posts_a_wide_key', ['a'], { include: ['z'] });
 
 const posts = (...indexes: readonly IndexDescriptionLike[]): EntityDescriptionLike =>
-  tableOf('posts', [textColumn('a'), textColumn('z')], { indexes });
-/** Its one column points at `posts.a`, which only a unique index there makes a key. */
+  tableOf('posts', [textColumn('a'), textColumn('b'), textColumn('z')], { indexes });
+/** Its column points at `posts.a`, which only a unique index there makes a key. */
 const tags = tableOf('tags', [{ ...textColumn('c'), references: 'posts.a' }]);
+const notes = tableOf('notes', [
+  { ...textColumn('d'), references: 'posts.a', onDelete: 'cascade' },
+]);
+
+const stepsOf = (migration: GeneratedMigration): Migration[] => [
+  migration,
+  ...(migration.followUp === undefined ? [] : [migration.followUp]),
+];
+
+const gen = (
+  after: readonly EntityDescriptionLike[],
+  before: readonly EntityDescriptionLike[] | undefined,
+  minute: number,
+): GeneratedMigration =>
+  generateMigration({
+    entities: after,
+    ...(before === undefined ? {} : { current: snapshotOf(before) }),
+    name: 'posts',
+    now: new Date(Date.UTC(2026, 11, 27, 0, minute)),
+  });
 
 describe('embedded · a unique index under a foreign key', () => {
   const client = pgliteClient();
   afterAll(() => client.close());
 
   let shipped: Migration[] = [];
-  /** What `x db gen` writes for `after`, run as `x db migrate` runs it, the index step apart. */
-  const applied = async (after: EntityDescriptionLike, before?: EntityDescriptionLike) => {
-    const step = generateMigration({
-      entities: [after, tags],
-      ...(before === undefined ? {} : { current: snapshotOf([before, tags]) }),
-      name: 'posts',
-      now: new Date(Date.UTC(2026, 11, 27, shipped.length)),
-    });
-    shipped.push(step, ...(step.followUp === undefined ? [] : [step.followUp]));
+  const apply = async (migration: GeneratedMigration): Promise<void> => {
+    shipped.push(...stepsOf(migration));
     await migrate({ migrations: shipped, appVersion: 'test', client });
   };
-  /** Each with its columns, `include` and all: a name says nothing of the shape. */
+
+  /** Every unique index of `posts` but its key, valid ones, with its columns: a name says no shape. */
   const uniques = async (): Promise<readonly string[]> =>
     (
       await client.query<{ name: string }>(
@@ -52,42 +69,200 @@ describe('embedded · a unique index under a foreign key', () => {
         ),
       )
     ).map((row) => row.name);
-  const usedByTheKey = async (): Promise<string | undefined> =>
+
+  /** Each foreign key onto `posts`: where it is, what it stands on, and whether it is validated. */
+  const keys = async (): Promise<readonly string[]> =>
     (
-      await client.one<{ name: string }>(
+      await client.query<{ line: string }>(
         raw(
-          `select conindid::regclass::text as name from pg_constraint where conrelid = 'tags'::regclass and contype = 'f'`,
+          `select conrelid::regclass || ' on ' || conindid::regclass || case when convalidated then '' else ' NOT VALID' end as line from pg_constraint where confrelid = 'posts'::regclass and contype = 'f' order by 1`,
         ),
       )
-    )?.name;
+    ).map((row) => row.line);
+
+  const refusal = (statement: string): Promise<string | undefined> =>
+    client.execute(raw(statement)).then(
+      () => 'taken',
+      (error: unknown) => sqlState(error),
+    );
+
+  const holds = async (indexes: readonly string[], owned: readonly string[]): Promise<void> => {
+    expect(await uniques()).toEqual(indexes);
+    expect(await keys()).toEqual(owned);
+    expect(await refusal(`insert into posts (id, a) values (gen_random_uuid(), 'x')`)).toBe(
+      '23505',
+    );
+    expect(await refusal(`insert into tags (id, c) values (gen_random_uuid(), 'nobody')`)).toBe(
+      '23503',
+    );
+  };
 
   beforeEach(async () => {
-    await client.execute(raw(`drop table if exists tags, posts, ${LEDGER_TABLE}`));
+    await client.execute(raw(`drop table if exists tags, notes, posts, ${LEDGER_TABLE}`));
     shipped = [];
-    await applied(posts(OLD));
   }, PGLITE_BOOT_MS);
 
-  test('a unique index that a foreign key uses keeps its old shape, since its drop is refused', async () => {
-    await expect(applied(posts(WIDE), posts(OLD))).rejects.toMatchObject({
-      meta: { sqlState: '2BP01' },
-    });
-    // The new one is built by then, and no migration is recorded that did it.
-    expect(await uniques()).toEqual(BOTH);
-    expect(await usedByTheKey()).toBe('posts_a_key');
-    // So a second run stops there again. With that migration deleted and both indexes declared, the
-    // same database goes on.
-    await expect(
-      migrate({ migrations: shipped, appVersion: 'test', client }),
-    ).rejects.toMatchObject({ meta: { sqlState: '2BP01' } });
-    shipped = shipped.slice(0, 1);
-    await applied(posts(OLD, WIDE), posts(OLD));
-    expect(await uniques()).toEqual(BOTH);
-    expect(await usedByTheKey()).toBe('posts_a_key');
+  interface Case {
+    readonly name: string;
+    readonly before: readonly EntityDescriptionLike[];
+    readonly after: readonly EntityDescriptionLike[];
+    readonly was: readonly string[];
+    readonly is: readonly string[];
+    readonly keysWere: readonly string[];
+    readonly keysAre: readonly string[];
+  }
+
+  const CASES: readonly Case[] = [
+    {
+      name: 'under another name: the key goes over to the new one',
+      before: [posts(OLD), tags],
+      after: [posts(WIDE), tags],
+      was: ['posts_a_key (a)'],
+      is: ['posts_a_wide_key (a) INCLUDE (z)'],
+      keysWere: ['tags on posts_a_key'],
+      keysAre: ['tags on posts_a_wide_key'],
+    },
+    {
+      name: 'under its own name',
+      before: [posts(OLD), tags],
+      after: [posts({ ...OLD, include: ['z'] }), tags],
+      was: ['posts_a_key (a)'],
+      is: ['posts_a_key (a) INCLUDE (z)'],
+      keysWere: ['tags on posts_a_key'],
+      keysAre: ['tags on posts_a_key'],
+    },
+    {
+      name: 'that Postgres made for a `unique` column, a constraint and no plain index',
+      before: [
+        tableOf('posts', [textColumn('a', { unique: true }), textColumn('b'), textColumn('z')], {
+          indexes: [OLD],
+        }),
+        tags,
+      ],
+      after: [posts(WIDE), tags],
+      was: ['posts_a_key (a)'],
+      is: ['posts_a_wide_key (a) INCLUDE (z)'],
+      keysWere: ['tags on posts_a_key'],
+      keysAre: ['tags on posts_a_wide_key'],
+    },
+    {
+      name: 'under the keys of two tables, one of them made by the same migration',
+      before: [posts(OLD), tags],
+      after: [posts(WIDE), tags, notes],
+      was: ['posts_a_key (a)'],
+      is: ['posts_a_wide_key (a) INCLUDE (z)'],
+      keysWere: ['tags on posts_a_key'],
+      keysAre: ['notes on posts_a_wide_key', 'tags on posts_a_wide_key'],
+    },
+    {
+      name: 'whose replacement is declared `concurrently: false`',
+      before: [posts(OLD), tags],
+      after: [posts({ ...WIDE, concurrently: false }), tags],
+      was: ['posts_a_key (a)'],
+      is: ['posts_a_wide_key (a) INCLUDE (z)'],
+      keysWere: ['tags on posts_a_key'],
+      keysAre: ['tags on posts_a_wide_key'],
+    },
+  ];
+
+  for (const each of CASES) {
+    test(
+      `a unique index changes ${each.name}, and back`,
+      async () => {
+        await apply(gen(each.before, undefined, 0));
+        await client.execute(raw(`insert into posts (id, a) values (gen_random_uuid(), 'x')`));
+        await client.execute(raw(`insert into tags (id, c) values (gen_random_uuid(), 'x')`));
+        await holds(each.was, each.keysWere);
+
+        const change = gen(each.after, each.before, 1);
+        await apply(change);
+        await holds(each.is, each.keysAre);
+        // The recorded schema and the live one agree, so the next `x db gen` writes nothing.
+        expect((await checkDrift({ migrations: shipped, client })).differences).toEqual([]);
+
+        await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
+        await holds(each.was, each.keysWere);
+
+        await migrate({ migrations: shipped, appVersion: 'test', client });
+        await holds(each.is, each.keysAre);
+      },
+      PGLITE_BOOT_MS,
+    );
+  }
+
+  test(
+    'a step that stopped after the swap goes on, whichever name the index has',
+    async () => {
+      for (const after of [WIDE, { ...OLD, include: ['z'] }]) {
+        await client.execute(raw(`drop table if exists tags, posts, ${LEDGER_TABLE}`));
+        shipped = [];
+        await apply(gen([posts(OLD), tags], undefined, 0));
+        await client.execute(raw(`insert into posts (id, a) values (gen_random_uuid(), 'x')`));
+        const change = gen([posts(after), tags], [posts(OLD), tags], 1);
+        // The step without its last statement, the validate: what a killed migrator leaves behind.
+        const cut = change.up.lastIndexOf('alter table');
+        expect(change.up.slice(cut)).toContain('validate constraint');
+        for (const statement of [change.up.slice(0, cut)]) {
+          for (const one of statementsOf(statement)) await client.execute(raw(one));
+        }
+        expect(await keys()).toEqual([`tags on ${after.name} NOT VALID`]);
+        await apply(change);
+        expect(await keys()).toEqual([`tags on ${after.name}`]);
+        expect(await uniques()).toHaveLength(1);
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'a new index declared beside the old one leaves the foreign key where it is',
+    async () => {
+      await apply(gen([posts(OLD), tags], undefined, 0));
+      await apply(gen([posts(OLD, WIDE), tags], [posts(OLD), tags], 1));
+      expect(await uniques()).toEqual(['posts_a_key (a)', 'posts_a_wide_key (a) INCLUDE (z)']);
+      expect(await keys()).toEqual(['tags on posts_a_key']);
+    },
+    PGLITE_BOOT_MS,
+  );
+});
+
+describe('which keys move', () => {
+  const under = (after: readonly EntityDescriptionLike[], before = [posts(OLD), tags]) => {
+    const found = keysUnderIndexes(after, snapshotOf(before));
+    return {
+      after: found.after('posts', ['a']).map(({ table, key }) => `${table}.${key.name}`),
+      before: found.before('posts', ['a']).map(({ table, key }) => `${table}.${key.name}`),
+    };
+  };
+  const none = { after: [], before: [] };
+
+  test('none where the index stays, or where nothing else holds the same uniqueness', () => {
+    expect(under([posts(OLD), tags])).toEqual(none);
+    expect(under([posts(OLD, WIDE), tags])).toEqual(none);
+    expect(under([posts(unique('posts_a_b_key', ['a', 'b'])), tags])).toEqual(none);
+    // Unique over some rows is no key: Postgres refuses a foreign key onto it (42830).
+    expect(under([posts({ ...WIDE, where: 'z is not null' }), tags])).toEqual(none);
   });
 
-  test('a new index declared beside the old one goes through, and the foreign key stays', async () => {
-    await applied(posts(OLD, WIDE), posts(OLD));
-    expect(await uniques()).toEqual(BOTH);
-    expect(await usedByTheKey()).toBe('posts_a_key');
+  test('none where the primary key is over the same column: its own index carries them', () => {
+    const keyed = (...indexes: readonly IndexDescriptionLike[]) => ({
+      ...posts(...indexes),
+      primaryKey: ['a'],
+    });
+    expect(under([keyed(WIDE), tags], [keyed(OLD), tags])).toEqual(none);
+  });
+
+  test('a key the entity gave up is put back by the reversal alone, a new one by neither', () => {
+    const bare = tableOf('tags', [textColumn('c')]);
+    expect(under([posts(WIDE), bare])).toEqual({ after: [], before: ['tags.tags_c_fkey'] });
+    expect(under([posts(WIDE), tags], [posts(OLD), bare])).toEqual({
+      after: ['tags.tags_c_fkey'],
+      before: [],
+    });
+  });
+
+  test('a retired column’s key moves too: its column left the entity and not the table', () => {
+    const retired = tableOf('tags', [], { retired: ['c'] });
+    expect(under([posts(WIDE), retired]).after).toEqual(['tags.tags_c_fkey']);
   });
 });

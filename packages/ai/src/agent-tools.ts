@@ -6,9 +6,11 @@
 
 import type { Actor, Ctx } from '@ultimat3/core';
 import { throwIfAborted } from '@ultimat3/core';
+import { waitingOn } from './agent-deferred';
 import type { RunDeadline } from './agent-guards';
 import type { EmitChunk } from './agent-stream';
 import { assistantTurn, settledResults, toolResultTurn } from './agent-transcript';
+import { isDeferredResult } from './deferred-tool';
 import type { AiMessage, GenerateResult } from './provider';
 import type { LlmToolCall, LlmToolResult, ProjectableAction } from './tools';
 import { runLlmToolCall } from './tools';
@@ -91,6 +93,13 @@ export interface ToolRun {
   readonly interrupted?: (messages: readonly AiMessage[]) => void;
 }
 
+/** One tool turn, landed: the transcript it leaves, and the deferred calls it is still owed. */
+export interface LandedTurn {
+  /** What the next turn sends — or, with `pending`, what the run parks on: those calls stay open. */
+  readonly messages: readonly AiMessage[];
+  readonly pending: readonly LlmToolCall[];
+}
+
 /**
  * One turn that asked for tools: run them, stream what happened, refuse a repeating loop, and
  * answer with the transcript the next turn sends. `answers` are the same turn's `respond` calls.
@@ -102,7 +111,7 @@ export async function toolTurn(
   requested: readonly LlmToolCall[],
   answers: readonly LlmToolCall[],
   messages: readonly AiMessage[],
-): Promise<readonly AiMessage[]> {
+): Promise<LandedTurn> {
   const { deadline, emit } = run;
   const stop = (): void => {
     throwIfAborted(run.ctx);
@@ -132,18 +141,38 @@ export async function toolTurn(
         }),
       ),
     );
+    const pending = waitingOn(requested, results, turn >= run.maxTurns);
     results.forEach((done, index) => {
-      const name = requested[index]?.name ?? '';
+      const call = requested[index];
+      // A call the run waits on has no outcome to report yet.
+      if (call !== undefined && pending.includes(call)) return;
+      const name = call?.name ?? '';
       emit({ type: 'tool_result', turn, id: done.toolUseId, name, isError: done.isError === true });
     });
     emit({ type: 'turn', turn, maxTurns: run.maxTurns });
+    if (pending.length > 0) {
+      // The parallel calls that DID run keep their results: resuming never runs one twice.
+      const settled = results.filter((_, index) => !pending.some((c) => c === requested[index]));
+      return {
+        messages:
+          settled.length + answers.length > 0
+            ? transcript(settled)
+            : [...messages, assistantTurn(result)],
+        pending,
+      };
+    }
     // Before the next turn is bought: the same calls with the same results cannot lead anywhere a
     // further turn would not also lead.
     run.repeated(requested, results);
-    return transcript(results);
+    return { messages: transcript(results), pending };
   } catch (error) {
     // Nothing started is nothing to remember: the handle stays at the request the turn answered.
-    if (progress.started.some(Boolean)) {
+    // A deferred call that "ran" did nothing either: its question had not left the process.
+    const acted = progress.started.some((started, index) => {
+      const done = progress.results[index];
+      return started && !(done !== undefined && isDeferredResult(done));
+    });
+    if (acted) {
       run.interrupted?.(transcript(settledResults(requested, progress.started, progress.results)));
     }
     throw error;

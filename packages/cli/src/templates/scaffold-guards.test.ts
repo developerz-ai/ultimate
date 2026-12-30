@@ -54,8 +54,8 @@ async function findingsWith(files: Readonly<Record<string, string>>): Promise<re
 
 const codes = (findings: readonly Finding[]): readonly string[] => findings.map((f) => f.code);
 
-/** Every guard the framework ships, spelled out: a forty-second arriving unannounced fails here. */
-const FORTY_ONE: readonly string[] = [
+/** Every guard the framework ships, spelled out: a forty-third arriving unannounced fails here. */
+const FORTY_TWO: readonly string[] = [
   'animated-layout-property',
   'animated-layout-script',
   'bare-error',
@@ -65,6 +65,7 @@ const FORTY_ONE: readonly string[] = [
   'fixture-in-image',
   'focus-visible',
   'frozen-clock-limit',
+  'hardcoded-secret',
   'image-dimensions',
   'image-excluded-import',
   'internal-href',
@@ -103,11 +104,11 @@ describe('unit · x new · the guards it ships', () => {
   // Built in, never copied: `x new` writes no guard, only the file that opts the app into them —
   // so a fix to a shipped guard reaches the app on its next install, with no hand edit.
   test('guards/ holds no copy of a shipped guard, only guards/shipped.json', () => {
-    expect(SHIPPED_GUARD_NAMES).toEqual([...FORTY_ONE]);
+    expect(SHIPPED_GUARD_NAMES).toEqual([...FORTY_TWO]);
     expect(scaffoldGuardFiles().map((file) => file.path)).toEqual(['guards/shipped.json']);
   });
 
-  // The script guards and those about Solid 2, jobs and tests are still report-only in an app that
+  // The script guards and those about Solid 2, jobs, tests and secrets are still report-only in an app that
   // predates them: a NEW app is written the `"error"` row. The motion-adapter, frame-loop and effect
   // guards are errors for everyone since major 32, so they need no row.
   test('guards/shipped.json gates the report-only guards in a new app', () => {
@@ -116,6 +117,7 @@ describe('unit · x new · the guards it ships', () => {
       severity: {
         'animated-layout-script': 'error',
         'frozen-clock-limit': 'error',
+        'hardcoded-secret': 'error',
         'legacy-jsx-attribute': 'error',
         'raw-motion-script': 'error',
         'unawaited-enqueue': 'error',

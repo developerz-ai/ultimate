@@ -89,6 +89,20 @@ describe('responsiveImage', () => {
     expect(responsiveImage(INPUT).img.srcset).not.toContain('1536w');
   });
 
+  // A browser cuts each candidate at the first space: `/media/my` with a descriptor that is none,
+  // so every variant was dropped and the full-size original loaded instead.
+  test('a src with a space, or a comma at its end, is still one candidate', () => {
+    const spaced = responsiveImage({ ...INPUT, src: '/media/my photo.jpg' }, { widths: [640] });
+    const candidates = [spaced.img.srcset, ...spaced.sources.map((source) => source.srcset)];
+    for (const srcset of candidates) {
+      for (const candidate of srcset.split(', ')) {
+        expect(candidate).toMatch(/^\/media\/my%20photo\.jpg\S* \d+w$/);
+      }
+    }
+    const ended = responsiveImage(INPUT, { widths: [640], urlFor: (_, w) => `,/i/${String(w)},` });
+    expect(ended.img.srcset.split(', ')[0]).toBe('%2C/i/640%2C 640w');
+  });
+
   test('the no-srcset fallback is the LARGEST width, whatever order the caller gave', () => {
     // `widths[widths.length - 1]` was the largest only because `DEFAULT_WIDTHS` happens to
     // ascend; `usableWidths` preserves the caller's order, so a descending list handed every

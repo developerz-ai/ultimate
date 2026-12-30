@@ -63,16 +63,20 @@ const E2E = E2E_PATH_GLOBS.map((glob) => new Bun.Glob(glob));
 export const coverageFiles = (found: readonly string[]): readonly string[] =>
   found.filter((file) => !E2E.some((glob) => glob.match(file))).sort();
 
-/** What a file weighs: its measured ms, or the median of the unit's measured files. */
+/**
+ * What a file weighs: its measured ms, or the mean of the unit's measured files. The mean, because a
+ * part is a sum: 105 of `cli`'s files were four days old and unmeasured on 2026-12-29, at the median
+ * (0.5 s) they all fell in the last part, and they took 1.8 s each. That part ran 262 s beside 143 to
+ * 164 of its siblings, and most runs ended with it.
+ */
 function weigher(files: readonly string[], weights: Readonly<Record<string, number>>) {
   const known = files
     .map((file) => (Object.hasOwn(weights, file) ? weights[file] : undefined))
-    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
-    .sort((a, b) => a - b);
-  const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
+    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0);
+  const mean = known.length === 0 ? 1 : known.reduce((sum, ms) => sum + ms, 0) / known.length;
   return (file: string): number => {
     const ms = Object.hasOwn(weights, file) ? weights[file] : undefined;
-    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : median;
+    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : mean;
   };
 }
 

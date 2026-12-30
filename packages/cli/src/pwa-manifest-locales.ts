@@ -52,7 +52,8 @@ function textIn(value: unknown, locale: string, locales: AppLocales): string | u
 
 const PURPOSES = new Set(['any', 'maskable', 'monochrome']);
 
-function iconsOf(value: unknown): readonly ManifestIcon[] {
+/** Icons as a config block lists them: the app's own, or a shortcut's. */
+export function iconsOf(value: unknown): readonly ManifestIcon[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((icon): readonly ManifestIcon[] => {
     if (!isJsonObject(icon)) return [];
@@ -112,15 +113,19 @@ function screenshotsIn(value: unknown, locale: string, locales: AppLocales): Man
   });
 }
 
+/** Core refused every other shape at boot (`manifestIssues`); this is the type's answer. */
+const pathOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.startsWith('/') ? value : undefined;
+
 type LocaleMembers = Pick<
   WebManifestInput,
-  'lang' | 'id' | 'startUrl' | 'description' | 'categories' | 'shortcuts' | 'screenshots'
+  'lang' | 'id' | 'startUrl' | 'scope' | 'description' | 'categories' | 'shortcuts' | 'screenshots'
 >;
 
 /**
  * Everything one locale's manifest says beyond name, colours and icons. `id` is the SAME in every
  * locale — the scope unless the app names one — so a browser sees one app installed from either
- * language rather than two; `start_url` is that locale's home.
+ * language rather than two; `start_url` is that locale's home, or its spelling of `pwa.startUrl`.
  */
 export function localeMembers(
   pwa: Record<string, unknown>,
@@ -132,10 +137,12 @@ export function localeMembers(
   const shortcuts = shortcutsIn(pwa['shortcuts'], locale, locales);
   const screenshots = screenshotsIn(pwa['screenshots'], locale, locales);
   const id = pwa['id'];
+  const scope = pathOf(pwa['scope']);
   return {
     lang: locale,
     id: typeof id === 'string' && id.startsWith('/') ? id : '/',
-    startUrl: spellIn('/', locale, locales),
+    startUrl: spellIn(pathOf(pwa['startUrl']) ?? '/', locale, locales),
+    ...(scope === undefined ? {} : { scope: spellIn(scope, locale, locales) }),
     ...(description === undefined ? {} : { description }),
     ...(categories.length === 0 ? {} : { categories }),
     ...(shortcuts.length === 0 ? {} : { shortcuts }),

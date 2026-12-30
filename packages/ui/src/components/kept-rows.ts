@@ -113,3 +113,16 @@ export function keptRows<Row, Node>(
     return nodes;
   };
 }
+
+/**
+ * `keptRows` for a component that draws with no runtime registered too, its markup being the
+ * platform's (`Radio`, `Accordion`): there each list is drawn once, and nothing is kept.
+ */
+export const rowsOf = <Row, Node>(
+  runtime: KeyedRowsRuntime | null,
+  keyOf: (row: Row) => string,
+  build: (row: Accessor<Row>, key: string) => Node,
+): ((rows: readonly Row[]) => Node[]) =>
+  runtime === null
+    ? (rows) => rows.map((row) => build(() => row, keyOf(row)))
+    : keptRows(runtime, keyOf, build);

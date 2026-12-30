@@ -68,6 +68,28 @@ describe('unit · the decision fails CLOSED', () => {
     expect(hostDecision('JavaScript:alert(1)', ['example.com']).allowed).toBe(false);
   });
 
+  test('only the web is a host rule`s to admit: a browser page, a bucket and a disguised script are not', () => {
+    for (const url of [
+      'chrome://version',
+      'devtools://devtools/bundled/x.html',
+      'chrome-extension://abc/page.html',
+      'file:///etc/passwd',
+      'ftp://ok.test/',
+      's3://ok.test/key',
+      'java\nscript://ok.test/%0aalert(1)',
+      ' javascript://ok.test/%0aalert(1)',
+      'java\tscript:alert(1)',
+    ]) {
+      expect(hostDecision(url, [ANY_HOST, 'ok.test'])).toEqual({ allowed: false, host: '' });
+    }
+    for (const scheme of ['http', 'https', 'ws', 'wss', 'HTTPS']) {
+      expect(hostDecision(`${scheme}://ok.test/`, ['ok.test'])).toEqual({
+        allowed: true,
+        host: 'ok.test',
+      });
+    }
+  });
+
   test('javascript://<an allow-listed host>/%0a<code> is refused too — the authority is a comment', () => {
     // Deleting `javascript:` from the hostless set is not the fix on its own: `javascript:` is not
     // a special scheme, so `//api.test` really does parse as an authority, `hostMatches` really

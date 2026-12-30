@@ -48,6 +48,7 @@ import {
   selectSeeds,
 } from './db-seed';
 import { runGeneratedSeed } from './db-seed-generate';
+import { warnUnnamedRemoteSeed } from './db-seed-target';
 import { holdDataDir } from './dev-data-dir-lock';
 import { refuseBesideDev, refuseEmbeddedWriteBesideDev } from './dev-lock-live';
 import { MissingSubcommandError, UnknownCommandError } from './errors';
@@ -428,6 +429,7 @@ async function runSeed(ctx: CommandContext, root: string): Promise<CommandResult
     'seed',
     ...(name === undefined ? [] : [name]),
   ]);
+  if (!dryRun) warnUnnamedRemoteSeed(ctx.env, resolveServices(root, ctx.env).db);
   return withJobDriver(root, ctx, async () => {
     const rows = await runSeeds({
       seeds: chosen,

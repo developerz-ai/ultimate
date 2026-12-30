@@ -72,10 +72,15 @@ export const DEPENDABOT_LIMIT = 5;
 
 const GIT_BROKEN = { ok: false as const, output: '' };
 
-/** The origin/main tip, or undefined when git could not say — a read that failed is unreadable. */
+/**
+ * main's tip as GitHub has it, or undefined when git could not say — a read that failed is unreadable.
+ * Asked of the remote: `origin/main` is what this checkout last fetched, and after a merge a green main
+ * read as a tip with no green run.
+ */
 const headShaOf = async (root: string): Promise<string | undefined> =>
-  git(['rev-parse', 'origin/main'], root).then(
-    (answer) => (answer.ok ? answer.output.trim() : undefined),
+  git(['ls-remote', 'origin', 'refs/heads/main'], root).then(
+    (answer) =>
+      answer.ok ? /^([0-9a-f]{40,64})\trefs\/heads\/main$/m.exec(answer.output)?.[1] : undefined,
     () => undefined,
   );
 
@@ -265,7 +270,7 @@ export const defaultReaders = (root: string, ghRunner: GhRunner = gh): HealthRea
             '--workflow',
             'deploy-social-demo.yml',
             '--limit',
-            '1',
+            '10',
             '--json',
             'databaseId,event,status,conclusion,headBranch,displayTitle,url,createdAt',
           ],

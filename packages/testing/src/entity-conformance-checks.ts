@@ -7,6 +7,7 @@ import { BULK_CHECKS } from './entity-conformance-bulk';
 import { CHAIN_WRITE_CHECKS } from './entity-conformance-chain-writes';
 import { CONTAINS_CHECKS } from './entity-conformance-contains';
 import { COUNTED_IN_CHECKS } from './entity-conformance-counted-in';
+import { GROUP_MEASURE_CHECKS } from './entity-conformance-group-measures';
 import { HISTORY_CHECKS } from './entity-conformance-history';
 import { INCREMENT_CHECKS } from './entity-conformance-increment';
 import { JUDGED_SCOPE_CHECKS } from './entity-conformance-judged-scope';
@@ -16,6 +17,7 @@ import { LOCK_CHECKS } from './entity-conformance-locks';
 import { MATRIX_CHECKS } from './entity-conformance-matrix';
 import { MATRIX_WRITE_CHECKS } from './entity-conformance-matrix-writes';
 import { MEASURE_CHECKS } from './entity-conformance-measures';
+import { NONE_CHECKS } from './entity-conformance-none';
 import { PAGE_BYTE_CHECKS } from './entity-conformance-page-bytes';
 import { READ_CHECKS } from './entity-conformance-reads';
 import { TENANCY_CHECKS } from './entity-conformance-tenancy';
@@ -40,9 +42,11 @@ export const ENTITY_DRIVER_CHECKS: readonly EntityDriverCheck[] = [
   ...UNRETURNED_CHECKS,
   ...AGGREGATE_CHECKS,
   ...MEASURE_CHECKS,
+  ...GROUP_MEASURE_CHECKS,
   ...CONTAINS_CHECKS,
   ...TENANCY_CHECKS,
   ...TREE_CHECKS,
+  ...NONE_CHECKS,
   ...BATCH_CHECKS,
   ...LATEST_BY_CHECKS,
   ...LOCK_CHECKS,

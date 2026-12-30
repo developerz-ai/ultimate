@@ -1,7 +1,7 @@
 // The one guard every read and operator verb passes: the driver's operator surface, or a refusal
 // naming the capability it lacks. A capability, not a stub — redis ships no `introspect` by design
-// (no pause, registry or counters); pg and memory implement every member. `tenantJobs`, which all
-// three ship, refuses through the same class when a hand-rolled driver lacks it.
+// (no pause, registry or counters); pg and memory implement every member. `tenantJobs` and `tally`,
+// which all three ship, refuse through the same class when a hand-rolled driver lacks them.
 
 import { UltimateError } from '@ultimat3/core';
 import type { JobDriver } from './driver';
@@ -10,7 +10,7 @@ import type { JobIntrospection } from './introspection';
 const FIX_HEAD =
   'postgresJobDriver({ executor })   # jobs: in apps/<app>/runtime.ts, or drop that field and the boot builds it over DATABASE_URL — the pg and memory drivers implement';
 
-type Member = 'resolveStep' | 'tenantJobs';
+type Member = 'resolveStep' | 'tenantJobs' | 'tally';
 
 /** What each optional member is, for a cause; and the call that proves the fix took. */
 const MEMBERS: Readonly<
@@ -28,6 +28,12 @@ const MEMBERS: Readonly<
       "it has no tenant-fenced read of one job, so jobStatusFor/cancelJobFor cannot tell a tenant's row from another's",
     head: FIX_HEAD.replace('the pg and memory drivers', 'the pg, memory and redis drivers'),
     proof: 'bun test ./<the test of the query or action calling jobStatusFor/cancelJobFor>',
+  },
+  tally: {
+    where: '',
+    lacks: 'it cannot say what became of the jobs a batch sent, so jobBatch would wait for good',
+    head: FIX_HEAD.replace('the pg and memory drivers', 'the pg, memory and redis drivers'),
+    proof: 'bun test ./<the test of the job calling jobBatch>',
   },
 };
 
@@ -59,6 +65,12 @@ export class JobIntrospectionUnsupportedError extends UltimateError {
   /** The driver has no `JobDriver.tenantJobs`: what `jobStatusFor`/`cancelJobFor` refuse with. */
   static tenantJobs(driver: string): JobIntrospectionUnsupportedError {
     const input: { driver: string; member: Member } = { driver, member: 'tenantJobs' };
+    return new JobIntrospectionUnsupportedError(input as { driver: string });
+  }
+
+  /** The driver has no `JobDriver.tally`: what `jobBatch` refuses with. */
+  static tally(driver: string): JobIntrospectionUnsupportedError {
+    const input: { driver: string; member: Member } = { driver, member: 'tally' };
     return new JobIntrospectionUnsupportedError(input as { driver: string });
   }
 }

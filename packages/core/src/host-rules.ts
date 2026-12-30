@@ -20,17 +20,14 @@ export const ANY_HOST: HostRule = '*';
 const HOSTLESS_SCHEMES = new Set(['about:', 'data:', 'blob:']);
 
 /**
- * Hostless AND refused, which is why it is not on the line above — it sat there until 2026-09.
- * `javascript:` has no host for the same reason `data:` has none, and that is the whole
- * resemblance: the other three are inert content this process renders, while this one is code
- * EXECUTED in the current document's origin, with the session's cookies and the session's
- * `localStorage` already in scope. `allowHosts` cannot say anything about a URL with no host to
- * name, so "no host, therefore allowed" was the allow list opting itself out of the one navigation
- * that needs no host to exfiltrate through — `javascript:fetch('/admin').then(post_elsewhere)` is
- * a same-origin read on an allow-listed site. Fail closed; there is no legitimate scrape verb that
- * needs it (`page.eval` is the declared seam).
+ * The schemes a host rule speaks of. Any other is refused, `'*'` included: `chrome://version` prints the
+ * browser's own command line and profile path, `s3://` is opened by Bun's `fetch` with this process's
+ * credentials, and `javascript:` is code EXECUTED in the open document's origin, with the session's
+ * cookies in scope: `javascript:fetch('/admin').then(post_elsewhere)` is a same-origin read on an
+ * allow-listed site. That one has no host either, which is why "no host, therefore allowed" is a list
+ * (`HOSTLESS_SCHEMES`) and never a rule; `page.eval` is the declared seam.
  */
-const REFUSED_SCHEMES = new Set(['javascript:']);
+const WEB_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
 
 export interface HostDecision {
   readonly allowed: boolean;
@@ -98,15 +95,17 @@ function admits(host: string, rule: HostRule): boolean {
  * decision that makes the whole list advisory.
  */
 export function hostDecision(url: string, allowHosts: readonly HostRule[]): HostDecision {
-  const scheme = url.slice(0, Math.max(0, url.indexOf(':') + 1)).toLowerCase();
-  if (REFUSED_SCHEMES.has(scheme)) return { allowed: false, host: '' };
-  if (HOSTLESS_SCHEMES.has(scheme)) return { allowed: true, host: '' };
-  let host: string;
+  let parsed: URL;
   try {
-    host = new URL(url).hostname;
+    parsed = new URL(url);
   } catch {
     return { allowed: false, host: '' };
   }
+  // The PARSED scheme, never the text before the colon: a URL drops a line break and a leading space,
+  // so `java\nscript://ok.test/` read as text was a scheme nobody had refused.
+  if (HOSTLESS_SCHEMES.has(parsed.protocol)) return { allowed: true, host: '' };
+  if (!WEB_SCHEMES.has(parsed.protocol)) return { allowed: false, host: '' };
+  const host = parsed.hostname;
   if (host === '') return { allowed: false, host };
   return { allowed: allowHosts.some((rule) => admits(host, rule)), host };
 }

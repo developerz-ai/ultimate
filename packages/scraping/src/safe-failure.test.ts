@@ -1,0 +1,199 @@
+// A run's error is its log line, its dead-letter row and what `x jobs show` prints. A refusal quotes
+// the address it refused, so a declared key in a query string was in all three.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+import { ctxOf, revealSecret, UltimateError } from '@ultimat3/core';
+import type { JobRunArgs, StepApi } from '@ultimat3/jobs';
+import { t } from '@ultimat3/schema';
+import { memoryStorageDriver } from '@ultimat3/storage';
+import { fakeBrowser } from './driver-fake';
+import { safeFailure } from './safe-failure';
+import type { ScrapeDefinition, ScrapeRunArgs } from './scrape';
+import { runScrape } from './scrape-run';
+import { secretBag } from './secrets';
+import { storageSessionStore } from './session-state';
+
+const NAME = 'SCRAPE_SAFE_FAILURE_KEY';
+const VALUE = 'hunter2/with space';
+
+/** Everything of an error somebody prints, causes included. */
+const printed = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error);
+  const { meta, fix, sourceError } = error as Partial<UltimateError>;
+  const inner = [error.cause, sourceError].filter((next) => next instanceof Error).map(printed);
+  return [error.message, error.stack, error.cause, fix, JSON.stringify(meta), ...inner].join('\n');
+};
+
+describe('unit · the error a run ends with carries no secret', () => {
+  afterEach(() => {
+    delete process.env[NAME];
+  });
+
+  type Body = (run: ScrapeRunArgs<unknown> & { readonly key: string }) => Promise<unknown>;
+  const failing = async (
+    body: Body,
+    recover?: (failure: unknown) => void,
+    over: Partial<ScrapeDefinition<unknown, unknown>> = {},
+  ): Promise<unknown> => {
+    process.env[NAME] = VALUE;
+    const args: JobRunArgs<unknown> = {
+      input: {},
+      step: {} as StepApi,
+      ctx: ctxOf({}),
+      attempt: 1,
+      finalAttempt: false,
+      progress: () => undefined,
+      jobId: 'job-1',
+      runId: 'run-1',
+    };
+    return await runScrape(
+      {
+        name: 'orders',
+        input: t.object({}),
+        extract: t.object({}),
+        idempotencyKey: () => 'orders',
+        tenant: 'none',
+        allowHosts: ['shop.test'],
+        robots: { ignore: 'nothing is fetched' },
+        secrets: [NAME],
+        driver: fakeBrowser([{ url: 'https://shop.test/', html: '<p>hi</p>' }]),
+        ...(recover === undefined
+          ? {}
+          : {
+              recover: ({ failure }: { readonly failure: unknown }) => {
+                recover(failure);
+                return Promise.resolve(false);
+              },
+            }),
+        run: async (run) => {
+          await body({ ...run, key: encodeURIComponent(revealSecret(run.secrets.get(NAME))) });
+          return [];
+        },
+        ...over,
+      },
+      args,
+    ).then(
+      () => expect.unreachable('the run answered'),
+      (thrown: unknown) => thrown,
+    );
+  };
+
+  test.each<[string, string, Body]>([
+    [
+      'a refused host',
+      'X_SCRAPE_HOST_BLOCKED',
+      ({ page, key }) => page.goto(`https://other.test/in?key=${key}`),
+    ],
+    [
+      'an unrecorded request',
+      'X_SCRAPE_FIXTURE_MISSING',
+      ({ http, key }) => http.request(`https://shop.test/api?key=${key}`),
+    ],
+  ])('%s, whose address held it', async (_what, code, body) => {
+    const thrown = await failing(body);
+    expect(thrown).toBeUltimateError(code);
+    expect(printed(thrown)).toContain('?key=[redacted]');
+    expect(printed(thrown)).not.toContain('hunter2');
+  });
+
+  test('an error of the body, and the one it was caused by', async () => {
+    const thrown = await failing(({ secrets }) => {
+      const cause = new RangeError(`login ${revealSecret(secrets.get(NAME))} refused`);
+      return Promise.reject(new TypeError(`no session: ${cause.message}`, { cause }));
+    });
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect(printed(thrown)).toContain('login [redacted] refused');
+    expect(printed(thrown)).not.toContain('hunter2');
+  });
+
+  test.each<[string, Partial<ScrapeDefinition<unknown, unknown>>]>([
+    [
+      'the browser opens',
+      {
+        driver: {
+          name: 'fake',
+          open: () => Promise.reject(new TypeError(`no browser at ws://x/?token=${VALUE}`)),
+        },
+      },
+    ],
+    [
+      'the run signs in',
+      {
+        auth: {
+          store: storageSessionStore(() => memoryStorageDriver({ signingSecret: 's' })),
+          login: () => Promise.reject(new TypeError(`the site refused ${VALUE}`)),
+          reuse: false,
+        },
+      },
+    ],
+  ])('one thrown while %s, before the body', async (_when, over) => {
+    const thrown = await failing(() => Promise.resolve(), undefined, over);
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect(printed(thrown)).toContain('[redacted]');
+    expect(printed(thrown)).not.toContain('hunter2');
+  });
+
+  test('a recover hook is handed the safe one: it may send it to a model', async () => {
+    const seen: string[] = [];
+    await failing(
+      ({ page, key }) => page.goto(`https://other.test/in?key=${key}`),
+      (failure) => seen.push(printed(failure)),
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toContain('hunter2');
+  });
+
+  test.each<[string, (secret: string) => unknown]>([
+    ['a plain object', (secret) => ({ message: `refused ${secret}`, deep: [{ secret }] })],
+    ['a frozen error', (secret) => Object.freeze(new TypeError(`refused ${secret}`))],
+    [
+      'an address in meta',
+      (secret) => {
+        const address = new URL(`https://shop.test/?key=${encodeURIComponent(secret)}`);
+        const meta = { address, asked: [address] };
+        return new UltimateError({ code: 'X_SCRAPE_TIMEOUT', cause: 'late', fix: 'wait', meta });
+      },
+    ],
+    [
+      'an object as its cause',
+      (secret) => new TypeError('refused', { cause: { said: `refused ${secret}` } }),
+    ],
+    [
+      'a field of its own',
+      (secret) => Object.assign(new TypeError('refused'), { response: { body: `no ${secret}` } }),
+    ],
+    [
+      'a cycle',
+      (secret) => {
+        const error = Object.assign(new TypeError(`refused ${secret}`), { meta: {} });
+        error.meta = { error, itself: [error.meta] };
+        error.cause = error;
+        return error;
+      },
+    ],
+  ])('%s', (_what, thrownOf) => {
+    process.env[NAME] = VALUE;
+    const raw = thrownOf(VALUE);
+    const safe = safeFailure(raw, secretBag([NAME]));
+    // Every own field, hidden ones too: a job row and an error reporter read those by name.
+    const fields = Reflect.ownKeys(Object(safe)).map((key) => [
+      String(key),
+      Reflect.get(Object(safe), key),
+    ]);
+    const shown = Bun.inspect(fields, { depth: 9 });
+    expect(shown).toContain('[redacted]');
+    expect(shown).not.toContain('hunter2');
+    if (!(raw instanceof Error)) return;
+    // Still what a `catch` tests for, and what the retry classifier reads.
+    expect(safe).toBeInstanceOf(raw.constructor as ErrorConstructor);
+    expect((safe as { code?: unknown }).code).toBe((raw as { code?: unknown }).code);
+  });
+
+  test('an error with no secret in it is left as it was, its meta the same object', () => {
+    process.env[NAME] = VALUE;
+    const meta = { url: 'https://shop.test/', deep: [{ a: 1 }] };
+    const error = new UltimateError({ code: 'X_SCRAPE_TIMEOUT', cause: 'late', fix: 'wait', meta });
+    expect(safeFailure(error, secretBag([NAME]))).toBe(error);
+    expect(error.meta).toBe(meta);
+  });
+});

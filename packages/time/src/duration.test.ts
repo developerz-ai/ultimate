@@ -218,3 +218,36 @@ describe('formatDuration and formatDurationIso refuse a non-number', () => {
     expect(formatDurationIso(-90_000)).toBe('-PT1M30S');
   });
 });
+
+describe('formatDuration · one formatter per locale, unit and style', () => {
+  test('a column of durations builds each formatter once, whatever spelling the tag arrived in', () => {
+    // `en-CA` and `narrow` are this test's alone: a formatter another test built would hide one.
+    const built: string[] = [];
+    const { NumberFormat, ListFormat } = Intl;
+    // `Intl`'s members are read-only to the compiler and writable at run time.
+    const install = (members: Partial<Pick<typeof Intl, 'NumberFormat' | 'ListFormat'>>): void => {
+      Object.assign(Intl, members);
+    };
+    const counting = <T extends object>(target: T, name: string): T =>
+      new Proxy(target, {
+        construct(ctor, args, self) {
+          built.push(name);
+          return Reflect.construct(ctor as never, args, self) as object;
+        },
+      });
+    try {
+      install({
+        NumberFormat: counting(NumberFormat, 'number'),
+        ListFormat: counting(ListFormat, 'list'),
+      });
+      for (let row = 0; row < 200; row += 1) {
+        const locale = row % 2 === 0 ? 'en-CA' : 'EN-ca';
+        formatDuration(9_000_000 + row * 60_000, locale, { style: 'narrow' });
+      }
+    } finally {
+      install({ NumberFormat, ListFormat });
+    }
+    // Hours and minutes, and the list that joins them. It was 600.
+    expect(built.sort()).toEqual(['list', 'number', 'number']);
+  });
+});

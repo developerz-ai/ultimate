@@ -22,7 +22,8 @@ const impersonation = asyncContext<string>('the impersonation reason');
  *
  * Three properties, none optional. **The original actor is preserved** — stamped onto the child as
  * `onBehalfOf`, so every log line, span and `actorLabel()` inside renders `support:eng-7→user:…`
- * and a refund issued here can never read as the customer's. **The reason is required and
+ * and a refund issued here can never read as the customer's. Nested, it is the FIRST actor of the
+ * chain at every depth, and the one in between is on the inner `impersonation` line. **The reason is required and
  * non-blank** because it *is* the mechanism: a swap with no argument is a pragma, and the next
  * reader cannot tell a support session from a bug. **There must be a context** — outside one there
  * is no original actor to preserve, so there is nothing to impersonate *from*, and
@@ -38,7 +39,10 @@ export function impersonate<T>(actor: Actor, reason: string, fn: () => T): T {
     "pass why one actor is acting as another: impersonate(customer, 'ticket 4821: reproduce the failed refund', fn)",
   );
   const parent = useContext();
-  const impersonated: Actor = Object.freeze({ ...actor, onBehalfOf: actorOrigin(parent.actor) });
+  // The origin the parent already carries, before the parent itself: inside another impersonation the
+  // parent is an identity being WORN, and stamping it recorded the borrowed one as the real person.
+  const onBehalfOf = parent.actor.onBehalfOf ?? actorOrigin(parent.actor);
+  const impersonated: Actor = Object.freeze({ ...actor, onBehalfOf });
   const label = actorLabel(impersonated);
   // The PARENT's logger, because the parent is who is performing this — and `warn`, not `info`,
   // because this is rare, always interesting, and an audit query that has to read info-level to

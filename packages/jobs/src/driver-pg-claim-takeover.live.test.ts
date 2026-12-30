@@ -214,9 +214,11 @@ describe.skipIf(!hasPostgres)('live · postgres · a run taken over from a lapse
     expect(await next.steps.list(held.runId)).toEqual([]);
   });
 
-  // Pinned from wiki/Known-Gaps.md. An ordinary claim reads the steps in its own snapshot.
-  test('known gap: a cancel that commits inside the claim of a waiting run is not seen by that claim', async () => {
-    const held = await lapsed('checkout', 3);
+  // The claim's snapshot is older than the cancel, and the row it locks is newer.
+  test('a cancel that commits inside the claim of a waiting run is seen by that attempt: it is undone', async () => {
+    const effects: string[] = [];
+    const { retry } = checkout(3, effects);
+    const held = await lapsed('checkout', enqueuedAttempts(retry, true));
     await old.steps.put(charge(held), fence(held));
     await old.nack(held.id, { ...claimOf(held), delayMs: 0, countsAsAttempt: true });
     using cancelling = await plain.reserve();
@@ -226,17 +228,18 @@ describe.skipIf(!hasPostgres)('live · postgres · a run taken over from a lapse
     await says('select now(), pg_sleep(0.01)');
     const inTx: PgExecutor = { query: (text, values) => cancelling.query({ text, values }) };
     let answered: string | undefined;
-    const [claimed] = await midClaim(claimNext, async () => {
-      const answer = await postgresJobDriver({ executor: inTx }).introspect?.cancel?.(held.id);
-      answered = answer?.state;
-      await says('commit');
-    });
+    const [execution] = await midClaim(
+      () => worker().tick(),
+      async () => {
+        const answer = await postgresJobDriver({ executor: inTx }).introspect?.cancel?.(held.id);
+        answered = answer?.state;
+        await says('commit');
+      },
+    );
     expect(answered).toBe('ready');
-    expect(claimed?.steps?.map((step) => step.name)).toEqual(['charge']);
-    expect((await old.steps.list(held.runId)).map((step) => step.name).sort()).toEqual([
-      'charge',
-      'unwinding',
-    ]);
+    expect(execution).toMatchObject({ outcome: 'interrupted', cancelled: true });
+    expect(effects).toEqual(['refunded']);
+    expect((await old.introspect?.job(held.id))?.state).toBe('cancelled');
   });
 
   test('a first claim and an ordinary retry are one statement, their steps with them; a takeover asks once more', async () => {

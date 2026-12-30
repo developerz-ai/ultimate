@@ -18,6 +18,7 @@ import {
 import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
 import { streamedTokens } from './stream-bill';
+import { estimatedCounts } from './token-usage';
 
 interface PendingCall {
   /** Where the call sorts among its turn's: the wire's `index`, else its order of arrival. */
@@ -143,12 +144,12 @@ export class ChatCompletionStream {
     if (this.usage !== undefined) {
       return { ...this.usage, outputTokens: Math.max(this.usage.outputTokens, streamed) };
     }
-    return {
+    return estimatedCounts({
       inputTokens: promptTokens,
       outputTokens: streamed,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
-    };
+    });
   }
 
   /** What the stream accumulated. `cost` is applied by the provider, which owns prices. */

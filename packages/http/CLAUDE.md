@@ -227,7 +227,7 @@ Full rules and their reasons: [`docs/history/http-rate-limit.md`](../../docs/his
 | `auth-redirect.ts` | where an unauthenticated browser goes, and where it comes back to |
 | `cache-policy.ts` | the default `CacheHint` for a route that declared none and the review of a declared one (`reviewedHint`) |
 | `fault-report.ts` | monitor, `onError`, log line: `error-map`'s, and `reportLateFault`'s |
-| `error-log-level.ts` | the `error-map` line's level: `error` 5xx, `warn` 401/403/429, `info` the rest and a `routineRefusal` |
+| `error-log-level.ts`, `retry-after.ts` | a line's level and report: `error` 5xx, `warn` 401/403/429, a marked 503, else `info` |
 | `route-cache.ts` | the screen a `Route.cache` hint gets where it is DECLARED, thrown from `httpRouter` |
 | `rate-limit.ts` | the token-bucket maths, the store interface, the memory driver |
 | `adapter.ts` | `@ultimat3/http/adapter`: the store port's interface, the shipped stores' types (also on `.`, beside their factories), the driver error (adapter only), and the boot's installer |

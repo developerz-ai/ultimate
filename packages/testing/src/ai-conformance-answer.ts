@@ -39,9 +39,12 @@ export function expectWellFormed(result: GenerateResult, model: string): void {
   // answer.
   if (result.stopReason === 'refusal') expect(result.stopDetails?.type).toBe('refusal');
   else expect(result.stopDetails).toBeUndefined();
-  for (const count of Object.values(result.usage)) {
+  const { unreported, ...counts } = result.usage;
+  for (const count of Object.values(counts)) {
     expect(Number.isSafeInteger(count) && count >= 0).toBe(true);
   }
+  // A counter the provider did not state reads 0: one with a number in it was stated.
+  for (const counter of unreported ?? []) expect(counts[counter]).toBe(0);
   expect(Number.isSafeInteger(result.cost.minor) && result.cost.minor >= 0).toBe(true);
   expect(result.cost.currency).toMatch(/^[A-Z]{3}$/);
 }

@@ -25,6 +25,7 @@ export const SEEDED = {
 /** The table sizes the seed writes, asserted after it so a shrunk seed cannot pass vacuously. */
 export const SEEDED_FLOOR = {
   x_jobs: 60_000,
+  x_job_steps: 100_000,
   x_outbox: 20_000,
   x_webhook_attempts: 40_000,
   x_webhook_endpoints: 10_000,
@@ -91,11 +92,11 @@ export const SEED_STATEMENTS: readonly string[] = [
   `insert into x_jobs (id, name, queue, input, idempotency_key, run_id, state, run_at)
    values (gen_random_uuid(), 'invoice.sync', 'default', '{}', 'named:suspended',
            '${SEEDED.suspendedRun}', 'suspended', now() + interval '1 hour')`,
-  // Steps: two per run for a third of the finished runs, and the named runs' own.
+  // Steps: five per run for a third of the finished runs, and the named runs' own.
   `insert into x_job_steps (run_id, name, status, output, started_at, completed_at)
    select j.run_id, s.name, 'completed', '{}'::jsonb, j.created_at, j.updated_at
      from (select run_id, created_at, updated_at from x_jobs where state = 'done' limit 20000) j
-    cross join (values ('fetch'), ('send')) s(name)`,
+    cross join (select 'step-' || g as name from generate_series(1, 5) g) s(name)`,
   `insert into x_job_steps (run_id, name, status, started_at)
    values ('${SEEDED.runningRun}', 'fetch', 'completed', now() - interval '1 minute'),
           ('${SEEDED.deadRun}', 'charge', 'failed', now() - interval '1 day')`,

@@ -1,8 +1,11 @@
 // The shape of `.github/workflows/flake-hunt.yml` that keeps the weekly hunt honest: off the gate,
 // both suites shuffled four times, a red round's exit kept (`pipefail`) and its document uploaded,
-// and `issues: write` held by the filing job alone. Reads the REAL workflow.
+// `issues: write` held by the filing job alone, and quiet issues closed there, after the filing and on
+// `main` only. Reads the REAL workflow.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { KEPT_DAYS } from './flake-hunt-history';
+import { QUIET_ROUNDS } from './flake-hunt-verdict';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
@@ -13,6 +16,7 @@ interface Step {
   readonly uses?: string;
   readonly run?: string;
   readonly shell?: string;
+  readonly with?: Readonly<Record<string, unknown>>;
 }
 
 interface Job {
@@ -75,10 +79,33 @@ describe('unit · a red round stays red and reaches the filing job', () => {
   });
 });
 
+describe('unit · an issue whose test went quiet closes itself', () => {
+  const steps = file?.steps ?? [];
+  const at = (command: string): number =>
+    steps.findIndex((step) => step.run?.includes(`scripts/flake-hunt.ts ${command}`));
+
+  test('after the filing, of main alone, for real', () => {
+    const close = steps[at('close')];
+    expect(at('close')).toBeGreaterThan(at('file'));
+    // No `always()`: a red filing leaves every issue as it is.
+    expect(close?.if).toBe(['$', "{{ github.ref == 'refs/heads/main' }}"].join(''));
+    expect(close?.run).toBe('bun run scripts/flake-hunt.ts close "$RUNNER_TEMP"/rounds/*.json');
+  });
+
+  // Two weeks of documents held eight rounds a suite, so sixteen were never reached.
+  test('the rounds are kept until enough of them are there, a missed month included', () => {
+    const upload = round?.steps?.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    const weekly = round?.strategy?.matrix?.['round']?.length ?? 0;
+    const daysToClose = Math.ceil(QUIET_ROUNDS / weekly) * 7;
+    expect(upload?.with?.['retention-days']).toBe(KEPT_DAYS);
+    expect(KEPT_DAYS).toBeGreaterThanOrEqual(daysToClose + 31);
+  });
+});
+
 describe('unit · least privilege', () => {
   test('read-only at the top; issues: write on the filing job alone', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(round?.permissions).toBeUndefined();
-    expect(file?.permissions).toEqual({ contents: 'read', issues: 'write' });
+    expect(file?.permissions).toEqual({ actions: 'read', contents: 'read', issues: 'write' });
   });
 });

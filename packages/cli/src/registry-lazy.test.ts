@@ -55,6 +55,21 @@ test('`x --help` evaluates the parser, the specs and core — no other package �
   expect(evaluated.length).toBeLessThanOrEqual(HELP_CEILING);
 }, 60_000);
 
+// Each of these signals, or waits beside, another process: `x heavy run` stays resident for as long as
+// the command it holds a place for. One import of a testing helper loaded 2,000 modules, 90 MB, first.
+test.each(['cmd-heavy.ts', 'cmd-stop.ts', 'cmd-retire.ts'])(
+  '%s loads core, schema and time, and no other package',
+  async (file) => {
+    const inputs = await moduleGraphOf(file);
+    const entry = Object.keys(inputs).find((path) => path.endsWith(`packages/cli/src/${file}`));
+    const evaluated = evaluatedWith(inputs, [entry ?? '']);
+    expect(evaluated.some((path) => path.endsWith('packages/core/src/errors.ts'))).toBe(true);
+    const ours = /packages\/(?:cli|core|schema|time)\/src\//;
+    expect(evaluated.filter((path) => !ours.test(path)).slice(0, 5)).toEqual([]);
+  },
+  60_000,
+);
+
 // The other half of laziness: every row's loader reaches a body, and the body declares the SAME
 // spec object the parser answered from — so a command cannot parse one shape and run another.
 test('every lazy row loads its body, and the body carries the spec the registry answered with', async () => {

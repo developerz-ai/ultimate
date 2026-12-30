@@ -8,6 +8,7 @@ import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb';
 import { type HeadingLevel, headingTag } from './heading-level';
 import { headingNode } from './heading-node';
 import styles from './PageHeader.module.scss';
+import { slotOnce } from './slot-once';
 
 export interface PageHeaderProps {
   /** Already-translated page title. Rendered as the heading, once. */
@@ -25,6 +26,8 @@ export interface PageHeaderProps {
 }
 
 export function PageHeader(props: PageHeaderProps): JSX.Element {
+  const media = slotOnce(() => props.media);
+  const actions = slotOnce(() => props.actions);
   // Resolved once, so an off-scale level throws `X_UI_INVALID_VALUE` here as it always did.
   const heading = headingTag(props.level ?? 1);
   const title = (): string => props.title;
@@ -34,7 +37,7 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
       {props.breadcrumbs === undefined ? null : <Breadcrumb items={props.breadcrumbs} />}
       <div class={styles['bar']}>
         <div class={styles['titles']}>
-          {props.media === undefined ? null : <div class={styles['media']}>{props.media}</div>}
+          {media() === undefined ? null : <div class={styles['media']}>{media()}</div>}
           <div class={styles['text']}>
             {headingNode(heading, { class: styles['title'] }, title)}
             {props.description === undefined ? null : (
@@ -42,7 +45,7 @@ export function PageHeader(props: PageHeaderProps): JSX.Element {
             )}
           </div>
         </div>
-        {props.actions === undefined ? null : <div class={styles['actions']}>{props.actions}</div>}
+        {actions() === undefined ? null : <div class={styles['actions']}>{actions()}</div>}
       </div>
     </header>
   );

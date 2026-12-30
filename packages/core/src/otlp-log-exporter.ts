@@ -166,6 +166,7 @@ export function otlpLogExporter(options: OtlpLogExporterOptions = {}): OtlpLogEx
   };
 
   const batcher = otlpBatcher<ExportedLogRecord>({
+    signal: 'logs',
     maxBatchSize,
     maxQueueSize,
     flushIntervalMs,

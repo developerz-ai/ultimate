@@ -7,6 +7,7 @@ import { cx } from '../cx';
 import styles from './Alert.module.scss';
 import type { HeadingLevel } from './heading-level';
 import { IconButton } from './IconButton';
+import { slotOnce } from './slot-once';
 import type { Tone } from './variants';
 
 export interface AlertProps {
@@ -24,6 +25,7 @@ export interface AlertProps {
 }
 
 export function Alert(props: AlertProps): JSX.Element {
+  const icon = slotOnce(() => props.icon);
   const tone = (): Tone => props.tone ?? 'info';
   const assertive = (): boolean => tone() === 'danger' || tone() === 'warning';
 
@@ -33,9 +35,9 @@ export function Alert(props: AlertProps): JSX.Element {
       aria-live={assertive() ? 'assertive' : 'polite'}
       class={cx(styles['alert'], styles[`tone-${tone()}`], props.class)}
     >
-      {props.icon === undefined ? null : (
+      {icon() === undefined ? null : (
         <span aria-hidden="true" class={styles['icon']}>
-          {props.icon}
+          {icon()}
         </span>
       )}
       <div class={styles['content']}>

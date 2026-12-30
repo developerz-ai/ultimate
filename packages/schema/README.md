@@ -129,7 +129,9 @@ any `.min/.max/.pattern`) and every `t.record` key **refuses U+0000 and a lone U
 the rule `t.json()` applies, one predicate (`unstorable-text.ts`). Postgres `text` and `jsonb` cannot
 store a NUL, `jsonb` refuses a lone surrogate, and into `text` Bun's sql writes U+FFFD in its place,
 so either reached the row write as a 500 or a silent rewrite. A well-formed pair (an emoji), tabs,
-newlines and the other C0 controls stay legal text. The issue names the fact, never the value:
+newlines and the other C0 controls stay legal text (a field that must hold none says so:
+`t.string.pattern(/^\P{Cc}*$/u)`, published with the pattern; what a SEARCH does with one, a space or
+nothing, and where it cuts, is the app's own rule). The issue names the fact, never the value:
 `title: expected a non-empty string, received a string of 3 characters that contains a NUL
 character (U+0000)`. Not published in the JSON Schema — it is a storage fact, not a format.
 

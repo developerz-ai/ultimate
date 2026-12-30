@@ -14,10 +14,14 @@ import {
   asDeclared,
   createIndex,
   dropIndexConcurrently,
+  dropIndexIfExists,
   indexShape,
+  renameIndex,
   unhookIndex,
 } from './index-ddl';
 import type { ForeignKeyDescription, IndexDescription, SchemaDescription } from './introspect';
+import { type KeysUnderIndexes, NO_KEYS_UNDER_INDEXES, swapUnderKeys } from './key-swap';
+import { bounded } from './same-tenant';
 
 /**
  * One index the non-transactional step changes: `recorded` is what stood there before it (absent
@@ -65,9 +69,14 @@ export interface ConcurrentPlan extends Plan {
   readonly deferredKeys: DeferredKey[];
   /** A tenant policy renewed, one table's lock at a time (`renewPolicies`). Last, and no reversal. */
   readonly policies: string[];
+  /** The foreign keys on a unique index this migration replaces: they move with it. */
+  readonly underKeys: KeysUnderIndexes;
 }
 
-export const emptyConcurrentPlan = (): ConcurrentPlan => ({
+export const emptyConcurrentPlan = (
+  underKeys: KeysUnderIndexes = NO_KEYS_UNDER_INDEXES,
+): ConcurrentPlan => ({
+  underKeys,
   up: [],
   down: [],
   contract: [],
@@ -116,9 +125,17 @@ export function buildConcurrently(
   concurrent: ConcurrentPlan,
 ): void {
   concurrent.up.push(createIndex(table, index, true));
-  concurrent.down.push(dropIndexConcurrently(index.name));
+  // On the way back the keys are on THIS index, and the one it replaced is there again by then.
+  const keys = index.unique ? concurrent.underKeys.before(table, index.columns) : [];
+  if (keys.length === 0) concurrent.down.push(dropIndexConcurrently(index.name));
+  else pushReversed(concurrent.down, swapUnderKeys(keys, [dropIndexIfExists(index.name)]));
   concurrent.deferred.push({ table, name: index.name, builds: builtBy(index) });
 }
+
+/** Statements that must run in the order given, onto a list assembly reads backwards. */
+const pushReversed = (down: string[], statements: readonly string[]): void => {
+  down.push(...[...statements].reverse());
+};
 
 const builtBy = (index: IndexDescriptionLike): NonNullable<DeferredIndex['builds']> => ({
   columns: index.columns,
@@ -222,6 +239,12 @@ function dropRecordedConcurrently(table: string, recorded: IndexDescription, int
   into.push(...unhookIndex(table, recorded), dropIndexConcurrently(recorded.name));
 }
 
+/** The pair above for a swap's one transaction, where a concurrent drop is `25001`. */
+const dropRecorded = (table: string, recorded: IndexDescription): readonly string[] => [
+  ...unhookIndex(table, recorded),
+  dropIndexIfExists(recorded.name),
+];
+
 /**
  * A recorded index no entity declares any more: dropped concurrently, and restored by `down` —
  * concurrently too — from what the SNAPSHOT recorded, never from the entity that stopped declaring it.
@@ -231,7 +254,9 @@ export function removeConcurrently(
   recorded: IndexDescription,
   concurrent: ConcurrentPlan,
 ): void {
-  dropRecordedConcurrently(table, recorded, concurrent.contract);
+  const keys = recorded.unique ? concurrent.underKeys.after(table, recorded.columns) : [];
+  if (keys.length === 0) dropRecordedConcurrently(table, recorded, concurrent.contract);
+  else concurrent.contract.push(...swapUnderKeys(keys, dropRecorded(table, recorded)));
   concurrent.contractDown.push(createIndex(table, asDeclared(recorded), true));
   concurrent.deferred.push({ table, name: recorded.name, recorded });
 }
@@ -249,6 +274,7 @@ export function redefineConcurrently(
   concurrent: ConcurrentPlan,
 ): void {
   if (indexShape(index) === indexShape(recorded)) return;
+  if (redefinedUnderKeys(table, index, recorded, concurrent)) return;
   // One name, so no expand → contract is possible: the drop must precede the build, in the
   // expand phase, in that order.
   dropRecordedConcurrently(table, recorded, concurrent.up);
@@ -259,6 +285,29 @@ export function redefineConcurrently(
     dropIndexConcurrently(index.name),
   );
   concurrent.deferred.push({ table, name: index.name, recorded, builds: builtBy(index) });
+}
+
+/**
+ * The same under foreign keys, which let no drop go first: the new shape is built beside the old one
+ * under a name of its own, and takes the name in the swap. So here nothing is unguarded in between.
+ */
+function redefinedUnderKeys(
+  table: string,
+  index: IndexDescriptionLike,
+  recorded: IndexDescription,
+  concurrent: ConcurrentPlan,
+): boolean {
+  const after = recorded.unique ? concurrent.underKeys.after(table, recorded.columns) : [];
+  const before = index.unique ? concurrent.underKeys.before(table, recorded.columns) : [];
+  if (after.length === 0 && before.length === 0) return false;
+  const next = bounded(`${index.name}_next`);
+  const takeName = renameIndex(next, index.name);
+  concurrent.up.push(createIndex(table, { ...index, name: next }, true));
+  concurrent.contract.push(...swapUnderKeys(after, [...dropRecorded(table, recorded), takeName]));
+  concurrent.contractDown.push(createIndex(table, { ...asDeclared(recorded), name: next }, true));
+  pushReversed(concurrent.down, swapUnderKeys(before, [dropIndexIfExists(index.name), takeName]));
+  concurrent.deferred.push({ table, name: index.name, recorded, builds: builtBy(index) });
+  return true;
 }
 
 /**

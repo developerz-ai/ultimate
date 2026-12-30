@@ -23,6 +23,11 @@ concurrency:
   group: actions-cache
   cancel-in-progress: true
 
+env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
+
 jobs:
   prune:
     runs-on: ubuntu-latest

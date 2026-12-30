@@ -9,6 +9,7 @@ create table "x_notify_inbox" (
   "created_at" timestamp with time zone default now() not null,
   "seen_at" timestamp with time zone,
   "read_at" timestamp with time zone,
+  "tenant_id" text,
   constraint "x_notify_inbox_pkey" PRIMARY KEY (id),
   constraint "x_notify_inbox_recipient_notifier_key_key" UNIQUE (recipient, notifier, key)
 );

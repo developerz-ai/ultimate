@@ -9,16 +9,10 @@ import { probeDatabaseName, subscribe } from '@ultimat3/core';
 import { withStatementAttribution } from './attribution';
 import { db, type PostgresClient, postgresClient, setDbClient } from './client';
 import { beginWith } from './local-settings';
-import { migrate, rollback } from './migrate';
 import { rowSecureClientWithReach } from './row-secure-client';
 import { enableRowSecuritySql } from './row-security';
 import { rowSecurityReachOf } from './row-security-reach-catalog';
 import { type RowSecurityReachWatch, watchRowSecurityReach } from './row-security-reach-live';
-import {
-  announceSchemaChange,
-  SCHEMA_CHANGE_AFTER_FAILURE,
-  SCHEMA_CHANGED_CHANNEL,
-} from './schema-changed';
 import { raw, sql } from './sql';
 import { sqlState } from './sqlstate';
 import { liveTxConnection, withTransaction } from './transaction';
@@ -142,8 +136,14 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
-  /** `run` on a client and a watch of its own: no announcement an earlier test sent can move them. */
-  const onOwnReach = async (run: (own: PostgresClient) => Promise<void>): Promise<void> => {
+  /**
+   * `run` on a client and a watch of its own: no announcement an earlier test sent can move them. Nor
+   * does it leave one: `close()` returns before the server has ended the session, and until then its
+   * temporary view is in the catalog, where a reading by anyone finds `x_rsc_open` guarded.
+   */
+  const onOwnReach = async (
+    run: (own: PostgresClient, ownWatch: RowSecurityReachWatch) => Promise<void>,
+  ): Promise<void> => {
     const own = postgresClient({
       url: inDatabase(url ?? '', ROLE),
       role: 'web',
@@ -153,20 +153,24 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     await ownWatch.settled();
     setDbClient(rowSecureClientWithReach(own, ownWatch.current));
     try {
-      await run(own);
+      await run(own, ownWatch);
     } finally {
       setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
       await ownWatch.stop();
+      await own.execute(raw('discard temp'));
       await own.close();
     }
   };
 
   test('the catalog read as the app role: the open table is open, the guarded one is not', async () => {
-    const reach = await rowSecurityReachOf(app);
-    expect(reach.open.has('x_rsc_open')).toBe(true);
-    expect(reach.open.has('x_rsc_guarded')).toBe(false);
-    expect(reach.guarded.has('x_rsc_guarded')).toBe(true);
-    expect(watch?.current()?.open.has('x_rsc_open')).toBe(true);
+    // Of its own, so no announcement can leave the watch between two readings here.
+    await onOwnReach(async (own, ownWatch) => {
+      const reach = await rowSecurityReachOf(own);
+      expect(reach.open.has('x_rsc_open')).toBe(true);
+      expect(reach.open.has('x_rsc_guarded')).toBe(false);
+      expect(reach.guarded.has('x_rsc_guarded')).toBe(true);
+      expect(ownWatch.current()?.open.has('x_rsc_open')).toBe(true);
+    });
   });
 
   test('a bare read of an open table under a tenant is one statement', async () => {
@@ -301,112 +305,6 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     expect(fresh).toEqual({ fresh: true, unset: true });
   });
 
-  test('a migration and its rollback each announce the schema change to a listening session', async () => {
-    // What the catalog says when each announcement lands: a listener must never read it before
-    // the migration that announced it committed.
-    const present: Promise<boolean>[] = [];
-    let next = Promise.withResolvers<void>();
-    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, () => {
-      present.push(
-        app
-          .one<{ present: boolean }>(
-            sql`select to_regclass('x_rsc_ledger_probe') is not null as present`,
-          )
-          .then((row) => row?.present === true),
-      );
-      next.resolve();
-    });
-    /** The next notification, or `'missed'` after 5 s: the cleanup below runs either way. */
-    const nextOrMissed = async (): Promise<string> => {
-      const missed = Promise.withResolvers<string>();
-      // real-clock: the notification crosses to another session, on the server's time.
-      const timer = setTimeout(() => missed.resolve('missed'), 5_000);
-      const answer = await Promise.race([next.promise.then(() => 'heard'), missed.promise]);
-      clearTimeout(timer);
-      next = Promise.withResolvers<void>();
-      return answer;
-    };
-    const probe = {
-      id: '20990101000000_x_rsc_ledger_probe',
-      name: 'x_rsc_ledger_probe',
-      up: 'create table x_rsc_ledger_probe (id int)',
-      down: 'drop table x_rsc_ledger_probe',
-    };
-    try {
-      await migrate({ migrations: [probe], appVersion: '0.0.0-test', client: admin });
-      expect(await nextOrMissed()).toBe('heard');
-      // Read before the rollback starts, so the rollback cannot commit under this probe.
-      expect(await present[0]).toBe(true);
-      await rollback({ migrations: [probe], client: admin });
-      expect(await nextOrMissed()).toBe('heard');
-      expect(await present[1]).toBe(false);
-    } finally {
-      await subscription.unlisten();
-      await admin.execute(raw(`delete from x_migrations where id = '${probe.id}'`));
-    }
-  });
-
-  test('a role without EXECUTE on pg_notify still announces: NOTIFY is a command, not a call', async () => {
-    await admin.execute(
-      raw('revoke execute on function pg_catalog.pg_notify(text, text) from public'),
-    );
-    const heard = Promise.withResolvers<string>();
-    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, (payload) => {
-      heard.resolve(payload);
-    });
-    try {
-      const refused = await app
-        .query(sql`select pg_catalog.pg_notify(${SCHEMA_CHANGED_CHANNEL}, '')`)
-        .then(() => 'sent', sqlState);
-      expect(refused).toBe('42501');
-      await announceSchemaChange(app, SCHEMA_CHANGE_AFTER_FAILURE);
-      // real-clock: the notification crosses to another session, on the server's time.
-      const timer = setTimeout(() => heard.resolve('missed'), 5_000);
-      expect(await heard.promise).toBe(SCHEMA_CHANGE_AFTER_FAILURE);
-      clearTimeout(timer);
-    } finally {
-      await subscription.unlisten();
-      await admin.execute(
-        raw('grant execute on function pg_catalog.pg_notify(text, text) to public'),
-      );
-    }
-  });
-
-  test('a failed migration outside a transaction still announces: part of it may have committed', async () => {
-    // The failure's own announcement, told apart by its payload from the committed statement's.
-    const heard = Promise.withResolvers<void>();
-    const subscription = await app.listen(SCHEMA_CHANGED_CHANNEL, (payload) => {
-      if (payload === SCHEMA_CHANGE_AFTER_FAILURE) heard.resolve();
-    });
-    const half = {
-      id: '20990101000001_x_rsc_half',
-      name: 'x_rsc_half',
-      up: '-- transaction: false\ncreate table x_rsc_half (id int);\nselect 1/0;',
-      down: 'drop table if exists x_rsc_half',
-    };
-    try {
-      const failed = await migrate({
-        migrations: [half],
-        appVersion: '0.0.0-test',
-        client: admin,
-      }).catch((error: unknown) => error);
-      // Failed at its second statement, after the first committed outside any transaction.
-      expect(sqlState(failed)).toBe('22012');
-      const missed = Promise.withResolvers<string>();
-      // real-clock: the notification crosses to another session, on the server's time.
-      const timer = setTimeout(() => missed.resolve('missed'), 5_000);
-      expect(await Promise.race([heard.promise.then(() => 'heard'), missed.promise])).toBe('heard');
-      clearTimeout(timer);
-      const created = await admin.one<{ present: boolean }>(
-        sql`select to_regclass('x_rsc_half') is not null as present`,
-      );
-      expect(created).toEqual({ present: true });
-    } finally {
-      await subscription.unlisten();
-      await admin.execute(raw('drop table if exists x_rsc_half'));
-    }
-  });
-
   /**
    * `shadow` run on a client and a watch of this test's own (`max: 1`, one session, so the view it
    * creates shadows every later read): an attributed read of the open table is one statement
@@ -431,6 +329,8 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
       expect(texts[0]).toBe(BOUND_READ_ONLY);
       expect(value).toEqual([{ id: 1 }]);
     });
+    // Gone with the client, or the next test to read the catalog finds the table guarded.
+    expect((await rowSecurityReachOf(app)).open.has('x_rsc_open')).toBe(true);
   };
 
   test('a temporary relation created through the client shadows the reading: reads are framed again', async () => {

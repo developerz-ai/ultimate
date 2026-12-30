@@ -2,8 +2,9 @@
 // half it withholds. The logger redacts by field name, never by content, so the withheld half is
 // logged as facts that cannot carry PII: the code, the error's name, and the frames.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { structuredLogger, UltimateError } from '@ultimat3/core';
+import { registerErrorStatus, resetErrorStatus, routineRefusal } from '@ultimat3/http';
 import { discloseFailure } from './failure-disclosure';
 
 /** A logger whose lines land in `lines`, at the level the withheld half is logged on. */
@@ -71,5 +72,43 @@ describe('a withheld failure is logged without its content', () => {
     );
     expect(shown.cause).toBe('title is required');
     expect(lines).toEqual([]);
+  });
+});
+
+// The rule `@ultimat3/http` and `@ultimat3/mcp` log by: an open breaker refuses every agent's call,
+// and an `error` line for each of them pages somebody for a refusal that worked.
+describe('a 503 the app refuses on purpose', () => {
+  afterEach(resetErrorStatus);
+  const levelOf = (
+    mark: (error: UltimateError) => UltimateError,
+    meta?: { retryAfterSeconds: number },
+  ) => {
+    registerErrorStatus({ X_PARTNER_DEGRADED: 503 });
+    const lines: { level: string; code: string }[] = [];
+    const shown = discloseFailure(
+      mark(
+        new UltimateError({
+          code: 'X_PARTNER_DEGRADED',
+          cause: 'breaker at db-1.internal',
+          fix: 'x logs',
+          ...(meta === undefined ? {} : { meta }),
+        }),
+      ),
+      structuredLogger({ level: 'info', writer: (line) => lines.push(JSON.parse(line)) }),
+      'tool partner',
+    );
+    // Withheld from the model whatever the level is: the mark says who to wake, never what to show.
+    expect(shown).toEqual({ code: 'X_PARTNER_DEGRADED', cause: undefined, fix: undefined });
+    expect(lines.map((line) => line.code)).toEqual(['X_PARTNER_DEGRADED']);
+    return lines[0]?.level;
+  };
+
+  test('marked and saying when to come back is a warn line', () => {
+    expect(levelOf(routineRefusal, { retryAfterSeconds: 30 })).toBe('warn');
+  });
+
+  test('without the mark, or without the delay, it stays an error line', () => {
+    expect(levelOf((error) => error, { retryAfterSeconds: 30 })).toBe('error');
+    expect(levelOf(routineRefusal)).toBe('error');
   });
 });

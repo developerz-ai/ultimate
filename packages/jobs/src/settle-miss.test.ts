@@ -4,10 +4,13 @@
 
 import { afterEach, beforeEach, describe, expect, type Mock, spyOn, test } from 'bun:test';
 import { ctxOf, logger } from '@ultimat3/core';
+import { installErrorReporter } from '@ultimat3/core/adapter';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import type { JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
+import { jobsRetried } from './execute-report';
+import type { JobExecution } from './execute-result';
 import { job, resetJobs } from './job';
 import { reportSettleMiss } from './settle-miss';
 
@@ -46,20 +49,25 @@ const claimOnce = async (driver: JobDriver, workerId: string, visibilityTimeoutM
   return claimed ?? expect.unreachable('the row was claimable');
 };
 
+interface AttemptOptions {
+  readonly attempts?: number;
+  readonly visibilityTimeoutMs?: number;
+  readonly driver?: JobDriver;
+}
+
 /** One attempt whose body does `during` to its own row, then returns or throws. */
 async function attempt(
   during: (driver: JobDriver, jobId: string) => Promise<unknown>,
   thrown?: Error,
-  visibilityTimeoutMs?: number,
-  driver: JobDriver = memoryJobDriver(),
-): Promise<void> {
+  { attempts = 3, visibilityTimeoutMs, driver = memoryJobDriver() }: AttemptOptions = {},
+): Promise<JobExecution> {
   resetJobs();
   const handle = job({
     name: 'scrape',
     tenant: 'none',
     input: any,
     idempotencyKey: () => 'scrape',
-    retry: { attempts: 3 },
+    retry: { attempts },
     run: async ({ jobId }) => {
       await during(driver, jobId);
       if (thrown !== undefined) throw thrown;
@@ -70,10 +78,10 @@ async function attempt(
     queue: 'default',
     input: {},
     idempotencyKey: 'scrape',
-    maxAttempts: 3,
+    maxAttempts: attempts,
   });
   const claimed = await claimOnce(driver, 'w1', visibilityTimeoutMs);
-  await executeJob({ driver, claimed, handle, ctx: ctxOf({ role: 'worker' }) });
+  return executeJob({ driver, claimed, handle, ctx: ctxOf({ role: 'worker' }) });
 }
 
 const cancel = (driver: JobDriver, id: string) =>
@@ -91,6 +99,31 @@ describe('a settle that matched no row', () => {
     expect(said(warn, 'jobs.settle.unowned')).toEqual([]);
   });
 
+  test('a body that ends on its cancel failed nothing: no failure said, counted or reported', async () => {
+    const reports: string[] = [];
+    const uninstall = installErrorReporter({
+      report: ({ error }) => void reports.push(String(error)),
+    });
+    const retried = spyOn(jobsRetried, 'add');
+    try {
+      for (const attempts of [1, 3]) {
+        const execution = await attempt(cancel, new RangeError('stopped'), { attempts });
+        const outcome = attempts === 1 ? 'dead-lettered' : 'retried';
+        expect(execution).toMatchObject({ outcome, cancelled: true });
+      }
+      // Taken by another worker: the row is that one's, and so is the word on how the run ended.
+      await attempt((driver) => claimOnce(driver, 'w2'), new RangeError('late'), {
+        ...{ attempts: 1, visibilityTimeoutMs: 0 },
+      });
+      expect(reports).toEqual([]);
+      expect(retried).not.toHaveBeenCalled();
+      expect(said(warn, 'jobs.attempt.failed')).toHaveLength(1);
+    } finally {
+      retried.mockRestore();
+      uninstall();
+    }
+  });
+
   test('said before the attempt is over, however slow the read that names it', async () => {
     const base = memoryJobDriver();
     const introspect = base.introspect ?? expect.unreachable('memory introspects');
@@ -105,12 +138,12 @@ describe('a settle that matched no row', () => {
         },
       },
     };
-    await attempt(cancel, undefined, undefined, slow);
+    await attempt(cancel, undefined, { driver: slow });
     expect(said(info, 'jobs.settle.cancelled')).toHaveLength(1);
   });
 
   test('taken by another worker: still a warning, naming the state it is in now', async () => {
-    await attempt((driver) => claimOnce(driver, 'w2'), undefined, 0);
+    await attempt((driver) => claimOnce(driver, 'w2'), undefined, { visibilityTimeoutMs: 0 });
     expect(said(warn, 'jobs.settle.unowned')).toMatchObject([
       { workerId: 'w1', settling: 'completed', state: 'running' },
     ]);
@@ -124,7 +157,7 @@ describe('a settle that matched no row', () => {
         await cancel(driver, id);
       },
       undefined,
-      0,
+      { visibilityTimeoutMs: 0 },
     );
     expect(said(warn, 'jobs.settle.unowned')).toMatchObject([{ state: 'cancelled' }]);
   });

@@ -344,6 +344,7 @@ export {
   outsideTransaction,
   withTransaction,
 } from './transaction';
+export { beforeAnswer } from './transaction-answer';
 export {
   commitUnknown,
   siblingScopeTimeout,

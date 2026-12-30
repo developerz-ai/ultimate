@@ -25,6 +25,7 @@ import { pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
+import { sameFactor } from './second-factor';
 import { distinctUserIds } from './users-by-ids';
 
 const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
@@ -212,6 +213,17 @@ export class MemoryAuthAdapter implements AuthAdapter {
     if (!timingSafeEqual(user.mfaSecret, expected)) return false;
     this.#users.set(userId, { ...user, mfaSecret: next });
     return true;
+  }
+
+  // No `await` between the check and the write: the two are one step, as the UPDATE is.
+  async replaceSecondFactor(
+    userId: string,
+    expected: string | null,
+    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+  ): Promise<AuthUser | null> {
+    const user = this.#users.get(userId);
+    if (user === undefined || !sameFactor(user.mfaSecret, expected)) return null;
+    return await this.updateUser(userId, next);
   }
 
   // No `await` between the check and the write: the two are one step, as the UPDATE is.

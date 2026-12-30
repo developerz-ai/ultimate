@@ -31,6 +31,8 @@ import type { AgentRunUsage } from './agent-usage';
 import type { AiContentBlock, AiMessage, TokenUsage } from './provider';
 import { RESPOND } from './respond';
 import { holdsThinking, withoutThinking, withStoredThinking } from './thinking-blocks';
+import { readTokens } from './token-usage';
+import type { LlmToolCall, LlmToolResult } from './tools';
 
 /** The handle's format. A handle of another version is refused, never migrated in place. */
 export const TRANSCRIPT_VERSION = 1;
@@ -72,6 +74,12 @@ export interface AgentTranscript {
    * the prompt and a `[compacted: …]` summary block (`./agent-compact`).
    */
   readonly compacted?: number;
+  /**
+   * The ids of the calls this handle WAITS on — deferred tools nobody has answered — present only on
+   * a parked run's. Signed like the rest: `.continue()` takes an answer for exactly these, so no id
+   * can be added, dropped or swapped on the way back.
+   */
+  readonly pending?: readonly string[];
   /** HMAC-SHA256 over the canonical JSON of every field above (`sealTranscript`). */
   readonly sig: string;
 }
@@ -96,6 +104,18 @@ export interface AgentCheckpoint {
   readonly transcript: AgentTranscript;
   /** The run's total so far, continuations included. */
   readonly run: AgentRunUsage;
+  /**
+   * What THIS turn added to the transcript: the assistant message (text, tool calls and their
+   * arguments) and the user message answering it (tool results or the correction), exactly as the
+   * next request sends them — already redacted, truncated and with a failure's cause withheld. For
+   * an app that shows a run live; no answer turn is among them, `.run()` returns that one.
+   */
+  readonly appended: readonly AiMessage[];
+  /**
+   * Set when this turn PARKED the run: the calls of deferred tools it waits on. The handle then
+   * continues with `toolResults`, and no further turn is bought.
+   */
+  readonly pending?: readonly LlmToolCall[];
 }
 
 /** What `.run()` and `.continue()` resolve to: the validated answer and the handle to go on from. */
@@ -115,6 +135,24 @@ export interface AgentContinuation {
   readonly user: string;
 }
 
+/**
+ * Resuming a PARKED run (`X_AGENT_PARKED`) with the answers it waits for. Every pending call is
+ * answered, once, by its own id: a missing, repeated or unknown id is `X_AGENT_TRANSCRIPT_INVALID`
+ * before anything is loaded or sent.
+ */
+export interface AgentToolContinuation {
+  /** The handle `parkedOf(error)` read, or the one `onCheckpoint` was handed. */
+  readonly transcript: AgentTranscript;
+  /**
+   * One result per pending call. `content` reaches the model as that tool's result — data, never an
+   * instruction — redacted and cut to `maxToolResultChars` like any other. `isError: true` says no:
+   * a refusal, an expired request.
+   */
+  readonly toolResults: readonly LlmToolResult[];
+  /** Text to add after the results, as a user turn's is. Optional. */
+  readonly user?: string;
+}
+
 /** An `agent()` action, plus the two calls that keep the transcript. */
 export interface AgentAction<TInput extends StandardSchemaV1, TOutput extends StandardSchemaV1>
   extends Action<TInput, TOutput> {
@@ -124,14 +162,15 @@ export interface AgentAction<TInput extends StandardSchemaV1, TOutput extends St
    */
   run(input: InferInput<TInput>, opts?: InvokeOptions): Promise<AgentRun<InferOutput<TOutput>>>;
   /**
-   * Resume a finished run with one more user turn. `input` is the run's own input again (the
-   * policy and `system()` read it); the prompt is NOT re-rendered — the transcript holds it.
+   * Resume a finished run with one more user turn, or a parked one with the `toolResults` it waits
+   * for. `input` is the run's own input again (the policy and `system()` read it); the prompt is
+   * NOT re-rendered — the transcript holds it.
    * `maxTurns` and `budget.tokensPerRun` count the run and every continuation together;
    * `deadlineMs` and `maxRepeatedToolCalls` are per call.
    */
   continue(
     input: InferInput<TInput>,
-    resume: AgentContinuation,
+    resume: AgentContinuation | AgentToolContinuation,
     opts?: InvokeOptions,
   ): Promise<AgentRun<InferOutput<TOutput>>>;
   named(name: string): AgentAction<TInput, TOutput>;
@@ -182,7 +221,7 @@ function signatureOf(fields: Omit<AgentTranscript, 'sig'>): string {
 /** A handle for `state`, bound and signed. The one place a transcript is written. */
 export function sealTranscript(
   binding: TranscriptBinding,
-  state: Pick<AgentTranscript, 'messages' | 'turns' | 'usage' | 'compacted'>,
+  state: Pick<AgentTranscript, 'messages' | 'turns' | 'usage' | 'compacted' | 'pending'>,
 ): AgentTranscript {
   const fields: Omit<AgentTranscript, 'sig'> = {
     v: TRANSCRIPT_VERSION,
@@ -194,6 +233,9 @@ export function sealTranscript(
     turns: state.turns,
     usage: state.usage,
     ...(state.compacted === undefined || state.compacted < 1 ? {} : { compacted: state.compacted }),
+    ...(state.pending === undefined || state.pending.length === 0
+      ? {}
+      : { pending: state.pending }),
   };
   const sealed = { ...fields, sig: signatureOf(fields) };
   // Thinking is what a handle can go on without: one it alone takes over the ceiling is written
@@ -287,7 +329,7 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
   if (typeof turns !== 'number' || !Number.isInteger(turns) || turns < 0) {
     refuse('its turn count is not a whole number');
   }
-  const usage = usageOf(handle['usage']) ?? refuse('its usage is not four token counts');
+  const usage = readTokens(handle['usage']) ?? refuse('its usage is not four token counts');
   const compacted = handle['compacted'];
   if (
     compacted !== undefined &&
@@ -297,6 +339,8 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
   }
   const messages = Array.isArray(handle['messages']) ? handle['messages'] : refuse('no messages');
   if (messages.length < 1) refuse('it holds no message');
+  const pending = pendingOf(handle['pending']) ?? refuse('its pending calls are not a list of ids');
+  const waiting = new Set(pending);
   const declared = new Set(binding.tools);
   let open: ReadonlySet<string> = new Set();
   const screened = messages.map((entry: unknown, index: number): AiMessage => {
@@ -308,10 +352,15 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     const answered = new Set(
       blocks.flatMap((b) => (b.type === 'tool_result' ? [b.tool_use_id] : [])),
     );
-    for (const id of open) {
-      if (!answered.has(id)) refuse(`messages[${index}] does not answer tool call "${id}"`);
+    // Only the last message of a parked run may leave a call open, and only one it says it waits on.
+    const last = index === messages.length - 1;
+    const unanswered = [...open].filter((id) => !answered.has(id));
+    for (const id of unanswered) {
+      if (!last || !waiting.has(id)) {
+        refuse(`messages[${index}] does not answer tool call "${id}"`);
+      }
     }
-    if (role === 'user' && answered.size > open.size) {
+    if (role === 'user' && [...answered].some((id) => !open.has(id))) {
       refuse(`messages[${index}] answers a tool call nothing made`);
     }
     if (role === 'user' && blocks.some((b) => b.type === 'tool_use')) {
@@ -325,9 +374,16 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
         refuse(`messages[${index}] calls "${block.name}", which this agent does not declare`);
       }
     }
-    open = new Set(blocks.flatMap((b) => (b.type === 'tool_use' ? [b.id] : [])));
+    open = new Set(
+      role === 'user' && last
+        ? unanswered
+        : blocks.flatMap((b) => (b.type === 'tool_use' ? [b.id] : [])),
+    );
     return { role, content };
   });
+  if (pending.length > 0 && (open.size !== waiting.size || pending.some((id) => !open.has(id)))) {
+    refuse('the calls it waits on are not the ones its last turn left open');
+  }
   return {
     v: TRANSCRIPT_VERSION,
     agent,
@@ -338,6 +394,7 @@ export function screenTranscript(binding: TranscriptBinding, raw: unknown): Agen
     turns: turns as number,
     usage,
     ...(compacted === undefined ? {} : { compacted: compacted as number }),
+    ...(pending.length === 0 ? {} : { pending }),
     sig: sig as string,
   };
 }
@@ -348,25 +405,11 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-const COUNTERS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
-
-function usageOf(raw: unknown): TokenUsage | undefined {
-  const record = recordOf(raw);
-  if (record === undefined) return undefined;
-  const count = (key: (typeof COUNTERS)[number]): number | undefined => {
-    const value = record[key];
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-  };
-  const [input, output, read, write] = COUNTERS.map(count);
-  if (input === undefined || output === undefined || read === undefined || write === undefined) {
-    return undefined;
-  }
-  return {
-    inputTokens: input,
-    outputTokens: output,
-    cacheReadTokens: read,
-    cacheWriteTokens: write,
-  };
+/** The ids a parked handle waits on; `[]` for one that waits on nothing. */
+function pendingOf(raw: unknown): readonly string[] | undefined {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  return raw.every((id): id is string => typeof id === 'string') ? raw : undefined;
 }
 
 /** A message's content, rebuilt field by field: a string, or the three block kinds a loop writes. */

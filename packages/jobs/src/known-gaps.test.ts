@@ -1,10 +1,9 @@
-// The two open defects of a `compensates` run that wiki/Known-Gaps.md names, as they behave today, on
-// the memory driver. Closing one turns its test red: delete the test and the row together.
+// The open defect of a `compensates` run that wiki/Known-Gaps.md names, as it behaves today, on the
+// memory driver. Closing it turns its test red: delete the test and the row together.
 
 import { afterEach, expect, test } from 'bun:test';
 import { ctxOf, frozenClock } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
-import { claimOf } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { AnyJobHandle, JobRunArgs } from './job';
@@ -73,24 +72,4 @@ test('known gap: a finished run that lost its last ack is undone when its body r
   clock.advance(LEASE_MS + 1);
   await attempt();
   expect(effects).toEqual(['charged', 'refunded']);
-});
-
-test('known gap: a cancelled run brought back by a retry does not take its key back', async () => {
-  const { clock, driver, enqueue, claim, attempt } = await shop(3, async ({ step }) => {
-    await step.run('charge', () => 'ch_1', { compensate: () => undefined });
-  });
-  const { id } = await enqueue();
-  const held = await claim();
-  const at = { startedAt: 1, completedAt: 1, attempts: 1 };
-  await driver.steps.put(
-    { runId: held.runId, name: 'charge', status: 'completed', event: 'compensate:owed', ...at },
-    { job: held.name, jobId: id, ...claimOf(held) },
-  );
-  expect((await driver.introspect?.cancel?.(id))?.state).toBe('ready');
-  // The worker the cancel took the run from may be at work until its lease ends.
-  clock.advance(LEASE_MS + 1);
-  expect((await attempt()).outcome).toBe('interrupted');
-  await driver.introspect?.requeue?.(id);
-  // A second live row under the key, where any other retried run answers `deduped`.
-  expect((await enqueue()).deduped).toBe(false);
 });

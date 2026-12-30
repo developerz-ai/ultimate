@@ -219,7 +219,16 @@ export {
 } from './route-navigation';
 export type { CompiledPattern } from './route-pattern';
 export { compilePattern } from './route-pattern';
-export { noStore, routeNoStoreOf, routeStatusOf, withStatus } from './route-status';
+export type { NoStoreOptions } from './route-status';
+export {
+  noStore,
+  routeKeepsStoredOf,
+  routeNoStoreOf,
+  routeStatusOf,
+  withStatus,
+} from './route-status';
+export type { WorkerStrategy } from './route-worker';
+export { WORKER_STRATEGIES } from './route-worker';
 export type { SpeculationRules } from './speculation-rules';
 export {
   SPECULATION_RULES_TYPE,

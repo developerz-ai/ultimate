@@ -43,8 +43,14 @@ export interface IdentityCompleteInput {
 
 export interface VerifiedIdentity {
   readonly profile: OAuthProfile;
-  /** When the IdP says the federated session ends, if it says. */
+  /** When the IdP says the federated session ends, if it says. Read by the app; it ends nothing here. */
   readonly expiresAt: Date | null;
+  /**
+   * When OUR session must end, if sooner than `session.absoluteTtlMs`; absent, the policy alone says.
+   * Never read off `expiresAt`, which on OIDC is the life of an access token. An instant already past
+   * is the provider's to refuse: a session opened there would be over.
+   */
+  readonly sessionEndsAt?: Date | undefined;
   /** Everything else the IdP asserted — id-token claims or SAML attributes — for the grant seam. */
   readonly claims: Readonly<Record<string, unknown>>;
   /** OIDC only: the token set and a lazy, subject-checked `userinfo()` (`oauthLogin`'s grant seam). */
@@ -102,6 +108,7 @@ export async function signInWithIdentity(
     ip: options.ip,
     userAgent: options.userAgent,
     ...(options.grants === undefined ? {} : { grants: options.grants }),
+    sessionEndsAt: identity.sessionEndsAt,
   });
 }
 

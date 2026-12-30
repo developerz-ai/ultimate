@@ -6,6 +6,7 @@
  */
 
 import { cutText } from '@ultimat3/core';
+import { isDeferredResult } from './deferred-tool';
 import type { AiContentBlock, AiMessage, GenerateResult } from './provider';
 import { RESPOND } from './respond';
 import type { LlmToolCall, LlmToolResult } from './tools';
@@ -81,22 +82,28 @@ const INTERRUPTED =
   'Interrupted: this call had started when the run stopped, and its outcome is unknown. Check whether it took effect before calling it again.';
 
 /**
+ * A deferred call of a turn that ended before the run could park. Nobody was asked, so it is never
+ * told as `deferredResult` tells it ("do not call it again"): the model would finish without them.
+ */
+const NOT_ASKED =
+  'Not asked: the run stopped before this question was handed over. Call it again if you still need the answer.';
+
+/**
  * One result per call of a turn that did not finish, in call order: the real result where the tool
- * completed, and an error result saying WHICH of the two other things happened where it did not.
+ * completed, and an error result saying WHICH of the other things happened where it did not.
  */
 export function settledResults(
   calls: readonly LlmToolCall[],
   started: readonly (boolean | undefined)[],
   results: readonly (LlmToolResult | undefined)[],
 ): readonly LlmToolResult[] {
-  return calls.map(
-    (call, index) =>
-      results[index] ?? {
-        toolUseId: call.id,
-        content: started[index] === true ? INTERRUPTED : NOT_RUN,
-        isError: true,
-      },
-  );
+  return calls.map((call, index) => {
+    const done = results[index];
+    if (done !== undefined && !isDeferredResult(done)) return done;
+    const content =
+      done !== undefined ? NOT_ASKED : started[index] === true ? INTERRUPTED : NOT_RUN;
+    return { toolUseId: call.id, content, isError: true };
+  });
 }
 
 const REPAIR_OPENS = 'That answer failed its schema: ';

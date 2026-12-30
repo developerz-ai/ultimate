@@ -2,7 +2,7 @@
 // is reported in ONE error — an agent should never have to restart the process six times to
 // discover six missing variables.
 
-import { numeric } from '@ultimat3/schema';
+import { expectation, parseValue, unusable, VALUE_PLACEHOLDER } from './env-value';
 import { type Environment, tryResolveEnvironment } from './environment';
 import { describeValue, renderFixShellArg } from './error-render';
 import { EnvMissingError } from './errors';
@@ -122,8 +122,9 @@ export interface EnvCheckReport {
   readonly ok: boolean;
   readonly issues: readonly EnvIssue[];
   /**
-   * Required strings this process boots with and cannot use: only whitespace, or the `<value>` a
-   * fix line prints. Beside the verdict, so `ok` stays true; absent when there are none.
+   * Values this process boots with and cannot use: a required string that is only whitespace or the
+   * `<value>` a fix line prints, a `url` its own `pattern` does not match. Beside the verdict, so `ok`
+   * stays true; absent when there are none.
    * `received` is never set.
    */
   readonly warnings?: readonly EnvIssue[];
@@ -137,9 +138,6 @@ export interface EnvOptions {
   readonly redact?: boolean | undefined;
 }
 
-const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
-const FALSE_VALUES = new Set(['0', 'false', 'no', 'off']);
-
 /**
  * `required: false` with `requiredIn`: required in a listed environment, and in one no reader can
  * name (`undefined`) — a deploy whose name is a typo fails closed.
@@ -149,78 +147,13 @@ function requiredInEnvironment(decl: EnvVarDecl, environment: Environment | unde
   return environment === undefined || decl.requiredIn.includes(environment);
 }
 
+const readByRole = (decl: EnvVarDecl, role: Role): boolean =>
+  decl.role === undefined || rolesOf(decl.role).includes(role);
+
 /** The role is asked first: a key another role needs is never this process's, whatever the environment. */
 function requiredForRole(decl: EnvVarDecl, role: Role, environment?: Environment): boolean {
-  if (decl.role !== undefined) {
-    const matches = typeof decl.role === 'string' ? decl.role === role : decl.role.includes(role);
-    if (!matches) return false;
-  }
+  if (!readByRole(decl, role)) return false;
   return decl.required !== false || requiredInEnvironment(decl, environment);
-}
-
-function expectation(decl: EnvVarDecl): string {
-  switch (decl.type) {
-    case 'enum':
-      return `one of ${decl.values.join(' | ')}`;
-    case 'port':
-      return 'an integer port 1-65535';
-    case 'integer':
-      return 'an integer';
-    case 'number':
-      return 'a number';
-    case 'boolean':
-      return `one of ${[...TRUE_VALUES, ...FALSE_VALUES].join(' | ')}`;
-    case 'url':
-      return 'an absolute URL';
-    default:
-      return 'a non-empty string';
-  }
-}
-
-function parseValue(decl: EnvVarDecl, raw: string): { ok: true; value: unknown } | { ok: false } {
-  switch (decl.type) {
-    case 'boolean': {
-      const lowered = raw.toLowerCase();
-      if (TRUE_VALUES.has(lowered)) return { ok: true, value: true };
-      if (FALSE_VALUES.has(lowered)) return { ok: true, value: false };
-      return { ok: false };
-    }
-    case 'number':
-    case 'integer':
-    case 'port': {
-      // Schema's one decimal reader: `Number()` reads `' '` as 0 and `0x1F90` as 8080.
-      const value = numeric(raw);
-      if (value === undefined) return { ok: false };
-      if (decl.type !== 'number' && !Number.isInteger(value)) return { ok: false };
-      if (decl.type === 'port' && (value < 1 || value > 65535)) return { ok: false };
-      if (decl.min !== undefined && value < decl.min) return { ok: false };
-      if (decl.max !== undefined && value > decl.max) return { ok: false };
-      return { ok: true, value };
-    }
-    case 'enum':
-      return (decl.values as readonly string[]).includes(raw)
-        ? { ok: true, value: raw }
-        : { ok: false };
-    case 'url':
-      return URL.canParse(raw) ? { ok: true, value: raw } : { ok: false };
-    default:
-      if (decl.pattern === undefined) return { ok: true, value: raw };
-      // A `g`/`y` pattern resumes at its `lastIndex`: a second check would refuse a valid value.
-      decl.pattern.lastIndex = 0;
-      if (!decl.pattern.test(raw)) return { ok: false };
-      return { ok: true, value: raw };
-  }
-}
-
-/** What a generated fix prints where the operator's value goes. */
-const VALUE_PLACEHOLDER = '<value>';
-
-/** What to set instead, when `raw` is a string no app can use; `undefined` when it is a value. */
-function unusable(raw: string): string | undefined {
-  if (raw.trim() === '') return 'a string that is not blank';
-  // The fix below pasted as it stands: the next boot found a string and said nothing.
-  if (raw === VALUE_PLACEHOLDER) return `your own value where a fix line prints ${raw}`;
-  return undefined;
 }
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
@@ -325,14 +258,15 @@ export function checkEnv(schema: EnvSchema, options?: EnvOptions): EnvCheckRepor
     const parsed = parseValue(decl, raw);
     if (parsed.ok) {
       values[key] = parsed.value;
-      const expected = decl.type === 'string' ? unusable(raw) : undefined;
-      if (expected !== undefined && requiredForRole(decl, role, environment)) {
+      const refused = unusable(decl, raw);
+      const asked = refused?.optionalToo === true ? readByRole : requiredForRole;
+      if (refused !== undefined && asked(decl, role, environment)) {
         warnings.push({
           key,
           reason: 'invalid',
-          expected,
+          expected: refused.expected,
           received: undefined,
-          fix: malformedFix(key, decl, expected),
+          fix: malformedFix(key, decl, refused.expected),
         });
       }
       continue;
@@ -370,7 +304,7 @@ function warnUnusable(schema: EnvSchema, warnings: readonly EnvIssue[], source: 
   const named = fresh.map((issue) => `${issue.key} (expected ${issue.expected})`).join(', ');
   logger.warn('env.unusable', {
     code: EnvMissingError.code,
-    cause: `required and set, but to nothing the app can use: ${named} — the app boots, and the first call that reads one fails; the next major refuses the boot`,
+    cause: `set, but to nothing the app can use: ${named} — the app boots, and the first call that reads one fails; the next major refuses the boot`,
     fix: fixFor(schema, fresh, source),
     keys: fresh.map((issue) => issue.key),
   });

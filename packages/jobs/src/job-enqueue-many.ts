@@ -7,7 +7,7 @@ import { uuidV7 } from '@ultimat3/core';
 import { refuseAbandoned } from '@ultimat3/db';
 import type { Tx } from '@ultimat3/entity';
 import { nowMs } from './clock';
-import type { EnqueueResult } from './driver';
+import type { EnqueueRequest, EnqueueResult, JobDriver } from './driver';
 import { ambientTraceparent, directRequest, stagedRecord } from './enqueue-record';
 import { signalEnqueued, signalStaged } from './enqueue-signal';
 import { JobEnqueueBatchTooLargeError, OutboxNoTxError } from './errors';
@@ -32,12 +32,35 @@ export const ENQUEUE_CHUNK = 1_000;
  */
 export type EnqueueManyOptions = Omit<EnqueueOptions, 'runId' | 'onConflict' | 'expiresAt'>;
 
+/** Internal: what `jobBatch` passes, and no option an app is offered. */
+export interface PlannedEnqueueOptions extends EnqueueManyOptions {
+  /** Handed what is about to be sent, past every refusal; what it answers is what goes out. */
+  readonly planned?: (requests: readonly EnqueueRequest[]) => Promise<readonly EnqueueRequest[]>;
+}
+
 function chunked<T>(rows: readonly T[]): readonly (readonly T[])[] {
   const out: T[][] = [];
   for (let at = 0; at < rows.length; at += ENQUEUE_CHUNK) {
     out.push(rows.slice(at, at + ENQUEUE_CHUNK));
   }
   return out;
+}
+
+/** One job's requests, a statement a chunk, and the wake behind the last of them. */
+export async function sendRequests(
+  driver: Pick<JobDriver, 'enqueueMany'>,
+  requests: readonly EnqueueRequest[],
+): Promise<readonly EnqueueResult[]> {
+  const results: EnqueueResult[] = [];
+  for (const chunk of chunked(requests)) {
+    // Before EVERY chunk: a direct write is one no transaction guard sees, and a scope abandoned
+    // while chunk 3 was in flight must not start chunks 4 to 10.
+    refuseAbandoned();
+    results.push(...(await driver.enqueueMany(chunk)));
+  }
+  const [first] = requests;
+  if (first !== undefined) signalEnqueued(first.queue);
+  return results;
 }
 
 /** Stage `records` in `tx` in one statement when the store can, else one by one, in order. */
@@ -64,7 +87,7 @@ export async function enqueueMany<I>(
   tx: Tx | undefined,
   handle: JobHandle<I>,
   inputs: readonly I[],
-  options: EnqueueManyOptions = {},
+  options: PlannedEnqueueOptions = {},
 ): Promise<readonly EnqueueResult[]> {
   refuseAbandoned();
   if (inputs.length > MAX_ENQUEUE_BATCH) {
@@ -92,16 +115,8 @@ export async function enqueueMany<I>(
       throw new OutboxNoTxError({ job: handle.name });
     }
     const requests = rows.map((row) => directRequest(handle, row.input, options, row.facts));
-    const results: EnqueueResult[] = [];
     warnUnregistered(handle, deps);
-    for (const chunk of chunked(requests)) {
-      // Before EVERY chunk: a direct write is one no transaction guard sees, and a scope abandoned
-      // while chunk 3 was in flight must not start chunks 4 to 10.
-      refuseAbandoned();
-      results.push(...(await deps.driver.enqueueMany(chunk)));
-    }
-    signalEnqueued(options.queue ?? handle.queue);
-    return results;
+    return sendRequests(deps.driver, (await options.planned?.(requests)) ?? requests);
   }
 
   const records = rows.map((row) => stagedRecord(handle, row.input, options, row.facts));

@@ -17,6 +17,7 @@ import { fieldSelector } from '../form/field-path';
 import { solid } from '../theme/solid-adapter';
 import { Alert } from './Alert';
 import styles from './Form.module.scss';
+import { slotOnce } from './slot-once';
 import type { SpaceStep } from './variants';
 
 export interface FormProps {
@@ -55,6 +56,7 @@ export interface FormProps {
 }
 
 export function Form(props: FormProps): JSX.Element {
+  const actions = slotOnce(() => props.actions);
   const rt = solid();
   const summaryId = useId('form-error');
   let summary: HTMLDivElement | undefined;
@@ -147,7 +149,7 @@ export function Form(props: FormProps): JSX.Element {
         </div>
       )}
       {props.children}
-      {props.actions === undefined ? null : <div class={styles['actions']}>{props.actions}</div>}
+      {actions() === undefined ? null : <div class={styles['actions']}>{actions()}</div>}
     </form>
   );
 }

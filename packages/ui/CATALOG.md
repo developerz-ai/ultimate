@@ -107,7 +107,7 @@ Small status label. Tone maps straight onto the status colour roles so the same 
 
 ### BarChart
 
-A bar chart of one series — clicks per day, signups per week — two stacked (done, and failed on top), or n side by side over shared keys: SVG bars, HTML axis labels. Signed: a loss hangs below a drawn zero line, a gap is no bar. No charting library: `<rect>` bars cost nothing to hydrate, so the server-rendered shell IS the chart. It stands in a `ChartFrame`: legend, hidden table.
+A bar chart of one series — clicks per day, signups per week — two stacked (done, and failed on top), or n over shared keys, side by side or `stacked`: SVG bars, HTML axis labels. Signed: a loss hangs below a drawn zero line, a gap is no bar. No charting library: `<rect>` bars cost nothing to hydrate, so the server-rendered shell IS the chart. It stands in a `ChartFrame`: legend, hidden table.
 
 | Prop | Type | Required | Notes |
 |---|---|---|---|
@@ -124,6 +124,7 @@ A bar chart of one series — clicks per day, signups per week — two stacked (
 | `tone` | `Tone` | — | The primary bars' colour role, in place of `accent` — a failure count in `danger`. |
 | `keys` | `readonly string[]` | — |  |
 | `series` | `readonly ChartSeries[]` | — | `values[i]` belongs to `keys[i]`, exactly one per key — `null` for a gap. |
+| `stacked` | `boolean` | — | One bar per key, each series a segment on the ones before it — runs per hour by outcome; the axis reads the total. Default off: the series stand side by side. |
 
 ### Board
 

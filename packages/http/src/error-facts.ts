@@ -123,34 +123,6 @@ export const factsOf = (error: unknown): ErrorFacts => {
 };
 
 /**
- * `Retry-After`, in whole seconds, for a refusal that computed one — or `undefined`.
- *
- * The contract it reads is already written down by the packages BELOW this one: `@ultimat3/auth`'s
- * `kdfOverloaded` says "`retryAfterSeconds` rides in `meta` because this package cannot reach an
- * HTTP header; the host reads it onto `Retry-After`", and `rateLimited` in this package carries the
- * same field. Nothing was the host. So a 503 shed by the KDF gate and a 429 from an account lockout
- * both told the caller to come back and never said when — which is the shed-with-no-delay pattern
- * the `admit` stage exists to avoid, one layer in.
- *
- * Total, for `str`'s reason one function up: `meta` is a property read on a value this package did
- * not build, and it is read in the frame that decides what the caller sees.
- */
-export function retryAfterOf(error: unknown): number | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
-  try {
-    const meta: unknown = (error as Record<string, unknown>)['meta'];
-    if (typeof meta !== 'object' || meta === null) return undefined;
-    const seconds: unknown = (meta as Record<string, unknown>)['retryAfterSeconds'];
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
-    // At least one second, exactly as `RateLimitDecision.retryAfterSeconds` is clamped: `0` reads
-    // as "retry now", which is the stampede a Retry-After exists to spread.
-    return Math.max(1, Math.ceil(seconds));
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * A list this long is not a form's worth of rejections; it is a body meant to be expensive. Schema's
  * own `MAX_ISSUES` — where validation stops collecting — imported, never restated (tier 0).
  */
@@ -164,7 +136,7 @@ const MAX_PROBLEM_ISSUES = MAX_ISSUES;
  * recovered per-field errors by splitting `cause` on `'; '`, which is guesswork the moment a
  * message contains the separator.
  *
- * Total, for `retryAfterOf`'s reason directly above: `meta` is a property read on a value this
+ * Total, for `retryAfterOf`'s reason (`retry-after.ts`): `meta` is a property read on a value this
  * package did not build, in the frame that decides what the caller sees.
  *
  * ALL-OR-NOTHING, and that is the load-bearing rule. A client that finds `issues` uses it INSTEAD

@@ -11,14 +11,18 @@ import { httpServer } from '../src/server';
 
 const STYLESHEET = 'body { color: var(--color-text); }\n'.repeat(2_700);
 
+const sheet = (name: string): Route => ({
+  method: 'GET',
+  path: `/${name}.css`,
+  meta: { name, auth: 'public', cache: { mode: 'immutable' } },
+  handler: () =>
+    textResponse(STYLESHEET, { headers: { 'content-type': 'text/css; charset=utf-8' } }),
+});
+
 const routes: readonly Route[] = [
-  {
-    method: 'GET',
-    path: '/sheet.css',
-    meta: { name: 'sheet', auth: 'public', cache: { mode: 'immutable' } },
-    handler: () =>
-      textResponse(STYLESHEET, { headers: { 'content-type': 'text/css; charset=utf-8' } }),
-  },
+  sheet('sheet'),
+  // One test's alone: an asset somebody asked for already may be recoded, and then `br` is offered.
+  sheet('unasked'),
   {
     method: 'GET',
     path: '/public-stream',
@@ -54,7 +58,7 @@ const raw = (path: string, acceptEncoding: string): Promise<Response> =>
 
 describe('what leaves the socket', () => {
   test('a public stylesheet is gzip on the wire, decodes to the source, and says so', async () => {
-    const answer = await raw('/sheet.css', 'gzip, br');
+    const answer = await raw('/unasked.css', 'gzip, br');
     const wire = new Uint8Array(await answer.arrayBuffer());
     const source = new TextEncoder().encode(STYLESHEET);
     expect(answer.status).toBe(200);

@@ -226,6 +226,8 @@ export interface Declared {
   /** Read at every call: a `system()` that says the date changes under a stored transcript. */
   readonly today?: () => string;
   readonly events?: AgentCompaction[];
+  /** Offered beside `readDoc`. */
+  readonly tools?: readonly ProjectableAction[];
 }
 
 let seq = 0;
@@ -244,7 +246,7 @@ export function declare(extra: Declared = {}) {
     }),
     vars: ({ input }) => ({ topic: input.topic }),
     system: () => ({ run: `Today is ${extra.today?.() ?? '2026-12-24'}.` }),
-    tools: [readDoc(extra.page ?? 'the tide table')],
+    tools: [readDoc(extra.page ?? 'the tide table'), ...(extra.tools ?? [])],
     policy: allow(),
     maxTurns: 12,
     maxTokens: extra.maxTokens ?? 500,

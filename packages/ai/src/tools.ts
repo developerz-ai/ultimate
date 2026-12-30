@@ -37,6 +37,7 @@ import {
 } from '@ultimat3/core';
 import type { WireJsonSchema } from '@ultimat3/schema';
 import { toWireSchema } from '@ultimat3/schema';
+import { DEFERRED, deferredResult } from './deferred-tool';
 import { EvalToolUndoubledError } from './eval-errors';
 import { discloseFailure, discloseOwnFailure } from './failure-disclosure';
 import { currentEvalScope } from './runtime';
@@ -243,7 +244,7 @@ export async function runLlmToolCall(
   const run = evalDoubleFor(action, call);
   try {
     const output = await run({ input: call.input, actor });
-    return resultOf(call.id, output);
+    return output === DEFERRED ? deferredResult(call.id) : resultOf(call.id, output);
   } catch (error) {
     // A policy denial is an outcome the model should read and react to, not a crash.
     const content = describeFailure(error, action, options.discloseErrors !== false);

@@ -14,6 +14,7 @@ import { openLoginAttempt } from './login-attempt';
 import { type HandleDirectory, loginIdentity } from './login-identity';
 import type { TotpReplayGuard } from './mfa';
 import { mfaChallengeRequired } from './mfa-challenge';
+import { actorOf, type MfaRequiredFor, mfaRequiredForInvalid, owesFactor } from './mfa-enrolment';
 import type { OAuthProviderId } from './oauth';
 import {
   type PasskeyPolicy,
@@ -27,7 +28,7 @@ import {
   type PasswordPolicy,
   verifyPassword,
 } from './password';
-import { keepOnlyIf, stillProven, strengthenHash } from './password-proof';
+import { stillProven, strengthenHash } from './password-proof';
 import { type PolicyActor, resolveActor } from './policy-bridge';
 import { assertPasswordPolicy, assertRateLimitPolicy, assertSessionPolicy } from './policy-numbers';
 import {
@@ -38,7 +39,6 @@ import {
   orgRateLimit,
 } from './rate-limit';
 import {
-  createSession,
   DEFAULT_SESSION_POLICY,
   parseSessionToken,
   type SessionPolicy,
@@ -47,6 +47,7 @@ import {
 } from './session';
 import { endSession } from './session-events';
 import { verifySessionWithUser } from './session-user';
+import { openSignIn } from './sign-in-session';
 import { sha256Hex } from './tokens';
 
 // The projections safe to hand to a client or an MCP tool: no password hash, no TOTP secret,
@@ -127,13 +128,16 @@ export interface AuthMfaPolicy {
   /**
    * The literal `false`, so `required: true` is a type error rather than a comment — the shape
    * `OAuthProvider.usesPkce` has, and for the same reason: the value nothing enforces has to be
-   * unrepresentable, not discouraged. This package cannot make a second factor mandatory. Both
-   * credential paths branch on `user.mfaSecret` alone and `actorFromUser` degrades only a user
-   * who HAS a secret, so a user who never enrolled has no half-authenticated actor to enrol
-   * through and no enrolment route to reach — refusing them at `login()` locks them out for good.
-   * `defineAuth` refuses the declaration outright; the app gates its own sign-in handler.
+   * unrepresentable, not discouraged: no sign-in is refused for want of a factor, because the person
+   * it refused could never enrol one. `requiredFor` is the rule that works, `() => true` for everybody.
    */
   readonly required: false;
+  /**
+   * Who must have an authenticator. Somebody it names who has none is signed in, and holds no role,
+   * permission or scope until they enrol; `owesMfaEnrolment(actor)` tells the app to send them there.
+   * `confirmTotpEnrolment` opens the session that showed the code, and ends every other one.
+   */
+  readonly requiredFor?: MfaRequiredFor | undefined;
 }
 
 export interface AuthConfigInput {
@@ -228,7 +232,13 @@ export function defineAuth(config: AuthConfigInput): Auth {
   // error for. A declaration this package cannot enforce is refused where it is written.
   const declaredMfa: { readonly required?: unknown } = config.mfa ?? {};
   if (declaredMfa.required === true) throw mfaRequiredUnenforceable();
-  const mfa: AuthMfaPolicy = { issuer: config.mfa?.issuer ?? DEFAULT_MFA_ISSUER, required: false };
+  const requiredFor = config.mfa?.requiredFor;
+  if (requiredFor !== undefined && typeof requiredFor !== 'function') throw mfaRequiredForInvalid();
+  const mfa: AuthMfaPolicy = {
+    issuer: config.mfa?.issuer ?? DEFAULT_MFA_ISSUER,
+    required: false,
+    ...(requiredFor === undefined ? {} : { requiredFor }),
+  };
   // Each port is read where it is used (`auth-ports.ts`): the boot installs them after `runtime.ts`
   // loads, so one captured here would be the per-process default for the app's whole life.
   const totpReplay = totpReplayPort(config.totpReplay);
@@ -382,17 +392,16 @@ export async function login(auth: Auth, input: LoginInput): Promise<LoginResult>
     throw await mfaChallengeRequired(auth, userId, {}, { passwordHashes });
   }
 
-  const issued = await createSession(auth.sessions, {
-    userId,
+  const { issued, actor } = await openSignIn(auth, user, {
     ip,
     userAgent: input.userAgent,
-    mfaSatisfied: true,
+    passwordHashes: [user.passwordHash, proven],
+    // One read for both questions: whether the password still is one, and whether a code is owed by now.
+    again: account.now,
+    still: (now) => stillProven(auth, { id: userId, now: async () => now }, input.password, proven),
   });
-  // After the session and never before it: a reset ends the sessions it can see once its new hash is
-  // written, so a session it did not see was written later, and asks the row it left behind.
-  await keepOnlyIf(auth, issued, () => stillProven(auth, account, input.password, proven));
   return {
-    actor: resolveActor({ kind: 'user', user, session: issued.session }),
+    actor,
     session: issued.session,
     token: issued.token,
     cookie: sessionCookie(issued.token, auth.sessions.policy),
@@ -410,7 +419,7 @@ export async function authenticate(auth: Auth, token: string | null): Promise<Po
     await endSession(auth.adapter, session);
     throw sessionUnknown();
   }
-  return resolveActor({ kind: 'user', user, session });
+  return actorOf(user, session, await owesFactor(auth.mfa, user));
 }
 
 /**

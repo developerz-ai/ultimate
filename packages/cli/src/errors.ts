@@ -440,24 +440,6 @@ export class RuntimeDriverSplitError extends UltimateError {
 }
 
 /**
- * Every PaaS injects `PORT` and expects the process to bind exactly it. Defaulting past a value
- * that will not parse is how a deploy comes up on 3000, fails the platform's health probe, and
- * reports nothing an operator can act on.
- */
-export class PortInvalidError extends UltimateError {
-  /** `name` so the scrape port reports itself; the code stays one, because the fault is one. */
-  constructor(input: { value: string; name?: string }) {
-    const name = input.name ?? 'PORT';
-    const example = quoteArg(`${name}=${name === 'PORT' ? 3000 : 9090}`);
-    super({
-      code: 'X_PORT_INVALID',
-      cause: `${name}="${input.value}" is not a TCP port number between 0 and 65535`,
-      fix: `docker run -e ${example} my-app:latest`,
-    });
-  }
-}
-
-/**
  * The process could not obtain a storage disk to write to.
  *
  * Thrown at boot rather than at the first upload, and with a `fix` naming the two real options —

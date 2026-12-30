@@ -31,6 +31,7 @@ import type { ScrapeDriver } from './driver';
 import { yieldHistoryMissing } from './error-throws';
 import type { YieldExpectation, YieldHistory } from './expect';
 import { maxDropFraction } from './expect';
+import type { FailureLevels } from './failure-level';
 import type { ScrapeHttp } from './http';
 import type { ScrapePage } from './page';
 import type { RecoveryHook } from './recover';
@@ -101,6 +102,12 @@ export interface ScrapeDefinition<I, Row> {
   readonly expect?: YieldExpectation | undefined;
   readonly history?: YieldHistory | undefined;
   readonly artifacts?: ScrapeArtifacts | undefined;
+  /**
+   * The level of the run's one failure line (`scrape.failed`), by code: a rejected password is the
+   * customer's to fix, `{ X_SCRAPE_AUTH_FAILED: 'warn' }`. A code with no row is `'error'`, and a
+   * run that was stopped, not failed, is `'info'` whatever is written here.
+   */
+  readonly failureLevels?: FailureLevels | undefined;
   /** NAMES, never values. */
   readonly secrets?: readonly string[] | undefined;
   readonly recover?: RecoveryHook | undefined;

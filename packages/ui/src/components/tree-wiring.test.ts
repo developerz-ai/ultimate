@@ -18,6 +18,7 @@ import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixt
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { Tree } from './Tree';
 import type { TreeNode } from './tree-view';
+import { TYPEAHEAD_MS } from './typed-word';
 
 const NODES: readonly TreeNode[] = [
   {
@@ -62,11 +63,15 @@ const mount = (extra: Record<string, unknown> = {}) => {
     ...extra,
   } as never);
   const nodes = (): RenderNode[] => nodesOf(output);
+  // Each key a word of its own, unless a test says when it was pressed.
+  let clock = 0;
   const tree = one(withAttr(nodes(), 'role', 'tree'), 'tree');
   attachRef(tree, root);
-  const key = (on: string, k: string, mods: Record<string, boolean> = {}) => {
+  const key = (on: string, k: string, mods: Record<string, unknown> = {}) => {
+    clock += TYPEAHEAD_MS + 1;
     const event = {
       key: k,
+      timeStamp: clock,
       ctrlKey: false,
       metaKey: false,
       altKey: false,
@@ -120,6 +125,26 @@ describe('Tree select mode, wired', () => {
     expect(t.items.get('blog')?.focusCount).toBe(1);
     t.key('docs', 'z');
     expect(t.attr('blog', 'tabindex')).toBe(0);
+  });
+
+  test('letters pressed in a row are one word, and a space in it opens nothing', () => {
+    const t = mount({
+      nodes: [
+        { id: 'docs', label: 'My docs' },
+        { id: 'blog', label: 'My blog' },
+      ],
+    });
+    const at = 10 * TYPEAHEAD_MS;
+    t.key('docs', 'm', { timeStamp: at });
+    expect(t.items.get('blog')?.focusCount).toBe(1);
+    t.key('blog', 'y', { timeStamp: at + 1 });
+    const space = t.key('blog', ' ', { timeStamp: at + 2 });
+    expect(space.prevented).toBe(true);
+    expect(t.selected).toEqual([]);
+    t.key('blog', 'd', { timeStamp: at + 3 });
+    expect(t.items.get('docs')?.focusCount).toBe(1);
+    t.key('docs', ' ', { timeStamp: at + 4 + TYPEAHEAD_MS });
+    expect(t.selected).toEqual(['docs']);
   });
 
   test('a key on something that is not a tree item, or one no move answers, is left alone', () => {

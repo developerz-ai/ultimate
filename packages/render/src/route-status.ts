@@ -68,7 +68,17 @@ export function routeStatusOf(data: unknown): number {
   return status === undefined ? DEFAULT_ROUTE_STATUS : status;
 }
 
-const UNSTORED = new WeakSet<object>();
+/** Each datum `noStore` marked, and whether the copy a store holds of its page stays. */
+const UNSTORED = new WeakMap<object, { readonly keepStored: boolean }>();
+
+export interface NoStoreOptions {
+  /**
+   * `true`: the page this answer would replace stays stored, and goes on being answered (stale) while
+   * later requests try again behind it. For a page built from a read that came back degraded. `false`,
+   * the default: the stored copy is no longer the page, and is dropped.
+   */
+  readonly keepStored?: boolean;
+}
 
 /**
  * "Do not keep this answer": the loader's own word that this render is for this request only — a
@@ -76,18 +86,24 @@ const UNSTORED = new WeakSet<object>();
  * `withStatus` does, and composes with it: `noStore(withStatus(404, data))`.
  *
  * Read by `isr`, the one mode that keeps a document: the page is served `private, no-store` and
- * never written to the store, and a stored copy of it is dropped. A 5xx needs no mark — `isr`
- * never stores one. `isr` only: an `ssr` page's cache is its route's `cache` key (`'no-store'`),
- * decided per route because the document's principal scope is decided with it.
+ * never written to the store, and a stored copy of it is dropped, or left where it is under
+ * `{ keepStored: true }`: "I could not make the page just now" is no word about the one you hold. A
+ * 5xx needs no mark — `isr` never stores one, and never over a copy. `isr` only: an `ssr` page's
+ * cache is its route's `cache` key (`'no-store'`), decided per route because the document's
+ * principal scope is decided with it.
  */
-export function noStore<TData extends object>(data: TData): TData {
-  UNSTORED.add(data);
+export function noStore<TData extends object>(data: TData, options: NoStoreOptions = {}): TData {
+  UNSTORED.set(data, { keepStored: options.keepStored === true });
   return data;
 }
 
 /** Whether `noStore` marked this data. TOTAL over `unknown`, as `routeStatusOf` is. */
 export const routeNoStoreOf = (data: unknown): boolean =>
   canCarryStatus(data) && UNSTORED.has(data);
+
+/** Whether that mark leaves the stored copy of the page in place. TOTAL, and `false` unmarked. */
+export const routeKeepsStoredOf = (data: unknown): boolean =>
+  canCarryStatus(data) && UNSTORED.get(data)?.keepStored === true;
 
 /** A 4xx or 5xx: a document a crawler must forget, whatever its `meta` said. */
 export const isErrorStatus = (status: number): boolean => status >= 400;

@@ -22,8 +22,8 @@ export interface SentObject {
   /** Absent where the write did not say it: a Complete, whose Create did. */
   readonly contentType?: string | undefined;
   /**
-   * The write set something a HEAD does not read back (metadata, cache-control, a lock). Then a
-   * match proves only the bytes, which an overwrite of the same bytes matches already: unknown.
+   * The write set something not compared here (metadata, cache-control, a lock). Then a match
+   * proves only the bytes, which an overwrite of the same bytes matches already: unknown.
    */
   readonly unverifiable: boolean;
 }

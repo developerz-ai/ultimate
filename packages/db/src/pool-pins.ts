@@ -20,12 +20,14 @@ export interface PinBound {
   boundMs: number;
   /** A statement on it went unanswered: nothing more is sent on this connection. */
   dead: boolean;
+  /** A write on it was refused as read-only: `pool-failover.ts` asks why once the pin is let go. */
+  refusedWrite: boolean;
   /** Open savepoints, oldest first — the server's stack, as this pin answered it. */
   readonly savepoints: Savepoint[];
 }
 
 export function pinBound(roleBoundMs: number): PinBound {
-  return { boundMs: roleBoundMs, dead: false, savepoints: [] };
+  return { boundMs: roleBoundMs, dead: false, refusedWrite: false, savepoints: [] };
 }
 
 /** The sweep's deadline for the next statement on `pin`; `0` is none to judge. */

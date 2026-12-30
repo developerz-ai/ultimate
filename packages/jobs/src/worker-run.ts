@@ -96,7 +96,7 @@ const FAILED_OUTCOMES: ReadonlySet<JobExecution['outcome']> = new Set([
 ]);
 
 const failureOf = (execution: JobExecution): { readonly error: unknown } | undefined =>
-  FAILED_OUTCOMES.has(execution.outcome)
+  FAILED_OUTCOMES.has(execution.outcome) && execution.cancelled !== true
     ? { error: execution.error ?? execution.outcome }
     : undefined;
 

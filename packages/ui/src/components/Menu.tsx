@@ -8,12 +8,15 @@ import { focusTrap, useId } from '../a11y';
 import { cx } from '../cx';
 import { tabStopIndex } from '../roving';
 import { useUi } from '../theme/context';
+import type { Accessor } from '../theme/solid-adapter';
 import { solid } from '../theme/solid-adapter';
+import { keptRows } from './kept-rows';
 import styles from './Menu.module.scss';
 import { menuKeys } from './menu-keys';
 import { nativeMenu } from './menu-native';
 import { openLayer } from './open-layers';
 import { listenOutsidePress } from './outside-press';
+import { thunk } from './thunk';
 
 export interface MenuItem {
   id: string;
@@ -119,7 +122,34 @@ function controlledMenu(props: MenuProps): JSX.Element {
   let list: HTMLDivElement | undefined;
 
   const close = (): void => props.onOpenChange(false);
-  const tabStop = (): number => tabStopIndex(props.items);
+  const items = rt.createMemo(() => props.items);
+  const tabStop = (): string | undefined => items()[tabStopIndex(items())]?.id;
+  // An item keeps its node while it is listed: an open menu whose items came again (a label that
+  // counts, a command that is allowed now) drew them all anew, and the focus was in one of them.
+  const drawn = keptRows(
+    rt,
+    (item: MenuItem) => item.id,
+    (item: Accessor<MenuItem>, id) => (
+      <button
+        type="button"
+        role="menuitem"
+        class={cx(styles['item'], item().destructive === true && styles['destructive'])}
+        tabindex={tabStop() === id ? 0 : -1}
+        disabled={item().disabled === true}
+        onClick={() => {
+          item().onSelect();
+          props.onOpenChange(false);
+        }}
+      >
+        {item().icon === undefined ? null : (
+          <span aria-hidden="true" class={styles['icon']}>
+            {item().icon}
+          </span>
+        )}
+        {item().label}
+      </button>
+    ),
+  );
   // APG menu button: Tab closes the menu and is NOT prevented — the trap hands focus back to the
   // trigger as the menu unmounts, and the browser's own Tab carries on from there.
   const onKeyDown = menuKeys({
@@ -181,26 +211,7 @@ function controlledMenu(props: MenuProps): JSX.Element {
           class={cx(styles['menu'], styles[`align-${props.align ?? 'start'}`])}
           onKeyDown={onKeyDown}
         >
-          {props.items.map((item, index) => (
-            <button
-              type="button"
-              role="menuitem"
-              class={cx(styles['item'], item.destructive === true && styles['destructive'])}
-              tabindex={index === tabStop() ? 0 : -1}
-              disabled={item.disabled === true}
-              onClick={() => {
-                item.onSelect();
-                props.onOpenChange(false);
-              }}
-            >
-              {item.icon === undefined ? null : (
-                <span aria-hidden="true" class={styles['icon']}>
-                  {item.icon}
-                </span>
-              )}
-              {item.label}
-            </button>
-          ))}
+          {thunk(() => drawn(items()))}
         </div>
       ) : null}
     </div>

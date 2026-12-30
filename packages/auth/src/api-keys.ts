@@ -10,6 +10,7 @@ import { withPrimaryReads } from '@ultimat3/db';
 import type { ApiKeyListing, ApiKeyStore, AuthApiKeyRecord, AuthUser, UserStore } from './adapter';
 import { apiKeyName } from './display-name';
 import { AuthError, apiKeyEnvInvalid, apiKeyInvalid, apiKeyScopeWildcard } from './errors';
+import { refuseHeldActor } from './mfa-enrolment';
 import type { PolicyActor } from './policy-bridge';
 import { actorFromApiKey, isWildcardScope } from './policy-bridge';
 import { randomToken, sha256Hex } from './tokens';
@@ -87,7 +88,9 @@ const expiresAtInvalid = (): AuthError =>
     meta: { field: 'expiresAt' },
   });
 
+/** Refused (`X_FORBIDDEN`) in a request of somebody `mfa.requiredFor` holds back: a key asks for no code. */
 export function issueApiKey(input: IssueApiKeyInput): IssuedApiKey {
+  refuseHeldActor();
   if (!API_KEY_ENV.test(input.env)) throw apiKeyEnvInvalid(input.env);
   const expiresAt = input.expiresAt ?? null;
   if (expiresAt !== null && !Number.isFinite(expiresAt.getTime())) throw expiresAtInvalid();

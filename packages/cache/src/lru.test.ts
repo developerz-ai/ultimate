@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { type Clock, isUltimateError, type UltimateError } from '@ultimat3/core';
 import { CacheTooLargeError } from './errors';
 import { estimateBytes, LruCache } from './lru';
+import type { CacheTag } from './tags';
 import { tag } from './tags';
 
 /** Manual clock: TTL tests must not depend on wall time. */
@@ -53,6 +54,32 @@ describe('LruCache byte budget', () => {
     expect(() => cache.set('big', filler(500))).toThrow(CacheTooLargeError);
     // The failed write must not corrupt accounting.
     expect(cache.stats().bytes).toBe(0);
+  });
+
+  // A million `null`s, "no such row", were 64 MiB by their text and over a gigabyte of process.
+  test('entries too small to weigh anything are bounded by what holding them costs', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    const fill = (tagsOf: (i: number) => readonly CacheTag[]): number => {
+      cache.clear();
+      for (let i = 0; i < 20_000; i += 1) cache.set(`k${i}`, null, { tags: tagsOf(i) });
+      return cache.stats().entries;
+    };
+    expect(fill(() => [tag('post')])).toBeLessThan(2_000);
+    // A row tag's bucket is a set of its own, so it costs more than one every entry shares.
+    expect(fill((i) => [tag('post', `${i}`)])).toBeLessThan(1_000);
+    expect(cache.get('k19999')).toBeDefined();
+    expect(cache.get('k0')).toBeUndefined();
+  });
+
+  test('a deleted or replaced entry gives its bookkeeping back', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    for (let i = 0; i < 20_000; i += 1) {
+      cache.set('same', i, { tags: [tag('post', `${i}`)] });
+      cache.set(`gone${i}`, i);
+      cache.del(`gone${i}`);
+    }
+    expect(cache.stats().evictions).toBe(0);
+    expect(cache.stats().entries).toBe(1);
   });
 
   test('entries expire on the injected clock, not wall time', () => {

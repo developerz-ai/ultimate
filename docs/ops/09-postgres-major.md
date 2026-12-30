@@ -32,7 +32,7 @@ framework depends on old behaviour, which is a fix, not a pin.
 | 3 | 18 and later keep the cluster under `/var/lib/postgresql/<major>/docker`, not `/var/lib/postgresql/data`: move each `tmpfs:` to `/var/lib/postgresql`, the parent, as the scaffold does — else the cluster lands on the container's disk and the suites lose RAM speed with nothing red. The standby's explicit `PGDATA` stays under the new tmpfs |
 | 4 | Update `scripts/test-services-shape.test.ts`'s tmpfs expectation in the same diff, then `bun test ./scripts/test-services-shape.test.ts` |
 | 5 | Recreate the services: `docker compose -f docker/docker-compose.test.yml down`, then `docker compose -f docker/docker-compose.test.yml up -d --wait`, then `set -a; . docker/test-services.env; set +a` |
-| 6 | `bun run x -- verify --only live,job --json` — the suites that speak to the server: replication, TLS, the standby's paused replay, `pg-vector.live.test.ts` (refuses to skip without the extension) |
+| 6 | `bun run verify --only live,job --json` — the suites that speak to the server: replication, TLS, the standby's paused replay, `pg-vector.live.test.ts` (refuses to skip without the extension) |
 | 7 | `bun run schema-dumps --check` — a dump replayed on a real Postgres (a migration creating an extension PGlite cannot link) may differ across majors |
 | 8 | `bun run x -- drill --list --json --cwd examples/dummy`, then each drill: `bun run x -- drill <name> --json --cwd examples/dummy` |
 

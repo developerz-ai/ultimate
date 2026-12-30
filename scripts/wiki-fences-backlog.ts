@@ -104,10 +104,14 @@ export const WIKI_FENCE_BACKLOG: Readonly<Record<string, number>> = {
   'Realtime: // app/feed/channels.ts — the SERVER half, on the same ref. Registers on import.': 1,
   // why: imports `./channel-ref`: the app's own files, which a one-file fixture cannot resolve
   'Realtime: // in an island: the ref, never the server half (which would bundle the entity and its driver)': 1,
+  // why: the middle of an island's mount: `props`, `browserClient`, `show` and `service` are the app's own
+  'Realtime: // in the island: the page rendered the newest lines, this goes on after them': 1,
   // why: the `load:` member shown without the call around it
   "Routes-And-Render-Modes: import { setRedirect } from '@ultimat3/http';": 1,
   // why: object members shown without their call, opening `meta:`; their types come from that
   // call
+  // why: one member of a route's config, shown without its call; it does not parse alone
+  'Routes-And-Render-Modes: load: async () => {': 1,
   'Routes-And-Render-Modes: meta: ({ post }) => ({ /* ... */ ld: ld.Article(post) })': 1,
   // why: object members shown without their call, opening `seo:`; they do not parse alone
   "SEO: seo: { sitemap: { extra: ['/verificar', '/estado'], lastmod: 'git' } },": 1,

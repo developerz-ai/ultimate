@@ -21,6 +21,8 @@ export interface MemoryEnqueueSeams {
 
 export interface MemoryEnqueue {
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
+  /** `JobDriver.holderIds`, for one request: none for a run a cancel is undoing, which it runs after. */
+  holderId(request: EnqueueRequest): string | undefined;
   /** True when the claim must settle `record` as expired rather than hand it out (and forgets it). */
   expired(record: JobRecord, at: number): boolean;
   /** Drop `id`'s expiry: the row ended, a body started it, or `x jobs retry` made it new work. */
@@ -213,6 +215,12 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
   };
 
   return {
+    holderId(request) {
+      if (request.id !== undefined && jobs.has(request.id)) return request.id;
+      const holder = liveByKey(request.name, request.idempotencyKey, request.tenantId);
+      return holder === undefined || stops.has(holder.id) ? undefined : holder.id;
+    },
+
     // `async` so `onConflict: 'error'` REJECTS here exactly as the pg driver's does.
     async enqueue(request) {
       // Minted HERE, before any read, as the pg driver binds `$1`: the debounce fence's stamp.

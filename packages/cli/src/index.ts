@@ -65,7 +65,6 @@ export {
   BadFlagError,
   MissingPositionalError,
   MissingSubcommandError,
-  PortInvalidError,
   UnknownCommandError,
 } from './errors';
 export type { ExecOptions, ExecResult, Runner } from './exec';
@@ -157,6 +156,7 @@ export {
   runRole,
   serveApp,
 } from './serve';
+export { PortInvalidError } from './serve-env';
 export { quoteArg } from './shell-quote';
 export type { SiteSettings } from './site-config';
 export { loadSiteSettings, publicOrigin } from './site-config';

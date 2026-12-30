@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CacheTier } from '@ultimat3/cache';
 import { lruTier, memoTier } from '@ultimat3/cache';
-import { ctxOf, runWithContext } from '@ultimat3/core';
+import { ctxOf, frozenClock, runWithContext } from '@ultimat3/core';
 import { CACHE_TIER_CHECKS, cacheTierConformance } from './cache-tier-conformance';
 import { behavesLike } from './shared-examples';
 import { testName } from './test-types';
@@ -38,6 +38,16 @@ describe(testName('unit', 'a tier that breaks the contract fails conformance'), 
       await row.run(lruTier({ rng: () => 0 }));
     });
   });
+
+  test('a tier that never lets an entry go', async () => {
+    const forever = lruTier({ rng: () => 0, clock: frozenClock(0) });
+    const expiry = check('an entry is a hit until its ttl');
+    await inRequest(async () => {
+      await expect(expiry.run(forever)).rejects.toThrow();
+      await expiry.run(lruTier({ rng: () => 0 }));
+      await expiry.run(memoTier());
+    });
+  }, 20_000);
 
   test('a tier that keeps the caller’s object by reference', async () => {
     const held = new Map<string, unknown>();

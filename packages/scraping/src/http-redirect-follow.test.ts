@@ -79,6 +79,21 @@ describe('unit · every redirect hop is screened, and the FINAL url is what is r
     return { http, calls, network };
   };
 
+  /** Bun's `fetch` opens `s3://bucket/key`, signed with the worker's own credentials. */
+  test.each(['s3://acme-private/users.json', 'ftp://acme-private/x', 'chrome://version/'])(
+    'a redirect to %s is refused whatever the list says, and never handed to fetch',
+    async (location) => {
+      for (const allowHosts of [
+        ['api.test', '*'],
+        ['api.test', 'acme-private', 'version'],
+      ]) {
+        const { http, calls } = chain([{ status: 302, location }], { allowHosts });
+        expect(await codeOf(http.request('https://api.test/feed'))).toBe('X_SCRAPE_HOST_BLOCKED');
+        expect(calls.map(({ url }) => url)).toEqual(['https://api.test/feed']);
+      }
+    },
+  );
+
   test('the platform is told NOT to follow — the default is what made the gates decorative', async () => {
     // The one assertion a test double can make about the line that matters: with `follow`, fetch
     // dials the target itself and hands back one Response, and no loop in this file ever runs.

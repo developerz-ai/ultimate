@@ -203,8 +203,9 @@ export function jobWorker(options: WorkerOptions): Worker {
               tally.count(execution);
               // `jobs_total`, beside `queue_depth` (which cannot tell drained from unclaimed). QUEUE
               // and OUTCOME only: a job-name label is unbounded in an app's vocabulary.
+              // A cancelled attempt is none of them, whatever its body threw.
               const label = JOB_OUTCOME_LABELS[execution.outcome];
-              if (label !== null) recordJob(queue, label);
+              if (label !== null && execution.cancelled !== true) recordJob(queue, label);
               // Handed back with a time on it — a retry's backoff, a sleep's wake: this worker
               // knows when the row is due, so it need not wait for a backed-off poll to find out.
               if (execution.resumeAt !== undefined) {

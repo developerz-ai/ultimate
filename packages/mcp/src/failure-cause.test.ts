@@ -15,6 +15,7 @@ import {
   UltimateError,
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
+import { registerErrorStatus, resetErrorStatus, routineRefusal } from '@ultimat3/http';
 import type { AnyMcpTool, McpCaller } from './registry';
 import { mcpServer } from './server';
 import type { McpServerInput } from './server-input';
@@ -256,6 +257,80 @@ describe('the other surfaces that answer a fixed sentence', () => {
       ['mcp.prompt-get.failed', 'info', 'X_ABORTED'],
     ]);
     expect(monitor.events).toHaveLength(0);
+  });
+});
+
+// `routineRefusal()` over HTTP is one `warn` line and no event (`errorLogLevel`). Over MCP the same
+// throw was an error line and an event in the monitor, once per call for as long as the breaker was open.
+describe('a 503 the app refuses on purpose', () => {
+  const PARTNER = 'X_PARTNER_DEGRADED';
+  const refusal = (meta?: Record<string, unknown>, code = PARTNER) =>
+    new UltimateError({
+      code,
+      cause: 'the partner breaker is open',
+      fix: 'partner.status()',
+      ...(meta === undefined ? {} : { meta }),
+    });
+  const later = { retryAfterSeconds: 30 };
+
+  beforeEach(() => registerErrorStatus({ [PARTNER]: 503, X_PARTNER_BROKEN: 500 }));
+  afterEach(resetErrorStatus);
+
+  const readResource = (error: unknown) =>
+    send(
+      {
+        tools: [],
+        resources: [
+          {
+            uri: 'app://partner',
+            name: 'partner',
+            description: 'p',
+            mimeType: 'text/plain',
+            read: raising(error),
+          },
+        ],
+      },
+      'resources/read',
+      { uri: 'app://partner' },
+    );
+  const getPrompt = (error: unknown) =>
+    send(
+      { tools: [], prompts: [{ name: 'partner', description: 'p', read: raising(error) }] },
+      'prompts/get',
+      { name: 'partner' },
+    );
+
+  test.each([
+    ['a tool', callTool, 'mcp.tool-call.failed'],
+    ['a resource', readResource, 'mcp.resource-read.failed'],
+    ['a prompt', getPrompt, 'mcp.prompt-get.failed'],
+  ] as const)('%s: one warn line that keeps the cause, and no event', async (_, ask, msg) => {
+    await ask(routineRefusal(refusal(later)));
+    const said = lines.filter((line) => line['msg'] === msg);
+    expect(said.map((line) => line['level'])).toEqual(['warn']);
+    expect(said[0]).toMatchObject({ code: PARTNER, cause: 'the partner breaker is open' });
+    expect(failures()).toEqual([]);
+    expect(monitor.events).toEqual([]);
+  });
+
+  test.each([
+    ['not marked', () => refusal(later)],
+    ['marked, with no word of when to come back', () => routineRefusal(refusal())],
+    ['marked, but a 500', () => routineRefusal(refusal(later, 'X_PARTNER_BROKEN'))],
+    [
+      'marked, with no code',
+      () => routineRefusal(Object.assign(new TypeError('boom'), { meta: later })),
+    ],
+  ])('%s: still a fault, on every surface', async (_, thrown) => {
+    for (const ask of [callTool, readResource, getPrompt]) await ask(thrown());
+    expect(failures()).toHaveLength(3);
+    expect(monitor.events).toHaveLength(3);
+  });
+
+  test('a code the caller got wrong stays the line it was, marked or not', async () => {
+    await callTool(routineRefusal(refusal(later, 'X_NOT_FOUND')));
+    expect(failures().map((line) => line['msg'])).toEqual(['mcp.tool-call.failed']);
+    expect(monitor.events).toEqual([]);
   });
 });
 

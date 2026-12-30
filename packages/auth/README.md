@@ -492,19 +492,42 @@ TOTP is pure functions over a secret and a clock; what is STORED goes through tw
 reader, `As of 2026-10`: the secret is sealed at rest, and a recovery code is consumed atomically.
 
 ```ts
-import type { Auth } from '@ultimat3/auth';
-import { enrolTotp, generateRecoveryCodes, saveTotpSecret } from '@ultimat3/auth';
+import { type Auth, confirmTotpEnrolment, enrolTotp } from '@ultimat3/auth';
+import type { Actor } from '@ultimat3/core';
 
-declare const auth: Auth;   // the `defineAuth` at the top — `enrolTotp` reads `auth.mfa.issuer`
-declare const userId: string;
+declare const auth: Auth;     // the `defineAuth` at the top — `enrolTotp` reads `auth.mfa.issuer`
+declare const actor: Actor;   // `ctx.actor`, never an id a form posted
+declare const code: string;   // the six digits the phone shows
 
-const enrolment = enrolTotp(auth, { account: 'ada@example.com' });   // issuer: auth.mfa.issuer
-// enrolment.uri    -> otpauth://…  the QR code
-await saveTotpSecret(auth, userId, enrolment.secret);                // sealed, onto x_users
+const { secret, uri } = enrolTotp(auth, { account: 'ada@example.com' });   // uri: otpauth://…  the QR code
 
-const recovery = generateRecoveryCodes();   // { codes, hashes } — show `codes` ONCE
-await auth.adapter.updateUser(userId, { recoveryCodeHashes: recovery.hashes });
+const enrolled = await confirmTotpEnrolment(auth, { actor, secret, code });
+if (enrolled === null) {
+  // Wrong or spent code. Nothing changed: ask for the next one.
+} else {
+  enrolled.cookie;          // send it: the session id was rotated, the old one is dead
+  enrolled.recoveryCodes;   // show them ONCE
+}
 ```
+
+`confirmTotpEnrolment` stores the secret sealed with ten new recovery codes, keeps the session that showed
+the code (rotated, same end) and **ends every other session of the account**, a sign-in still under way
+included. It refuses a caller with no sign-in session of their own (an API key, somebody impersonating:
+`X_UNAUTHENTICATED`).
+
+**Replacing an authenticator takes a code of the one in use**, or a password alone could swap the owner's
+phone: pass `currentCode`. Without it, or with a wrong or spent one, the call is `X_MFA_REQUIRED` and nothing
+changed: show the field and ask again. Guesses count with the sign-in's (`X_ACCOUNT_LOCKED`); hand over `ip`
+as you do to `completeMfa`. **Of two calls at once the first to write counts**, and the other hears the same
+`X_MFA_REQUIRED`: whoever is told it worked holds the phone the account has. `null` costs no recovery code.
+In a `repeatable read` transaction of yours the later one is `X_DB_SERIALIZATION_FAILURE`: run it again.
+
+| The person | `currentCode` |
+|---|---|
+| has the old phone | the six digits it shows now |
+| lost it, and is signed in | one recovery code |
+| lost it, and is signed out | two recovery codes: one signs them in (`completeMfa`), another replaces the phone. Say so where you show the codes |
+| has neither | not theirs to do alone: you check who they are, then give the account back as below |
 
 Checking a code at sign-in is `completeMfa` (below) — it opens the secret, meters the guess and
 refuses a spent code; an app does not call `verifyTotp` on a stored secret itself.
@@ -515,7 +538,7 @@ every enrolled user's second factor.
 
 | | |
 |---|---|
-| write | `saveTotpSecret(auth, userId, secret)` — refuses a secret nothing can derive a code from (`X_MFA_SECRET_INVALID`), needs the master key (`X_SEAL_KEY_MISSING`) |
+| write | `confirmTotpEnrolment` on the page a person enrols on. `saveTotpSecret(auth, userId, secret)` is the bare write, for an import or a script: it asks for no code, so for somebody `mfa.requiredFor` names it ends **every** session and drops the recovery codes. Both refuse a secret nothing can derive a code from (`X_MFA_SECRET_INVALID`) and need the master key (`X_SEAL_KEY_MISSING`) |
 | read | `openTotpSecret(stored)` — **refuses a value that is not sealed** (`X_MFA_SECRET_UNSEALED`, fix `x auth seal-mfa --json`). There is no plaintext fallback, by decision: a fallback kept "for now" is a plaintext column forever |
 | rows from before sealing | `x auth seal-mfa` once, or `sealMfaSecrets({ adapter })` on an adapter of your own — idempotent, answers `{ sealed, alreadySealed, skipped }`; each write is a compare-and-set (`adapter.replaceMfaSecret`), so a re-enrolment mid-run is `skipped`, never overwritten. `x doctor` reports how many are left |
 
@@ -560,15 +583,58 @@ evict live state, furthest from the live window first. The order is the guarante
 subject makes a step they have already spent replayable, so the subject who just authenticated is
 always the last one out.
 
-**`mfa.required` is accepted only as `false`, and that is deliberate.** The field exists and is
-typed as the literal `false`, so `required: true` is a compile error; a `true` that reaches
-`defineAuth` from JavaScript or from JSON — where the type cannot — is refused at boot with
-`X_CONFIG_INVALID` naming the key, never an unknown-key error and never a silent accept. Nothing
-read it: both credential paths branch on `user.mfaSecret` alone, so an un-enrolled user was handed
-a full session under a config that read as "this deployment requires a second factor". Enforcing it
-at `login()` instead is a lockout — `actorFromUser` degrades only a user who HAS a secret, and this
-package ships no enrolment route to send the rest to. Gate it in your own sign-in handler —
-`if (user.mfaSecret === null)` send them to `enrolTotp` before you call `createSession`.
+**Who must have an authenticator: `mfa.requiredFor`, `As of 2026-12`.** Your app says who, everybody,
+whoever holds a role, whoever's org switched it on, and auth holds them to it:
+
+```ts
+import { type AuthUser, defineAuth, memoryAuthAdapter, owesMfaEnrolment } from '@ultimat3/auth';
+import type { Actor } from '@ultimat3/core';
+
+declare function orgRequiresMfa(orgId: string | null): Promise<boolean>; // your own switch, cached
+
+export const auth = defineAuth({
+  adapter: memoryAuthAdapter(),
+  mfa: { requiredFor: (user: AuthUser) => orgRequiresMfa(user.orgId) },
+});
+
+/** At the top of your signed-in pages: where this person must go first, if anywhere. */
+export const mustVisit = (actor: Actor | null): string | null =>
+  owesMfaEnrolment(actor) ? '/account/security?required=1' : null;
+```
+
+| Somebody it names | |
+|---|---|
+| who has no authenticator | is signed in, at every door (password, mailed link, provider, passkey), with **no role, permission or scope**: every `can()` denies them. `id`, `orgId` and `sessionId` are there, for the enrolment page. `owesMfaEnrolment(actor)` is `true` |
+| who is held back that way | adds no other way in: registering a passkey, `issueApiKey` and approving an OAuth or device grant are `X_FORBIDDEN` until they have enrolled |
+| who enrols (`confirmTotpEnrolment`) | goes on in the one session that showed the code. Every other one ends, those opened before you switched the rule on included |
+| who has one | is never asked about; `X_MFA_REQUIRED` and `completeMfa` as below |
+
+It is asked at each sign-in and on **every request** of somebody without an authenticator, so a switch
+counts at the next request: answer from the row or from something cached. Only `false` lets them past. A
+**live socket** hears of the switch when it next re-checks its credential: within five minutes, sooner with
+`configureAuthenticator(resolve, { credentialTtlMs })`. A rule that throws fails the request, but an open
+socket keeps what it had and asks again, until `reauthFailureLimitMs` if you set it there too.
+
+The action they enrol with takes `policy: signedIn()` from `@ultimat3/policy`: any person signed in,
+whatever they hold. `can()` and `canActor()` refuse exactly these people, and `allow()` lets strangers in.
+A page that checks nothing but "signed in" still opens for them: send them away from it with
+`owesMfaEnrolment`. A passkey does not count as the authenticator: answer `false` for whom it is enough.
+
+**What it protects, and what it does not.** Once the owner has enrolled, whoever knows the password has
+nothing: no session, passkey, key or grant made while held back. Until then the password is all the account
+has:
+
+| Not covered | What to do |
+|---|---|
+| **The first to enrol wins.** Whoever has the password and enrols before the owner has the account; the owner is signed out, or told so if both were at it, and asked for a code they never set up | mail a link and enrol from there, so it takes the inbox too; mail the owner when an authenticator is added. To give an account back: clear `mfaSecret` and `recoveryCodeHashes`, reset the password, remove its passkeys and keys |
+| Passkeys, API keys, grants and linked providers made **before** they enrolled, by a session the rule did not hold back | show them on the enrolment page (`listPasskeys`, `listApiKeys`) and let the owner remove what they do not know |
+| Sessions of people who **already** had an authenticator when you switched the rule on | they are asked for nothing. End older ones once: `revokeSessionsCreatedBefore`, `revokeOrgSessions` |
+| Your own actions that write a credential, a role or an email address | give them a `can()`, or refuse `owesMfaEnrolment(actor)`. So does an app that reads roles from a table of its own, before it adds them |
+| Your own page that **turns the authenticator off** or makes **new recovery codes** (`updateUser`): a session older than the authenticator may press it, and a new recovery code replaces the phone | have them sign in again first, and go on only in the session `completeMfa` answers: it checks, spends and throttles the code |
+| Somebody nobody requires who enrols through `saveTotpSecret` | their other sessions stand with full power, one opened by whoever knows the password too: use `confirmTotpEnrolment`, which ends them |
+
+`mfa.required` accepts only `false`. A `true`, from JavaScript or JSON where the type cannot stop it, is
+`X_CONFIG_INVALID` at boot: refusing the sign-in itself would lock out for good whoever has none yet.
 
 **The second leg of login is `completeMfa`, `As of 2026-10`.** `login()` and
 `completeOAuthLogin()` throw `X_MFA_REQUIRED` before any session exists, and the error's
@@ -910,10 +976,10 @@ lowercase, nothing else. Call it before `findUserByEmail`/`createUser` in any lo
 own, and key any bucket of your own with it — `accountKey` does.
 
 Every member of the seam is required — an adapter missing one is a compile error, never a runtime
-refusal — except those `adapter.ts` declares with a `?`. Five of them have a fallback:
+refusal — except those `adapter.ts` declares with a `?`. Six of them have a fallback:
 `getSessionWithUser(id)` and `findUsersByIds(ids)` (`As of 2026-11`), and
-`findVerification(purpose, identifier, tokenHash)`, `replacePasswordHash(userId, expected, next)`
-and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
+`findVerification(purpose, identifier, tokenHash)`, `replacePasswordHash(userId, expected, next)`,
+`replaceSecondFactor(userId, expected, next)` and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
 `getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
 it replaces (`getSession`, then `findUserById`) when not, so an adapter written before it still
@@ -934,12 +1000,13 @@ account ([wiki](../../wiki/Auth.md#member-invites)). An adapter that wraps one o
 links elsewhere replaces both members: with the inherited `findVerification`, an invite that is refused
 has spent its link.
 
-The last two, and the third argument of `updateUser`, each make one step of what a race could split.
+The last three, and the third argument of `updateUser`, each make one step of what a race could split.
 Without them the same reads and writes run one after another, and what lands between two is not seen.
 
 | Member | What it closes |
 |---|---|
 | `replacePasswordHash` | a sign-in that stores a stronger hash writes it only over the hash it checked, so it cannot undo a reset. Never wait for a row somebody holds, answer `false`: the next sign-in stores it (`for no key update skip locked`) |
+| `replaceSecondFactor` | the secret and its recovery codes are written together, only while the row holds the secret that was read, `null` for none: of two people adding an authenticator at once the first counts and the other is told. Wait for a row somebody holds (`mfa_secret is not distinct from $1`). Without it `replaceMfaSecret` decides a replacement, and a first one reads the row again before it writes |
 | `removeFromOrg` | the membership ends together with the person's own API keys for that org, and for any org they were in before it |
 | `updateUser(id, patch, { orgId })` | the patch is written only while the row is in that org, else `null`: an SSO sign-in and an accepted invite each judged on it what they write |
 
@@ -952,7 +1019,8 @@ sign-in writes its session, then reads the account; a reset or `disableUser` wri
 the sessions it finds. Each does so once its own write is committed, so whichever comes second sees the
 first. Inside a `withTransaction` that is after the outermost COMMIT, whoever opened it: the second sweep
 spares what the same transaction opened after the change, so an action may reset the password and sign the
-person in. A transaction `withTransaction` did not open cannot be seen: a `BEGIN` of your own, another
+person in. `withTransaction` answers once that sweep has listed the sessions, or after two seconds: whoever
+is told that the reset is done signs in after the list, and is not on it. A transaction `withTransaction` did not open cannot be seen: a `BEGIN` of your own, another
 library's. Around a reset there, call `revokeUserSessions` once it has committed. An adapter of your own
 resolves its client per call, as `postgresAuthAdapter()` does: one built over the transaction's handle can
 send nothing after the commit, and the look it owes is a logged failure.
@@ -1424,6 +1492,7 @@ const routes = identityProviderRoutes(auth, {
 | One answer completes once: claimed in `auth.totpReplay` (the shared replay store) until it expires | replay across replicas |
 | DOCTYPE, entities, processing instructions refused by the reader | XXE, billion laughs |
 | An address is verified only inside `emailDomains` (exact; list subdomains); outside, it can neither link nor create an account. `trustEmail: true` with no domains does not compile, and refuses at construction (`X_CONFIG_INVALID`) | an IdP's admin can assert ANY address — unbound, one tenant's IdP signs in as another tenant's verified user |
+| `honourSessionEnd: true` (`As of 2026-12`, default off): a sign-in through this IdP ends at the assertion's `SessionNotOnOrAfter` when that is sooner than `session.absoluteTtlMs` — through the second factor and every rotation too, the cookie's `Max-Age` with it. One already past is refused (`meta.check: 'expired'`). An `IdentityProvider` of your own says the same with `VerifiedIdentity.sessionEndsAt` | somebody disabled at the IdP is out when its session ends, not 30 days later |
 | Transient NameIDs refused | linked by a per-login id, every sign-in is a stranger |
 | Encrypted assertions refused (`meta.check: 'encrypted'`) | not supported |
 
@@ -1480,7 +1549,7 @@ export const next = page.hasMore ? await listOrgApiKeys(auth, orgId, { after: pa
 | `status: 'active'` | is about the key. A key whose owner is disabled is still refused at `verifyApiKey` |
 | authorization | none: it lists the org it is given, as `listOrgUsers` does. Your policy runs first |
 | a cursor from another org | `X_CURSOR_INVALID` |
-| an adapter of your own | implements `listApiKeysByOrg(orgId, { after, limit })`, optional on the seam: without it the call is `X_NOT_IMPLEMENTED`, everything else works. `authAdapterConformance` holds it |
+| an adapter of your own | may implement `listApiKeysByOrg(orgId, { after, limit })`, which `authAdapterConformance` holds. Without it the same pages are cut from `listApiKeys(orgId)`, every key of the org read for each (`As of 2026-12`; it was `X_NOT_IMPLEMENTED`) |
 
 Quotas, projects and delegation are your app's: keep them in a table keyed on the key's `id`. **Moving
 off your own key table:** a side table that only named keys becomes one `update`; a table that held the

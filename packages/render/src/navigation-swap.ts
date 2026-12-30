@@ -6,6 +6,7 @@
  */
 
 import { disposeIslands } from './island-dispose';
+import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
 import { NAVIGATION_PERSIST_ATTRIBUTE } from './navigation-rules';
 
 const STYLESHEET = 'link[rel~="stylesheet"]';
@@ -52,6 +53,28 @@ export function missingStylesheets(doc: Document, next: Document): readonly stri
 }
 
 /**
+ * Whether `el` loaded, once `place` put it in the document. The browser bounds neither: a sheet or
+ * a script whose connection stalled settles never, the navigation stayed in flight behind it, and
+ * every later `refresh()` yielded to that.
+ */
+function loads(
+  el: HTMLLinkElement | HTMLScriptElement,
+  place: () => void,
+  waitMs: number,
+): Promise<boolean> {
+  return new Promise((done) => {
+    const settle = (loaded: boolean) => (): void => {
+      clearTimeout(timer);
+      done(loaded);
+    };
+    const timer = setTimeout(settle(false), waitMs);
+    el.onload = settle(true);
+    el.onerror = settle(false);
+    place();
+  });
+}
+
+/**
  * Resolves once every sheet loaded OR failed — a missing sheet must not hang the navigation — to
  * whether ALL of them loaded. A failed one leaves the head (a later navigation asks for it again
  * rather than trusting a dead link); the caller decides what an unstyled answer becomes. Each sheet
@@ -61,23 +84,21 @@ export async function loadStylesheets(
   doc: Document,
   hrefs: readonly string[],
   owned: WeakSet<Element>,
+  waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<boolean> {
   const loaded = await Promise.all(
-    hrefs.map(
-      (href) =>
-        new Promise<boolean>((done) => {
-          const link = doc.createElement('link');
-          link.rel = 'stylesheet';
-          link.href = href;
-          link.onload = () => done(true);
-          link.onerror = () => {
-            link.remove();
-            done(false);
-          };
-          doc.head.append(link);
-          owned.add(link);
-        }),
-    ),
+    hrefs.map(async (href) => {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      const place = (): void => {
+        doc.head.append(link);
+        owned.add(link);
+      };
+      const arrived = await loads(link, place, waitMs);
+      if (!arrived) link.remove();
+      return arrived;
+    }),
   );
   return loaded.every(Boolean);
 }
@@ -110,6 +131,7 @@ export async function runScripts(
   scripts: readonly HTMLScriptElement[],
   ran: Set<string>,
   place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void,
+  waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
   for (const inert of scripts) {
     if (!executes(inert)) continue;
@@ -127,12 +149,11 @@ export async function runScripts(
       continue;
     }
     fresh.async = false;
-    await new Promise<void>((done) => {
-      fresh.onload = () => done();
-      fresh.onerror = () => done();
+    const put = (): void => {
       place(fresh, inert);
       ran.add(url);
-    });
+    };
+    await loads(fresh, put, waitMs);
   }
 }
 

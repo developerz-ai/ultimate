@@ -203,4 +203,6 @@ export const TIER_4_ERROR_STATUS = {
   X_MCP_ELICITATION_URL_INVALID: 500,
   // @ultimat3/pwa — the push endpoint is held by another person
   X_PWA_PUSH_ENDPOINT_HELD: 409,
+  // @ultimat3/ai — an agent run stopped to wait for the answer of a deferred tool
+  X_AGENT_PARKED: 409,
 } satisfies Readonly<Record<string, number>>;

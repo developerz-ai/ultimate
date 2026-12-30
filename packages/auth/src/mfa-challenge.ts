@@ -13,13 +13,10 @@ import {
 } from '@ultimat3/core';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, mfaChallengeInvalid, mfaCodeRejected, mfaRequired } from './errors';
-import { openLoginAttempt } from './login-attempt';
-import { recoveryCodeHash, TOTP_DIGITS, verifyTotp } from './mfa';
-import { openTotpSecret } from './mfa-secret';
 import { keepOnlyIf, passwordHashOf } from './password-proof';
 import { resolveActor } from './policy-bridge';
-import { accountKey } from './rate-limit';
-import { createSession, sessionCookie } from './session';
+import { hasAuthenticator, proveSecondFactor, sameFactor } from './second-factor';
+import { createSession, signInCookie } from './session';
 import { sha256Hex } from './tokens';
 
 /** Bound into the seal's tag: a value sealed for anything else does not open as a challenge. */
@@ -39,6 +36,8 @@ interface MfaChallenge {
    * previous release sealed, which is five minutes old at most and finishes as it did there.
    */
   readonly passwords?: readonly string[] | undefined;
+  /** When the session this finishes must end; absent, the policy alone says. */
+  readonly sessionEndsAtMs?: number | undefined;
 }
 
 /**
@@ -58,6 +57,11 @@ export interface MfaChallengeOptions {
    * when nothing can have changed it since.
    */
   readonly passwordHashes?: readonly (string | null)[] | undefined;
+  /**
+   * The end the first leg's identity provider set for the session (`VerifiedIdentity.sessionEndsAt`).
+   * Sealed in, because the session is minted by the second leg, which knows nothing else of the first.
+   */
+  readonly sessionEndsAt?: Date | undefined;
 }
 
 /**
@@ -70,14 +74,18 @@ export async function mfaChallengeRequired(
   auth: Auth,
   userId: string,
   keys: SealKeySource = {},
-  { passwordHashes: proven }: MfaChallengeOptions = {},
+  { passwordHashes: proven, sessionEndsAt }: MfaChallengeOptions = {},
 ): Promise<AuthError> {
   const held = proven ?? [(await auth.adapter.findUserById(userId))?.passwordHash ?? null];
+  const sessionEndsAtMs = sessionEndsAt?.getTime();
+  const expiresAtMs = auth.clock.now().getTime() + MFA_CHALLENGE_TTL_MS;
   const challenge: MfaChallenge = {
     userId,
     nonce: randomHex(16),
-    expiresAtMs: auth.clock.now().getTime() + MFA_CHALLENGE_TTL_MS,
+    // Never past the session it is for: finished later, it would mint one that is already over.
+    expiresAtMs: Math.min(expiresAtMs, sessionEndsAtMs ?? expiresAtMs),
     passwords: [...new Set(held.map(passwordDigest))],
+    ...(sessionEndsAtMs === undefined ? {} : { sessionEndsAtMs }),
   };
   return mfaRequired(
     await seal(JSON.stringify(challenge), { ...keys, purpose: MFA_CHALLENGE_PURPOSE }),
@@ -101,7 +109,7 @@ async function openChallenge(
     throw mfaChallengeInvalid();
   }
   if (!isJsonObject(parsed)) throw mfaChallengeInvalid();
-  const { userId, nonce, expiresAtMs, passwords } = parsed;
+  const { userId, nonce, expiresAtMs, passwords, sessionEndsAtMs } = parsed;
   if (typeof userId !== 'string' || typeof nonce !== 'string' || typeof expiresAtMs !== 'number') {
     throw mfaChallengeInvalid();
   }
@@ -109,7 +117,10 @@ async function openChallenge(
   // by asking the question the way round that fails closed.
   if (!(auth.clock.now().getTime() < expiresAtMs)) throw mfaChallengeInvalid();
   if (passwords !== undefined && !isDigests(passwords)) throw mfaChallengeInvalid();
-  return { userId, nonce, expiresAtMs, passwords };
+  if (sessionEndsAtMs !== undefined && typeof sessionEndsAtMs !== 'number') {
+    throw mfaChallengeInvalid();
+  }
+  return { userId, nonce, expiresAtMs, passwords, sessionEndsAtMs };
 }
 
 export interface CompleteMfaOptions extends SealKeySource {
@@ -118,18 +129,12 @@ export interface CompleteMfaOptions extends SealKeySource {
   readonly userAgent?: string | null | undefined;
 }
 
-/** What an authenticator app shows, once the spaces a person types are gone. */
-const TOTP_SHAPE = new RegExp(`^[0-9]{${TOTP_DIGITS}}$`);
-
 /**
  * Finish a sign-in that stopped at `X_MFA_REQUIRED`: the challenge from `error.meta.challenge`
  * and either the six digits or one recovery code. Answers what `login()` answers.
  *
- * The guess is RESERVED before the code is looked at, against the account, the address and the
- * tenant — the buckets a password guess spends — so six digits are worth `maxAttempts` tries per
- * window and no more, and a wrong code is followed by `X_ACCOUNT_LOCKED`. A code is good once:
- * a TOTP step is claimed in `auth.totpReplay` and a recovery code is consumed by the adapter, each
- * in one atomic step, so two requests carrying one code cannot both finish, on any replica.
+ * The guess is metered with the password's (`proveSecondFactor`), so six digits are worth `maxAttempts`
+ * tries per window and no more, and a wrong code is followed by `X_ACCOUNT_LOCKED`. A code is good once.
  */
 export async function completeMfa(
   auth: Auth,
@@ -139,7 +144,7 @@ export async function completeMfa(
 ): Promise<LoginResult> {
   const challenge = await openChallenge(auth, challengeToken, options);
   const user = await auth.adapter.findUserById(challenge.userId);
-  if (user === null || user.disabledAt !== null || user.mfaSecret === null) {
+  if (user === null || user.disabledAt !== null || !hasAuthenticator(user)) {
     throw mfaChallengeInvalid();
   }
   const held = passwordDigest(user.passwordHash);
@@ -147,59 +152,31 @@ export async function completeMfa(
     throw mfaChallengeInvalid();
   }
 
-  // Before anything is reserved: a stored value that is not sealed is the deployment's fault,
-  // not a guess, and it is refused (`X_MFA_SECRET_UNSEALED`) rather than read.
-  const secret = await openTotpSecret(user.mfaSecret, options);
+  if ((await proveSecondFactor(auth, user, code, options)) !== 'proven') throw mfaCodeRejected();
 
-  const ip = options.ip ?? null;
-  const attempt = await openLoginAttempt(auth, accountKey(user.email), ip);
-  await attempt.reserveOrg(user.orgId);
-
-  const presented = typeof code === 'string' ? code.replaceAll(' ', '') : '';
-  if (TOTP_SHAPE.test(presented)) {
-    const now = auth.clock.now();
-    const verdict = verifyTotp({ secret, code: presented, at: now });
-    // Only a code that verified claims its step, so a wrong guess never writes.
-    if (!verdict.ok || verdict.step === null) throw mfaCodeRejected();
-    let claimed: boolean;
-    try {
-      claimed = await auth.totpReplay.claim(user.id, verdict.step, now);
-    } catch (thrown) {
-      // A store that is down reached no verdict, so the guess is not counted as a wrong one.
-      await attempt.release();
-      throw thrown;
-    }
-    // `=== true`: an answer that is anything else is not evidence the step was unspent.
-    if (claimed !== true) throw mfaCodeRejected();
-  } else {
-    let consumed: boolean;
-    try {
-      consumed = await auth.adapter.consumeRecoveryCode(user.id, recoveryCodeHash(presented));
-    } catch (thrown) {
-      // A store that is down reached no verdict, so the guess is not counted as a wrong one.
-      await attempt.release();
-      throw thrown;
-    }
-    if (!consumed) throw mfaCodeRejected();
-  }
-  await attempt.succeed();
-
+  const { sessionEndsAtMs } = challenge;
+  const endsAt = sessionEndsAtMs === undefined ? undefined : new Date(sessionEndsAtMs);
   const issued = await createSession(auth.sessions, {
     userId: user.id,
-    ip,
+    ip: options.ip ?? null,
     userAgent: options.userAgent,
     mfaSatisfied: true,
+    absoluteExpiresAt: endsAt,
   });
-  // After the session, for the reason `login` asks there: a reset may have landed since the read.
+  // After the session, for the reason `openSignIn` asks there: a reset may have landed since the read, or
+  // the owner put another authenticator in the place of the one this code was of.
   await keepOnlyIf(auth, issued, async () => {
-    const now = passwordHashOf(await auth.adapter.findUserById(user.id));
+    const row = await auth.adapter.findUserById(user.id);
+    const now = passwordHashOf(row);
     const same = now !== undefined && timingSafeEqual(passwordDigest(now), held);
-    if (!same) throw mfaChallengeInvalid();
+    if (!same || row === null || !sameFactor(row.mfaSecret, user.mfaSecret)) {
+      throw mfaChallengeInvalid();
+    }
   });
   return {
     actor: resolveActor({ kind: 'user', user, session: issued.session }),
     session: issued.session,
     token: issued.token,
-    cookie: sessionCookie(issued.token, auth.sessions.policy),
+    cookie: signInCookie(issued, auth.sessions, endsAt),
   };
 }

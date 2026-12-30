@@ -12,6 +12,7 @@ export const SHIPPED_GUARD_NAMES = [
   'fixture-in-image',
   'focus-visible',
   'frozen-clock-limit',
+  'hardcoded-secret',
   'image-dimensions',
   'image-excluded-import',
   'internal-href',

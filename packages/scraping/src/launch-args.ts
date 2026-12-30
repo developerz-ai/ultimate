@@ -1,8 +1,10 @@
-// The argument list a launched browser gets: the caller's own, then the exit. The exit is the
-// session's — the driver's `proxy` or the run's `egress` — so it is appended LAST and a caller
-// switch that would decide the route instead is refused rather than ranked.
+// The argument list a launched browser gets: the caller's own, then the exit, or the host list when
+// there is none. The exit is the session's — the driver's `proxy` or the run's `egress` — so it is
+// appended LAST and a caller switch that would decide the route instead is refused, never ranked.
 
+import type { HostRule } from '@ultimat3/core';
 import { launchArgsInvalid } from './error-throws-session';
+import { HOST_MAP_SWITCHES, hostResolverRules } from './host-resolver-rules';
 
 /**
  * Every switch Chrome reads a proxy decision from. Matched on the switch NAME, case-folded and
@@ -26,14 +28,14 @@ const switchName = (arg: string): string | undefined => {
 };
 
 /**
- * `undefined` when the launch carries no args at all — the launcher's own defaults stay untouched
- * then. Refused with `X_SCRAPE_LAUNCH_ARGS_INVALID` before anything starts: a browser launched on a
+ * Refused with `X_SCRAPE_LAUNCH_ARGS_INVALID` before anything starts: a browser launched on a
  * second route is a session that reports one exit and leaves the worker by another.
  */
 export function launchArgs(
   callerArgs: unknown,
   proxyArg: string | undefined,
-): string[] | undefined {
+  allowHosts: readonly HostRule[],
+): string[] {
   if (callerArgs !== undefined) {
     if (!Array.isArray(callerArgs) || !callerArgs.every((arg) => typeof arg === 'string')) {
       throw launchArgsInvalid('is not an array of strings', false);
@@ -55,6 +57,11 @@ export function launchArgs(
   // down for a proxied session. Subtracting the implicit rule sends them through the exit too.
   if (proxyArg !== undefined) {
     args.push(`--proxy-server=${proxyArg}`, PROXY_LOOPBACK_TOO);
+    // The exit resolves the names, and its own has to resolve here: no resolver rules.
+    return args;
   }
-  return args.length === 0 ? undefined : args;
+  const mapped = args.some((arg) => HOST_MAP_SWITCHES.has(switchName(arg) ?? ''));
+  const rules = mapped ? '' : hostResolverRules(allowHosts);
+  if (rules !== '') args.push(`--host-resolver-rules=${rules}`);
+  return args;
 }

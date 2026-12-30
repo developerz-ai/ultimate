@@ -55,13 +55,35 @@ describe('finished · every-shape-gates', () => {
     expect(row.findings[0]?.cause).toContain('ended failure on main: u1');
   });
 
-  test('a cancelled job is no evidence either', async () => {
+  test('a job that met its time limit ends cancelled, and no older green stands in for it', async () => {
     const gh = fakeGh({
       'run list': runs,
       'run view 2': jobs({ api: 'cancelled' }),
       'run view 1': jobs({ api: 'success' }),
     });
-    expect((await shapesRow(['api'], '/', gh)).verdict).toBe('green');
+    const row = await shapesRow(['api'], '/', gh);
+    expect(row.verdict).toBe('red');
+    expect(row.findings[0]?.cause).toContain('ended cancelled on main: u2');
+  });
+
+  test('a sampled shape is read off the last release commit, twenty pushes back', async () => {
+    const between = Array.from({ length: 20 }, (_, at) => ({
+      databaseId: 100 + at,
+      url: `p${at}`,
+    }));
+    const gh = fakeGh({
+      'run list': [...between, { databaseId: 7, url: 'release' }],
+      'run view 7': jobs({ saas: 'success' }),
+      'run view': jobs({ api: 'success' }),
+    });
+    const seen: string[] = [];
+    const row = await shapesRow(['api', 'saas'], '/', (args, root) => {
+      seen.push(args.join(' '));
+      return gh(args, root);
+    });
+    expect(row.verdict).toBe('green');
+    const limit = /--limit (\d+)/.exec(seen[0] ?? '')?.[1];
+    expect(Number(limit)).toBeGreaterThan(between.length);
   });
 
   test('a shape no run carries is red', async () => {

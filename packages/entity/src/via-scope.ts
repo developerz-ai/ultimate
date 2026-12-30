@@ -5,12 +5,12 @@
 
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
-import { isGroup, orMembers, type ViaValue, viaValue } from './predicate-node';
+import { isGroup, isHop, orMembers, type ViaValue, viaValue } from './predicate-node';
 import { viaTarget } from './predicate-screen';
 import { getEntity } from './registry';
 import { type Predicate, type QueryPlan, scopedPlan } from './tenancy';
 
-/** Every `via` value this file planned. A driver compiles no other: one built by hand is refused. */
+/** Every hop's value this file planned. A driver compiles no other: one built by hand is refused. */
 const scoped = new WeakSet<ViaValue>();
 
 /** Whether `value` went through `scopeVias` — the drivers' check before they compile a hop. */
@@ -29,7 +29,7 @@ const assertReachable = (source: EntityCore, target: EntityCore, operation: stri
   if (described?.shared !== undefined || described?.global !== undefined) return;
   throw new EntityError({
     code: 'X_TENANCY_UNSCOPED',
-    cause: `${source.$name}.${operation}() reaches ${target.$name} through a via hop, and ${target.$name} has no tenant column and no declared reason for having none — the hop would read every tenant's rows`,
+    cause: `${source.$name}.${operation}() reaches ${target.$name} through a hop, and ${target.$name} has no tenant column and no declared reason for having none — the hop would read every tenant's rows`,
     fix: `entity('${target.$name}', { shared: '<why its rows hang off a tenant row>', … })   # or global: '<why every tenant reads them>'; rows a tenant owns: orgId: uuid().tenant() in its columns, then x db gen "${target.$name} tenant"`,
   });
 };
@@ -43,7 +43,7 @@ const scopeLevel = (
     if (isGroup(predicate)) {
       return { ...predicate, value: scopeLevel(source, orMembers(predicate), operation) };
     }
-    if (predicate.op !== 'via') return predicate;
+    if (!isHop(predicate)) return predicate;
     const target = viaTarget(source, predicate);
     assertReachable(source, target, operation);
     const hop = viaValue(predicate);
@@ -74,4 +74,4 @@ export const scopeVias = <Row>(
   return { ...plan, where: scopeLevel(entity as EntityCore, plan.where, operation) };
 };
 
-const hasNode = (predicate: Predicate): boolean => isGroup(predicate) || predicate.op === 'via';
+const hasNode = (predicate: Predicate): boolean => isGroup(predicate) || isHop(predicate);

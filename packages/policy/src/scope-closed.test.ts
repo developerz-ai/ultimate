@@ -1,0 +1,157 @@
+// `closedNode`, through the door every read uses: what `policyScope` hands down for a comparison the caller
+// has no value for. No row, whichever operator and however deep; `neq` alone as it was written.
+
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { resetInstrumentation, subscribe, userActor } from '@ultimat3/core';
+import { clearPermissions, definePermissions } from './permissions';
+import { can } from './policy';
+import { clearRoles, defineRoles } from './roles';
+import {
+  policyScope,
+  resetScopeWarnings,
+  SCOPE_NO_VALUE,
+  type ScopeCondition,
+  type ScopeNode,
+  scoped,
+} from './scope';
+import { testActor } from './test-kit';
+
+beforeEach(() => {
+  clearPermissions();
+  clearRoles();
+  definePermissions(['post:read'] as const);
+  defineRoles({ member: { grants: ['post:read'] } });
+});
+
+afterAll(() => {
+  clearPermissions();
+  clearRoles();
+});
+
+const member = () => testActor('m1', { roles: ['member'], orgId: 'org-1' }).actor;
+
+/**
+ * `value: actor?.orgId` is how a scope is written, and an actor in no org has none. What each operator
+ * made of that differed: `eq` was "no row" in SQL and "every empty column" on a live screen, `neq` was
+ * every row with a value and `in: [undefined]` every row without one, everywhere. A caller who lacks
+ * the fact a scope compares is admitted to nothing by that comparison. `neq` alone stands until a major.
+ */
+describe('a condition with no value to compare admits no row', () => {
+  const nobody: ScopeCondition = { column: 'orgId', op: 'in', value: [] };
+  // Core's own constructor: `testActor` writes `orgId: null`, a value no typed actor carries.
+  const orgless = () => userActor({ id: 'm2', roles: ['member'] });
+  const asked = (node: ScopeNode) =>
+    policyScope(
+      scoped(can('post:read'), () => [node]),
+      member(),
+    );
+
+  test('an actor without the fact the scope compares', () => {
+    const rule = scoped(can('post:read'), (actor) => [
+      { column: 'orgId', op: 'eq', value: actor?.orgId },
+    ]);
+    expect(policyScope(rule, orgless())).toEqual([nobody]);
+    expect(policyScope(rule, null)).toEqual([nobody]);
+    expect(policyScope(rule, member())).toEqual([{ column: 'orgId', op: 'eq', value: 'org-1' }]);
+  });
+
+  test.each(['eq', 'in', 'gt', 'gte', 'lt', 'lte'] as const)(
+    '%s, with undefined and with no value written at all',
+    (op) => {
+      expect(asked({ column: 'orgId', op, value: undefined })).toEqual([nobody]);
+      expect(asked({ column: 'orgId', op })).toEqual([nobody]);
+    },
+  );
+
+  test('in a list, the member that is missing is left out and the others stand', () => {
+    expect(asked({ column: 'orgId', op: 'in', value: [undefined] })).toEqual([nobody]);
+    expect(asked({ column: 'orgId', op: 'in', value: [undefined, 'org-2', null] })).toEqual([
+      { column: 'orgId', op: 'in', value: ['org-2', null] },
+    ]);
+  });
+
+  test('at every depth: in an or, an and, and behind a hop', () => {
+    const missing: ScopeNode = { column: 'orgId', op: 'gt', value: undefined };
+    const via = { column: 'authorId', entity: 'friendships', target: 'friendId' };
+    expect(asked({ or: [missing, { and: [missing] }, { via, where: [missing] }] })).toEqual([
+      { or: [nobody, { and: [nobody] }, { via, where: [nobody] }] },
+    ]);
+  });
+
+  /**
+   * `none` is no scope node, and the type refuses it. Handed over past the type, "no row of the blocks
+   * matches" is true of every row: a rewrite that is safe above it opens everything below it, and hides
+   * the `undefined` entity refuses there. So the whole hop admits nobody.
+   */
+  test('under a negated hop the hop itself admits no row, never every row', () => {
+    const none = { column: 'authorId', entity: 'blocks', target: 'blockedId' };
+    const hop = (where: readonly unknown[]) => ({ none, where }) as unknown as ScopeNode;
+    const missing = { column: 'byId', op: 'eq', value: undefined };
+    const listed = { column: 'byId', op: 'in', value: ['m1', undefined] };
+    const via = { column: 'byId', entity: 'people', target: 'id' };
+    for (const where of [
+      [missing],
+      [{ ...missing, op: 'neq' }],
+      [listed],
+      [{ or: [{ column: 'byId', op: 'eq', value: 'm1' }, missing] }],
+      [{ and: [missing] }],
+      [{ via, where: [missing] }],
+      [{ none, where: [missing] }],
+    ]) {
+      expect(asked(hop(where))).toEqual([{ or: [] }]);
+    }
+    const complete = [
+      { column: 'byId', op: 'eq', value: 'm1' },
+      { column: 'endedAt', op: 'is-null' },
+    ];
+    const handed = asked(hop(complete));
+    expect(handed as unknown).toEqual([{ none, where: complete }]);
+    expect(Object.isFrozen(handed?.[0])).toBe(true);
+  });
+
+  test('neq is handed on as it was written, at every depth: a public page keeps the rows it shows', () => {
+    const missing: ScopeNode = { column: 'orgId', op: 'neq', value: undefined };
+    for (const node of [
+      missing,
+      { column: 'orgId', op: 'neq' },
+      { or: [{ and: [missing] }] },
+    ] as const) {
+      const handed = asked(node);
+      expect(handed).toStrictEqual([node]);
+      expect(Object.isFrozen(handed?.[0])).toBe(true);
+    }
+  });
+
+  test('neq is said once per rule, with the edit that keeps its rows; eq and in are not', () => {
+    resetScopeWarnings();
+    const said: Readonly<Record<string, unknown>>[] = [];
+    subscribe('log.record', ({ payload }) => {
+      if (payload.message === SCOPE_NO_VALUE) said.push(payload.fields);
+    });
+    const with$ = (op: 'eq' | 'neq') =>
+      scoped(can('post:read'), (actor) => [{ column: 'ownerId', op, value: actor?.id }]);
+    policyScope(with$('eq'), null, 'feed');
+    const others = with$('neq');
+    policyScope(others, member(), 'feed');
+    expect(said).toEqual([]);
+    for (let time = 0; time < 3; time += 1) policyScope(others, null, 'feed');
+    expect(said).toMatchObject([{ rule: others.label, reader: 'feed', column: 'ownerId' }]);
+    expect(String(said[0]?.['cause'])).toContain('every row whose ownerId is not empty');
+    expect(String(said[0]?.['fix'])).toContain(
+      'actor === null ? [{ column: "ownerId", op: \'is-not-null\' }] :',
+    );
+    resetInstrumentation();
+  });
+
+  test('null is a value: it still asks for the rows whose column is empty, or is not', () => {
+    for (const op of ['eq', 'neq'] as const) {
+      const empty: ScopeCondition = { column: 'orgId', op, value: null };
+      expect(asked(empty)).toEqual([empty]);
+    }
+    const list: ScopeCondition = { column: 'orgId', op: 'in', value: [null] };
+    expect(asked(list)).toEqual([list]);
+    for (const op of ['is-null', 'is-not-null'] as const) {
+      expect(asked({ column: 'orgId', op })).toEqual([{ column: 'orgId', op }]);
+    }
+  });
+});

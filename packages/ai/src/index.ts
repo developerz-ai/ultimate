@@ -11,6 +11,7 @@ export type {
   AgentCheckpoint,
   AgentContinuation,
   AgentRun,
+  AgentToolContinuation,
   AgentTranscript,
 } from './agent-continue';
 export {
@@ -27,9 +28,12 @@ export type {
   AgentTurn,
   AgentVarsArgs,
 } from './agent-def';
+export type { AgentParked } from './agent-deferred';
+export { parkedOf } from './agent-deferred';
 export {
   AgentContextExhaustedError,
   AgentDeadlineError,
+  AgentParkedError,
   AgentToolLoopError,
   AgentToolUndeclaredError,
   AgentTranscriptInvalidError,
@@ -136,7 +140,7 @@ export {
 export type { HiveDef, HiveSplitArgs } from './hive';
 export { hive } from './hive';
 export type { HiveMember, HiveMemberError, HiveOutput, HiveResult } from './hive-result';
-export type { InProcessToolDef } from './in-process-tool';
+export type { DeferredToolDef, InProcessToolDef } from './in-process-tool';
 export { inProcessTool } from './in-process-tool';
 export type { LlmAction, LlmBudget, LlmCall, LlmDef, LlmVarsArgs } from './llm';
 export { LlmTextChunk, llm } from './llm';
@@ -198,6 +202,7 @@ export type {
   AiMessage,
   AnthropicProvider,
   AnthropicProviderInput,
+  CacheCounter,
   GenerateRequest,
   GenerateResult,
   Provider,

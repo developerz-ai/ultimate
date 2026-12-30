@@ -8,6 +8,7 @@
 
 import type { Secret } from '@ultimat3/core';
 import { escapeHtml, renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
+import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 
 export interface ScrapeSecrets {
@@ -156,8 +157,8 @@ const spellingPattern = (spelling: string): RegExp =>
  * because the body is gone by the time anything else could. Three of those had NO caller until
  * 2026-08-24 while this header claimed all four.
  *
- * What is still NOT redacted, stated rather than implied: a URL in any other error's `cause` or
- * `meta` (`X_SCRAPE_HOST_BLOCKED`, `X_SCRAPE_FIXTURE_MISSING`), a value shorter than
+ * The error a run ends with is redacted where it leaves the run (`safe-failure.ts`). What is still
+ * NOT, stated rather than implied: an error the body caught and wrote down itself, a value shorter than
  * `MIN_REDACTABLE_LENGTH`, and pixels — which is why a secret TAINTS the page and captures are
  * refused outright.
  *
@@ -218,6 +219,16 @@ export const safePageErrors = (
     const stack = error.stack === undefined ? undefined : redactSecrets(error.stack, secrets);
     if (message === error.message && stack === error.stack) return error;
     return { ...error, message, ...(stack === undefined ? {} : { stack }) };
+  });
+
+/** A site that quotes the credential back at its visitor does it in an alert as well. */
+export const safeDialogs = (
+  dialogs: readonly PageDialog[],
+  secrets: ScrapeSecrets | undefined,
+): readonly PageDialog[] =>
+  dialogs.map((dialog) => {
+    const message = redactSecrets(dialog.message, secrets);
+    return message === dialog.message ? dialog : { ...dialog, message };
   });
 
 /** Where an `<input` tag opens. Its end is found by `inputTagEnd`, never by `[^>]*>`. */

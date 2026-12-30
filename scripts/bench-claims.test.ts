@@ -19,9 +19,10 @@ import {
   checkBenchClaims,
   groupDigits,
   RESULTS_10K,
-  readNumber,
+  readFact,
   renderBench,
 } from './bench-claims';
+import { restated } from './lib/bench-claims-restate';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const RESULTS = 'scripts/bench/results/fixture.json';
@@ -117,9 +118,9 @@ describe('unit · the rounding convention', () => {
 
 describe('unit · reading a result', () => {
   test('a dot path that runs off the object answers undefined rather than throwing', () => {
-    expect(readNumber({ a: { b: 1 } }, 'a.b')).toBe(1);
-    expect(readNumber({ a: { b: 1 } }, 'a.b.c')).toBeUndefined();
-    expect(readNumber(undefined, 'a')).toBeUndefined();
+    expect(readFact({ a: { b: 1 } }, 'a.b')).toBe(1);
+    expect(readFact({ a: { b: 1 } }, 'a.b.c')).toBeUndefined();
+    expect(readFact(undefined, 'a')).toBeUndefined();
   });
 });
 
@@ -225,5 +226,42 @@ describe('unit · a figure stated on another page (README.md, wiki/Compared.md)'
 
   test('a page that no longer states it is unstated, never a pass', () => {
     expect(check('nothing here', 1_666_882)[0]?.cause).toContain('no sentence in README.md');
+  });
+});
+
+describe('unit · --write', () => {
+  const PAGE = 'Prose.\nIt had **1,234 patches\nreceived by 10 clients, and 1,234 elsewhere.\n';
+
+  test('the figure is replaced where the claim reads it, across a line break, and nowhere else', () => {
+    expect(restated(PAGE, claim, '5,678')).toBe(PAGE.replace('**1,234', '**5,678'));
+    expect(restated('nothing of it here', claim, '5,678')).toBe('nothing of it here');
+  });
+
+  test('every claim is found on its page as it is wrapped, at the figure the checker reads', async () => {
+    const lost: string[] = [];
+    for (const one of CLAIMS) {
+      const text = await Bun.file(join(repoRoot(), one.doc ?? CLAIMS_FILE)).text();
+      const stated = one.pattern.exec(text.replace(/\s+/g, ' '))?.[1] ?? '';
+      if (stated === '' || restated(text, one, stated) !== text) lost.push(one.label);
+      if (restated(text, one, 'FIGURE') === text) lost.push(one.label);
+    }
+    expect(lost).toEqual([]);
+  });
+
+  test('new figures under the name of the old box are stale', () => {
+    const box: BenchClaim = {
+      ...claim,
+      path: 'box.cpu',
+      format: 'cpu',
+      pattern: /4-core ([^,]+),/,
+    };
+    const gaps = checkBenchClaims({
+      claims: [box],
+      prose: 'on a 4-core AMD EPYC 7763, 16 GB',
+      results: { [RESULTS]: { box: { cpu: 'AMD EPYC 9V74 80-Core Processor' } } },
+    });
+    expect(gaps).toEqual([
+      { kind: 'mismatch', claim: box, stated: 'AMD EPYC 7763', measured: 'AMD EPYC 9V74' },
+    ]);
   });
 });

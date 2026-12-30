@@ -5,10 +5,11 @@
 // the repo's loudest measured claim describing a run that never happened. The prose lived in root
 // `CLAUDE.md` until 2026-09-23 and moved beside the results it describes.
 //
-//   bun run scripts/bench-claims.ts [--json]
+//   bun run scripts/bench-claims.ts [--write] [--json]
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
+import { restated } from './lib/bench-claims-restate';
 import type { BenchClaim, BenchFormat } from './lib/bench-claims-table';
 import { CLAIMS, CLAIMS_FILE } from './lib/bench-claims-table';
 import type { Finding } from './lib/log';
@@ -74,20 +75,26 @@ export const groupDigits = (value: number): string =>
  * landing exactly on a `.x5` boundary settles by `toFixed`, so a mismatch finding always carries the
  * string to write instead of asking an author for a decision.
  */
-export function renderBench(value: number, format: BenchFormat): string {
+export function renderBench(value: number | string, format: BenchFormat): string {
+  if (typeof value === 'string') {
+    return format === 'cpu' ? value.replace(/ \d+-Core Processor$/, '') : value;
+  }
   if (format === 'seconds') return (value / 1000).toFixed(1);
   if (format === 'plain') return String(value);
   return groupDigits(value);
 }
 
-/** One number off a parsed results file, checked rather than cast — the file is data, not a type. */
-export function readNumber(source: unknown, path: string): number | undefined {
+/** Words where a number is measured, or a number where words are, is a fact nobody measured. */
+const isWords = (format: BenchFormat): boolean => format === 'text' || format === 'cpu';
+
+/** One fact off a parsed results file, checked rather than cast — the file is data, not a type. */
+export function readFact(source: unknown, path: string): number | string | undefined {
   let cursor: unknown = source;
   for (const key of path.split('.')) {
     if (typeof cursor !== 'object' || cursor === null) return undefined;
     cursor = (cursor as Record<string, unknown>)[key];
   }
-  return typeof cursor === 'number' ? cursor : undefined;
+  return typeof cursor === 'number' || typeof cursor === 'string' ? cursor : undefined;
 }
 
 /** Pure, so the negative case is a fixture rather than an edit to CLAUDE.md or to a bench result. */
@@ -100,8 +107,8 @@ export function checkBenchClaims(input: BenchInput): readonly BenchGap[] {
   const gaps: BenchGap[] = [];
   for (const claim of input.claims) {
     const prose = claim.doc === undefined ? main : (docs.get(claim.doc) ?? '');
-    const measured = readNumber(input.results[claim.file], claim.path);
-    if (measured === undefined) {
+    const measured = readFact(input.results[claim.file], claim.path);
+    if (measured === undefined || (typeof measured === 'string') !== isWords(claim.format)) {
       gaps.push({ kind: 'unmeasured', claim });
       continue;
     }
@@ -123,7 +130,7 @@ const pageOf = (claim: BenchClaim): string => claim.doc ?? CLAIMS_FILE;
 const mismatchFinding = (gap: BenchGap): Finding => ({
   code: 'X_BENCH_CLAIM_STALE',
   cause: `${pageOf(gap.claim)} states ${gap.stated ?? ''} for ${gap.claim.label} and ${gap.claim.file} measured ${gap.measured ?? ''}`,
-  fix: `grep -nF ${quoteArg(gap.stated ?? '')} ${quoteArg(pageOf(gap.claim))}   # write ${gap.measured ?? ''} where it says ${gap.stated ?? ''} for ${gap.claim.label}, then: bun run scripts/bench-claims.ts --json`,
+  fix: `grep -nF ${quoteArg(gap.stated ?? '')} ${quoteArg(pageOf(gap.claim))}   # write ${gap.measured ?? ''} where it says ${gap.stated ?? ''} for ${gap.claim.label}, or every such figure at once: bun run scripts/bench-claims.ts --write`,
   at: pageOf(gap.claim),
 });
 
@@ -214,8 +221,45 @@ export async function benchClaimGaps(root: string): Promise<readonly BenchGap[]>
 export const benchClaimFindings = async (root: string): Promise<readonly Finding[]> =>
   (await benchClaimGaps(root)).map(benchGapFindingFor);
 
+/** Write each measured figure where a page states another; what no edit of a figure mends is left. */
+export async function writeBenchClaims(root: string): Promise<readonly string[]> {
+  const stale = (await benchClaimGaps(root)).filter((gap) => gap.kind === 'mismatch');
+  const pages = [...new Set(stale.map((gap) => pageOf(gap.claim)))];
+  for (const page of pages) {
+    const file = Bun.file(`${root}/${page}`);
+    const text = stale
+      .filter((gap) => pageOf(gap.claim) === page)
+      .reduce(
+        (now, { claim, measured }) => restated(now, claim, measured ?? ''),
+        await file.text(),
+      );
+    await Bun.write(file, text);
+  }
+  return pages;
+}
+
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), {
+    names: ['write'],
+    values: [],
+    refuse: (unknown, flags) =>
+      report(
+        {
+          ok: false,
+          script: 'bench-claims',
+          summary: `refusing: unknown flag(s) ${unknown.map((name) => `--${name}`).join(', ')}`,
+          findings: [
+            {
+              code: 'X_CLI_BAD_FLAG',
+              cause: `bench-claims takes --write and --json, and was given ${unknown.map((name) => `--${name}`).join(', ')}`,
+              fix: 'bun run scripts/bench-claims.ts --json',
+            },
+          ],
+        },
+        flags.has('json'),
+      ),
+  });
+  if (flagBool(args, 'write')) await writeBenchClaims(repoRoot());
   const gaps = await benchClaimGaps(repoRoot());
   report(
     {

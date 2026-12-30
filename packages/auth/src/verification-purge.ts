@@ -25,12 +25,11 @@ const MAX_BATCHES = 50;
  * `memberInvite.revoke` answers "was no member" and leaves them in. It goes once a revoke took it.
  * Told by its purpose too: an app's adapter may store the token's hash as a digest of its own.
  *
- * `skip locked` leaves a row somebody is issuing or redeeming to the next pass. No index, which
- * every link would pay for: a quiet pass reads the whole table once an hour, 0.1 s at 320,000 rows.
- * The limit is a table too large for one statement: 5 million marks (1 GB) on a small disk took
- * 7 s. A worker has 120 s for it, a deployment of web servers alone 10 s, and past that every pass
- * fails with `retention.sweep_failed` in the log. The answer there is an index on `(expires_at)`
- * WHERE the two `consumed_at` lines below: without them it holds every mark, and is not used.
+ * `skip locked` leaves a row somebody is issuing or redeeming to the next pass. A quiet pass reads
+ * `x_verifications_expires_at_idx` and no more, 0.1 ms where the whole table was 0.2 s at 600,000 rows.
+ * That index is partial WHERE the two `consumed_at` lines below (`tables.ts`): change one with the
+ * other, or Postgres cannot prove the index covers the question and reads every mark again. A backlog
+ * is read off the table, which is quicker while most rows are due.
  */
 export const SQL_VERIFICATION_PURGE_BATCH = `
 with doomed as (

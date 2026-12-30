@@ -46,6 +46,8 @@ export interface FakeBrowserTarget {
    * while `Browser.setDownloadBehavior` enabled events). Resolves when both have been delivered.
    */
   emitDownload(download: FakeDownload): Promise<void>;
+  /** Any other event of the browser's own session: `Target.targetCreated` and the like. */
+  emitBrowser(event: string, payload: unknown): void;
   /** What browser-level interception decided, and whether it was enabled at all. */
   readonly browserFetch: {
     readonly enabled: boolean;
@@ -53,6 +55,8 @@ export interface FakeBrowserTarget {
     readonly failed: readonly string[];
     /** Whether the driver asked for Document responses too — the stage a download's body is in. */
     readonly responseStage: boolean;
+    /** What each `Fetch.authRequired` was answered with; none is raised unless it was asked for. */
+    readonly authAnswers: readonly unknown[];
     /** What `Browser.setDownloadBehavior` was last sent, or `undefined`. */
     readonly downloadBehavior: Readonly<Record<string, unknown>> | undefined;
     /** URLs whose response the driver fulfilled with a body it read. */
@@ -79,6 +83,8 @@ export function fakeBrowserTarget(
   const failed: string[] = [];
   let enabled = false;
   let responseStage = false;
+  let handleAuth = false;
+  const authAnswers: unknown[] = [];
   let downloadBehavior: Readonly<Record<string, unknown>> | undefined;
   const emit = (event: string, payload: unknown): void => {
     for (const listener of listeners.get(event) ?? []) listener(payload);
@@ -90,6 +96,7 @@ export function fakeBrowserTarget(
           return Promise.reject(new Error("'Fetch.enable' wasn't found"));
         }
         enabled = true;
+        handleAuth = params?.['handleAuthRequests'] === true;
         const patterns = Array.isArray(params?.['patterns']) ? params['patterns'] : [];
         responseStage = patterns.some(
           (pattern) => (pattern as { requestStage?: unknown }).requestStage === 'Response',
@@ -118,6 +125,7 @@ export function fakeBrowserTarget(
           eof: stream.at >= stream.body.length,
         });
       }
+      if (method === 'Fetch.continueWithAuth') authAnswers.push(params?.['authChallengeResponse']);
       if (method === 'IO.close') {
         streams.delete(typeof params?.['handle'] === 'string' ? params['handle'] : '');
       }
@@ -150,6 +158,9 @@ export function fakeBrowserTarget(
         resourceType,
         request: { url, method },
       });
+    },
+    emitBrowser(event, payload): void {
+      if (event !== 'Fetch.authRequired' || handleAuth) emit(event, payload);
     },
     async emitDownload(download): Promise<void> {
       const begin = (): void => {
@@ -193,6 +204,7 @@ export function fakeBrowserTarget(
       await flushed();
     },
     browserFetch: {
+      authAnswers,
       get enabled(): boolean {
         return enabled;
       },

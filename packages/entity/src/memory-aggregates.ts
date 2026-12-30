@@ -4,10 +4,12 @@
 // `count-by.ts`, `time-bucket.ts`), so this is execution, never a second meaning.
 
 import { aggregateColumnOf, assertOneUnit, type MoneyUnit } from './aggregate';
+import type { GroupedReads } from './aggregate-by';
 import { foldAggregate } from './aggregate-fold';
 import { valueAt } from './cursor';
 import type { EntityCore } from './entity';
 import type { CountByOptions, MeasureReads } from './measures';
+import { memoryAggregateBy } from './memory-aggregate-by';
 import { memoryCountBy, memoryMeasures } from './memory-measures';
 import type { FindManyArgs, Repo } from './repo';
 import type { QueryPlan } from './tenancy';
@@ -23,7 +25,8 @@ type AggregateReads<Row> = Pick<
   Required<Repo<Row>>,
   'aggregate' | 'approximateCount' | 'countBy' | 'series'
 > &
-  MeasureReads;
+  MeasureReads &
+  GroupedReads;
 
 const moneyUnitOf = (value: unknown): MoneyUnit | undefined => {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -59,6 +62,7 @@ export const memoryAggregates = <Row>(
     memoryCountBy(entity, select, column, args, options),
 
   ...memoryMeasures(entity, select),
+  ...memoryAggregateBy(entity, select),
 
   async series(spec, args = {}) {
     const plan = seriesPlanOf(entity, spec);

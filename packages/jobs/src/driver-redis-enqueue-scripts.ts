@@ -11,6 +11,14 @@ import { UNWINDING_STEP } from './errors-saga';
  */
 export const LIVE = `local LIVE = { ready = true, delayed = true, running = true, suspended = true }`;
 
+/** Whether a cancel is undoing the run whose steps these are (`stopping`, `driver-pg-next-run-sql.ts`). */
+const IS_STOPPING = `
+local function is_stopping(steps)
+  local ok, mark = pcall(cjson.decode, redis.call('HGET', steps, '${UNWINDING_STEP}') or 'null')
+  if not ok or type(mark) ~= 'table' or type(mark.output) ~= 'table' then return false end
+  return mark.output.cancelled == true or mark.output.stopped == true
+end`;
+
 /** Fields one request binds, after the namespace — what `ENQUEUE_ONE` reads from `a[o]` on. */
 export const ENQUEUE_ARITY = 16;
 
@@ -50,11 +58,7 @@ ${LIVE}
 local function stamp_of(job, id)
   return redis.call('HGET', job, 'debounced') or id
 end
-local function is_stopping(steps)
-  local ok, mark = pcall(cjson.decode, redis.call('HGET', steps, '${UNWINDING_STEP}') or 'null')
-  if not ok or type(mark) ~= 'table' or type(mark.output) ~= 'table' then return false end
-  return mark.output.cancelled == true or mark.output.stopped == true
-end
+${IS_STOPPING}
 local function enqueue_one(P, a, o)
   local id = a[o]
   local job = P .. ':job:' .. id
@@ -213,6 +217,31 @@ for o = 2, #ARGV, ${ENQUEUE_ARITY} do
   table.insert(out, answer[1])
   table.insert(out, answer[2])
   table.insert(out, answer[3])
+end
+return out
+`.trim();
+
+/**
+ * `JobDriver.holderIds`. `ARGV`: namespace, then the id (`''`: none) and the namespace field of each
+ * request. Answers an id each, `''` for a request that would add a row.
+ */
+export const REDIS_HOLDER_IDS = `
+${LIVE}
+${IS_STOPPING}
+local P = ARGV[1]
+local out = {}
+for o = 2, #ARGV, 2 do
+  local found = ''
+  if ARGV[o] ~= '' and redis.call('EXISTS', P .. ':job:' .. ARGV[o]) == 1 then
+    found = ARGV[o]
+  else
+    local holder = redis.call('HGET', P .. ':idem', ARGV[o + 1])
+    if holder then
+      local row = redis.call('HMGET', P .. ':job:' .. holder, 'state', 'runId')
+      if row[1] and LIVE[row[1]] and not is_stopping(P .. ':steps:' .. row[2]) then found = holder end
+    end
+  end
+  out[#out + 1] = found
 end
 return out
 `.trim();

@@ -42,6 +42,15 @@ export type { Deadline } from './clock';
 export { deadline } from './clock';
 export type { ColorScheme } from './color-scheme';
 export { cookieHeaderFor } from './cookie-scope';
+export type {
+  DialogAnswers,
+  DialogRing,
+  DialogType,
+  PageDialog,
+  ResolvedDialogAnswers,
+} from './dialogs';
+export { DEFAULT_DIALOG_ANSWERS } from './dialogs';
+export { documentReplaced, isDocumentReplaced } from './document-replaced';
 export type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
 export { scrapeDriver } from './driver';
 export type { BrowserOptions, LocalBrowserOptions, RemoteBrowserOptions } from './driver-cdp';
@@ -77,6 +86,7 @@ export {
   median,
   memoryYieldHistory,
 } from './expect';
+export type { FailureLevel, FailureLevels } from './failure-level';
 export { BURNS_SESSION, errorCode, NEVER_RETRIED } from './failures';
 export { queryHtml } from './html-query';
 export type { HttpRequestInit, HttpTransportInit, ScrapeHttp, ScrapeResponse } from './http';
@@ -92,8 +102,10 @@ export type {
   CaptureRequest,
   DownloadRequest,
   ElementValue,
+  PopupRequest,
   ScrapeFrame,
   ScrapePage,
+  ScrapeTab,
   WaitOptions,
 } from './page';
 export type { PageContext } from './page-over-target';
@@ -111,7 +123,7 @@ export type { PdfFormat, PdfLayout, PdfMarginMm, PdfRequest } from './pdf-reques
 export { PDF_FORMATS } from './pdf-request';
 export type { Pacer } from './rate';
 export { scrapePacer } from './rate';
-export type { HttpRecording, PageRecording } from './recording';
+export type { DialogRecording, HttpRecording, PageRecording } from './recording';
 export type { RecoveryAttempt, RecoveryHook } from './recover';
 export type {
   ConsoleLine,
@@ -158,6 +170,7 @@ export {
   MIN_REDACTABLE_LENGTH,
   redactSecrets,
   safeConsole,
+  safeDialogs,
   safeHtml,
   safeNetwork,
   safePageErrors,
@@ -181,11 +194,13 @@ export type { ReceivedCookie } from './set-cookie';
 export type {
   AxNode,
   CaptureOptions,
+  DownloadOptions,
   ElementBox,
   ElementSnapshot,
   FrameRef,
   GotoOptions,
   PdfOptions,
+  PopupOptions,
   QueryOptions,
   ScrapeCookie,
   ScrapeDownloadFile,

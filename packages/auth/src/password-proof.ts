@@ -63,10 +63,11 @@ export async function strengthenHash(
 }
 
 /**
- * What ends a session after its commit: a refusal, or the password gate being full, which only a hash
- * that changed gets as far as asking. Anything else is a store that did not answer, and is asked again.
+ * What ends a session after its commit: a refusal, a second factor the account got meanwhile, or the
+ * password gate being full, which only a hash that changed gets as far as asking. Anything else is a
+ * store that did not answer, and is asked again.
  */
-const ENDS: ReadonlySet<string> = new Set(['X_UNAUTHENTICATED', 'X_OVERLOADED']);
+const ENDS: ReadonlySet<string> = new Set(['X_UNAUTHENTICATED', 'X_MFA_REQUIRED', 'X_OVERLOADED']);
 
 /**
  * `issued` stands only while `check` answers, asked now that the session is written, and once more after

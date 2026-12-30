@@ -29,6 +29,7 @@ const OPERATIONS = {
   countBy: { verb: 'select', rows: none },
   aggregate: { verb: 'select', rows: one },
   aggregates: { verb: 'select', rows: one },
+  aggregateBy: { verb: 'select', rows: listed },
   latestBy: { verb: 'select', rows: listed },
   series: { verb: 'select', rows: listed },
   approximateCount: { verb: 'select', rows: one },

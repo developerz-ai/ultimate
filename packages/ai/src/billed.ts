@@ -10,6 +10,7 @@ import { isUltimateError } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
 import { addMoney } from './cost';
 import type { TokenUsage } from './provider';
+import { addTokens, readTokens } from './token-usage';
 
 /** The `meta` key every failure after a provider answered carries its bill under. */
 export const BILLED_META = 'billed';
@@ -29,8 +30,6 @@ export interface Billed {
    */
   readonly unsettled: number;
 }
-
-const COUNTERS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
 
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -58,19 +57,13 @@ export function billedOf(error: unknown): Billed | undefined {
     return undefined;
   }
   const record = asRecord(raw);
-  const usage = asRecord(record?.['usage']);
+  const usage = readTokens(record?.['usage']);
   const cost = asRecord(record?.['cost']);
   if (record === undefined || usage === undefined || cost === undefined) return undefined;
-  if (!COUNTERS.every((key) => isCount(usage[key]))) return undefined;
   if (!isCount(cost['minor']) || typeof cost['currency'] !== 'string') return undefined;
   if (!isCount(record['calls']) || !isCount(record['unsettled'])) return undefined;
   return {
-    usage: {
-      inputTokens: usage['inputTokens'] as number,
-      outputTokens: usage['outputTokens'] as number,
-      cacheReadTokens: usage['cacheReadTokens'] as number,
-      cacheWriteTokens: usage['cacheWriteTokens'] as number,
-    },
+    usage,
     // The scale travels with the amount: an exact cost read without it is a million times over.
     cost: {
       minor: cost['minor'],
@@ -93,12 +86,7 @@ export function billedCall(usage: TokenUsage, cost: Money): Billed {
  */
 export function addBilled(a: Billed, b: Billed): Billed {
   return {
-    usage: {
-      inputTokens: a.usage.inputTokens + b.usage.inputTokens,
-      outputTokens: a.usage.outputTokens + b.usage.outputTokens,
-      cacheReadTokens: a.usage.cacheReadTokens + b.usage.cacheReadTokens,
-      cacheWriteTokens: a.usage.cacheWriteTokens + b.usage.cacheWriteTokens,
-    },
+    usage: addTokens(a.usage, b.usage),
     cost:
       a.cost.currency === b.cost.currency
         ? addMoney(a.cost, b.cost)

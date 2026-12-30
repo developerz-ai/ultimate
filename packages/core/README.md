@@ -29,7 +29,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | facts known by name alone (a queue's), refused when read: `withheldFacts`; which facts are held: `factNames` | `actor.ts` |
 | who an answer kept past the request is filed under: `actorAuthority` (facts included, `undefined` = keep nothing), `grantAuthority` (without them) | `actor-authority.ts` |
 | whether a permission grant reaches a name — `grantCovers`, `*` and `<prefix>:*` | `actor.ts` |
-| acting as another actor, with an origin and a reason | `impersonate.ts` |
+| acting as another actor, with an origin and a reason; nested, the origin stays the first actor of the chain | `impersonate.ts` |
 | is an error worth retrying? one classification per code | `error-retry.ts` |
 | how long to wait before the next attempt — one curve, one jitter table | `backoff.ts` |
 | the retry executor, bound to its caller's lifetime | `retry.ts` |
@@ -83,7 +83,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | structured JSON logging + redaction; `installLogSink(sink)` — the test seam that sends every default-writer line to a sink instead of the process's streams until the release it returns runs (a stack: releases in any order; `undefined` is the streams) (a test preload drops them; a test asserting on the process logger collects them). The tee is the bus: every such line, redacted, is the `log.record` event — `subscribe('log.record', handler)`; `setLogStream('stderr')` moves default-writer lines below `error` off stdout, `currentLogStream()` reads it back so a caller that sets it for a span restores it | `logger.ts` |
 | a condition that KEEPS failing, said rarely: `outageLog({ event, level })` → `failed()` writes on failures 1, 2, 4, 8, …, `recovered()` one `<event> recovered` line with `after`; `failureStreak({ event, recoveredEvent, level?, fields? })` → `failed(error, fields?)` writes once per CAUSE (code, or uncoded message; a new one carries `previous`), `passed()` one `recoveredEvent` line with `failures`, `reset()` for a restarted loop; `failureFields(error)` — the `error`/`code`/`cause`/`fix` a failure line carries | `outage-log.ts` |
 | `teeLogLines(tee)` → its release: a COPY of every process-logger line (redacted, as written) handed to `tee(line, level)` beside the streams, never instead of them. A set: each release removes only its own tee; a tee that throws loses only its copy. `x dev`'s `dev.log` is the caller | `logger.ts` |
-| `redactValues([{ pattern, replace }])` — redaction by VALUE: every match of each `g` pattern becomes `replace` in a log line's message and field strings and in the Sentry envelope's exception value, `fix`, `stack`, extras and `meta`, a span's exception event and status, and failure bundles. Bumps the same generation as `redactKeys`, so a logger bound before it re-redacts. A sticky pattern, an empty match or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`) is refused at registration — `RedactPatternUnsafeError` (`X_REDACT_PATTERN_UNSAFE`) — and the list with it. Ships no pattern; `RedactValueMatcher` is the type | `logger-redact.ts`, `redact-values.ts` |
+| `redactValues([{ pattern, replace, when?, numbers? }])` — redaction by VALUE: every match of each `g` pattern becomes `replace` in a log line's message and field strings and in the Sentry envelope's exception value, `fix`, `stack`, extras and `meta`, a span's exception event and status, and failure bundles. Bumps the same generation as `redactKeys`, so a logger bound before it re-redacts. A sticky pattern, an empty match or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`) is refused at registration — `RedactPatternUnsafeError` (`X_REDACT_PATTERN_UNSAFE`) — and the list with it. `when(match, path)` is asked about each match: `false` leaves it in clear, any other answer and a throw redact it. `path` is the field names from the outermost in, a list adding none (`['order', 'items', 'iban']`), and `[]` for a log line's message; `path.at(-1)` is the field itself, and how much stands above it depends on the sink (`refusal.meta.id` in a line, `id` in the Sentry `meta`). `numbers: true` offers number and bigint fields as decimal text; without it a matcher sees strings alone, and a number nothing matched stays a number. Ships no pattern; `RedactValueMatcher` is the type | `logger-redact.ts`, `redact-values.ts`, `redact-match.ts` |
 | `framework_version` — `frameworkVersion()` stamped on every Sentry event's tags, `target_info`'s labels, the OTLP resource (`framework.version`) and the `ultimate started` boot line. One reader: `version-reader.test.ts` refuses a second | `version.ts` |
 | the ONE instrumentation bus: `subscribe(pattern, handler)` → unsubscribe (exact name, dot-segment prefix, `'*'`), `subscribed(name)`, `instrument(name, payload)`; synchronous, registration order, fired before sampling, a throwing handler reaches the emitter. `subscriberCount()` / `resetInstrumentation()` for tests | `instrument.ts` |
 | the event vocabulary: `INSTRUMENT_EVENTS`, every payload type, `InstrumentEventMap` (augmentable — an app's own names ride the same bus) | `instrument-events.ts` |
@@ -94,7 +94,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | the sampling decision, and `OTEL_TRACES_SAMPLER*` | `sampler.ts` |
 | OTLP/HTTP JSON: endpoint, headers, value encoding | `otlp.ts` |
 | one OTLP POST, retried on the specification's transient answers | `otlp-post.ts` |
-| `SpanExporter` on the wire, batched | `otlp-span-exporter.ts` |
+| `SpanExporter` on the wire, batched. A full queue drops the oldest, counted in `otlp_dropped_total{signal}` and said by one `otlp queue overflow` line | `otlp-span-exporter.ts`, `otlp-batch.ts` |
 | `MetricExporter` on the wire | `otlp-metric-exporter.ts` |
 | `otlpLogExporter()` — OTLP logs (`/v1/logs`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), installed as `subscribe('log.record', (e) => logs.export(e.payload))`; `log.record` is every process-logger line after redaction, joined to the active trace | `otlp-log-exporter.ts` |
 | `outbound()` on the bus: one `outbound.request` event and one `outbound.<vendor>` client span per call (retries inside), `server.address` / `http.request.method` / `http.response.status_code`, never the path or query | `outbound-instrument.ts` |
@@ -450,7 +450,9 @@ is passed through unchanged, a `default` included — only an unset or empty key
 variable whose value may be whitespace says so: `required: false, default: ','` is still typed
 `string`. `checkEnv(schema).warnings` is the same list as data, absent when there are none, and
 `ok` stays `true` beside it. Every other type, and a `pattern` a blank does not match, already
-refuses one.
+refuses one. A refusal names the rule the value broke (`a non-empty string matching /^[A-Z]{3}$/`,
+`an integer >= 1 and <= 10`), never its type alone. A `url`'s own `pattern` is on the same warning
+list for now, optional keys included; the next major refuses that value too.
 
 `.env.example` is a **projection** of that schema, never a second list:
 `renderEnvExample(schema)` writes it and `checkEnvExample(schema, text)` reports `missing` /

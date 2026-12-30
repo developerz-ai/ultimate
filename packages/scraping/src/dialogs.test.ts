@@ -1,0 +1,167 @@
+// A JavaScript dialog holds its page until somebody answers it. On Chrome 159 one `alert()` hung
+// the click that raised it and the next read, until the watchdog ended the run: every dialog is now
+// answered as it opens, a question with NO until the run says otherwise, and its text is kept.
+
+import { describe, expect, test } from 'bun:test';
+import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
+import { fakeCdpBrowser } from './cdp-fake-fixture';
+import type { DialogType } from './dialogs';
+import type { ScrapeSession, SessionInit } from './driver';
+import { localBrowser } from './driver-cdp';
+import { fakeBrowser } from './driver-fake';
+import { parseRecording } from './recording';
+import { secretBag } from './secrets';
+
+const HOME = 'https://shop.test/';
+const init: SessionInit = {
+  name: 'orders',
+  logger: structuredLogger({ writer: () => undefined }),
+  rules: { allowHosts: ['shop.test'] },
+  clock: noWaitClock,
+  timeoutMs: 200,
+};
+
+/** The library's dialog, as its page hands it out: what it was answered is what is asserted on. */
+const dialogOf = (type: string, message: string, answered: string[]) => ({
+  type: () => type,
+  message: () => message,
+  defaultValue: () => '',
+  accept: (text?: string) => {
+    answered.push(text === undefined ? 'accept' : `accept ${text}`);
+    return Promise.resolve();
+  },
+  dismiss: () => {
+    answered.push('dismiss');
+    return Promise.resolve();
+  },
+});
+
+const live = async (extra: Partial<SessionInit> = {}) => {
+  const browser = fakeCdpBrowser({ url: HOME, html: '<p id="p">hi</p>' });
+  const session = await localBrowser({
+    launcher: { launch: () => Promise.resolve(browser) },
+  }).open({ ...init, ...extra });
+  const answered: string[] = [];
+  const raise = (type: string, message = type): void =>
+    browser.emitPage('dialog', dialogOf(type, message, answered));
+  return { browser, session, answered, raise };
+};
+
+describe('unit · the browser driver answers every dialog', () => {
+  test('a secret told to a prompt refuses a picture, as one typed into a field does', async () => {
+    const { session } = await live();
+    session.page.answerDialogs({ prompt: { accept: 'Ada' } });
+    expect((await session.page.screenshot()).length).toBeGreaterThan(0);
+    session.page.answerDialogs({ prompt: { accept: secret('hunter2-hunter2') } });
+    const refused = await session.page.screenshot().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toBeUltimateError('X_SCRAPE_SECRET_EXPOSED');
+  });
+
+  test('an alert is accepted, a question gets NO, leaving the page is allowed', async () => {
+    const { session, answered, raise } = await live();
+    for (const type of ['alert', 'confirm', 'prompt', 'beforeunload', 'something-new']) raise(type);
+    expect(answered).toEqual(['accept', 'dismiss', 'dismiss', 'accept', 'dismiss']);
+    expect(
+      session.page.dialogs().map(({ type, message, answer }) => [type, message, answer]),
+    ).toEqual([
+      ['alert', 'alert', 'accept'],
+      ['confirm', 'confirm', 'dismiss'],
+      ['prompt', 'prompt', 'dismiss'],
+      ['beforeunload', 'beforeunload', 'accept'],
+      ['confirm', 'something-new', 'dismiss'],
+    ]);
+  });
+
+  test('answerDialogs() decides the next ones, and a row left out is the default again', async () => {
+    const { session, answered, raise } = await live();
+    session.page.answerDialogs({ confirm: 'accept', prompt: { accept: 'Ada' } });
+    raise('confirm');
+    raise('prompt');
+    session.page.answerDialogs({ prompt: { accept: '' } });
+    raise('confirm');
+    raise('prompt');
+    expect(answered).toEqual(['accept', 'accept Ada', 'dismiss', 'accept ']);
+  });
+
+  test('a launcher that answers its own dialogs keeps them, until the run chooses', async () => {
+    const { browser, session, answered, raise } = await live();
+    (await browser.newPage()).on('dialog', () => undefined);
+    raise('confirm', 'the launcher`s');
+    expect(answered).toEqual([]);
+    expect(session.page.dialogs()).toMatchObject([{ message: 'the launcher`s' }]);
+    expect(session.page.dialogs()[0]?.answer).toBeUndefined();
+    session.page.answerDialogs({ confirm: 'accept' });
+    raise('confirm');
+    expect(answered).toEqual(['accept']);
+  });
+
+  test('a dialog that is gone when the answer arrives is no failure of the run', async () => {
+    const { browser, session } = await live();
+    const refuse = () =>
+      Promise.reject(new Error('Cannot dismiss dialog which is already handled!'));
+    browser.emitPage('dialog', {
+      type: () => 'confirm',
+      message: () => 'x',
+      accept: refuse,
+      dismiss: refuse,
+    });
+    browser.emitPage('dialog', { type: () => 'confirm' });
+    browser.emitPage('dialog', null);
+    await Bun.sleep(0);
+    expect(session.page.dialogs()).toHaveLength(1);
+  });
+
+  test('the list is bounded and says what it dropped; a message is cut and redacted', async () => {
+    const secrets = secretBag(['PASSWORD'], () => 'hunter2-hunter2');
+    const { session, raise } = await live({ secrets });
+    raise('alert', `wrong password hunter2-hunter2 ${'x'.repeat(100_000)}`);
+    const [first] = session.page.dialogs();
+    expect(first?.message.startsWith('wrong password [redacted] x')).toBe(true);
+    expect(first?.message.length).toBeLessThan(20_000);
+    for (let i = 0; i < 205; i += 1) raise('alert');
+    expect([session.page.dialogs().length, session.page.dialogsDropped()]).toEqual([200, 6]);
+  });
+});
+
+describe('unit · the offline drivers list the dialogs a recording holds', () => {
+  const open = (): Promise<ScrapeSession> =>
+    fakeBrowser([
+      parseRecording({
+        url: HOME,
+        html: '<button id="go">Go</button><button id="other">Other</button>',
+        dialogs: [
+          { type: 'alert', message: 'session already open' },
+          { type: 'confirm', message: 'close the other one?', on: '#go' },
+        ],
+      }),
+    ]).open(init);
+
+  test('one on load, one on the click it names, answered by the same rule', async () => {
+    const { page } = await open();
+    await page.goto(HOME);
+    const said = (): readonly (string | undefined)[][] =>
+      page.dialogs().map(({ message, answer }) => [message, answer]);
+    expect(said()).toEqual([['session already open', 'accept']]);
+    await page.click('#other');
+    expect(page.dialogs()).toHaveLength(1);
+    await page.click('#go');
+    page.answerDialogs({ confirm: 'accept' });
+    await page.click('button#go');
+    expect(said().slice(1)).toEqual([
+      ['close the other one?', 'dismiss'],
+      ['close the other one?', 'accept'],
+    ]);
+  });
+
+  test('a recording naming a dialog no browser has is refused where it is read', () => {
+    expect(() =>
+      parseRecording({ url: HOME, html: '', dialogs: [{ type: 'toast', message: 'x' }] }),
+    ).toThrow();
+    const types: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload'];
+    const dialogs = types.map((type) => ({ type, message: '' }));
+    expect(parseRecording({ url: HOME, html: '', dialogs }).dialogs).toEqual(dialogs);
+  });
+});

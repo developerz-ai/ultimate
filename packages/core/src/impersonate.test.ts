@@ -83,4 +83,49 @@ describe('impersonate', () => {
     );
     expect(origin).toEqual({ actorId: 'eng-7', actorKind: 'service' });
   });
+
+  describe('an impersonation inside another', () => {
+    const staff = userActor({ id: 'staff-b', orgId: 'org-1' });
+    const nested = <T>(fn: () => T): T =>
+      inRequest(() =>
+        impersonate(staff, 'ticket 1: see the console as staff-b', () =>
+          impersonate(customer, 'ticket 1: then as the customer', fn),
+        ),
+      );
+
+    test('names the person who started it, not the one they were wearing', () => {
+      nested(() => {
+        const { actor } = useContext();
+        expect(actor.onBehalfOf).toEqual({ actorId: 'eng-7', actorKind: 'service' });
+        expect(actorLabel(actor)).toBe('service:eng-7→user:cust-99@org-3');
+      });
+    });
+
+    test('the one in between is on the line that says it began', () => {
+      const lines: Record<string, unknown>[] = [];
+      const logger = structuredLogger({ writer: (line) => lines.push(JSON.parse(line)) });
+      runWithContext(ctxOf({ actor: support, logger }), () =>
+        impersonate(staff, 'first', () => impersonate(customer, 'second', () => undefined)),
+      );
+      expect(lines).toMatchObject([
+        { actor: 'service:eng-7→user:staff-b@org-1', reason: 'first', actorId: 'eng-7' },
+        {
+          actor: 'service:eng-7→user:cust-99@org-3',
+          reason: 'second',
+          actorId: 'staff-b',
+          onBehalfOfId: 'eng-7',
+        },
+      ]);
+    });
+
+    test('ends where it began: the outer identity is back, still on the same record', () => {
+      const after = inRequest(() =>
+        impersonate(staff, 'outer', () => {
+          impersonate(customer, 'inner', () => undefined);
+          return actorLabel(useContext().actor);
+        }),
+      );
+      expect(after).toBe('service:eng-7→user:staff-b@org-1');
+    });
+  });
 });

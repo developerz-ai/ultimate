@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { OUTBOX_DRAIN_MESSAGE, rescope, UltimateError } from '@ultimat3/core';
 import { memoryLocalStore } from './local-store-idb';
+import { standInNavigator } from './navigator-fixture';
 import type { OutboxEntry, OutboxOverlays } from './page-outbox';
 import { listenForDrain, localOutbox } from './page-outbox';
 
@@ -81,9 +82,8 @@ describe('the page outbox', () => {
 
   test('a replay runs under the browser`s Web Lock, one name per queue, when it has them', async () => {
     const asked: string[] = [];
-    Object.defineProperty(navigator, 'locks', {
-      configurable: true,
-      value: {
+    const putBack = standInNavigator({
+      locks: {
         request: <T>(name: string, work: () => Promise<T>): Promise<T> => {
           asked.push(name);
           return work();
@@ -102,7 +102,7 @@ describe('the page outbox', () => {
       await other.outbox.replay();
       expect(new Set(asked).size).toBe(2);
     } finally {
-      Reflect.deleteProperty(navigator, 'locks');
+      putBack();
     }
   });
 
@@ -192,13 +192,13 @@ describe('replay triggers that arrive together', () => {
   test('a replay the browser knows cannot leave sends nothing, whoever asked', async () => {
     const { outbox, sent } = setup('u1');
     await outbox.enqueue(like(1));
-    Reflect.set(globalThis, 'navigator', { onLine: false });
+    const putBack = standInNavigator({ onLine: false });
     try {
       const report = await outbox.replay();
       expect(sent).toEqual([]);
       expect(report.remaining).toBe(1);
     } finally {
-      Reflect.deleteProperty(globalThis, 'navigator');
+      putBack();
     }
     await outbox.replay();
     expect(sent.map((entry) => entry.key)).toEqual(['like:1']);
@@ -244,7 +244,7 @@ describe('replay triggers that arrive together', () => {
 describe('listenForDrain', () => {
   test("the service worker's drain message and coming back online both replay", () => {
     const worker = new EventTarget();
-    Reflect.set(globalThis, 'navigator', { serviceWorker: worker });
+    const putBack = standInNavigator({ serviceWorker: worker });
     let replays = 0;
     const stop = listenForDrain({
       replay: async () => {
@@ -264,14 +264,14 @@ describe('listenForDrain', () => {
       expect(replays).toBe(2);
     } finally {
       stop();
-      Reflect.deleteProperty(globalThis, 'navigator');
+      putBack();
     }
   });
 
   test('while the browser says it is offline, no signal replays — the attempt could only fail', () => {
     const worker = new EventTarget();
     const navigator = { serviceWorker: worker, onLine: false };
-    Reflect.set(globalThis, 'navigator', navigator);
+    const putBack = standInNavigator(navigator);
     let replays = 0;
     const stop = listenForDrain({
       replay: async () => {
@@ -289,7 +289,7 @@ describe('listenForDrain', () => {
       expect(replays).toBe(1);
     } finally {
       stop();
-      Reflect.deleteProperty(globalThis, 'navigator');
+      putBack();
     }
   });
 });
@@ -323,6 +323,32 @@ describe('two tabs, one outbox', () => {
     // ...and once sent it is gone for every tab: tab B's next replay sends nothing.
     await tabB.outbox.replay();
     expect(tabB.sent).toEqual([]);
+  });
+
+  // The other tests here share one realm, whose own chain keeps two outboxes apart. A browser's tabs
+  // have the Web Lock alone: here it is the one thing between them.
+  test('two tabs that drain at once under the Web Lock send each write once', async () => {
+    const turns = new Map<string, Promise<unknown>>();
+    const putBack = standInNavigator({
+      locks: {
+        request: <T>(name: string, work: () => Promise<T>): Promise<T> => {
+          const turn = (turns.get(name) ?? Promise.resolve()).then(work, work);
+          turns.set(name, turn);
+          return turn;
+        },
+      },
+    });
+    try {
+      const local = memoryLocalStore();
+      const [one, two] = [setup('u1', local), setup('u1', local)];
+      await one.outbox.enqueue(like(1));
+      await two.outbox.enqueue(like(2));
+      await Promise.all([one.outbox.replay(), two.outbox.replay()]);
+      expect([...one.sent, ...two.sent].map((entry) => entry.key)).toEqual(['like:1', 'like:2']);
+      expect([...turns.keys()]).toHaveLength(1);
+    } finally {
+      putBack();
+    }
   });
 
   // A write saved as `inflight` belonged to a page that is gone. It was never resent after a

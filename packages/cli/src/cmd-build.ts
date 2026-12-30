@@ -371,6 +371,9 @@ export const buildCommand: CliCommand = {
     // typecheck, and eight seconds of `tsc` ahead of "that file does not exist" is eight seconds
     // an agent spends on the wrong question.
     requireEntry(root, target);
+    // The same rule for the builder: with no `docker` on the box, `exec`'s refusal naming it came after
+    // the whole gate. Asked of the client alone, because a remote builder needs no daemon here.
+    if (target === 'docker') await ctx.runner(['docker', '--version'], { cwd: root });
     const platform = readPlatform(flagString(ctx.args, 'platform'));
     if (target === 'prebuilt') return buildPrebuilt(root);
 

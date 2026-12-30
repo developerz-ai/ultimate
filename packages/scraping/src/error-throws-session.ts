@@ -123,6 +123,15 @@ export const hostResolvesInward = (url: string, hostname: string, kind: string):
     meta: { url, host: hostname, addressClass: kind },
   });
 
+/** An address `fetch` would open some other way than over the web: a bucket, a file, a socket. */
+export const schemeRefused = (url: string): ScrapeError =>
+  new ScrapeError({
+    code: 'X_SCRAPE_HOST_BLOCKED',
+    cause: `the HTTP leg was sent to ${url}, by the run or by a redirect of the site, and it opens http: and https: addresses only`,
+    fix: "grep -rn --include='*.ts' -e 'http.request(' .   # where the address comes from; a file or a bucket of your own is read with @ultimat3/storage, never through a scrape",
+    meta: { url },
+  });
+
 /**
  * The launcher's page or browser is missing a method `ScrapeTarget` forwards to. Raised when the
  * session OPENS (`cdp-complete.ts`), before any verb — never on whichever run first reaches it.

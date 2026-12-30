@@ -4,7 +4,7 @@
 // on in place: the caller's `selection` object is a new one with each. And the tick-all box comes
 // back with a table that was gone: built after the mount, it stopped every update of the island.
 
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import type { MountedIsland } from '@ultimat3/testing';
 import { mountIsland } from '@ultimat3/testing';
 import { buildIslands } from './island-bundle';
@@ -53,14 +53,23 @@ interface Handle {
 }
 
 let app: FixtureApp | undefined;
+let built: Awaited<ReturnType<typeof buildIslands>> | undefined;
 let mounted: MountedIsland | undefined;
 beforeAll(async () => {
   app = await fixtureAppRoot('ui-selection-mode', [{ path: FILE, contents: ISLAND }]);
-  mounted = await mountIsland({ build: buildIslands, root: app.path, file: FILE });
+  built = await buildIslands(app.path);
 }, 60_000);
-afterAll(() => {
+afterAll(() => app?.[Symbol.dispose]());
+// Built once and mounted for each test: the selection, the filter and what was heard are the island's
+// own state, and one mounted for the file handed each test what the last one left in them.
+beforeEach(async () => {
+  const [root, islands] = [app?.path, built];
+  if (root === undefined || islands === undefined) return expect.unreachable('not built');
+  mounted = await mountIsland({ build: async () => islands, root, file: FILE });
+});
+afterEach(() => {
   mounted?.[Symbol.dispose]();
-  app?.[Symbol.dispose]();
+  mounted = undefined;
   Reflect.deleteProperty(globalThis, '__selection');
 });
 const handle = (): Handle => Reflect.get(globalThis, '__selection') as Handle;

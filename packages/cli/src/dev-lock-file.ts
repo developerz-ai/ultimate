@@ -9,6 +9,7 @@ import { stringField } from '@ultimat3/core';
 import { readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
 import { startedOf } from './dev-lock-identity';
+import { dropPresence, readHost } from './dev-lock-presence';
 
 /** Where the running dev server records itself, inside the state directory it already owns. */
 export const DEV_LOCK_FILE = 'dev.lock';
@@ -32,6 +33,8 @@ export interface DevLock {
   readonly supervisor?: LockedProcess;
   /** The supervisor has the lock and starts nothing until the next save: nobody has the database. */
   readonly waiting?: true;
+  /** The host it was written on: a pid of a container means nothing outside it (`heldElsewhere`). */
+  readonly host?: string;
   /** The state directory it was written in: `cp -r` takes the lock of a running `x dev` along. */
   readonly dir?: LockedDir;
   /** The command that holds it (`x mcp serve` boots a server too, to take pictures of). */
@@ -62,6 +65,7 @@ export const parseLock = (raw: string): DevLock | null => {
     if (typeof value.pid !== 'number' || typeof value.port !== 'number') return null;
     const { supervisor, dir } = value;
     const command = readCommandName(value.command);
+    const host = readHost(value.host);
     return {
       pid: value.pid,
       port: value.port,
@@ -72,6 +76,7 @@ export const parseLock = (raw: string): DevLock | null => {
         ? { supervisor: { pid: supervisor.pid, ...startTime(supervisor) } }
         : {}),
       ...(value.waiting === true ? { waiting: true } : {}),
+      ...(host === undefined ? {} : { host }),
       ...(typeof dir?.path === 'string' && typeof dir.id === 'string'
         ? { dir: { path: dir.path, id: dir.id } }
         : {}),
@@ -202,6 +207,7 @@ export const handOver = (stateDir: string, held: DevLock): void => {
  * the real one.
  */
 export const clearLock = (stateDir: string): void => {
+  dropPresence(stateDir);
   if (!holdsLock(stateDir)) return;
   try {
     unlinkSync(lockPath(stateDir));

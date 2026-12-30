@@ -4,7 +4,7 @@
 // account in production — and a recovery code read and written in two steps.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AuthAdapter, CreateUserInput } from '@ultimat3/auth';
+import type { AuthAdapter, AuthUser, CreateUserInput } from '@ultimat3/auth';
 import { AUTH_TABLES, memoryAuthAdapter, postgresAuthAdapter } from '@ultimat3/auth';
 import { frozenClock } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
@@ -103,6 +103,21 @@ const checkThenReplace = (): AuthAdapterSubject =>
     },
   }));
 
+/** Reads the factor, yields, then writes: every concurrent enrolment finds the one it read. */
+const checkThenEnrol = (): AuthAdapterSubject =>
+  overriding((real) => ({
+    replaceSecondFactor: async (
+      userId: string,
+      expected: string | null,
+      next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    ) => {
+      const user = await real.findUserById(userId);
+      if (user === null || user.mfaSecret !== expected) return null;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return await real.updateUser(userId, next);
+    },
+  }));
+
 /** Ends the membership and leaves the keys that act in the org. */
 const leavesKeys = (): AuthAdapterSubject =>
   overriding((real) => ({
@@ -161,6 +176,12 @@ describe(testName('unit', 'an adapter that breaks the contract fails conformance
     await race.run(memory());
   });
 
+  test('a second factor read, then written', async () => {
+    const race = check('10 concurrent enrolments');
+    await expect(race.run(checkThenEnrol())).rejects.toThrow();
+    await race.run(memory());
+  });
+
   test('a membership ended and its keys left', async () => {
     const removal = check('removeFromOrg ends');
     await expect(removal.run(leavesKeys())).rejects.toThrow();
@@ -168,6 +189,7 @@ describe(testName('unit', 'an adapter that breaks the contract fails conformance
     // Optional until the next major, so an adapter without them is not asked: both blessed have them.
     for (const adapter of [memory().adapter, postgresAuthAdapter()]) {
       expect(typeof adapter.replacePasswordHash).toBe('function');
+      expect(typeof adapter.replaceSecondFactor).toBe('function');
       expect(typeof adapter.removeFromOrg).toBe('function');
     }
   });

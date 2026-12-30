@@ -52,6 +52,7 @@ import { runMeter } from './run-meter';
 import { aiGateway, aiRedactor, installedGateway } from './runtime';
 import type { Sampling } from './sampling';
 import { ignoredSamplingAttribute, screenSampling } from './sampling';
+import { resendOnSchemaMiss } from './schema-miss';
 
 /** Two attempts total: the answer, then one repair turn. See `LlmOutputInvalidError`. */
 const ATTEMPTS = 2;
@@ -291,7 +292,9 @@ async function generate<
         let issues = 'no output';
         let rejected: readonly string[] | undefined;
         for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-          const result = await meter.call(() => gateway.generate({ ...request, messages }));
+          const result = await resendOnSchemaMiss(() =>
+            meter.call(() => gateway.generate({ ...request, messages })),
+          );
           span.setAttributes({ 'ultimate.llm.attempts': attempt, ...answerAttributes(result) });
           await observeCall(def, meter, result, attempt, rejected);
           // Branch on the stop reason BEFORE reading the answer. A refusal carries empty or partial
@@ -314,7 +317,8 @@ async function generate<
           // wires read that as `{}`, and `{}` SATISFIES an `output` whose keys are optional. The
           // ceiling is the same on the next attempt, so the repair turn is a second truncation.
           if (isTruncated(result.stopReason)) {
-            throw new LlmTruncatedError({ prompt: name, maxTokens: request.maxTokens });
+            const { stopReason: reason } = result;
+            throw new LlmTruncatedError({ prompt: name, maxTokens: request.maxTokens, reason });
           }
           const parsed = await validateAsync(def.output, respond.read(result));
           if (parsed.issues === undefined) {

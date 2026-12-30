@@ -15,6 +15,7 @@ import { thrownBy } from './thrown-by-fixture';
 import {
   assertShardable,
   corpusHash,
+  costBy,
   parseShard,
   readTimings,
   shardFiles,
@@ -131,7 +132,7 @@ describe('unit · the split', () => {
     expect(shards.map((shard) => shard.files.length)).toEqual([1, 0, 0]);
   });
 
-  test('with timings: greedy longest-first balances the load, unknown files cost the median', () => {
+  test('with timings: greedy longest-first balances the load, unknown files cost the mean', () => {
     const files = ['a', 'b', 'c', 'd', 'e', 'new'];
     const timings = { a: 100, b: 60, c: 50, d: 30, e: 10 };
     const shards = [1, 2].map((index) => shardFiles(files, { index, total: 2 }, timings));
@@ -139,7 +140,7 @@ describe('unit · the split', () => {
     const load = (list: readonly string[]) =>
       list.reduce((sum, file) => sum + ((timings as Record<string, number>)[file] ?? 50), 0);
     const loads = shards.map((shard) => load(shard.files));
-    // 100 alone on one side; 60+50+30+10+50(new, the median) on the other would be 200 — greedy
+    // 100 alone on one side; 60+50+30+10+50(new, the mean) on the other would be 200 — greedy
     // gets within the largest item of perfect.
     expect(Math.abs((loads[0] as number) - (loads[1] as number))).toBeLessThanOrEqual(100);
     expect(shards[0]?.files).toContain('a');
@@ -173,7 +174,7 @@ describe('unit · files that go together are dealt together', () => {
     }
   });
 
-  test('a group costs the sum of its files, and one the timings do not know their median', () => {
+  test('a group costs the sum of its files, and one the timings do not know their mean', () => {
     const [first = [], second = []] = groups;
     // The second group is three slow files, so it goes first, alone, to shard 1.
     const slow = Object.fromEntries(second.map((file) => [file, 1000]));
@@ -221,13 +222,22 @@ describe('unit · the weighted split is a pure function of (files, weights, n)',
     }
   });
 
-  test('a file the weights do not know costs their median, never zero and never the max', () => {
+  test('a file the weights do not know costs their mean: not zero, the max, nor the median', () => {
     const files = ['a', 'b', 'c', 'd', 'new'];
     const known = { a: 100, b: 60, c: 50, d: 40 };
-    // Median 60, so `new` is dealt third: a | b new, then c and d to the lighter side. Costed 0 the
+    // Mean 62.5, so `new` is dealt second: a | new b, then c and d to the lighter side. Costed 0 the
     // deal reads [a, d] [b, c, new]; costed the max, [a, b] [c, d, new].
     const [one, two] = [1, 2].map((index) => shardFiles(files, { index, total: 2 }, known));
     expect(one?.files).toEqual(['a', 'c']);
     expect(two?.files).toEqual(['b', 'd', 'new']);
+  });
+
+  test('where few files are slow, new ones weigh what such a unit really holds', () => {
+    // Nine quick files and a slow one: the median says 1, the mean 10.9. Four new files at the median
+    // all went where the slow one was not, and at what files cost here they were half a shard late.
+    const quick = Array.from({ length: 9 }, (_, at) => `q${at}`);
+    const fresh = ['n1', 'n2', 'n3', 'n4'];
+    const known = { ...Object.fromEntries(quick.map((file) => [file, 1])), slow: 100 };
+    expect(costBy([...quick, 'slow', ...fresh], known)('n1')).toBe(10.9);
   });
 });

@@ -1,0 +1,150 @@
+// The question a read-only refusal raises, against a fake connection: which answers move the pool,
+// how often, and that no answer is no proof. On two real servers: `client-failover.live.test.ts`.
+
+import { describe, expect, test } from 'bun:test';
+import { failoverWatch, isReadOnlyRefusal, MOVE_OFF_EVERY_MS } from './pool-failover';
+
+const rig = () => {
+  const sent: string[] = [];
+  const moved: string[] = [];
+  const inForce = { pool: 'pool' };
+  const clock = { ms: 0 };
+  const watch = failoverWatch<string>({
+    track: (_owner, _text, sending) => sending,
+    mayMove: (owner) => owner === inForce.pool,
+    moveOff: (owner) => moved.push(owner),
+    now: () => clock.ms,
+  });
+  const answering = (answer: () => Promise<unknown>) => ({
+    unsafe: (text: string): Promise<unknown> => {
+      sent.push(text);
+      return answer();
+    },
+  });
+  return { sent, moved, watch, answering, inForce, clock };
+};
+
+describe('a refused write', () => {
+  test('only 25006 raises the question', () => {
+    const refusal = (code: string) =>
+      Object.assign(new Error('no'), { errno: code, severity: 'E' });
+    expect(isReadOnlyRefusal(refusal('25006'))).toBe(true);
+    expect(isReadOnlyRefusal(refusal('42501'))).toBe(false);
+    expect(isReadOnlyRefusal(undefined)).toBe(false);
+  });
+
+  test('a standby moves the pool once, however many writes are refused after it', async () => {
+    const { sent, moved, watch, answering } = rig();
+    const standby = answering(async () => [{ standby: true }]);
+    for (let n = 0; n < 5; n += 1) await watch.ask('pool', standby, 'pooled');
+    expect(moved).toEqual(['pool']);
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a primary moves nothing, and the next refusal asks again', async () => {
+    const { sent, moved, watch, answering } = rig();
+    await watch.ask(
+      'pool',
+      answering(async () => [{ standby: false }]),
+      'pinned',
+    );
+    await watch.ask(
+      'pool',
+      answering(async () => [{ standby: true }]),
+      'pinned',
+    );
+    expect(moved).toEqual(['pool']);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('one question at a time: a second refusal waits for no answer and sends nothing', async () => {
+    const { sent, watch, answering } = rig();
+    const answer = Promise.withResolvers<unknown>();
+    const first = watch.ask(
+      'pool',
+      answering(() => answer.promise),
+      'pooled',
+    );
+    await watch.ask(
+      'pool',
+      answering(() => answer.promise),
+      'pooled',
+    );
+    expect(sent).toHaveLength(1);
+    answer.resolve([{ standby: false }]);
+    await first;
+  });
+
+  test('a refused question moves nothing, rejects nobody and does not close the way', async () => {
+    const { moved, watch, answering } = rig();
+    const aborted = answering(() => Promise.reject(new Error('current transaction is aborted')));
+    await expect(watch.ask('pool', aborted, 'pinned')).resolves.toBeUndefined();
+    expect(moved).toEqual([]);
+    await watch.ask(
+      'pool',
+      answering(async () => [{ standby: true }]),
+      'pinned',
+    );
+    expect(moved).toEqual(['pool']);
+  });
+
+  test('a refusal on a pool already replaced asks nothing, and starts no wait', async () => {
+    const { sent, moved, watch, answering, inForce } = rig();
+    const standby = answering(async () => [{ standby: true }]);
+    inForce.pool = 'the next pool';
+    await watch.ask('pool', standby, 'pinned');
+    expect(sent).toEqual([]);
+    await watch.ask('the next pool', standby, 'pinned');
+    expect(moved).toEqual(['the next pool']);
+  });
+
+  test('a pool replaced while it was asked about starts no wait either', async () => {
+    const { moved, watch, answering, inForce } = rig();
+    const answer = Promise.withResolvers<unknown>();
+    const asked = watch.ask(
+      'pool',
+      answering(() => answer.promise),
+      'pinned',
+    );
+    inForce.pool = 'the next pool';
+    answer.resolve([{ standby: true }]);
+    await asked;
+    expect(moved).toEqual([]);
+    await watch.ask(
+      'the next pool',
+      answering(async () => [{ standby: true }]),
+      'pinned',
+    );
+    expect(moved).toEqual(['the next pool']);
+  });
+
+  test('the next move waits five seconds, and no longer', async () => {
+    const { moved, watch, answering, clock } = rig();
+    const standby = answering(async () => [{ standby: true }]);
+    await watch.ask('pool', standby, 'pinned');
+    clock.ms = MOVE_OFF_EVERY_MS - 1;
+    await watch.ask('pool', standby, 'pinned');
+    expect(moved).toHaveLength(1);
+    clock.ms = MOVE_OFF_EVERY_MS;
+    await watch.ask('pool', standby, 'pinned');
+    expect(moved).toHaveLength(2);
+  });
+
+  test.each([
+    ['a primary', async () => [{ standby: false }], true],
+    ['a standby', async () => [{ standby: true }], false],
+    ['no answer', () => Promise.reject(new Error('gone')), false],
+  ])('reads follow the pool to %s: %p', async (_name, answer, follows) => {
+    const { watch, answering } = rig();
+    expect(await watch.meetsPrimary('pool', answering(answer))).toBe(follows);
+  });
+
+  test('a pooled refusal also counts the role that makes every transaction read-only', async () => {
+    const { sent, watch, answering } = rig();
+    const primary = answering(async () => [{ standby: false }]);
+    await watch.ask('pool', primary, 'pooled');
+    await watch.ask('pool', primary, 'pinned');
+    expect(sent[0]).toContain('default_transaction_read_only');
+    expect(sent[1]).toBe('select pg_is_in_recovery() as standby');
+  });
+});

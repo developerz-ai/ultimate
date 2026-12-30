@@ -6,6 +6,7 @@
 // drift the first time a write half-lands.
 
 import { finiteCount } from '@ultimat3/core';
+import { isForeign, placeApart, placeSaid } from './tenant-key';
 
 export interface InboxRow {
   /** Stable within a store. `(recipient, notifier, key)` is what makes it unique. */
@@ -35,6 +36,11 @@ export interface InboxWrite {
   readonly key: string;
   readonly params: unknown;
   readonly createdAt: Date;
+  /**
+   * The org the run acts under, which `inAppChannel` reads off its context. Another org's row under the
+   * same `key` is no replay of this one: this one is kept beside it (`tenant-key.ts`).
+   */
+  readonly tenant?: string | undefined;
 }
 
 export interface InboxStore {
@@ -80,6 +86,18 @@ const compareText = (a: string, b: string): number => {
 const compareTail = (a: InboxRow, b: InboxRow): number =>
   compareText(a.notifier, b.notifier) || compareText(a.key, b.key);
 
+/** A row as its reader sees it: kept apart from another org's or not, under what the app said. */
+export const inboxRowSaid = (row: InboxRow): InboxRow => {
+  const { key, name: notifier } = placeSaid({ key: row.key, name: row.notifier });
+  return { ...row, key, notifier };
+};
+
+/** `write` where it is kept when another org has its place (`tenant-key.ts`). */
+export const inboxApart = (tenant: string, write: InboxWrite): InboxWrite => {
+  const { key, name: notifier } = placeApart(tenant, { key: write.key, name: write.notifier });
+  return { ...write, key, notifier };
+};
+
 const idOf = (write: { recipient: string; notifier: string; key: string }): string =>
   JSON.stringify([write.recipient, write.notifier, write.key]);
 
@@ -89,7 +107,10 @@ const idOf = (write: { recipient: string; notifier: string; key: string }): stri
  * forgets one just loses a message nobody was going to read after the restart anyway.
  */
 export function memoryInboxStore(): MemoryInboxStore {
+  /** As kept, and so as ordered; answered through `inboxRowSaid`, as the pg store's are. */
   const rows = new Map<string, InboxRow>();
+  /** `x_notify_inbox.tenant_id`: whose row each is. */
+  const tenants = new Map<string, string>();
 
   // `(createdAt desc, notifier, key)` — the same TOTAL order `SQL_NOTIFY_INBOX_PAGE` takes, and
   // for the same reason: `createdAt` alone is partial, so two notifications written in one
@@ -104,10 +125,13 @@ export function memoryInboxStore(): MemoryInboxStore {
     get size(): number {
       return rows.size;
     },
-    add(write) {
+    add(asked) {
+      const { tenant } = asked;
+      const foreign = isForeign({ tenant: tenants.get(idOf(asked)) }, asked);
+      const write = foreign && tenant !== undefined ? inboxApart(tenant, asked) : asked;
       const id = idOf(write);
       const existing = rows.get(id);
-      if (existing !== undefined) return Promise.resolve(existing);
+      if (existing !== undefined) return Promise.resolve(inboxRowSaid(existing));
       const row: InboxRow = {
         id,
         recipient: write.recipient,
@@ -119,7 +143,8 @@ export function memoryInboxStore(): MemoryInboxStore {
         readAt: null,
       };
       rows.set(id, row);
-      return Promise.resolve(row);
+      if (tenant !== undefined) tenants.set(id, tenant);
+      return Promise.resolve(inboxRowSaid(row));
     },
     // `async` and not `Promise.resolve`, so a refused `limit` REJECTS here exactly as it does in
     // `postgresInboxStore`: two drivers behind one interface must not answer one question two ways,
@@ -131,7 +156,8 @@ export function memoryInboxStore(): MemoryInboxStore {
       const limit = finiteCount('memoryInboxStore', 'limit', query.limit ?? DEFAULT_INBOX_PAGE, 0);
       return own(query.recipient)
         .filter((row) => query.unreadOnly !== true || row.readAt === null)
-        .slice(0, limit);
+        .slice(0, limit)
+        .map(inboxRowSaid);
     },
     unreadCount(recipient) {
       return Promise.resolve(own(recipient).filter((row) => row.readAt === null).length);
@@ -159,6 +185,7 @@ export function memoryInboxStore(): MemoryInboxStore {
     },
     clear() {
       rows.clear();
+      tenants.clear();
     },
   };
 }

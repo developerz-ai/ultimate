@@ -118,8 +118,8 @@ export function readForm(resource: AdminResource, form: Posted, before?: AdminRo
 }
 
 /**
- * The issues a refused form is drawn with. An amount nobody could read is named at its own box, in
- * the words of who tried, in place of what the schema says of it: an entity's decode stops at the first
+ * The issues a refused form is drawn with. An amount nobody could read is named at its own box, with
+ * the reason it was refused for, in place of what the schema says of it: an entity's decode stops at the first
  * column it cannot take and names none (`path: ''`), so its answer was an internal error over a form
  * with nothing marked.
  */
@@ -134,7 +134,7 @@ export function formIssues(
     const given = field.widget === 'money' ? typed.get(field.name) : undefined;
     if (given === undefined || given.text.trim() === '') return [];
     const problem = amountProblem(given, locale);
-    return problem === undefined ? [] : [{ path: field.name, message: problem }];
+    return problem === undefined ? [] : [{ path: field.name, ...problem }];
   });
   if (unread.length === 0) return issues;
   return [...unread, ...issues.filter((issue) => issue.path !== '')];

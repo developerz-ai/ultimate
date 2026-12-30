@@ -8,7 +8,7 @@ import { countsFrom, groupColumnOf } from './count-by';
 import { cursorFor, seekFrom } from './cursor';
 import { projectRow } from './driver-rows';
 import type { DriverScope } from './driver-scope';
-import { planMeasures, screenMeasureFilter } from './measures';
+import { isCount, planMeasures, screenMeasureFilter } from './measures';
 import { assertPageBytes } from './page-bytes';
 import { idPlan, readPlan, singleKeyOf } from './plan';
 import type { Repo } from './repo';
@@ -118,7 +118,7 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
         const where = [
           ...(args.where ?? []),
           ...measure.where,
-          ...(measure.fn === 'count' && measure.property !== undefined
+          ...(isCount(measure.fn) && measure.property !== undefined
             ? [{ column: measure.property, op: 'is-not-null' as const }]
             : []),
         ];
@@ -129,6 +129,13 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
         );
         if (measure.fn === 'count') {
           answer[measure.name] = await raw.count({ plan, tx });
+          continue;
+        }
+        // The groups a store counts by a column ARE its different values, NULL filtered out above.
+        if (measure.fn === 'countDistinct') {
+          scope.need(op, 'aggregate:countBy');
+          const groups = await raw.countBy?.(measure.property ?? '', { plan, tx });
+          answer[measure.name] = groups?.length ?? 0;
           continue;
         }
         scope.need(measure.fn, `aggregate:${measure.fn}`);

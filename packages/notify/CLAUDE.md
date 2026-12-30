@@ -130,11 +130,13 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |
 | `inbox.ts` · `inbox-pg.ts` | the in-app inbox, memory and Postgres |
+| `tenant-key.ts` | two orgs answering one `key`: the first keeps the plain key, another's row is kept under the EMPTY one (`job()` refuses it, so no app key spells it) with `[name, tenant, key]` as its channel / notifier; the stores answer it as the app said it. Not the tenant in the unique index: the release before inserts `on conflict` on that very index. `tenant_id` counts while `tenant_claim_id = claim_id`. Never folded into a digest `group`: a pod of the release before would drain another slot and lose the window |
 | `preferences.ts` · `digest.ts` | the gate and the window, as seams |
 | `digest-pg.ts` | the digest window in Postgres: one row per window, at most one OPEN per slot |
 | `stores.ts` | the one installer for all four (`installNotifyStores`) and the reads behind it |
 | `adapter.ts` | `@ultimat3/notify/adapter`: the installer + reset, the four store interfaces, `NotifyStoreMissingError` — never the `.` barrel; an app's line is `notifyStores:` in `apps/<app>/runtime.ts` |
-| `retention.ts` | the three sweeps, read off the installed seam |
+| `retention.ts` · `purge-batches.ts` | the three sweeps, read off the installed seam; the batches of the ledger's and the inbox's |
+| `statement-plans*.ts` | every `SQL_*` planned over 200,000 rows: a new statement needs its case, and may read no table end to end |
 | `errors.ts` | this package's `X_NOTIFY_*` codes and their titles |
 | `native-push.ts` | `nativePush()`: every device of a person, dead tokens dropped, bad tokens counted, a credential refusal ending its provider's fan-out, refusals coded |
 | `apns.ts` · `fcm.ts` | one device's send per provider: credential, wire shape, answer. An `apns-collapse-id` is at most 64 BYTES: a longer tag, or one no header can carry, goes as core's `fingerprint` |

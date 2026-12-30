@@ -8,6 +8,7 @@ import { ctxOf, resetTelemetry, subscribe, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
+import type { AgentCheckpoint } from './agent-continue';
 import type { AgentTurn } from './agent-def';
 import { addMoney, exactCostOf } from './cost';
 import { AiTransportError } from './errors';
@@ -167,6 +168,66 @@ describe('a run whose turns answered on two models', () => {
 
     expect(turns.map((turn) => turn.model)).toEqual([FIXTURE_MODEL, SECOND]);
     expect(turns[1]?.run.costExact).toEqual(
+      addMoney(exactCostOf(SECOND, usage), exactCostOf(FIXTURE_MODEL, usage)),
+    );
+  });
+});
+
+describe('onCheckpoint beside a fallback', () => {
+  test("its run total prices each turn at its own model's rate, as onTurn's does", async () => {
+    const usage = {
+      inputTokens: 1_000,
+      outputTokens: 100,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    };
+    const turn = { calls: [{ call: 'note' }] };
+    // Turn 1 on the primary, turn 2 on the fallback — both ask for a tool, so both checkpoint.
+    const primary = scriptedProvider({ turns: [turn], usage });
+    const fallback = scriptedProvider({ turns: [turn, { answer: { answer: 'ok' } }], usage });
+    let calls = 0;
+    const flaky: Provider = {
+      name: 'primary-host',
+      models: [FIXTURE_MODEL],
+      generate: (request) => {
+        calls += 1;
+        return calls === 1 ? primary.generate(request) : overloaded.generate(request);
+      },
+      stream: (request) => primary.stream(request),
+    };
+    const host: Provider = {
+      name: 'second-host',
+      models: [SECOND],
+      generate: (request) => fallback.generate(request),
+      stream: (request) => fallback.stream(request),
+    };
+    installAiGateway(
+      providerGateway({
+        providers: [flaky, host],
+        retry: { attempts: 1, base: 0, max: 0, jitter: 'none' },
+        breaker: 'off',
+      }),
+    );
+    const turns: AgentTurn[] = [];
+    const checkpoints: AgentCheckpoint[] = [];
+    let noted = 0;
+    await declared({
+      tools: [
+        inProcessTool({
+          name: 'note',
+          description: 'Take a note.',
+          input: t.object({}),
+          execute: () => `noted ${++noted}`,
+        }),
+      ],
+      fallbackModels: [SECOND],
+      onTurn: (event: AgentTurn) => turns.push(event),
+      onCheckpoint: (event: AgentCheckpoint) => void checkpoints.push(event),
+    })({ topic: 'x' }, { ctx });
+
+    expect(checkpoints).toHaveLength(2);
+    expect(checkpoints.map((event) => event.run)).toEqual(turns.slice(0, 2).map((one) => one.run));
+    expect(checkpoints[1]?.run.costExact).toEqual(
       addMoney(exactCostOf(SECOND, usage), exactCostOf(FIXTURE_MODEL, usage)),
     );
   });

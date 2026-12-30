@@ -4,6 +4,7 @@
 
 import { type AggregateFn, aggregateColumnOf } from './aggregate';
 import { columnFor } from './column';
+import { GROUPABLE_KINDS } from './count-by';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
 import { screenPredicates, settledWhere } from './predicate-screen';
@@ -11,12 +12,16 @@ import type { FindManyArgs } from './repo';
 import type { Predicate } from './tenancy';
 import type { AnyColumn } from './types';
 
-/** `count`, then the four `aggregate.ts` already defines. A sixth is a member there first. */
-export type MeasureFn = 'count' | AggregateFn;
+/**
+ * `count`, `countDistinct`, then the four `aggregate.ts` already defines. A distinct count is a
+ * function of its own and not a flag on `count`: a repository that does not know a function refuses
+ * it, and one that does not know a flag answers the plain count.
+ */
+export type MeasureFn = 'count' | 'countDistinct' | AggregateFn;
 
 /**
  * One output of `aggregate({ name: measure })`. `count` without a column is `count(*)`; with one it
- * counts that column's non-null values. `where` narrows THIS measure only — `count(*) filter (where
+ * counts that column's non-null values, and `countDistinct` its different ones. `where` narrows THIS measure only — `count(*) filter (where
  * …)` — inside the rows the chain already matched, so tenancy and soft delete still bound it.
  */
 export interface Measure {
@@ -43,7 +48,14 @@ export interface MeasureReads {
  */
 export const MAX_MEASURES = 32;
 
-const FNS: ReadonlySet<unknown> = new Set<MeasureFn>(['count', 'sum', 'avg', 'min', 'max']);
+const FNS: ReadonlySet<unknown> = new Set<MeasureFn>([
+  'count',
+  'countDistinct',
+  'sum',
+  'avg',
+  'min',
+  'max',
+]);
 
 /** A measure judged: its name, its function, the column it reads (absent for `count(*)`). */
 export interface PlannedMeasure {
@@ -54,13 +66,29 @@ export interface PlannedMeasure {
   readonly where: readonly Predicate[];
 }
 
-const EXAMPLE = "aggregate({ total: { fn: 'count' }, paid: { fn: 'sum', column: '<column>' } })";
+/** Whether a function answers how many: a number, `0` over no rows, never `null` and never a unit. */
+export const isCount = (fn: MeasureFn): fn is 'count' | 'countDistinct' =>
+  fn === 'count' || fn === 'countDistinct';
 
-const refused = <Row>(entity: EntityCore<Row>, cause: string, fix?: string): EntityError =>
+/** The two calls that take measures, judged alike; a refusal names the one that was written. */
+export type MeasureCall = 'aggregate' | 'aggregateBy';
+
+const EXAMPLE = "{ total: { fn: 'count' }, paid: { fn: 'sum', column: '<column>' } }";
+
+/** `call` as an author writes it, around the measures given. */
+const written = (call: MeasureCall, measures: string): string =>
+  call === 'aggregate' ? `aggregate(${measures})` : `aggregateBy([…], ${measures})`;
+
+const refused = <Row>(
+  entity: EntityCore<Row>,
+  call: MeasureCall,
+  cause: string,
+  fix?: string,
+): EntityError =>
   new EntityError({
     code: 'X_AGGREGATE_UNSUPPORTED',
-    cause: `${entity.$name}.aggregate(…): ${cause}`,
-    fix: fix ?? `${entity.$name}.${EXAMPLE}`,
+    cause: `${entity.$name}.${call}(…): ${cause}`,
+    fix: fix ?? `${entity.$name}.${written(call, EXAMPLE)}`,
   });
 
 /** A value from an app, rendered so building the message cannot throw instead of refusing. */
@@ -75,9 +103,10 @@ const shown = (value: unknown): string =>
 export const screenMeasureFilter = <Row>(
   entity: EntityCore<Row>,
   where: readonly Predicate[],
+  call: MeasureCall = 'aggregate',
 ): readonly Predicate[] => {
   if (!Array.isArray(where)) {
-    throw refused(entity, `a measure's where is ${shown(where)}, not a list of predicates`);
+    throw refused(entity, call, `a measure's where is ${shown(where)}, not a list of predicates`);
   }
   // The measure's own refusal first: `screenPredicates` refuses an undeclared column too, under the
   // read path's code, and a measure's caller is owed the aggregate's.
@@ -86,6 +115,7 @@ export const screenMeasureFilter = <Row>(
     if (predicate.op !== 'matches' && columnFor(entity.$columns, property) === undefined) {
       throw refused(
         entity,
+        call,
         `a measure filters on "${predicate.column}", which ${entity.$name} does not declare`,
         `x entities show ${entity.$name} --json   # the columns a filter can name`,
       );
@@ -95,18 +125,55 @@ export const screenMeasureFilter = <Row>(
   return settledWhere(entity as EntityCore, where);
 };
 
-const planOne = <Row>(entity: EntityCore<Row>, name: string, measure: unknown): PlannedMeasure => {
+/**
+ * The kinds a distinct count takes: `countBy`'s, whose `=` is one answer in both drivers. A `jsonb`
+ * or an amount has no such equality here, and an instant's is the microsecond a `Date` cannot hold.
+ */
+const distinctColumnOf = <Row>(
+  entity: EntityCore<Row>,
+  name: string,
+  property: string,
+  call: MeasureCall,
+): AnyColumn => {
+  const column = columnFor(entity.$columns, property);
+  if (column !== undefined && GROUPABLE_KINDS.has(column.$meta.kind)) return column;
+  const candidates = Object.entries(entity.$columns)
+    .filter(([, each]) => GROUPABLE_KINDS.has(each.$meta.kind))
+    .map(([candidate]) => candidate);
+  throw refused(
+    entity,
+    call,
+    column === undefined
+      ? `measure '${name}' counts "${property}", which ${entity.$name} does not declare`
+      : `measure '${name}' counts the different values of "${property}", and a ${column.$meta.kind} column's have no equality both drivers answer the same way`,
+    candidates.length === 0
+      ? undefined
+      : `${entity.$name}.${written(call, `{ ${name}: { fn: 'countDistinct', column: '${candidates[0]}' } }`)}   # countDistinct takes one of: ${candidates.join(', ')}`,
+  );
+};
+
+const planOne = <Row>(
+  entity: EntityCore<Row>,
+  name: string,
+  measure: unknown,
+  call: MeasureCall,
+): PlannedMeasure => {
   if (typeof measure !== 'object' || measure === null) {
-    throw refused(entity, `measure '${name}' is ${shown(measure)}, not { fn, column?, where? }`);
+    throw refused(
+      entity,
+      call,
+      `measure '${name}' is ${shown(measure)}, not { fn, column?, where? }`,
+    );
   }
   const { fn, column, where = [] } = measure as Partial<Measure>;
   if (!FNS.has(fn)) {
     throw refused(
       entity,
+      call,
       `measure '${name}' names fn ${shown(fn)} — one of: ${[...FNS].join(', ')}`,
     );
   }
-  const filter = screenMeasureFilter(entity, where);
+  const filter = screenMeasureFilter(entity, where, call);
   if (fn === 'count') {
     if (column === undefined)
       return { name, fn, property: undefined, column: undefined, where: filter };
@@ -114,13 +181,18 @@ const planOne = <Row>(entity: EntityCore<Row>, name: string, measure: unknown): 
     if (declared === undefined) {
       throw refused(
         entity,
+        call,
         `measure '${name}' counts "${column}", which ${entity.$name} does not declare`,
       );
     }
     return { name, fn, property: column, column: declared, where: filter };
   }
   if (typeof column !== 'string') {
-    throw refused(entity, `measure '${name}' is ${String(fn)} with no column`);
+    throw refused(entity, call, `measure '${name}' is ${String(fn)} with no column`);
+  }
+  if (fn === 'countDistinct') {
+    const declared = distinctColumnOf(entity, name, column, call);
+    return { name, fn, property: column, column: declared, where: filter };
   }
   // The same judgement `sum('title')` gets, so a kind with no aggregate is one refusal everywhere.
   const declared = aggregateColumnOf(entity, fn as AggregateFn, column);
@@ -131,20 +203,22 @@ const planOne = <Row>(entity: EntityCore<Row>, name: string, measure: unknown): 
 export const planMeasures = <Row>(
   entity: EntityCore<Row>,
   measures: MeasureMap,
+  call: MeasureCall = 'aggregate',
 ): readonly PlannedMeasure[] => {
   if (typeof measures !== 'object' || measures === null || Array.isArray(measures)) {
-    throw refused(entity, `the measures are ${shown(measures)}, not { name: measure }`);
+    throw refused(entity, call, `the measures are ${shown(measures)}, not { name: measure }`);
   }
   const names = Object.keys(measures);
-  if (names.length === 0) throw refused(entity, 'no measures — there is nothing to compute');
+  if (names.length === 0) throw refused(entity, call, 'no measures — there is nothing to compute');
   if (names.length > MAX_MEASURES) {
     throw refused(
       entity,
+      call,
       `${names.length} measures in one statement, past ${MAX_MEASURES}`,
-      `${entity.$name}.aggregate({ … })   # split into calls of at most ${MAX_MEASURES} measures`,
+      `${entity.$name}.${written(call, '{ … }')}   # split into calls of at most ${MAX_MEASURES} measures`,
     );
   }
-  return names.map((name) => planOne(entity, name, measures[name]));
+  return names.map((name) => planOne(entity, name, measures[name], call));
 };
 
 /**

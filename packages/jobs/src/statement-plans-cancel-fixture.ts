@@ -1,6 +1,7 @@
 // The cancel's rows of the plan table (`statement-plans-cases-fixture.ts`): four statements per
 // surface, because a run that owes an undo is held, then ended or turned round (`cancel-pg.ts`), the
 // enqueue that finds one of its key still undoing itself, and what an older worker left behind one.
+// And a batch's question about its jobs, cancelled ones among them.
 
 import { SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
 import { SQL_CANCEL_AGAIN, SQL_CANCEL_HOLD, SQL_CANCEL_UNDO } from './driver-pg-sql';
@@ -11,6 +12,7 @@ import {
   SQL_JOB_CANCEL_HOLD_FOR,
   SQL_JOB_CANCEL_UNDO_FOR,
 } from './job-status-pg';
+import { SQL_JOB_TALLY } from './job-tally-pg';
 import type { PlanCase, PlannedStatement } from './statement-plans-cases-fixture';
 import { SEEDED } from './statement-plans-seed-fixture';
 
@@ -36,6 +38,10 @@ const AFTER_CANCEL = [
 ];
 
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
+  SQL_JOB_TALLY: {
+    sql: SQL_JOB_TALLY,
+    cases: one([[SEEDED.running, SEEDED.dead, crypto.randomUUID()]]),
+  },
   SQL_CANCEL_HOLD: { sql: SQL_CANCEL_HOLD, cases: one([SEEDED.running]) },
   SQL_CANCEL_UNDO: { sql: SQL_CANCEL_UNDO, cases: one([SEEDED.delayed, 'stopped']) },
   SQL_CANCEL_AGAIN: { sql: SQL_CANCEL_AGAIN, cases: one([SEEDED.running]) },

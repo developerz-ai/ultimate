@@ -26,3 +26,35 @@ test('a registered value pattern never survives into a captured bundle, at any d
   });
   expect(captureValue('rvcap_424242').value).toBe('[acct]');
 });
+
+test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes', () => {
+  const captured = captureValue({
+    big: 9_007_199_254_740_993n,
+    at: new Date(Number.NaN),
+    body: new Uint8Array(1_000_000),
+  });
+  expect(JSON.parse(JSON.stringify(captured.value))).toEqual({
+    big: '9007199254740993',
+    at: 'an invalid Date',
+    body: '[1000000 bytes]',
+  });
+});
+
+test("a matcher's `when` is told the field, through lists and records, in a bundle as in a log", () => {
+  const asked: string[] = [];
+  redactValues([
+    {
+      pattern: /rvcapw_[0-9]{4}/g,
+      replace: '[ref]',
+      when: (match, path) => {
+        asked.push(`${path.join('.')}=${match}`);
+        return path.at(-1) !== 'id';
+      },
+    },
+  ]);
+  const captured = captureValue({ items: [{ id: 'rvcapw_1111', ref: 'rvcapw_2222' }] });
+  expect(captured.value).toEqual({ items: [{ id: 'rvcapw_1111', ref: '[ref]' }] });
+  expect(asked).toEqual(['items.id=rvcapw_1111', 'items.ref=rvcapw_2222']);
+  expect(captureValue('rvcapw_3333').value).toBe('[ref]');
+  expect(asked.at(-1)).toBe('=rvcapw_3333');
+});

@@ -38,7 +38,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 |---|---|---|
 | `@ultimat3/action` | [Error-Codes-action](Error-Codes-action) | 35 |
 | `@ultimat3/admin` | [Error-Codes-admin](Error-Codes-admin) | 16 |
-| `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 36 |
+| `@ultimat3/ai` | [Error-Codes-ai](Error-Codes-ai) | 37 |
 | `@ultimat3/auth` | [Error-Codes-auth](Error-Codes-auth) | 34 |
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
 | `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 259 |
@@ -122,6 +122,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_AGENT_CONTEXT_EXHAUSTED | [ai](Error-Codes-ai) |
 | X_AGENT_DEADLINE | [ai](Error-Codes-ai) |
 | X_AGENT_MAX_TURNS | [ai](Error-Codes-ai) |
+| X_AGENT_PARKED | [ai](Error-Codes-ai) |
 | X_AGENT_TOOL_LOOP | [ai](Error-Codes-ai) |
 | X_AGENT_TOOL_UNDECLARED | [ai](Error-Codes-ai) |
 | X_AGENT_TOOL_UNEXPOSED | [ai](Error-Codes-ai) |

@@ -14,6 +14,7 @@ import { loadApp } from './app-load';
 import type { CommandContext } from './command';
 import type { SeedPassRow } from './db-seed';
 import { parseSeedTierFlag, renderSeedTable, seedPassToJson } from './db-seed';
+import { warnUnnamedRemoteSeed } from './db-seed-target';
 import { refuseEmbeddedWriteBesideDev } from './dev-lock-live';
 import { readIntFlag } from './flag-number';
 import { withJobDriver } from './jobs-driver';
@@ -22,6 +23,7 @@ import type { CommandResult } from './output';
 import { findingFrom } from './output';
 import type { ParsedArgs } from './parse';
 import { flagBool, flagString } from './parse';
+import { resolveServices } from './runtime-bindings';
 
 /** The name a generated pass reports under: a seed name no `defineSeed` can be confused with. */
 export const GENERATED_SEED = '(generated)';
@@ -162,6 +164,7 @@ export async function runGeneratedSeed(ctx: CommandContext, root: string): Promi
   if (dryRun) return write();
   // The second PGlite writer `x db seed` refuses to be, on the same rule (`dev-lock-live.ts`).
   await refuseEmbeddedWriteBesideDev(root, ctx.env, ['db', 'seed', '--generate']);
+  warnUnnamedRemoteSeed(ctx.env, resolveServices(root, ctx.env).db);
   return withJobDriver(root, ctx, write);
 }
 

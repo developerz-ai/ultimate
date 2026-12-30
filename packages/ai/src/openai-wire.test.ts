@@ -151,6 +151,7 @@ describe('usage', () => {
       outputTokens: 25,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
   });
 
@@ -171,6 +172,7 @@ describe('usage', () => {
       outputTokens: 10,
       cacheReadTokens: 800,
       cacheWriteTokens: 0,
+      unreported: ['cacheWriteTokens'],
     });
   });
 
@@ -193,7 +195,13 @@ describe('usage', () => {
       }),
     ).toEqual({ inputTokens: 50, outputTokens: 40, cacheReadTokens: 6_000, cacheWriteTokens: 450 });
     // No details object, a null one, a details object with neither counter, non-numbers.
-    const bare = { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const bare = {
+      inputTokens: 100,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
+    } as const;
     expect(parseOpenAiUsage({ prompt_tokens: 100, completion_tokens: 5 })).toEqual(bare);
     for (const details of [null, {}, 'x', { cached_tokens: null, cache_write_tokens: '9' }]) {
       expect(
@@ -267,6 +275,7 @@ describe('a finish reason is looked up, never indexed', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
     // A negative CACHED count is the same fault by a different route: it is subtracted out of the
     // input count, so an unclamped one inflates the tokens billed at the full input rate.

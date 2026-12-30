@@ -194,7 +194,7 @@ describe('unit · ci · how often each changed test file runs', () => {
     expect(plan.estimateMs).toBeGreaterThan(RERUN_WALL_MS);
   });
 
-  test('a new file, never measured, counts as the median of the others', () => {
+  test('a new file, never measured, counts as the mean of the others', () => {
     const paths = many(12);
     const measured = costing(paths, () => 1_000);
     const { estimateMs } = rerunPlan(paths, measured);

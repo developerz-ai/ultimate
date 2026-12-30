@@ -2,14 +2,14 @@
 // Postgres, served as `x_app`; two sessions where one is not enough; and how a table whose policy
 // an older release wrote gets today's. Skips unless `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { probeDatabaseName } from '@ultimat3/core';
 import { type PostgresClient, postgresClient } from './client';
 import { diffSchema } from './drift';
 import type { EntityDescriptionLike } from './entity-shape';
 import { generateMigration } from './generate';
 import { introspectSchema, type SchemaDescription } from './introspect';
-import { migrate } from './migrate';
+import { LEDGER_TABLE, migrate } from './migrate';
 import {
   attempt,
   ESCAPES,
@@ -93,9 +93,18 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
     await server?.close();
   });
 
-  // First: the connection has never heard of either setting, which reads NULL and not ''.
+  // On a connection of its own, which never heard of either setting: that reads NULL, and '' on one
+  // that a test before this one set a tenant on.
   test('a connection that never set a tenant sees no row', async () => {
-    expect(await app.query(raw(`select * from ${TABLE}`))).toEqual([]);
+    const fresh = connect();
+    try {
+      await assumeRole(fresh, APP_ROLE);
+      const [setting] = await fresh.query(raw(`select current_setting('x.tenant', true) as held`));
+      expect(setting).toEqual({ held: null });
+      expect(await fresh.query(raw(`select * from ${TABLE}`))).toEqual([]);
+    } finally {
+      await fresh.close();
+    }
   });
 
   test('the cross switch shows every row, whatever the tenant is', async () => {
@@ -228,9 +237,12 @@ describe.skipIf(!hasPostgres)('live · postgres · nobody gets past the tenant p
       expect(await judged()).toEqual([]);
     };
 
-    beforeAll(async () => {
+    // Before EACH: one test renews the policy, and the others are about the text before that.
+    beforeEach(async () => {
+      await owner.execute(raw(`drop table if exists ${LEDGER_TABLE}`));
       for (const table of Object.keys(OLDER)) {
         for (const statement of [
+          `drop table if exists ${table}`,
           `create table ${table} (id uuid primary key, tenant_id uuid not null)`,
           `insert into ${table} values ('${MINE}', '${MINE}'), ('${OTHER}', '${OTHER}')`,
           `alter table ${table} enable row level security`,

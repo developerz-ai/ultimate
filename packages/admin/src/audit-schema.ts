@@ -52,4 +52,7 @@ create index if not exists x_admin_audit_at_idx on x_admin_audit (at desc, id de
 
 create index if not exists x_admin_audit_actor_idx
   on x_admin_audit (actor_id, at desc, id desc);
+
+create index if not exists x_admin_audit_org_idx
+  on x_admin_audit (org_id, at desc, id desc);
 `;

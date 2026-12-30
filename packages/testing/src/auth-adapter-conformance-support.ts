@@ -14,6 +14,8 @@ export interface AuthAdapterSubject {
 
 export interface AuthAdapterCheck {
   readonly name: string;
+  /** A rule a minor added: an adapter proved before it is told, not failed, until the next major. */
+  readonly addedInMinor?: true | undefined;
   run(subject: AuthAdapterSubject): Promise<void>;
 }
 

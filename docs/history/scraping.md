@@ -124,3 +124,16 @@ when it downloads nothing. And the first cut read every non-page document body w
 `<iframe src="/big.bin">` could exhaust the worker. Now a declared length over `maxDownloadBytes`
 is never read, an undeclared one is read only for an attachment, streamed with a running count and
 failed at the cap, and the held bodies are bounded by bytes as well as count (`cdp-download-read.ts`).
+
+## Moved out of the package's CLAUDE.md — 2026-12-30
+
+**The raw-CDP launcher, since 31.0.0.** `cdp-launch*.ts`, `cdp-connection.ts`, `cdp-pipe.ts`, `cdp-wire-watch.ts`, `cdp-errors.ts` moved from
+`@ultimat3/testing`: `pdf()` prints at RUNTIME and a runtime package cannot import a test one. The
+four `X_CDP_*` codes are registered by `cdp-error-codes.ts`; testing lists them in `E2E_ERROR_CODES`
+and registers only its own. These files speak raw CDP over Bun's own pipe and `WebSocket` — no
+puppeteer type, so the puppeteer rule below does not reach them.
+
+**Never `mock.module('puppeteer-core')`.** Observed failure: `mock.module` replaces the module for the whole run, `bun test` does not fully
+serialise test files, and a mock installed in one file leaked into a concurrently-running file's
+assertions. Use the **injected launcher** instead — `cdp-fake.ts`'s `fakeCdpLauncher()` is a value,
+and a value cannot leak. `driver-parity.test.ts` runs the real driver's code path through it.

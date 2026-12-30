@@ -10,7 +10,7 @@ import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
 import type { EventGate } from './fanout-gate';
-import { allowedBy, eventGate } from './fanout-gate';
+import { allowedBy, allowedEvents, eventGate } from './fanout-gate';
 import type { Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
@@ -37,6 +37,8 @@ const slotsOf = <Params>({
   channel,
   delivery,
 }: DigestDelivery<Params>): ((recipient: string) => DigestSlot) => {
+  // As the app said it, with no org folded in: a run flushes the slot it computes, and a pod of the
+  // release before computes this one. Under any other name its drain found nothing, and told nobody.
   const group = delivery.group?.(walk.event) ?? walk.plan.name;
   return (recipient) => ({
     recipient,
@@ -151,20 +153,27 @@ async function flushDigest<Params>(
     // recipient by the ledger claim below, so a chunk that failed part-way re-sends nobody it
     // already reached (counted `replayed`), exactly as `deliver:<channel>:chunk-<n>`.
     const counts = await step.run(name, async (signal) => {
-      const people = drained.map((entry) => entry.recipient);
-      const allowed = new Set(await allowedBy(walk, channel.name, people));
+      const allowed = await allowedEvents(
+        walk,
+        channel.name,
+        drained.map(({ recipient, batch }) => ({
+          recipient,
+          events: rehydrate(batch, plan.parseParams),
+        })),
+      );
       const answer = {
         delivered: 0,
         replayed: 0,
         skipped: 0,
-        suppressed: people.length - allowed.size,
+        suppressed: drained.length - allowed.size,
       };
-      for (const { recipient, endsAt, batch } of drained) {
-        if (!allowed.has(recipient)) continue;
+      for (const { recipient, endsAt } of drained) {
+        const window = allowed.get(recipient);
+        if (window === undefined) continue;
         // Per EVENT, because the window holds other runs' events too: asked about this run's alone,
         // one stale event dropped every event that had joined it.
         const events: NotifyEvent<Params>[] = [];
-        for (const entry of rehydrate(batch, plan.parseParams)) {
+        for (const entry of window) {
           if (await stillWants(entry)) events.push(entry);
         }
         const newest = events.at(-1);
@@ -184,13 +193,17 @@ async function flushDigest<Params>(
               key: `digest:${slotFor(recipient.id).group}:${String(endsAt)}`,
               recipient: recipient.id,
               channel: channel.name,
+              tenant: walk.tenant,
             },
             notifier: plan.name,
             channel: channel.name,
             recipients: 1,
             ctx,
             send: (abort) =>
-              channel.deliver({ ctx, recipient, event: newest, batch: events, signal: abort }),
+              channel.deliver({
+                ...{ ctx, recipient, event: newest, batch: events, signal: abort },
+                tenantOf: (event) => plan.tenantFor(event.params),
+              }),
           },
           signal,
         );

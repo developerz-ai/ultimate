@@ -434,3 +434,14 @@ The worker's LISTEN session (`@ultimat3/jobs`' `startQueueWake`) — worker role
 ## `app-boundaries.ts` across app workspaces
 
 Moved out of `packages/cli/CLAUDE.md` at its size ceiling (2026-12-20): `@<scope>/<app>/<rest>` resolves onto `apps/<app>/<rest>` when that is an app source, so the surface rules hold across app workspaces.
+
+## `dev-lock-{ahead,presence}.ts` / `elapsed-clock.ts` / `app-load-nearest-file.ts` / `db-seed-target.ts` / `deploy-step-failed.ts` (added 2026-12-30)
+
+| File | Its one job |
+|---|---|
+| `dev-lock-ahead.ts` | the supervisor claims the dev lock before the first child has loaded, so `x stop` finds an `x dev` in its first second |
+| `dev-lock-presence.ts` | the shared `flock(2)` beside the lock: whether an `x dev` whose pid means nothing here, in a container over the same folder, still runs |
+| `elapsed-clock.ts` | milliseconds elapsed for a deadline on another process, with none of `@ultimat3/testing` behind it |
+| `app-load-nearest-file.ts` | the file a relative import most likely meant, for `X_APP_IMPORT_UNRESOLVED` |
+| `db-seed-target.ts` | the warning `x db seed` prints before it writes to a database on another machine |
+| `deploy-step-failed.ts` | what a failed `x deploy` step says to run: the step again, or the build of an image Docker does not have |

@@ -85,6 +85,12 @@ export interface SyncNodeOptions {
   readonly grantRefreshDeadlineMs?: number;
   /** How often an expired grant is re-decided. The clock a socket's authority runs on. */
   readonly reauthenticateIntervalMs?: number;
+  /**
+   * How long an open socket outlives a `refresh` that only raises or goes silent, counted from the
+   * last time it answered for that socket. Past it the page is told to dial again after a delay of its
+   * own, never that it is signed out. Absent, a socket is kept for as long as the failure lasts.
+   */
+  readonly reauthFailureLimitMs?: number;
   readonly clock?: Clock;
   readonly rng?: Rng;
   /** WS endpoint. One path, no negotiation — the protocol version lives in the frames. */

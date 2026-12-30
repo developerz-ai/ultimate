@@ -20,7 +20,7 @@ const KEPT_BYTES = MAX_IDENTIFIER_BYTES - 9;
  * processes, because a name is a property of the declaration. Every name a same-tenant edge mints
  * passes here, and a name that fits is untouched.
  */
-const bounded = (name: string): string => {
+export const bounded = (name: string): string => {
   if (new TextEncoder().encode(name).length <= MAX_IDENTIFIER_BYTES) return name;
   const hash = new Bun.CryptoHasher('sha256').update(name).digest('hex').slice(0, 8);
   return `${name.slice(0, KEPT_BYTES)}_${hash}`;

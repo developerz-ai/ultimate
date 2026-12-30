@@ -75,10 +75,18 @@ describe('planParts — how a unit is cut', () => {
     expect(planParts('cli', files, weights, 1079)).toHaveLength(2);
   });
 
-  test('a file the weights do not know costs their median, so a new file still counts', () => {
-    // Median of the six is 40: `new.test.ts` lifts 1080 to 1120, past one 1100 ms part.
-    expect(planParts('cli', files, weights, 1100)).toHaveLength(1);
-    expect(planParts('cli', [...files, 'new.test.ts'], weights, 1100)).toHaveLength(2);
+  test('a file the weights do not know costs their mean, so a new file still counts', () => {
+    // Mean of the six is 180, their median 40: `new.test.ts` lifts 1080 to 1260, past one part.
+    expect(planParts('cli', files, weights, 1250)).toHaveLength(1);
+    expect(planParts('cli', [...files, 'new.test.ts'], weights, 1250)).toHaveLength(2);
+  });
+
+  test('files nobody measured yet do not all fall into the part of the light ones', () => {
+    const fresh = Array.from({ length: 6 }, (_, at) => `new-${String(at)}.test.ts`);
+    const plan = planParts('cli', [...files, ...fresh], weights, 1100);
+
+    expect(plan).toHaveLength(2);
+    expect(plan.at(-1)?.files.filter((file) => fresh.includes(file)).length).toBeLessThan(6);
   });
 
   test('one file heavier than several shares leaves no empty part', () => {
@@ -126,10 +134,10 @@ describe('a part costs what it weighs', () => {
     expect(cut.length).toBeGreaterThan(0);
     for (const plan of cut) {
       const every = plan.flatMap((part) => part.files);
-      const sorted = every.flatMap((file) => known[file] ?? []).sort((a, b) => a - b);
-      const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
+      const measured = every.flatMap((file) => known[file] ?? []);
+      const mean = measured.reduce((sum, ms) => sum + ms, 0) / measured.length;
       const cost = plan.map((part) =>
-        part.files.reduce((sum, file) => sum + (known[file] ?? median), 0),
+        part.files.reduce((sum, file) => sum + (known[file] ?? mean), 0),
       );
       expect(Math.max(...cost) / Math.min(...cost)).toBeLessThan(1.1);
     }

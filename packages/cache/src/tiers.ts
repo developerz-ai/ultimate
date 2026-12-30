@@ -140,8 +140,13 @@ export interface TierInvalidation {
 
 export interface CacheTier {
   readonly name: TierName;
-  get<T>(key: string): Promise<CacheEntry<T> | undefined>;
-  set<T>(key: string, value: T, options?: CacheSetOptions): Promise<void>;
+  /**
+   * `tags` are the ones the reader declares. A tier with a `fence` answers a miss for an entry a bust
+   * of one of them has overtaken and not yet deleted; an in-process tier has no use for them.
+   */
+  get<T>(key: string, tags?: readonly CacheTag[]): Promise<CacheEntry<T> | undefined>;
+  /** `fence` is this tier's own sample from before the load, where the value came of one. */
+  set<T>(key: string, value: T, options?: CacheSetOptions, fence?: TierFence): Promise<void>;
   del(key: string): Promise<void>;
   invalidateTags(tags: readonly CacheTag[]): Promise<TierInvalidation>;
   /**
@@ -288,7 +293,7 @@ export function cacheStack(
       let refused = false;
       await bestEffort(tier.name, 'set', key, async () => {
         try {
-          await tier.set(key, value, resolved);
+          await tier.set(key, value, resolved, fences?.get(tier));
         } catch (error) {
           refused = true;
           throw error;
@@ -321,7 +326,7 @@ export function cacheStack(
     for (let i = 0; i < ordered.length; i += 1) {
       const tier = ordered[i];
       if (tier === undefined) continue;
-      const hit = await bestEffort(tier.name, 'get', key, () => tier.get<T>(key));
+      const hit = await bestEffort(tier.name, 'get', key, () => tier.get<T>(key, setOptions?.tags));
       // Every rung asked is one `cache.hit`/`cache.miss` — a refused `get` and an expired entry
       // are misses, as the read sees them.
       if (hit === undefined) {

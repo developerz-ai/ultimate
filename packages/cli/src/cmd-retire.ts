@@ -10,7 +10,6 @@ import {
   UltimateError,
   WORKER_RETIRE_DEFAULT_MS,
 } from '@ultimat3/core';
-import { realPerformanceNow } from '@ultimat3/testing';
 import { parseDuration } from '@ultimat3/time';
 import type { PinnedProcess, PinnedSend } from './cmd-retire-pidfd';
 import { pinProcess } from './cmd-retire-pidfd';
@@ -19,6 +18,7 @@ import { readProcFacts } from './cmd-retire-proc';
 import { retireSpec } from './cmd-retire-spec';
 import type { CliCommand, CommandContext } from './command';
 import { isProcessAlive } from './dev-lock';
+import { elapsedClockMs } from './elapsed-clock';
 import { BadFlagError } from './errors';
 import { parseIntFlag } from './flag-number';
 import { msg } from './messages';
@@ -210,8 +210,8 @@ interface RetireTarget {
 /** The send, then — with `wait` — the poll until the original process is observed gone. */
 async function retireWith(input: RetireInput, target: RetireTarget): Promise<RetireResult> {
   const { pid, origin, nothing, signal, alive, identity, pollMs, resendMs } = target;
-  const started = realPerformanceNow();
-  const waited = (): number => Math.round(realPerformanceNow() - started);
+  const started = elapsedClockMs();
+  const waited = (): number => Math.round(elapsedClockMs() - started);
   /**
    * The original process: `gone` only when observed so — the pid ended, or another process holds
    * it. Facts unreadable while the pid is alive are `unknown`: neither signalled nor a retire.

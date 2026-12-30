@@ -1,7 +1,7 @@
 // A cached read inside a real Postgres transaction that rolls back: the price it saw was never
 // stored, so no visitor may be served it. Skips unless `TEST_DATABASE_URL` is set.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
   declareTags,
   invalidateTags,
@@ -48,6 +48,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
     await client.execute(raw(`drop table if exists ${TABLE}`));
     await client.execute(raw(`create table ${TABLE} (id text primary key, price int not null)`));
     await client.execute(raw(`insert into ${TABLE} values ('pro', 10)`));
+  });
+
+  // The savepoint case COMMITS 20 and leaves it cached: run first, it was the price the other one
+  // read back, and its cold pass was a warm one. Each starts at 10, with nothing held.
+  beforeEach(async () => {
+    await client.execute(raw(`update ${TABLE} set price = 10 where id = 'pro'`));
+    await invalidateTags([tag('plan')]);
   });
 
   afterAll(async () => {

@@ -11,6 +11,7 @@ import type { Secret } from '@ultimat3/core';
 import type { ActionabilityState } from './actionability';
 import type { CaptureFraming } from './capture-clip';
 import type { ColorScheme } from './color-scheme';
+import type { DialogAnswers, PageDialog } from './dialogs';
 import type { PdfRequest } from './pdf-request';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 import type { SessionSnapshot } from './session-state';
@@ -120,6 +121,11 @@ export interface DownloadRequest {
   readonly timeout?: number | undefined;
 }
 
+export interface PopupRequest {
+  /** Milliseconds. Falls back to the scrape's own page timeout. */
+  readonly timeout?: number | undefined;
+}
+
 export interface ScrapePage extends ScrapeFrame {
   /**
    * Navigate. Refused before a byte leaves when the host is not in `allowHosts`
@@ -139,6 +145,26 @@ export interface ScrapePage extends ScrapeFrame {
    * or `X_SCRAPE_DOWNLOAD_TIMEOUT`. Never a file an earlier trigger made.
    */
   download(options?: DownloadRequest): Promise<ScrapeDownloadFile>;
+  /**
+   * The tab the last click, key or navigation opened — a `target="_blank"` link, `window.open` —
+   * as a page of its own: every verb, the same host rules, pacing, secrets and cookies. Waits for
+   * one, and `X_SCRAPE_TIMEOUT` says none came. Two tabs from one click are two calls, in the order
+   * they opened. The page it was opened from stays where it was, and stays usable.
+   */
+  popup(options?: PopupRequest): Promise<ScrapeTab>;
+  /**
+   * What the next JavaScript dialogs are answered, on every tab of this session, until the next
+   * call. A `confirm` and a `prompt` are answered NO until this says otherwise, so set it before
+   * the click that asks: `page.answerDialogs({ confirm: 'accept' })`. Rows left out are the default.
+   */
+  answerDialogs(answers: DialogAnswers): void;
+  /**
+   * The dialogs this session's tabs opened, oldest first, the bounded tail. Each was answered the
+   * moment it opened, so none is ever on screen: this is where an alert's text is read.
+   */
+  dialogs(): readonly PageDialog[];
+  /** How many the bound threw away, for `networkDropped()`'s reason. */
+  dialogsDropped(): number;
   cookies(): Promise<readonly ScrapeCookie[]>;
   /**
    * Tell the wedge watchdog the run is working on a channel this page cannot see — the app's own
@@ -207,4 +233,10 @@ export interface ScrapePage extends ScrapeFrame {
    * tail of 200 would be a number a reader trusts and should not.
    */
   pageErrorsDropped(): number;
+}
+
+/** A tab the site opened, from `page.popup()`: `await using tab = await page.popup()`. */
+export interface ScrapeTab extends ScrapePage, AsyncDisposable {
+  /** Closes this tab alone. Twice is once, and one the site closed itself is closed already. */
+  close(): Promise<void>;
 }

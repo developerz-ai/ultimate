@@ -8,6 +8,17 @@ import type { PgExecutor } from '@ultimat3/core';
 import { finiteCount, uuidV7 } from '@ultimat3/core';
 import type { DeliveryClaim, DeliveryLedger, DeliveryRecord, DeliveryStatus } from './ledger';
 import { DEFAULT_DELIVERY_RECLAIM_MS, isDeliveryStatus } from './ledger';
+import { purgeInBatches } from './purge-batches';
+import { isForeign, placeApart } from './tenant-key';
+
+/**
+ * Whose row it is: the org of the claim that holds it, and `null` once a pod of the release before has
+ * claimed it since. That one moves `claim_id` and knows no org, so `tenant_id` alone still named the
+ * org whose attempt had failed, and the delivery it then made was sent again by the next pod.
+ */
+const ownerOf = (row: string): string =>
+  `(case when ${row}.tenant_claim_id = ${row}.claim_id then ${row}.tenant_id end)`;
+const OWNER = ownerOf('x_notify_deliveries');
 
 /**
  * Applied the way `SQL_JOBS_TABLE` and `SQL_IDEMPOTENCY_TABLE` are — by the boot, not by an app
@@ -38,6 +49,8 @@ create unique index if not exists x_notify_deliveries_claim_idx
 create index if not exists x_notify_deliveries_at_idx on x_notify_deliveries (at);
 
 alter table x_notify_deliveries add column if not exists claim_id uuid;
+alter table x_notify_deliveries add column if not exists tenant_id text;
+alter table x_notify_deliveries add column if not exists tenant_claim_id uuid;
 `;
 
 /**
@@ -47,14 +60,29 @@ alter table x_notify_deliveries add column if not exists claim_id uuid;
  *
  * `$7` is the job's clock minus the reclaim window, the rule `purgeExpired` states: `at` was written
  * by whichever process took the delivery, so `now()` here would measure two clocks' offset.
+ *
+ * `$8` is the run's org, and a row of ANOTHER org is no row of this claim: none is answered, and the
+ * store claims again at a place of the org's own (`tenant-key.ts`). `$9` is that place's channel, its
+ * key the empty one, and null on the second claim and where no org is: one kept apart before stays
+ * there, though the row that sent it there has been swept since.
  */
 export const SQL_NOTIFY_CLAIM = `
-insert into x_notify_deliveries (notifier, key, recipient, channel, status, attempts, at, claim_id)
-values ($1, $2, $3, $4, 'sending', 1, $5, $6::uuid)
+insert into x_notify_deliveries
+  (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, tenant_claim_id)
+select $1::text, $2::text, $3::text, $4::text, 'sending', 1, $5::timestamptz, $6::uuid, $8::text,
+       $6::uuid
+where $9::text is null or not exists (
+  select 1 from x_notify_deliveries apart
+  where apart.notifier = $1::text and apart.key = '' and apart.channel = $9::text
+    and coalesce(apart.recipient, '') = coalesce($3::text, '')
+)
 on conflict (notifier, key, channel, coalesce(recipient, ''))
 do update set attempts = x_notify_deliveries.attempts + 1, status = 'sending', at = excluded.at,
-              claim_id = excluded.claim_id
+              claim_id = excluded.claim_id,
+              tenant_id = coalesce(${OWNER}, excluded.tenant_id),
+              tenant_claim_id = excluded.claim_id
 where x_notify_deliveries.status <> 'sent'
+  and (${OWNER} is null or excluded.tenant_id is null or ${OWNER} = excluded.tenant_id)
   and (x_notify_deliveries.status <> 'sending' or x_notify_deliveries.at < $7)
 returning attempts
 `;
@@ -69,11 +97,12 @@ export const SQL_NOTIFY_SETTLE = `
 update x_notify_deliveries set status = $5, at = $6
 where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
   and claim_id = $7::uuid and status = 'sending'
+  and ($8::text is null or ${OWNER} is null or ${OWNER} = $8::text)
 returning key
 `;
 
 export const SQL_NOTIFY_FIND = `
-select notifier, key, recipient, channel, status, attempts, at
+select notifier, key, recipient, channel, status, attempts, at, ${OWNER} as tenant_id
 from x_notify_deliveries
 where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
 `;
@@ -86,6 +115,8 @@ interface DeliveryRow {
   readonly status: string;
   readonly attempts: number;
   readonly at: Date | string;
+  /** `OWNER`: whose it is, where that is known. */
+  readonly tenant_id?: string | null;
 }
 
 /** Positional in the order every statement above declares, so the four share one builder. */
@@ -104,18 +135,17 @@ const argsOf = (claim: DeliveryClaim): readonly unknown[] => [
  * Unconditional on status, deliberately. A `sending` row past the window belonged to a process
  * that died and never came back; keeping it forever protects nothing, because a re-claim is
  * already allowed on it (see `DeliveryLedger.claim`).
+ *
+ * At most `$2` rows, by where they lie, for the table has no id. One claimed again meanwhile has moved
+ * and is not there any more. `returning`, or a delete answers no rows through `PgExecutor` and the
+ * sweep reports zero for ever.
  */
 export const SQL_NOTIFY_DELIVERIES_PURGE = `
-delete from x_notify_deliveries where at < $1
+delete from x_notify_deliveries where at < $1 and ctid = any(array(
+  select ctid from x_notify_deliveries where at < $1 order by at limit $2
+))
+returning 1
 `;
-
-/**
- * The statement the store actually runs. A bare `delete` answers NO ROWS through `PgExecutor`, so
- * a count read off it is zero forever — a sweep that reports it deleted nothing while deleting
- * everything, which is indistinguishable in a log from a sweep that is not wired at all.
- * `SQL_IDEMPOTENCY_PURGE` is spliced the same way for the same reason.
- */
-const SQL_NOTIFY_DELIVERIES_PURGE_COUNTED = `${SQL_NOTIFY_DELIVERIES_PURGE} returning key`;
 
 export interface PostgresDeliveryLedgerOptions {
   readonly executor: PgExecutor;
@@ -163,10 +193,42 @@ export function postgresDeliveryLedger(
     options.reclaimAfterMs ?? DEFAULT_DELIVERY_RECLAIM_MS,
     1,
   );
-  const find = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
+  const read = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
     const rows = await executor.query<DeliveryRow>(SQL_NOTIFY_FIND, argsOf(claim));
     const row = rows[0];
     return row === undefined ? undefined : toRecord(row);
+  };
+  /** The claim as it is kept when another org has its place. */
+  const apartOf = (claim: DeliveryClaim): DeliveryClaim | undefined => {
+    if (claim.tenant === undefined) return undefined;
+    const at = placeApart(claim.tenant, { key: claim.key, name: claim.channel });
+    return { ...claim, key: at.key, channel: at.name };
+  };
+
+  const find = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
+    const apart = apartOf(claim);
+    const kept = apart === undefined ? undefined : await read(apart);
+    if (kept !== undefined) return { ...kept, key: claim.key, channel: claim.channel };
+    const own = await read(claim);
+    return own === undefined || isForeign(own, claim) ? undefined : own;
+  };
+
+  /** One claim at `claim`'s place; `apart` where the org's own row would be, if it has one there. */
+  const claimAt = async (
+    claim: DeliveryClaim,
+    at: Date,
+    apart: DeliveryClaim | undefined,
+  ): Promise<string | undefined> => {
+    const claimId = uuidV7();
+    const rows = await executor.query<{ attempts: number }>(SQL_NOTIFY_CLAIM, [
+      ...argsOf(claim),
+      at,
+      claimId,
+      new Date(at.getTime() - reclaimAfterMs),
+      claim.tenant ?? null,
+      apart?.channel ?? null,
+    ]);
+    return rows.length > 0 ? claimId : undefined;
   };
   return {
     windowMs,
@@ -175,35 +237,46 @@ export function postgresDeliveryLedger(
       // is written by whichever process took the delivery, so a cutoff computed from `now()` in
       // Postgres measures the offset between two clocks instead of the age of the row.
       const before = new Date(finiteCount('purgeExpired', 'nowMs', nowMs, 0) - windowMs);
-      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_DELIVERIES_PURGE_COUNTED, [
-        before,
-      ]);
-      return rows.length;
+      return purgeInBatches(
+        async (limit) =>
+          (await executor.query(SQL_NOTIFY_DELIVERIES_PURGE, [before, limit])).length,
+      );
     },
     async claim(claim, at) {
-      const claimId = uuidV7();
-      const rows = await executor.query<{ attempts: number }>(SQL_NOTIFY_CLAIM, [
-        ...argsOf(claim),
-        at,
-        claimId,
-        new Date(at.getTime() - reclaimAfterMs),
-      ]);
-      if (rows.length > 0) return { outcome: 'owned', claimId };
+      const apart = apartOf(claim);
+      const claimId = await claimAt(claim, at, apart);
+      if (claimId !== undefined) return { outcome: 'owned', claimId };
       // Two statements, and safe as two: `sent` never moves, and any other answer only retries. A
       // row a sweep took meanwhile reads as held too, and the retry then claims it clean.
-      const found = await find(claim);
+      let found = await read(claim);
+      const elsewhere = async (place: DeliveryClaim): Promise<boolean> =>
+        found === undefined || isForeign(found, claim) || (await read(place)) !== undefined;
+      if (apart !== undefined && (await elsewhere(apart))) {
+        // Another org's delivery has the place, or had it when this one was put apart: a pod of the
+        // release before may have claimed that row since, and then it names no org at all.
+        const ownId = await claimAt(apart, at, undefined);
+        if (ownId !== undefined) return { outcome: 'owned', claimId: ownId };
+        found = await read(apart);
+      }
       if (found?.status === 'sent') return { outcome: 'sent' };
       const left = (found?.at.getTime() ?? at.getTime()) + reclaimAfterMs - at.getTime();
       return { outcome: 'held', retryAfterMs: Math.max(0, left) };
     },
     async settle(claim, status, at, claimId) {
-      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, [
-        ...argsOf(claim),
-        status,
-        at,
-        claimId,
-      ]);
-      return rows.length > 0;
+      const settleAt = async (place: DeliveryClaim): Promise<boolean> => {
+        const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, [
+          ...argsOf(place),
+          status,
+          at,
+          claimId,
+          claim.tenant ?? null,
+        ]);
+        return rows.length > 0;
+      };
+      // The claim id names one row, wherever that is: at most one of the two lands.
+      if (await settleAt(claim)) return true;
+      const apart = apartOf(claim);
+      return apart !== undefined && settleAt(apart);
     },
     find,
   };
@@ -223,4 +296,5 @@ const toRecord = (row: DeliveryRow): DeliveryRecord => ({
   status: (isDeliveryStatus(row.status) ? row.status : 'failed') satisfies DeliveryStatus,
   attempts: row.attempts,
   at: row.at instanceof Date ? row.at : new Date(row.at),
+  ...(typeof row.tenant_id === 'string' ? { tenant: row.tenant_id } : {}),
 });

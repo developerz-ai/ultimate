@@ -31,6 +31,8 @@ export const SQLSTATE = Object.freeze({
   lockNotAvailable: '55P03',
   /** `protocol_violation` — a pooler refusing a startup parameter says it in this class. */
   protocolViolation: '08P01',
+  /** `read_only_sql_transaction`: a standby, or a transaction that said it only reads. */
+  readOnlyTransaction: '25006',
   /** `idle_in_transaction_session_timeout` — the server closed a transaction nobody was using. */
   idleInTransactionTimeout: '25P03',
   tooManyConnections: '53300',

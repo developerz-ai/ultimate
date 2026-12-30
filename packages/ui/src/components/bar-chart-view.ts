@@ -87,6 +87,28 @@ export function seriesExtent(
   return widened(min, max, also);
 }
 
+/** The same over a stack: per key the gains above zero and the losses below it, each summed. */
+export function stackedExtent(
+  series: readonly ChartSeries[],
+  also: readonly number[] = [],
+): BarExtent {
+  let min = 0;
+  let max = 0;
+  const count = Math.max(0, ...series.map((one) => one.values.length));
+  for (let k = 0; k < count; k += 1) {
+    let up = 0;
+    let down = 0;
+    for (const one of series) {
+      const value = finiteOrNull(one.values[k]) ?? 0;
+      if (value < 0) down += value;
+      else up += value;
+    }
+    min = Math.min(min, down);
+    max = Math.max(max, up);
+  }
+  return widened(min, max, also);
+}
+
 /** The y of `value` in the plot. */
 export function valueY(value: number, extent: BarExtent): number {
   return BAR_CHART.top + ((extent.max - value) / (extent.max - extent.min)) * BAR_CHART.plot;
@@ -163,6 +185,38 @@ export function groupedBarRects(
       const value = finiteOrNull(one.values[k]);
       const x = k * (slot.width + slot.gap) + s * (width + inner);
       return value === null ? null : barAt(x, width, value, extent);
+    }),
+  );
+}
+
+/**
+ * n series over shared keys in ONE bar per key, each segment on the ones before it: gains stack up
+ * from zero, losses down. `[series][key]`. `null` where there is nothing to draw: a gap, which adds
+ * nothing to what sits above it (the table names it), and a zero, but for a key whose known values
+ * are all zero: that is one stub, on its first series, so it does not read as unknown.
+ */
+export function stackedBarRects(
+  keyCount: number,
+  series: readonly ChartSeries[],
+  extent: BarExtent = stackedExtent(series),
+): readonly (readonly (BarRect | null)[])[] {
+  const { width, gap } = slots(keyCount);
+  const stacks = Array.from({ length: keyCount }, () => ({ up: 0, down: 0 }));
+  const allZero = stacks.map((_, k) => series.every((one) => !finiteOrNull(one.values[k])));
+  return series.map((one, s) =>
+    stacks.map((stack, k) => {
+      const value = finiteOrNull(one.values[k]);
+      const x = k * (width + gap);
+      if (value === null) return null;
+      if (value === 0) {
+        const first = series.findIndex((other) => finiteOrNull(other.values[k]) !== null);
+        return allZero[k] === true && first === s ? barAt(x, width, 0, extent) : null;
+      }
+      const side = value < 0 ? 'down' : 'up';
+      const from = valueY(stack[side], extent);
+      stack[side] += value;
+      const to = valueY(stack[side], extent);
+      return { x, y: Math.min(from, to), width, height: Math.abs(from - to) };
     }),
   );
 }

@@ -45,10 +45,18 @@ export interface SeriesPlan {
 
 const UNITS: ReadonlySet<string> = new Set(SERIES_UNITS);
 
-const seriesInvalid = (entityName: string, detail: string, fix: string): EntityError =>
+/** The two calls that bucket by time, judged alike; a refusal names the one that was written. */
+export type BucketCall = 'series' | 'aggregateBy';
+
+const seriesInvalid = (
+  entityName: string,
+  detail: string,
+  fix: string,
+  call: BucketCall = 'series',
+): EntityError =>
   new EntityError({
     code: 'X_ENTITY_SERIES_INVALID',
-    cause: `${entityName}.series(): ${detail}`,
+    cause: `${entityName}.${call}(): ${detail}`,
     fix,
   });
 
@@ -61,15 +69,24 @@ const timestampColumns = <Row>(entity: EntityCore<Row>): readonly string[] =>
  * The spec, judged before any statement exists — by the same function in both drivers, so a
  * `date()` column or `'EST'` is refused with the same words whichever one is attached.
  */
-export const seriesPlanOf = <Row>(entity: EntityCore<Row>, spec: SeriesSpec): SeriesPlan => {
+export const seriesPlanOf = <Row>(
+  entity: EntityCore<Row>,
+  spec: SeriesSpec,
+  call: BucketCall = 'series',
+): SeriesPlan => {
   const name = entity.$name;
   const [first = 'createdAt'] = timestampColumns(entity);
-  const example = `${name}.series({ on: '${first}', unit: 'day', timeZone: 'Europe/Berlin', value: 'count' })`;
+  const bucket = `on: '${first}', unit: 'day', timeZone: 'Europe/Berlin'`;
+  const example =
+    call === 'series'
+      ? `${name}.series({ ${bucket}, value: 'count' })`
+      : `${name}.aggregateBy([…], { … }, { bucket: { ${bucket} } })`;
   if (!UNITS.has(spec.unit)) {
     throw seriesInvalid(
       name,
       `unit '${String(spec.unit)}' is not one of ${SERIES_UNITS.join(', ')}`,
       `${example}   # unit is one of: ${SERIES_UNITS.join(', ')}`,
+      call,
     );
   }
   const on: AnyColumn | undefined = columnFor(entity.$columns, spec.on);
@@ -82,6 +99,7 @@ export const seriesPlanOf = <Row>(entity: EntityCore<Row>, spec: SeriesSpec): Se
       timestampColumns(entity).length === 0
         ? `x entities show ${renderFixShellArg(name, '<entity>')} --json   # this entity declares no timestamp() column to bucket by`
         : `${example}   # on is one of: ${timestampColumns(entity).join(', ')}`,
+      call,
     );
   }
   if (typeof spec.timeZone !== 'string' || !isValidTimeZone(spec.timeZone)) {
@@ -89,6 +107,7 @@ export const seriesPlanOf = <Row>(entity: EntityCore<Row>, spec: SeriesSpec): Se
       name,
       `timeZone ${JSON.stringify(String(spec.timeZone))} is not an IANA zone`,
       `${example}   # an IANA zone such as Europe/Berlin or Asia/Tokyo, never an abbreviation or an offset`,
+      call,
     );
   }
   const value = spec.value;

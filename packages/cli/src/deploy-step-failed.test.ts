@@ -1,0 +1,37 @@
+// The finding of a failed deploy step: a missing image is a build to run, anything else a rerun.
+
+import { describe, expect, test } from 'bun:test';
+import { stepFailed } from './deploy-step-failed';
+
+const failed = (output: string, image = 'ultimate-app:dev') =>
+  stepFailed({ role: 'migrate', code: 1, output, note: '', image, line: 'IMAGE=x docker compose' });
+
+describe('unit · a failed deploy step', () => {
+  // `x env init --production` names `ultimate-app:dev`: the first deploy of an app that built nothing.
+  test.each([
+    "Error response from daemon: pull access denied for ultimate-app, repository does not exist or may require 'docker login'",
+    'Error response from daemon: manifest for repo/app:9 not found: manifest unknown: manifest unknown',
+    'Error response from daemon: No such image: ultimate-app:dev',
+  ])('no such image: %s', (output) => {
+    const finding = failed(output);
+    expect(finding.fix).toStartWith('x build --target docker --tag ultimate-app:dev   #');
+    expect(finding.cause).toBe(`role "migrate" step exited 1: ${output}`);
+  });
+
+  test.each([
+    '',
+    'X_DB_UNAVAILABLE: connection refused',
+    'Error response from daemon: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host',
+    'no space left on device',
+  ])('anything else is the command to run again: %s', (output) => {
+    expect(failed(output).fix).toBe(
+      'IMAGE=x docker compose   # run it directly to see the full output',
+    );
+  });
+
+  test('an image reference is quoted for the shell that pastes it', () => {
+    expect(failed('manifest unknown', 'a b;rm').fix).toStartWith(
+      "x build --target docker --tag 'a b;rm'",
+    );
+  });
+});

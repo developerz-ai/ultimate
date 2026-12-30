@@ -3,7 +3,7 @@
 // client. The last case is a real socket; the others hold the body and read when they say so.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
+import { ctxOf, resetLifecycle, runWithContext, userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
@@ -176,6 +176,8 @@ describe('over a real socket', () => {
   const stops: (() => Promise<void> | void)[] = [];
   afterEach(async () => {
     for (const stop of stops.splice(0)) await stop();
+    // A server's `stop()` drains the process: every request after it was a 503, whoever sent it.
+    resetLifecycle();
   });
 
   test('a paused client holds the handler to what the two sockets take; reading frees it', async () => {

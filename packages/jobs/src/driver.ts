@@ -17,6 +17,7 @@ import type { AckOptions, NackOptions, SettleDebt } from './driver-settle';
 import { ClaimQueuesEmptyError } from './errors';
 import type { JobIntrospection, JobProgress } from './introspection';
 import type { TenantJobs } from './job-status-port';
+import type { JobTally } from './job-tally';
 import type { LeaseStore } from './leases';
 import { IN_PROCESS_QUEUE, queueMustLast } from './no-queue';
 import type { StepRecord, StepStore } from './steps';
@@ -331,6 +332,12 @@ export interface JobDriver {
    */
   readonly tenantJobs?: TenantJobs;
   /**
+   * What became of these jobs, in one read: what `jobBatch` asks until the last of them has ended.
+   * Optional for a hand-rolled driver, whose batches are then refused
+   * (`X_JOB_INTROSPECTION_UNSUPPORTED`); memory, pg and redis each answer (`job-tally*.ts`).
+   */
+  tally?(ids: readonly string[]): Promise<JobTally>;
+  /**
    * How many rows wait (`ready` or `delayed`) on `queue`, counted no further than `cap`: what an
    * enqueue of a job declaring `maxPending` asks first (`enqueue-backlog.ts`). Optional for a
    * hand-rolled driver; such a job is then refused at enqueue rather than left uncapped.
@@ -342,6 +349,13 @@ export interface JobDriver {
    * its holder is not refused for a row it never adds. Optional: absent, such an enqueue is refused.
    */
   holds?(name: string, idempotencyKey: string, tenantId?: string): Promise<boolean>;
+  /**
+   * The row an enqueue of each request would answer instead of adding one, in request order: the one of
+   * its own `id`, else the LIVE one that holds its key; `undefined` where it would add one. A read.
+   * `jobBatch` asks before it sends, to have another caller's job on record before it leans on it.
+   * Optional: absent, a batch learns it from the send's answer, and a crash in between forgets it.
+   */
+  holderIds?(requests: readonly EnqueueRequest[]): Promise<readonly (string | undefined)[]>;
   /**
    * Tell every worker of the fleet that rows on `queue` (any, when none is named) may be claimable
    * before its rest ends. Present ONLY on a driver whose enqueues announce themselves (Postgres's

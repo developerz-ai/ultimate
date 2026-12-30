@@ -21,7 +21,7 @@ import {
   type ShapeInput,
   type ShapeOutput,
 } from './builder';
-import { charCount } from './char-count';
+import { fewerChars, moreChars } from './char-count';
 import { expected } from './describe-value';
 import { discriminatedUnionSchema } from './discriminated-union';
 import { isIsoDateTime, isZonelessDateTime } from './iso-date';
@@ -99,7 +99,7 @@ function stringLike(node: SchemaNode, what: string, test?: (value: string) => bo
     if (unfit !== undefined) {
       return rejected(path, `${expected(what, value)} ${unfit}`, 'type', { type: 'string' });
     }
-    if (node.minLength !== undefined && charCount(value) < node.minLength) {
+    if (node.minLength !== undefined && fewerChars(value, node.minLength)) {
       return rejected(
         path,
         expected(`${what} of at least ${node.minLength} chars`, value),
@@ -109,7 +109,7 @@ function stringLike(node: SchemaNode, what: string, test?: (value: string) => bo
         },
       );
     }
-    if (node.maxLength !== undefined && charCount(value) > node.maxLength) {
+    if (node.maxLength !== undefined && moreChars(value, node.maxLength)) {
       return rejected(
         path,
         expected(`${what} of at most ${node.maxLength} chars`, value),

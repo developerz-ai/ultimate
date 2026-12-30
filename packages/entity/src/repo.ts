@@ -9,6 +9,7 @@
 
 import type { Page } from '@ultimat3/core';
 import type { AggregateFn } from './aggregate';
+import type { AggregateBySpec } from './aggregate-by';
 import type { LatestBySpec } from './latest-by';
 import type { CountByOptions, MeasureMap } from './measures';
 import type { RowUpdate } from './patch-increment';
@@ -227,6 +228,16 @@ export interface Repo<T = unknown> {
     measures: MeasureMap,
     args?: FindManyArgs,
   ): Promise<Readonly<Record<string, unknown>>>;
+  /**
+   * `aggregates`' measures once per group, in ONE statement: `group by` the columns of `spec.by`
+   * and, with `spec.bucket`, a bucket of time. One object per group that holds rows, over exactly
+   * the rows `count(args)` counts; past `MAX_GROUPS` groups refused, never truncated. Optional: the
+   * typed handle answers `X_AGGREGATE_UNSUPPORTED` for a repository without it.
+   */
+  aggregateBy?(
+    spec: AggregateBySpec,
+    args?: FindManyArgs,
+  ): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /**
    * The newest `spec.perGroup` rows of each group, in ONE statement (`DISTINCT ON`, or `LATERAL`
    * over `spec.keys`). Optional: `latest-by.ts` folds paged `findMany` reads for a repository

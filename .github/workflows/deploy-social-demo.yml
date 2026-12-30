@@ -19,7 +19,9 @@ name: deploy-social-demo
 # (`scripts/lib/ci/deploy-due.ts`: everything ships but what the image's .dockerignore drops, prose
 # and tooling — so a new directory ships, and the framework is never stale). The baseline is the
 # commit named in that run's title (`run-name`, below); none, a compare that fails, a capped file
-# list, a commit not ahead of it and every dispatch publish. A skipped publish skips `served` too.
+# list, a commit that diverged from it and every dispatch publish. A commit older than it does not: ci
+# runs end in any order, and the older one would take the newer one down. A skipped publish skips
+# `served` too.
 run-name: deploy-social-demo ${{ github.event.workflow_run.head_sha || github.sha }}
 
 on:
@@ -45,6 +47,9 @@ permissions:
   checks: read
 
 env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
   IMAGE: registry.digitalocean.com/developerz-ai/ultimate-social
 
 jobs:

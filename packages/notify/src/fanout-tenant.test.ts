@@ -1,0 +1,260 @@
+// Two orgs whose notifier answers ONE `key`, told the same week: each org's audience hears of it. The
+// queue runs both (its namespace has the tenant in it), so neither the ledger, the inbox nor an SMS
+// provider may take the second for the first.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { userActor } from '@ultimat3/core';
+import { memoryStepStore, resetJobs } from '@ultimat3/jobs';
+import { t } from '@ultimat3/schema';
+import { installNotifyStores, resetNotifyStores } from './adapter';
+import type { BulkNotifyChannel, NotifyChannel } from './channel';
+import { bulkChannel, deliveryChannel } from './channel';
+import { inAppChannel } from './channel-in-app';
+import { memoryDigestStore } from './digest';
+import { memoryInboxStore } from './inbox';
+import { memoryDeliveryLedger } from './ledger';
+import { notifier } from './notifier';
+import { driver } from './notify-fixture';
+import { smsChannel, smsIdempotencyKey } from './sms-channel';
+import { memorySmsTransport } from './sms-transport';
+
+type Week = { orgId: string; week: string };
+const ORGS = ['org-a', 'org-b'] as const;
+
+beforeEach(() => resetJobs());
+afterEach(() => {
+  resetNotifyStores();
+  resetJobs();
+});
+
+const weekly = (channel: NotifyChannel<Week> | BulkNotifyChannel<Week>, window?: '15m') =>
+  notifier<Week>({
+    name: 'weekly',
+    input: t.object({ orgId: t.string, week: t.string }),
+    tenant: ({ orgId }) => orgId,
+    key: ({ week }) => `week:${week}`,
+    deliver: [{ channel, ...(window === undefined ? {} : { digest: { window } }) }],
+  } as Parameters<typeof notifier<Week>>[0]);
+
+const payloadOf = (orgId: string) => ({
+  params: { orgId, week: '52' },
+  recipients: [{ id: 'ana' }],
+});
+
+describe('unit · two orgs under one notifier key', () => {
+  test('each org hears of it once, on an individual and on a bulk channel', async () => {
+    for (const arity of ['one', 'many'] as const) {
+      resetJobs();
+      installNotifyStores({ ledger: memoryDeliveryLedger() });
+      const told: string[] = [];
+      const handle = weekly(
+        arity === 'one'
+          ? deliveryChannel<Week>('email', ({ event }) => void told.push(event.params.orgId))
+          : bulkChannel<Week>('slack', ({ event }) => void told.push(event.params.orgId)),
+      );
+      for (const orgId of ORGS)
+        await driver<Week>({ runId: orgId }).finish(handle, payloadOf(orgId));
+      expect(told).toEqual([...ORGS]);
+      // The same event sent again, by a run with no step of the first: the ledger still knows it.
+      for (const orgId of ORGS) {
+        const again = await driver<Week>({ runId: `${orgId}-2` }).finish(handle, payloadOf(orgId));
+        expect(again).toMatchObject({ delivered: 0, replayed: 1 });
+      }
+      expect(told).toEqual([...ORGS]);
+    }
+  });
+
+  test('a digest window is opened under the group as the app said it, so any release can flush it', async () => {
+    const digest = memoryDigestStore();
+    const groups: string[] = [];
+    installNotifyStores({
+      ledger: memoryDeliveryLedger(),
+      digest: {
+        append: (input) => {
+          groups.push(input.slot.group);
+          return digest.append(input);
+        },
+        drain: (slot, endsAt) => digest.drain(slot, endsAt),
+      },
+    });
+    const handle = weekly(
+      deliveryChannel<Week>('email', () => undefined),
+      '15m',
+    );
+    await driver<Week>({ runId: 'org-a' }).finish(handle, payloadOf('org-a'));
+    expect(groups).toEqual(['weekly']);
+  });
+
+  test('the inbox keeps a row for each', async () => {
+    const inbox = memoryInboxStore();
+    installNotifyStores({ ledger: memoryDeliveryLedger(), inbox });
+    const handle = weekly(inAppChannel<Week>());
+    for (const orgId of ORGS) {
+      const actor = userActor({ id: 'worker', orgId });
+      await driver<Week>({ runId: orgId, actor }).finish(handle, payloadOf(orgId));
+    }
+    const rows = await inbox.list({ recipient: 'ana' });
+    expect(rows.map((row) => (row.params as Week).orgId).toSorted()).toEqual([...ORGS]);
+  });
+
+  test('an event of another org in the window is kept as its own, in the inbox and at the provider', async () => {
+    const inbox = memoryInboxStore();
+    installNotifyStores({ ledger: memoryDeliveryLedger(), digest: memoryDigestStore(), inbox });
+    const transport = memorySmsTransport();
+    const sms = smsChannel<Week>({
+      ...{ transport, message: () => ({ key: 'sms.week' }), translate: () => String },
+    });
+    const handle = notifier<Week>({
+      name: 'weekly',
+      input: t.object({ orgId: t.string, week: t.string }),
+      tenant: ({ orgId }) => orgId,
+      key: ({ week }) => `week:${week}`,
+      deliver: [
+        { channel: inAppChannel<Week>(), digest: { window: '15m' } },
+        { channel: sms, digest: { window: '15m' } },
+      ],
+    } as Parameters<typeof notifier<Week>>[0]);
+    const runs = ORGS.map((orgId) => {
+      const actor = userActor({ id: 'worker', orgId });
+      const recipients = [{ id: 'ana', to: '+4915112345678' }];
+      return {
+        run: driver<Week>({ runId: orgId, actor }),
+        payload: { ...payloadOf(orgId), recipients },
+      };
+    });
+    // The first org opens the window, the second joins it, and the first one's run flushes both.
+    for (const { run, payload } of runs) await run.once(handle, payload);
+    for (const { run, payload } of runs) await run.finish(handle, payload);
+    const rows = await inbox.list({ recipient: 'ana' });
+    expect(rows.map((row) => (row.params as Week).orgId).toSorted()).toEqual([...ORGS]);
+    // Named by the newest event, which is the second org's: the first may still send that key itself.
+    expect(transport.sent.map((sent) => sent.idempotencyKey)).toEqual([
+      smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-b'),
+    ]);
+  });
+
+  // Muted while the window is open, so both events are in it. Whoever came first used to answer for
+  // both: the quiet org's event went out, or the other org's was dropped with it.
+  for (const first of ORGS) {
+    const orgs = ORGS.toSorted((a, b) => Number(b === first) - Number(a === first));
+    const flushed = async (mute: () => void, unless?: (orgId: string) => boolean) => {
+      const told: string[] = [];
+      const handle = notifier<Week>({
+        name: 'weekly',
+        input: t.object({ orgId: t.string, week: t.string }),
+        tenant: ({ orgId }) => orgId,
+        key: ({ week }) => `week:${week}`,
+        deliver: [
+          {
+            channel: deliveryChannel<Week>('email', ({ batch }) => {
+              told.push(...batch.map(({ params }) => params.orgId));
+            }),
+            digest: { window: '15m' },
+            ...(unless === undefined ? {} : { unless: ({ event }) => unless(event.params.orgId) }),
+          },
+        ],
+      } as Parameters<typeof notifier<Week>>[0]);
+      const runs = orgs.map((orgId) => ({ orgId, run: driver<Week>({ runId: orgId }) }));
+      for (const { orgId, run } of runs) await run.once(handle, payloadOf(orgId));
+      mute();
+      const reports = [];
+      for (const { orgId, run } of runs) reports.push(await run.finish(handle, payloadOf(orgId)));
+      return { told, owner: reports[0] };
+    };
+
+    test(`one org's \`unless\` says nothing about the other's event, ${first} first`, async () => {
+      installNotifyStores({ ledger: memoryDeliveryLedger(), digest: memoryDigestStore() });
+      const muted = new Set<string>();
+      const { told } = await flushed(
+        () => muted.add('org-b'),
+        (orgId) => muted.has(orgId),
+      );
+      expect(told).toEqual(['org-a']);
+    });
+
+    test(`one org's opt-out says nothing about the other's event, ${first} first`, async () => {
+      const muted = new Set<string>();
+      const asked: string[] = [];
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        digest: memoryDigestStore(),
+        preferences: {
+          allowsMany: ({ recipients, event }) => {
+            const { orgId } = event.params as Week;
+            asked.push(orgId);
+            return muted.has(orgId) ? [] : recipients.map(({ id }) => id);
+          },
+        },
+      });
+      const { told, owner } = await flushed(() => muted.add('org-b'));
+      expect(told).toEqual(['org-a']);
+      expect(owner).toMatchObject({ delivered: 1, suppressed: 0 });
+      // One read for each org when its event joins, one for each when the window closes.
+      expect(asked.toSorted()).toEqual(['org-a', 'org-a', 'org-b', 'org-b']);
+      // Both opted out: nobody is told, and the person counts once.
+      resetJobs();
+      muted.clear();
+      const both = await flushed(() => {
+        for (const orgId of ORGS) muted.add(orgId);
+      });
+      expect(both.told).toEqual([]);
+      expect(both.owner).toMatchObject({ delivered: 0, suppressed: 1 });
+    });
+  }
+
+  test('no event key spells the SMS key of another org', () => {
+    const keys = ['k', '["k","sms","ana","b"]', 'k","sms","ana","b', '["b","k"]'].flatMap((key) => [
+      smsIdempotencyKey('weekly', key, 'sms', 'ana'),
+      ...['a', 'b', 'ana'].map((org) => smsIdempotencyKey('weekly', key, 'sms', 'ana', org)),
+    ]);
+    expect(new Set(keys).size).toBe(16);
+  });
+
+  test('the SMS provider is handed a key of each org', async () => {
+    installNotifyStores({ ledger: memoryDeliveryLedger() });
+    const transport = memorySmsTransport();
+    const handle = weekly(
+      smsChannel<Week>({
+        transport,
+        message: () => ({ key: 'sms.week' }),
+        translate: () => String,
+      }),
+    );
+    for (const orgId of ORGS) {
+      const actor = userActor({ id: 'worker', orgId });
+      const recipients = [{ id: 'ana', to: '+4915112345678' }];
+      await driver<Week>({ runId: orgId, actor }).finish(handle, {
+        ...payloadOf(orgId),
+        recipients,
+      });
+    }
+    expect(new Set(transport.sent.map((sms) => sms.idempotencyKey)).size).toBe(2);
+  });
+
+  test('a run the last release began goes on under the window it had opened', async () => {
+    const digest = memoryDigestStore();
+    installNotifyStores({ ledger: memoryDeliveryLedger(), digest });
+    const told: string[] = [];
+    const handle = weekly(
+      deliveryChannel<Week>('email', ({ event }) => void told.push(event.key)),
+      '15m',
+    );
+    const store = memoryStepStore();
+    const run = driver<Week>({ runId: 'old', store });
+    const { params, recipients } = payloadOf('org-a');
+    const at = run.clock.now();
+    // What 33.4 wrote for it: no tenant in the `open` step, and the group as the app says it.
+    const step = { status: 'completed', startedAt: 1, completedAt: 1, attempts: 1 } as const;
+    await store.put({
+      ...step,
+      runId: 'old',
+      name: 'open',
+      output: { at: at.getTime(), recipients },
+    });
+    const slot = { recipient: 'ana', notifier: 'weekly', channel: 'email', group: 'weekly' };
+    const event = { notifier: 'weekly', key: 'week:52', params, at };
+    await digest.append({ slot, event, windowMs: 900_000, now: at, appender: 'old:ana' });
+    await run.finish(handle, { params, recipients });
+    expect(told).toEqual(['week:52']);
+  });
+});

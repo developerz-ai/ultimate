@@ -50,7 +50,10 @@ liveTest(
         return {
           ...runner,
           query: async (statement: string) => {
-            if (statement.includes('pg_stat_activity')) looks += 1;
+            // The look for who is in this worker's own name reads the sessions too (`ownerOfSql`).
+            const forOld =
+              statement.includes('pg_stat_activity') && !statement.includes('test_owner');
+            if (forOld) looks += 1;
             return (await runner.query?.(statement)) ?? [];
           },
         };

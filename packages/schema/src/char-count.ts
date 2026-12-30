@@ -18,3 +18,14 @@ const HAS_SURROGATE = /[\uD800-\uDBFF]/;
 export function charCount(value: string): number {
   return HAS_SURROGATE.test(value) ? [...value].length : value.length;
 }
+
+/**
+ * `charCount(value) < bound`, counted only when it has to be. A character is one code unit or two,
+ * so `length` alone settles every string but the ones between `bound` and twice it.
+ */
+export const fewerChars = (value: string, bound: number): boolean =>
+  value.length < bound || (value.length < bound * 2 && charCount(value) < bound);
+
+/** `charCount(value) > bound`, the same way: a long text under its cap is never walked. */
+export const moreChars = (value: string, bound: number): boolean =>
+  value.length > bound && (value.length > bound * 2 || charCount(value) > bound);

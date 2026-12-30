@@ -103,6 +103,23 @@ export const STORAGE_READ_CHECKS: readonly StorageCheck[] = [
     },
   },
   {
+    name: 'stat and get tell the metadata and the cacheControl put() was told',
+    addedInMinor: true,
+    async run({ disk }) {
+      const key = `${scopeOf()}told`;
+      // Lower-case: a header name has no case, and s3 answers it so.
+      const options = { cacheControl: 'public, max-age=60', metadata: { 'uploaded-by': 'user-1' } };
+      await disk.put(key, bytesOf('12345'), options);
+      const ranged = await disk.get(key, { range: [0, 1] });
+      for (const object of [await disk.stat(key), (await disk.get(key)).object, ranged.object]) {
+        expect([object?.cacheControl, object?.metadata]).toEqual([
+          'public, max-age=60',
+          { 'uploaded-by': 'user-1' },
+        ]);
+      }
+    },
+  },
+  {
     name: 'copy lands the bytes at the destination and leaves the source as it was',
     async run({ disk }) {
       const scope = scopeOf();

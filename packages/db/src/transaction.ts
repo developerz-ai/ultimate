@@ -13,6 +13,7 @@ import { markScopeWrote } from './replica-scope';
 import { SIBLING_SCOPE_WAIT_MS, siblingTurn } from './sibling-turn';
 import { raw, type SqlFragment } from './sql';
 import { isRetryableState, sqlState } from './sqlstate';
+import { type AnswerQueue, createAnswerQueue, effectFailed } from './transaction-answer';
 import { serializationRetryDelayMs } from './transaction-backoff';
 import { commitUnknown, siblingScopeTimeout, transactionAborted } from './transaction-errors';
 import { refuseAbandoned, refuseIfFinished, storage, type TxMark } from './transaction-guard';
@@ -26,6 +27,8 @@ export interface TxState {
   readonly undos: (() => void)[];
   /** This scope's `onCommit` effects; a nested scope hands its own to the parent on RELEASE. */
   readonly commits: (() => void)[];
+  /** What the root's caller waits for (`beforeAnswer`) — shared by reference, like `live`. */
+  readonly answers: AnswerQueue;
   /** How the root ended — shared by reference, like `live`. */
   readonly outcome: TxOutcome;
   /** Shared by reference across nesting levels so savepoint names never collide. */
@@ -187,8 +190,8 @@ function runCommits(commits: readonly (() => void)[]): void {
   for (const effect of commits) {
     try {
       effect();
-    } catch {
-      // swallowed deliberately — see above
+    } catch (error) {
+      effectFailed('commit', error);
     }
   }
 }
@@ -198,8 +201,8 @@ function runUndos(undos: readonly (() => void)[]): void {
   for (let index = undos.length - 1; index >= 0; index -= 1) {
     try {
       undos[index]?.();
-    } catch {
-      // swallowed deliberately — see above
+    } catch (error) {
+      effectFailed('rollback', error);
     }
   }
 }
@@ -288,7 +291,11 @@ async function runNested<T>(
  * the retry loop can re-run it whole — a retry that reused the pin would be re-running against a
  * connection whose transaction is already gone.
  */
-async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOptions): Promise<T> {
+async function runRoot<T>(
+  fn: (tx: DbTx) => Promise<T>,
+  options: TransactionOptions,
+  answers: AnswerQueue,
+): Promise<T> {
   // Before the pin, and before `markScopeWrote`: a scope already abandoned opens nothing.
   refuseAbandoned();
   const client = options.client ?? baseClient();
@@ -331,6 +338,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     connection,
     undos,
     commits,
+    answers,
     outcome,
     savepoints: { value: 0 },
     live: { value: true },
@@ -458,7 +466,11 @@ export async function withTransaction<T>(
   let last: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await runRoot(fn, options);
+      const answers = createAnswerQueue();
+      const result = await runRoot(fn, options, answers);
+      // The connection is back in the pool here, so what waits for one cannot be waiting for this.
+      await answers.drain();
+      return result;
     } catch (error) {
       // Only a lost serialization race, and only that: everything else — a constraint, a timeout, a
       // dead socket, a throw from `fn` itself — is a failure re-running cannot change, and retrying

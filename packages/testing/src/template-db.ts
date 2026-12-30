@@ -16,6 +16,7 @@ import { connectSql, urlFor } from './template-db-connect';
 import type { TemplateLock } from './template-db-lock';
 import { TemplateLockedError, templateLock } from './template-db-lock';
 import { identifier } from './template-db-mark';
+import { claimClone, freeName } from './template-db-owner';
 import { prepareRowSecurity, rowSecurityUrls } from './template-db-roles';
 import { sweepFamily } from './template-db-sweep';
 
@@ -103,6 +104,12 @@ function fitted(name: string, end = ''): string {
 export const databaseNameFor = (template: string, worker: number): string =>
   fitted(template, `_w${worker}`);
 
+/** The name a worker takes when another run is in the first one (`template-db-owner.ts`). */
+const nameAt =
+  (template: string, worker: number) =>
+  (turn: number): string =>
+    turn === 1 ? databaseNameFor(template, worker) : fitted(template, `_w${worker}_${turn}`);
+
 export const templateSql = (template: string): string =>
   `CREATE DATABASE ${identifier(template)} TEMPLATE template0`;
 
@@ -129,7 +136,7 @@ export async function acquireWorkerDatabase(
   const connect = deps.connect ?? connectSql;
   const template = fitted(config.templateName ?? DEFAULT_TEMPLATE);
   const worker = workerId(env, deps.pid ?? process.pid);
-  const database = databaseNameFor(template, worker);
+  let database = databaseNameFor(template, worker);
   const adminUrl = config.adminUrl ?? env['TEST_DATABASE_URL'] ?? env['DATABASE_URL'];
 
   if (adminUrl === undefined || adminUrl.length === 0) {
@@ -162,8 +169,10 @@ export async function acquireWorkerDatabase(
       // INSIDE the lock: `CREATE DATABASE … TEMPLATE` waits 5 s for every session on the template
       // to leave, then refuses — and the next worker's migration opens one the moment the lock is
       // free. Measured: a clone outside it failed whenever that migration ran past 5 s.
+      database = await freeName(admin, nameAt(template, worker));
       await dropClone(admin, adminUrl, database);
       await admin.exec(unopenedCloneSql(template, database));
+      await claimClone(admin, database);
       await admin.exec(openCloneSql(database));
     } finally {
       await lock.release(template);
