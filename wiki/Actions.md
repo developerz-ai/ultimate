@@ -137,7 +137,9 @@ reservation's deadline, never on a replay or conflict. Without a key it runs onc
 
 `release` must name at least one registered 4xx code, each listed once. If `errors:` is declared,
 include every release code in that list too. A listed hook refusal returns the original error and
-releases the current reservation so the same actor can retry with the same key and input.
+attempts to release the current reservation. On successful release, the same actor can retry with
+the same key and input. If the store rejects release, the original error still returns, but the
+key stays in flight and a retry gets `X_IDEMPOTENCY_CONFLICT`.
 Unlisted refusals settle and replay. A handler or output validator throwing the same code still
 settles and replays: it may follow a write.
 
@@ -154,10 +156,10 @@ const OrderOnHold = defineError({
   fix: 'retry with the same Idempotency-Key after the hold clears',
 });
 
-export const releaseOrder = (
-  isOnHold: (id: string) => Promise<boolean>,
-  ship: (id: string) => Promise<void>,
-) => action({
+declare function isOnHold(id: string): Promise<boolean>; // the app's read-only lookup
+declare function ship(id: string): Promise<void>; // the app's write
+
+export const releaseOrder = action({
   input: t.object({ id: t.string }),
   output: t.object({ shipped: t.boolean }),
   policy: allow(),
@@ -213,7 +215,7 @@ export const callTool = action({
 | period | **UTC** boundaries (`hour`, `day`, `month`); the stored key spells the zone (`day@UTC`), so a zone-aware period added later is a new counter, never a reinterpreted one. Two actions naming one meter with one period share the counter |
 | limit | a whole number ≥ 0 (`0` refuses every call), or a function of `{ ctx }`, sync or async, resolved per call — a plan change applies to the next call. Anything else is `X_METER_INVALID` (500), at `action()` for a number, per call for a resolver |
 | atomic | one conditional increment: `insert … on conflict … where used + 1 <= limit` in Postgres, a synchronous check-and-add in memory. N parallel calls at the edge admit exactly the remainder |
-| retries | an idempotent call draws inside its reservation: a replay — of a success or a settled failure — draws nothing; a refusal releases the key, so the same key runs once the period resets. A non-idempotent retry is a new call and draws again |
+| retries | an idempotent call draws inside its reservation: a replay of a success or settled failure draws nothing. With `idempotencyRelease`, only a confirmed meter denial attempts to release the key; a resolver or adapter throwing `X_METER_EXCEEDED` settles and replays. Without that hook, a pre-handler meter failure attempts release. A successful release permits the same key to run once the period resets; a rejected release leaves it in flight. A non-idempotent retry draws again |
 | refusal | `X_METER_EXCEEDED`, 429, `meta: { meter, limit, resetsAt, retryAfterSeconds }`; over HTTP `Retry-After` is the seconds to the period's end and the problem document carries `meta: { meter, limit, resetsAt }` — `@ultimat3/http`'s reviewed framework row (`problem-meta-framework.ts`), every other key stays server-side. `retry: 'retry-after'`, so a job waits rather than spending attempts |
 | `warnAt` + `onWarn` | both or neither. Crossing `warnAt × limit` claims the period's warning once per tenant (deduplicated across replicas and restarts), then calls `onWarn.enqueue(warning, { outbox: false, tenantId })` — a `job({ input: MeterWarning, … })` satisfies it. An enqueue that fails is logged, never fails the call, and the claim is released for the next draw |
 | store | `memoryMeterStore()` by default (`scope: 'process'`, bounded); the CLI boot installs `postgresMeterStore({ executor })` over `x_meter`, one row per tenant × meter × period declaration rolled over in place — bounded by tenants, so it ships no purge. No usage history: an app that bills on usage records its own |

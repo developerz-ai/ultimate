@@ -16,7 +16,7 @@ export function normalizeActionRefusals<
 >(def: D): D {
   const errors = checkDeclaredErrors(def.errors, declaredStatusFor, 'this action');
   const preflight = def.idempotencyRelease;
-  if (preflight === undefined) return errors === undefined ? def : { ...def, errors };
+  if (preflight === undefined) return errors === undefined ? def : normalizedCopy(def, { errors });
 
   const owner = 'this action (idempotencyRelease)';
   if (def.idempotent !== true || typeof preflight?.beforeEffects !== 'function') {
@@ -30,13 +30,25 @@ export function normalizeActionRefusals<
   if (release === undefined || release.length === 0) {
     throw new ActionErrorsInvalidError(owner, 'release', 'must name at least one refusal code');
   }
+  const declared = errors === undefined ? undefined : new Set(errors);
   for (const code of release) {
-    if (errors !== undefined && !errors.includes(code)) {
+    if (declared !== undefined && !declared.has(code)) {
       throw new ActionErrorsInvalidError(owner, code, "is not in the action's closed errors: list");
     }
   }
-  const idempotencyRelease = Object.freeze({ release, beforeEffects: preflight.beforeEffects });
-  return { ...def, ...(errors === undefined ? {} : { errors }), idempotencyRelease };
+  const idempotencyRelease = Object.freeze({
+    release,
+    beforeEffects: preflight.beforeEffects.bind(preflight),
+  });
+  return normalizedCopy(def, { ...(errors === undefined ? {} : { errors }), idempotencyRelease });
+}
+
+// Spreading a definition drops inherited methods and non-enumerable declaration fields.
+function normalizedCopy<D extends object>(def: D, fields: object): D {
+  return Object.create(Object.getPrototypeOf(def), {
+    ...Object.getOwnPropertyDescriptors(def),
+    ...Object.getOwnPropertyDescriptors(fields),
+  });
 }
 
 export function actionPreflight(def: AnyActionDef, name: string) {

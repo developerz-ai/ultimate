@@ -795,8 +795,10 @@ its own `output:` schema. The reservation settles as failed and the retry replay
 Matching an `idempotencyRelease.release` code does not change that.
 
 **Opt in only for read-only checks.** A listed refusal from `idempotencyRelease.beforeEffects`
-returns the original error and releases only the current in-flight reservation, never a settled
-failure. Use the hook to check blockers, not to write or schedule work. See
+returns the original error and attempts to release only the current in-flight reservation, never a
+settled failure. A successful release permits retry; if the store rejects release, the original
+error still returns, but the key stays in flight and a retry gets `X_IDEMPOTENCY_CONFLICT`.
+Use the hook to check blockers, not to write or schedule work. See
 [Actions: Retry a pre-effect refusal](https://github.com/developerz-ai/ultimate/wiki/Actions#retry-a-pre-effect-refusal).
 
 **A finished record answers its own retry before any row rule is asked.** A retried delete's row is

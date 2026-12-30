@@ -11,6 +11,7 @@ import {
   restorePermissions,
 } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
+import type { ActionHandlerArgs, ActionRowArgs } from './action';
 import { action } from './action';
 import { ActionDeniedError } from './errors';
 import { MeterExceededError } from './errors-meter';
@@ -85,7 +86,63 @@ function chargeCard() {
 }
 
 describe('action pre-effect refusals', () => {
-  function attempt(throwFrom: 'hook' | 'handler' | 'output', refusal = new Blocked()) {
+  test('normalization preserves the preflight receiver', async () => {
+    const preflight = {
+      release: [Blocked.code],
+      isOnHold: (amount: number): boolean => amount === 10,
+      beforeEffects({ input }: ActionRowArgs<typeof Input>) {
+        if (this.isOnHold(input.amount)) throw new Blocked();
+      },
+    };
+    const target = action({
+      input: Input,
+      output: Output,
+      policy: can('card:charge'),
+      idempotent: true,
+      idempotencyRelease: preflight,
+      handle: ({ input }) => ({ chargeId: 'ch_1', amount: input.amount }),
+    }).named('receiverCharge');
+    const store = memoryIdempotencyStore();
+    const options = { ctx: charger, store, idempotencyKey: 'receiver' };
+    await expect(target({ amount: 10 }, options)).rejects.toMatchObject({ code: Blocked.code });
+    expect(
+      await store.get(idempotencyKeyFor(target.name, 'receiver', charger.actor)),
+    ).toBeUndefined();
+    preflight.isOnHold = () => false;
+    expect(await target({ amount: 10 }, options)).toEqual({ chargeId: 'ch_1', amount: 10 });
+  });
+
+  test.each([false, true])(
+    'normalization preserves prototype methods with errors: %s',
+    async (closed) => {
+      class Charge {
+        input = Input;
+        output = Output;
+        policy = can('card:charge');
+        idempotent = true;
+        idempotencyRelease = { release: [Blocked.code], beforeEffects() {} };
+        amount = 10;
+        handle({ input }: ActionHandlerArgs<typeof Input>) {
+          return { chargeId: 'ch_1', amount: input.amount + this.amount };
+        }
+      }
+      const definition = new Charge();
+      if (closed) Object.defineProperty(definition, 'errors', { value: [Blocked.code] });
+      const target = action(definition).named('prototypeCharge');
+      expect(
+        await target(
+          { amount: 10 },
+          { ctx: charger, store: memoryIdempotencyStore(), idempotencyKey: 'prototype' },
+        ),
+      ).toEqual({ chargeId: 'ch_1', amount: 20 });
+    },
+  );
+
+  function attempt(
+    throwFrom: 'hook' | 'handler' | 'output',
+    refusal = new Blocked(),
+    rowAllowed = true,
+  ) {
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     let blocked = true;
@@ -109,10 +166,12 @@ describe('action pre-effect refusals', () => {
     const target = action({
       input: Input,
       output,
-      policy: can('card:charge'),
+      policy: can<unknown, { allowed: boolean }>('card:charge', ({ row }) => row?.allowed === true),
+      row: () => ({ allowed: rowAllowed }),
       idempotent: true,
       meter: {
-        name: 'charge-precheck',
+        // Reruns share the installed store, but each scenario owns its allowance.
+        name: `charge-precheck-${crypto.randomUUID()}`,
         period: 'day',
         limit: () => {
           meterCalls += 1;
@@ -128,7 +187,7 @@ describe('action pre-effect refusals', () => {
           if (throwFrom !== 'hook' || !blocked) return;
           entered.resolve();
           await resume.promise;
-          throw refusal;
+          if (blocked) throw refusal;
         },
       },
       handle: ({ input }) => {
@@ -189,6 +248,12 @@ describe('action pre-effect refusals', () => {
     );
     expect(run.checks()).toBe(0);
     expect(run.meterCalls()).toBe(0);
+    const rowDenied = attempt('hook', new Blocked(), false);
+    rowDenied.allowRefusal();
+    await expect(rowDenied.call(charger)).rejects.toBeInstanceOf(ActionDeniedError);
+    expect(rowDenied.checks()).toBe(0);
+    expect(rowDenied.meterCalls()).toBe(0);
+    expect(rowDenied.charges()).toBe(0);
     await expect(run.call(charger, null)).rejects.toMatchObject({ code: Blocked.code });
     expect(run.checks()).toBe(1);
     expect(run.charges()).toBe(0);
@@ -207,6 +272,29 @@ describe('action pre-effect refusals', () => {
         meta: { replayed: true },
       });
       expect(run.charges()).toBe(0);
+    } finally {
+      run.allowRefusal();
+      configureIdempotency(previous);
+    }
+  });
+
+  test('a successful hook resuming after the ceiling starts no effects', async () => {
+    const previous = idempotencyConfig();
+    configureIdempotency({ ...previous, ceilingMs: 25 });
+    const run = attempt('hook');
+    try {
+      await expect(run.call()).rejects.toMatchObject({ code: 'X_IDEMPOTENCY_RUN_CEILING' });
+      expect(run.checks()).toBe(1);
+      run.clearBlocker();
+      run.allowRefusal();
+      // Let the resumed hook and its invocation continuations finish before counting effects.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(run.meterCalls()).toBe(0);
+      expect(run.charges()).toBe(0);
+      await expect(run.call()).rejects.toMatchObject({
+        code: 'X_IDEMPOTENCY_RUN_CEILING',
+        meta: { replayed: true },
+      });
     } finally {
       run.allowRefusal();
       configureIdempotency(previous);
