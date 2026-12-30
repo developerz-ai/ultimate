@@ -55,7 +55,11 @@ export const cancelRun = action({
 });
 ```
 
-`POST /api/runs/cancel`, its OpenAPI operation, `browserClient.cancelRun(...)` in the browser, the `cancelRun` MCP tool and the job handle `cancelRun.job()` all come from those lines, and the same `canRunAct` decides every one. A typo in a caller is a compile error.
+`POST /api/runs/cancel`, its OpenAPI operation, `browserClient.cancelRun(...)` in the browser, the `cancelRun` MCP tool and the raw action-job projection `cancelRun.job()` all come from those lines, and the same `canRunAct` decides every one. A typo in a caller is a compile error.
+
+`cancelRun.job()` is not queueable: `registerJobs` rejects it as a job export with `X_ACTION_JOB_UNBRIDGED`. The generic bridge is `agentJob(action, { name, tenant, retry })` from `@ultimat3/ai`. But `agentJob(cancelRun, { name, tenant, retry })` alone runs as the anonymous worker, not the requester, so `canRunAct` refuses it.
+
+The `cancelRun` input above carries `orgId` and `runId`, not a requester ID. For a user-backed cancellation, wrap an action whose input also includes a requester member ID and whose handler delegates to `cancelRun`. Set that ID on the server from the authenticated requester, never from a client field. Pass an `actor` resolver to `agentJob()` that reloads the member within the job's tenant on every attempt, so `cancelRun` checks their current permissions. Or declare a `job()` from `@ultimat3/jobs` and do the same lookup in `run`. Register the actual job as `cancelRunLater` in the app's `defineApi({ jobs: { cancelRunLater } })`, then call `await cancelRunLater.enqueue(input)` on the server with the requester ID included. See [queueing an action](wiki/Actions.md#six-generated-artifacts).
 
 **In the box.** Rails' philosophy on Bun, Postgres and SolidJS: jobs, realtime, auth, mail, storage, admin and MCP, one `policy` guarding every way in, and one command, `x verify`, that says whether the app can ship.
 
