@@ -151,16 +151,19 @@ test.each([
         caller,
       );
     // The dispatcher is the tool called: its arguments are checked before the one it names is found.
+    // The arguments root + `params` + 255 arrays is 257.
     const answers = [];
     for (const action of ['open', 'scoped', 'hidden', 'absent']) {
-      answers.push(JSON.stringify(await call(action, { deep: nested(256, 'leaf') })));
+      answers.push(JSON.stringify(await call(action, { deep: nested(255, 'leaf') })));
     }
     expect(new Set(answers).size).toBe(1);
     expect(answers[0]).toContain('X_INPUT_INVALID');
     const refused = expect.objectContaining({ tool: door, outcome: 'invalid-args' });
     expect(audits.splice(0)).toEqual([refused, refused, refused, refused]);
-    // Within the bound the tool's own gates answer.
-    expect(JSON.stringify(await call('scoped', {}))).toContain('X_MCP_SCOPE_DENIED');
+    // At 256 the tool's own gates answer.
+    expect(JSON.stringify(await call('scoped', { deep: nested(254, 'leaf') }))).toContain(
+      'X_MCP_SCOPE_DENIED',
+    );
     expect(handle).not.toHaveBeenCalled();
   },
 );
