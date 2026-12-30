@@ -3,7 +3,12 @@
 // `REDACTED` and LISTED by path, so `x repro` can say which fields it had to invent.
 
 import { isRedactedKey } from './logger';
-import { redactedValue } from './redact-values';
+import {
+  appendRedactionPath,
+  EMPTY_REDACTION_PATH,
+  type RedactionPath,
+  redactedScalar,
+} from './redact-values';
 import { isSecret, REDACTED } from './secret';
 
 /** Deep enough for any input that is a request and not a document; past it the subtree is cut. */
@@ -17,23 +22,43 @@ export interface CapturedValue {
 
 const join = (at: string, key: string): string => (at === '' ? key : `${at}.${key}`);
 
-function walk(value: unknown, at: string, depth: number, masked: string[]): unknown {
+function walk(
+  value: unknown,
+  at: string,
+  path: RedactionPath,
+  depth: number,
+  masked: string[],
+): unknown {
   if (value === REDACTED || isSecret(value)) {
     masked.push(at === '' ? '(the value)' : at);
     return REDACTED;
   }
   // A bundle is replayed by `x repro` and shown in the dashboard: the app's value patterns apply.
-  if (typeof value === 'string') return redactedValue(value);
+  if (typeof value === 'string' || typeof value === 'number') {
+    const kept = redactedScalar(value, path);
+    if (kept === REDACTED) masked.push(at === '' ? '(the value)' : at);
+    return kept;
+  }
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return walk(value.toISOString(), at, path, depth, masked);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
-  if (Array.isArray(value)) return value.map((entry) => walk(entry, `${at}[]`, depth + 1, masked));
+  if (Array.isArray(value)) {
+    return value.map((entry, index) =>
+      walk(entry, `${at}[]`, appendRedactionPath(path, index), depth + 1, masked),
+    );
+  }
+  const source = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    const path = join(at, key);
-    const kept = isRedactedKey(key)
-      ? walk(REDACTED, path, depth + 1, masked)
-      : walk(entry, path, depth + 1, masked);
+  for (const key of Object.keys(source)) {
+    const next = join(at, key);
+    const maskedByKey = isRedactedKey(key);
+    const kept = walk(
+      maskedByKey ? REDACTED : source[key],
+      next,
+      maskedByKey ? path : appendRedactionPath(path, key),
+      depth + 1,
+      masked,
+    );
     // `defineProperty`, never assignment: an input key named `__proto__` must stay a key.
     Object.defineProperty(out, key, {
       value: kept,
@@ -52,6 +77,6 @@ function walk(value: unknown, at: string, depth: number, masked: string[]): unkn
  */
 export function captureValue(value: unknown): CapturedValue {
   const masked: string[] = [];
-  const kept = walk(value, '', 0, masked);
+  const kept = walk(value, '', EMPTY_REDACTION_PATH, 0, masked);
   return { value: kept, masked: [...new Set(masked)] };
 }

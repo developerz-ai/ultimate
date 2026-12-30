@@ -84,6 +84,7 @@ describe('held islands, executed', () => {
   interface Held {
     __x?: Promise<unknown>;
     readonly attributes: Map<string, string>;
+    readonly removals: string[];
     readonly visibility: () => string;
     readonly finishMount: () => void;
     readonly failMount: () => void;
@@ -132,8 +133,10 @@ describe('held islands, executed', () => {
       ['data-x-entry', entry],
       [ISLAND_HOLD_ATTRIBUTE, ''],
     ]);
+    const removals: string[] = [];
     return {
       attributes,
+      removals,
       visibility: () => styles.get('visibility') ?? '',
       finishMount,
       failMount,
@@ -143,10 +146,12 @@ describe('held islands, executed', () => {
         attributes.set(name, value);
       },
       removeAttribute: (name: string): void => {
+        if (name === ISLAND_HOLD_ATTRIBUTE) removals.push(name);
         attributes.delete(name);
       },
       style: {
         removeProperty: (name: string): void => {
+          removals.push(name);
           styles.delete(name);
         },
       },
@@ -256,7 +261,7 @@ describe('held islands, executed', () => {
     expect([shown(failed), shown(fine)]).toEqual([true, true]);
   });
 
-  test('a mount that never settles is revealed at the cap, with every other', async () => {
+  test('the cap reveals the group once even if a mount settles later', async () => {
     const { els, fireCap } = await run(2);
     const [stuck, fine] = els;
     if (stuck === undefined || fine === undefined) return expect.unreachable('two islands');
@@ -266,6 +271,10 @@ describe('held islands, executed', () => {
     expect([hidden(stuck), hidden(fine)]).toEqual([true, true]);
     fireCap();
     expect([shown(stuck), shown(fine)]).toEqual([true, true]);
+    const reveal = [ISLAND_HOLD_ATTRIBUTE, 'visibility', 'animation'];
+    expect([stuck.removals, fine.removals]).toEqual([reveal, reveal]);
     stuck.finishMount();
+    await settle();
+    expect([stuck.removals, fine.removals]).toEqual([reveal, reveal]);
   });
 });
