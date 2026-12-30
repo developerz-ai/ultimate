@@ -386,8 +386,8 @@
  * shared invalidation position module named on `SERVING_ROLE_CEILING`. No web-only module added.
  * Keeps #2054's reserved modules for the open parts of #2004, plus this separate module.
  * raised 1974 → 1976, measured 1976 (2026-12-27, #2044): the two on `SERVING_ROLE_CEILING`.
- * Raised 1976 to 1978, measured 1978 (#2160): `mcp/src/server-argument-depth.ts` checks nesting
- * before tool resolution, and `mcp/src/result-json.ts` separates preview serialization failures
+ * Raised 1976 to 1978, measured 1978 (#2160): `mcp/src/argument-depth.ts` bounds nesting
+ * for `validateArgs`, and `mcp/src/result-json.ts` separates preview serialization failures
  * from execution failures. Both are web-only.
  */
 export const WEB_ROLE_CEILING = 1978;
