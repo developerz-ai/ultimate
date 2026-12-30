@@ -124,18 +124,13 @@ export function suiteFailure(
   const errors = new Set(
     lines.filter((line) => /^error:/.test(line)).map((line) => line.slice(6).trim()),
   );
-  // Only exact repeats are redundant; an annotation can carry an unrelated runner failure.
+  // A repeated title says nothing about the body, which may hold the only assertion message.
   const consoleLines = reported
     ? lines.filter((line) => {
         const annotation = /^::error\b(.*?)::(.*)$/.exec(line);
         if (annotation === null) return true;
-        const title = /(?:^|[ ,])title=([^,]*)/.exec(annotation[1] ?? '')?.[1];
         const body = annotation[2]?.trim() ?? '';
-        return (
-          !errors.has(body.replace(/^error:\s*/, '')) &&
-          !reported.includes(title ?? '') &&
-          !reported.includes(body)
-        );
+        return !errors.has(body.replace(/^error:\s*/, '')) && !reported.includes(body);
       })
     : lines;
   const details = [...new Set(consoleLines.filter((line) => isDetail.test(line)))].slice(0, 12);

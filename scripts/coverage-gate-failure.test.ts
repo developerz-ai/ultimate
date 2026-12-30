@@ -85,10 +85,20 @@ test('report names are capped with an explicit omitted count', () => {
   }
 });
 
+test('a report preserves assertion messages even when the annotation title names the test', () => {
+  const report =
+    '<testsuites><testsuite><testcase name="probe"><failure/></testcase></testsuite></testsuites>';
+  const output = '::error file=a.test.ts,line=3,title=probe::expect(received).toBe(expected)';
+  const cause = unitFailure('cli', { code: 1, output, timedOut: false }, 1_000, [], report)?.cause;
+  expect(cause).toContain('(fail) probe');
+  expect(cause).toContain(output);
+});
+
 test('a report suppresses only annotations repeating a failure or error line', () => {
   const output = [
     'error: shared setup failed',
     '::error file=a.test.ts,title=setup::shared setup failed',
+    '::error file=a.test.ts,title=repeat::group > first & second',
     '::error file=a.test.ts,title=group > first & second::expect(received).toBe(expected)',
     '::error file=b.test.ts,title=socket::connection closed unexpectedly',
     '::error file=c.test.ts::group > first & second could not finish cleanup',
@@ -98,7 +108,11 @@ test('a report suppresses only annotations repeating a failure or error line', (
   expect(cause).toContain(
     '::error file=c.test.ts::group > first & second could not finish cleanup',
   );
-  expect(cause).not.toContain('::error file=a.test.ts');
+  expect(cause).not.toContain('::error file=a.test.ts,title=setup::shared setup failed');
+  expect(cause).not.toContain('::error file=a.test.ts,title=repeat::group > first & second');
+  expect(cause).toContain(
+    '::error file=a.test.ts,title=group > first & second::expect(received).toBe(expected)',
+  );
   expect(cause).toContain('error: shared setup failed');
 });
 
