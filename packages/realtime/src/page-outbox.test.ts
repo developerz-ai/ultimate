@@ -51,6 +51,18 @@ function setup(principal: string | null | undefined, local = memoryLocalStore())
 
 const like = (n: number): OutboxEntry => ({ key: `like:${n}`, name: 'likePost', input: { n } });
 
+// Bun may install navigator as an accessor; restore the descriptor, not just the value.
+function stubNavigator(value: object): Disposable {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value });
+  return {
+    [Symbol.dispose]() {
+      if (original === undefined) Reflect.deleteProperty(globalThis, 'navigator');
+      else Object.defineProperty(globalThis, 'navigator', original);
+    },
+  };
+}
+
 describe('the page outbox', () => {
   test('replays in order, each under its own idempotency key, and empties as the server takes them', async () => {
     const { outbox, sent, twins } = setup('u1');
@@ -81,29 +93,24 @@ describe('the page outbox', () => {
 
   test('a replay runs under the browser`s Web Lock, one name per queue, when it has them', async () => {
     const asked: string[] = [];
-    Object.defineProperty(navigator, 'locks', {
-      configurable: true,
-      value: {
+    using _browser = stubNavigator({
+      locks: {
         request: <T>(name: string, work: () => Promise<T>): Promise<T> => {
           asked.push(name);
           return work();
         },
       },
     });
-    try {
-      const { outbox, sent } = setup('u1');
-      await outbox.enqueue(like(1));
-      asked.length = 0;
-      await outbox.replay();
-      expect(sent).toHaveLength(1);
-      expect(new Set(asked).size).toBe(1);
-      const other = setup('u2');
-      await other.outbox.enqueue(like(2));
-      await other.outbox.replay();
-      expect(new Set(asked).size).toBe(2);
-    } finally {
-      Reflect.deleteProperty(navigator, 'locks');
-    }
+    const { outbox, sent } = setup('u1');
+    await outbox.enqueue(like(1));
+    asked.length = 0;
+    await outbox.replay();
+    expect(sent).toHaveLength(1);
+    expect(new Set(asked).size).toBe(1);
+    const other = setup('u2');
+    await other.outbox.enqueue(like(2));
+    await other.outbox.replay();
+    expect(new Set(asked).size).toBe(2);
   });
 
   test('a queued write survives a reload and replays exactly once', async () => {
@@ -192,13 +199,11 @@ describe('replay triggers that arrive together', () => {
   test('a replay the browser knows cannot leave sends nothing, whoever asked', async () => {
     const { outbox, sent } = setup('u1');
     await outbox.enqueue(like(1));
-    Reflect.set(globalThis, 'navigator', { onLine: false });
-    try {
+    {
+      using _browser = stubNavigator({ onLine: false });
       const report = await outbox.replay();
       expect(sent).toEqual([]);
       expect(report.remaining).toBe(1);
-    } finally {
-      Reflect.deleteProperty(globalThis, 'navigator');
     }
     await outbox.replay();
     expect(sent.map((entry) => entry.key)).toEqual(['like:1']);
@@ -244,7 +249,7 @@ describe('replay triggers that arrive together', () => {
 describe('listenForDrain', () => {
   test("the service worker's drain message and coming back online both replay", () => {
     const worker = new EventTarget();
-    Reflect.set(globalThis, 'navigator', { serviceWorker: worker });
+    using _browser = stubNavigator({ serviceWorker: worker });
     let replays = 0;
     const stop = listenForDrain({
       replay: async () => {
@@ -264,14 +269,13 @@ describe('listenForDrain', () => {
       expect(replays).toBe(2);
     } finally {
       stop();
-      Reflect.deleteProperty(globalThis, 'navigator');
     }
   });
 
   test('while the browser says it is offline, no signal replays — the attempt could only fail', () => {
     const worker = new EventTarget();
     const navigator = { serviceWorker: worker, onLine: false };
-    Reflect.set(globalThis, 'navigator', navigator);
+    using _browser = stubNavigator(navigator);
     let replays = 0;
     const stop = listenForDrain({
       replay: async () => {
@@ -289,7 +293,6 @@ describe('listenForDrain', () => {
       expect(replays).toBe(1);
     } finally {
       stop();
-      Reflect.deleteProperty(globalThis, 'navigator');
     }
   });
 });
