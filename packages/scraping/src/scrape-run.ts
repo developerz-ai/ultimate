@@ -271,10 +271,15 @@ const failureLevel = (
 ) => {
   if (code === 'X_ABORTED') return 'info';
   if (code === undefined || typeof levels !== 'object' || levels === null) return 'error';
-  const configured: unknown = Object.hasOwn(levels, code) ? levels[code] : undefined;
-  // A declaration from JavaScript must not dispatch to a non-emitting logger member.
-  const level = LOG_LEVELS.find((candidate) => candidate === configured);
-  return level === undefined || level === 'silent' ? 'error' : level;
+  try {
+    const configured: unknown = Object.hasOwn(levels, code) ? levels[code] : undefined;
+    // A declaration from JavaScript must not dispatch to a non-emitting logger member.
+    const level = LOG_LEVELS.find((candidate) => candidate === configured);
+    return level === undefined || level === 'silent' ? 'error' : level;
+  } catch {
+    // An unreadable override must not replace the run's failure or skip its accounting.
+    return 'error';
+  }
 };
 
 /** The counts as log fields. `browserCost` stays off the line: it is on the report, as `Money`. */

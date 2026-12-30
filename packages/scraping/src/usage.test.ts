@@ -25,7 +25,7 @@ import type { ScrapeDefinition, ScrapeReport } from './scrape';
 import { scrape } from './scrape';
 import { runScrape } from './scrape-run';
 import { EMPTY_SESSION, storageSessionStore } from './session-state';
-import { usageMeter } from './usage';
+import { takeFailedUsage, usageMeter } from './usage';
 
 const KEYS = { env: { ULTIMATE_SECRETS_KEY: 'd4'.repeat(32) }, root: '/nonexistent-app-root' };
 
@@ -290,6 +290,7 @@ describe('unit · what each number counts', () => {
 
   test.each([
     ['matching code', { X_SCRAPE_HOST_BLOCKED: 'warn' }, 'warn'],
+    ['matching fatal code', { X_SCRAPE_HOST_BLOCKED: 'fatal' }, 'fatal'],
     ['different code', { X_SCRAPE_AUTH_FAILED: 'warn' }, 'error'],
     ['inherited entry', Object.setPrototypeOf({}, { X_SCRAPE_HOST_BLOCKED: 'warn' }), 'error'],
     [
@@ -314,6 +315,46 @@ describe('unit · what each number counts', () => {
     const failed = lines.filter((line) => line['msg'] === 'scrape.failed');
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ level, code: 'X_SCRAPE_HOST_BLOCKED' });
+  });
+
+  test('a throwing severity getter preserves failure handling', async () => {
+    const lines: Record<string, unknown>[] = [];
+    const storage = memoryStorageDriver();
+    const getterError = new Error('severity unavailable');
+    let original: unknown;
+    const handle = scrape(
+      define({
+        failureLogLevels: {
+          get X_SCRAPE_HOST_BLOCKED(): 'warn' {
+            throw getterError;
+          },
+        },
+        artifacts: { storage: () => storage },
+        onSettled: async () => undefined,
+        async run({ page }) {
+          await page.goto(ACCOUNTS);
+          try {
+            await page.goto('https://elsewhere.test/');
+          } catch (thrown) {
+            original = thrown;
+            throw thrown;
+          }
+          return expect.unreachable('the blocked navigation resolved');
+        },
+      }),
+    );
+    const rejected = await handle.run(runArgs(input, lines)).then(
+      () => expect.unreachable('the blocked attempt resolved'),
+      (thrown: unknown) => thrown,
+    );
+    const used = takeFailedUsage('run-1');
+    expect(rejected).toBe(original);
+    expect(rejected).toMatchObject({ code: 'X_SCRAPE_HOST_BLOCKED' });
+    expect(used).toMatchObject({ navigations: 1 });
+    expect(lines.filter((line) => line['msg'] === 'scrape.failed')).toMatchObject([
+      { level: 'error', code: 'X_SCRAPE_HOST_BLOCKED', navigations: 1 },
+    ]);
+    expect(storage.objects().size).toBe(1);
   });
 
   test('the ok line carries the same counts as the report', async () => {
