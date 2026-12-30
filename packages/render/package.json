@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/render",
-  "version": "33.4.1",
+  "version": "33.4.2",
   "description": "The route primitive and the four render modes: static, isr, ssr, stream.",
   "keywords": [
     "ultimate",
@@ -52,12 +52,12 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/cache": "33.4.1",
-    "@ultimat3/core": "33.4.1",
-    "@ultimat3/http": "33.4.1",
-    "@ultimat3/i18n": "33.4.1",
-    "@ultimat3/schema": "33.4.1",
-    "@ultimat3/seo": "33.4.1",
+    "@ultimat3/cache": "33.4.2",
+    "@ultimat3/core": "33.4.2",
+    "@ultimat3/http": "33.4.2",
+    "@ultimat3/i18n": "33.4.2",
+    "@ultimat3/schema": "33.4.2",
+    "@ultimat3/seo": "33.4.2",
     "sass": "1.109.0"
   }
 }

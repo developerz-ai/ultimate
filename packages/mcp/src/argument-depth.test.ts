@@ -111,6 +111,63 @@ test('depth is told to nobody an earlier gate refuses: each reads the answer of 
   expect(handle).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['meta', 'manage_resource'],
+  ['meta-split', 'delete_resource'],
+] as const)(
+  'on %s the call is %s: too deep, it reads the same whatever tool it names',
+  async (surface, door) => {
+    const audits: McpAuditEvent[] = [];
+    const handle = mock(async () => textResult('ran'));
+    const inner = (name: string, extra: Partial<AnyMcpTool>): AnyMcpTool => ({
+      name,
+      description: name,
+      inputSchema: { type: 'object', additionalProperties: true },
+      effect: 'delete',
+      handle,
+      ...extra,
+    });
+    const tools = [
+      inner('open', {}),
+      inner('scoped', { scope: 'admin' }),
+      inner('hidden', { visibleTo: ['admin'] }),
+    ];
+    const server = mcpServer({
+      surface,
+      groups: { db: { description: 'The database', tools: tools.map((tool) => tool.name) } },
+      tools,
+      onAudit: (event) => {
+        audits.push(event);
+      },
+    });
+    const call = (action: string, params: unknown) =>
+      server.handle(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: door, arguments: { resource: 'db', action, params } },
+        },
+        caller,
+      );
+    // The dispatcher is the tool called: its arguments are checked before the one it names is found.
+    // The arguments root + `params` + 255 arrays is 257.
+    const answers = [];
+    for (const action of ['open', 'scoped', 'hidden', 'absent']) {
+      answers.push(JSON.stringify(await call(action, { deep: nested(255, 'leaf') })));
+    }
+    expect(new Set(answers).size).toBe(1);
+    expect(answers[0]).toContain('X_INPUT_INVALID');
+    const refused = expect.objectContaining({ tool: door, outcome: 'invalid-args' });
+    expect(audits.splice(0)).toEqual([refused, refused, refused, refused]);
+    // At 256 the tool's own gates answer.
+    expect(JSON.stringify(await call('scoped', { deep: nested(254, 'leaf') }))).toContain(
+      'X_MCP_SCOPE_DENIED',
+    );
+    expect(handle).not.toHaveBeenCalled();
+  },
+);
+
 test('256 containers pass through tenant routing and the flat catalog to the handler', async () => {
   const { audits, call, catalog, handle, resolve } = fixture();
   const answer = await call('open.tool', { tenant: 'project', deep: nested(255, 'leaf') });
