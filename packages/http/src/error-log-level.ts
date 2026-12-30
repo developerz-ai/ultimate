@@ -11,7 +11,9 @@ export function retryAfterOf(error: unknown): number | undefined {
     const meta: unknown = (error as Record<string, unknown>)['meta'];
     if (typeof meta !== 'object' || meta === null) return undefined;
     const seconds: unknown = (meta as Record<string, unknown>)['retryAfterSeconds'];
-    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return undefined;
+    // At 1e21, String(number) uses exponent notation, not the wire's digits-only delay.
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds >= 1e21)
+      return undefined;
     // Match the limiter's one-second floor: `0` asks for an immediate retry, risking a stampede.
     return Math.max(1, Math.ceil(seconds));
   } catch {
@@ -40,8 +42,17 @@ const isRoutine = (error: unknown): boolean =>
  * on purpose, so it logs at `warn`. For 4xx, warn on 401/403/429 unless marked; log the rest at
  * `info` because the problem document already explains the caller's mistake.
  */
-export const errorLogLevel = (status: number, error?: unknown): 'error' | 'warn' | 'info' => {
-  if (status === 503 && isRoutine(error) && retryAfterOf(error) !== undefined) return 'warn';
+export const errorLogLevel = (
+  status: number,
+  error?: unknown,
+  retryAfter?: { readonly seconds: number | undefined },
+): 'error' | 'warn' | 'info' => {
+  if (
+    status === 503 &&
+    isRoutine(error) &&
+    (retryAfter === undefined ? retryAfterOf(error) : retryAfter.seconds) !== undefined
+  )
+    return 'warn';
   if (status >= 500) return 'error';
   if (isRoutine(error)) return 'info';
   return status === 401 || status === 403 || status === 429 ? 'warn' : 'info';

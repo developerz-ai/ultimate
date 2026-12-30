@@ -49,6 +49,7 @@ export interface RefusalLine {
   readonly status: number;
   readonly code: string;
   readonly error: unknown;
+  readonly retryAfter?: { readonly seconds: number | undefined } | undefined;
   /** The route PATTERN, or the unmatched label — one window per route, never per path. */
   readonly route: string;
   /** `performance.now()` at the decision; the request's own clock read, injected by a test. */
@@ -62,7 +63,7 @@ export interface RefusalLine {
  * (a credential checker's own `X_UNAUTHENTICATED`) is never demoted here.
  */
 export const refusalLogLevel = (line: RefusalLine): RefusalLogLevel => {
-  const level = errorLogLevel(line.status, line.error);
+  const level = errorLogLevel(line.status, line.error, line.retryAfter);
   if (line.status < 400 || line.status >= 500) return level;
   refusals().add(1, { code: line.code });
   if (level !== 'info') return level;

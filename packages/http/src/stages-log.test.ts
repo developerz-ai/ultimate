@@ -120,6 +120,16 @@ describe('only a marked 503 with a usable delay logs at warn', () => {
     ['unmarked 503 with a delay', 'X_OVERLOADED', false, 4.2, 503, '5', 'error'],
     ['marked 503 without a delay', 'X_OVERLOADED', true, undefined, 503, null, 'error'],
     ['marked 503 with an invalid delay', 'X_OVERLOADED', true, -1, 503, null, 'error'],
+    ['marked 503 with an exponential delay', 'X_OVERLOADED', true, 1e21, 503, null, 'error'],
+    [
+      'marked 503 below the exponential boundary',
+      'X_OVERLOADED',
+      true,
+      1e20,
+      503,
+      '100000000000000000000',
+      'warn',
+    ],
     ['marked 504 with a delay', 'X_TIMEOUT', true, 4.2, 504, '5', 'error'],
   ] as const;
   test.each(cases)('%s', async (_name, code, marked, seconds, status, retryAfter, level) => {
@@ -134,6 +144,28 @@ describe('only a marked 503 with a usable delay logs at warn', () => {
     expect(response?.headers.get('retry-after')).toBe(retryAfter);
     expect(lines).toHaveLength(1);
     expect(lines[0]?.['level']).toBe(level);
+  });
+
+  test('a delay getter is read once for both the level and header', async () => {
+    let reads = 0;
+    const error = routineRefusal(
+      new UltimateError({
+        code: 'X_OVERLOADED',
+        cause: 'try later',
+        fix: 'x routes list',
+        meta: {
+          get retryAfterSeconds() {
+            return ++reads === 1 ? 4.2 : undefined;
+          },
+        },
+      }),
+    );
+    const { lines, response } = await runErrorMap(error);
+    expect(response?.status).toBe(503);
+    expect(response?.headers.get('retry-after')).toBe('5');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.['level']).toBe('warn');
+    expect(reads).toBe(1);
   });
 });
 
