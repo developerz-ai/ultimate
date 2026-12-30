@@ -83,6 +83,40 @@ describe('redactValues · registration screen', () => {
 });
 
 describe('redactValues · the sinks', () => {
+  test('rendered dates in fields and error metadata retain their selector paths', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    redactValues([
+      {
+        pattern: /^2040-02-03T04:05:06\.000Z$/g,
+        replace: '[date]',
+        when: (_text, path) =>
+          (path.length === 1 && path[0] === 'rvdate') ||
+          (path.length === 4 &&
+            path[0] === 'rvdateError' &&
+            path[1] === 'meta' &&
+            path[2] === 'dates' &&
+            path[3] === 0),
+      },
+    ]);
+    const date = new Date('2040-02-03T04:05:06Z');
+    log.error('failed', {
+      rvdate: date,
+      rvdateKept: date,
+      rvdateError: new UltimateError({
+        code: 'X_ENVELOPE_FIXTURE',
+        cause: 'fixture failed',
+        fix: 'retry',
+        meta: { dates: [date, date] },
+      }),
+    });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      rvdate: '[date]',
+      rvdateKept: date.toISOString(),
+      rvdateError: { meta: { dates: ['[date]', date.toISOString()] } },
+    });
+  });
+
   test('a numeric code is masked without hiding an identical numeric id', () => {
     const lines: string[] = [];
     const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
@@ -254,6 +288,17 @@ describe('redactValues · the sinks', () => {
 
   test('the monitor envelope: exception value, fix, extras and meta', () => {
     redactValues([{ pattern: /rvsentry_[a-f0-9]{8}/g, replace: '[acct]' }]);
+    redactValues([
+      {
+        pattern: /^234567$/g,
+        replace: '[code]',
+        when: (text, path) =>
+          text === '234567' &&
+          path.length === 2 &&
+          path[0] === 'verification' &&
+          path[1] === 'code',
+      },
+    ]);
     configureErrorReporting({ clock: frozenClock(new Date('2026-11-14T00:00:00Z')) });
     const built = errorReport(
       new UltimateError({
@@ -262,7 +307,16 @@ describe('redactValues · the sinks', () => {
         fix: 'unlock rvsentry_0011aabb in the billing console, then retry the charge',
         meta: { deep: { id: 'rvsentry_22334455' } },
       }),
-      { source: 'http', scope: { extra: { note: ['rvsentry_66778899'] } } },
+      {
+        source: 'http',
+        scope: {
+          extra: {
+            note: ['rvsentry_66778899'],
+            verification: { code: 234567 },
+            record: { id: 234567 },
+          },
+        },
+      },
     );
     const payload = sentryEnvelope(built, {
       dsn: 'https://k@h.example/1',
@@ -270,6 +324,9 @@ describe('redactValues · the sinks', () => {
     });
     expect(payload).not.toMatch(/rvsentry_[a-f0-9]{8}/);
     expect(payload).toContain('account [acct] refused');
+    expect(JSON.parse(payload.split('\n')[2] ?? '')).toMatchObject({
+      extra: { verification: { code: '[code]' }, record: { id: 234567 } },
+    });
   });
 });
 

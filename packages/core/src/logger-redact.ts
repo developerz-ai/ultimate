@@ -246,7 +246,7 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
   // `toISOString()` THROWS on an invalid Date, and an invalid Date is exactly the value worth
   // logging when a schedule went wrong.
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
+    return redactedValue(Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString(), path);
   }
   if (isUltimateError(value)) {
     // Walk the projection once: revisiting `meta` would see already rewritten values and masks.

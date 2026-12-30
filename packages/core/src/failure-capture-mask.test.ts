@@ -28,6 +28,7 @@ test('a registered value pattern never survives into a captured bundle, at any d
 });
 
 test('value selectors see array indices without changing the replay mask paths', () => {
+  let passwordReads = 0;
   redactValues([
     {
       pattern: /^645321$/g,
@@ -43,7 +44,13 @@ test('value selectors see array indices without changing the replay mask paths',
   const captured = captureValue({
     items: [
       { ref: 645321, password: 'one' },
-      { ref: 645321, password: 'two' },
+      {
+        ref: 645321,
+        get password() {
+          passwordReads += 1;
+          return 'two';
+        },
+      },
     ],
   });
   expect(captured).toEqual({
@@ -54,5 +61,30 @@ test('value selectors see array indices without changing the replay mask paths',
       ],
     },
     masked: ['items[].password'],
+  });
+  expect(passwordReads).toBe(0);
+});
+
+test.each([765432, '765432'])('a scalar rewritten to REDACTED lists replay paths: %s', (value) => {
+  redactValues([{ pattern: /^765432$/g, replace: REDACTED }]);
+  expect(captureValue(value)).toEqual({ value: REDACTED, masked: ['(the value)'] });
+  expect(captureValue({ items: [{ ref: value }, { ref: value }] })).toEqual({
+    value: { items: [{ ref: REDACTED }, { ref: REDACTED }] },
+    masked: ['items[].ref'],
+  });
+});
+
+test('rendered dates use their field paths and list replay masks', () => {
+  redactValues([
+    {
+      pattern: /^2041-02-03T04:05:06\.000Z$/g,
+      replace: REDACTED,
+      when: (_text, path) => path.length === 1 && path[0] === 'capturedDate',
+    },
+  ]);
+  const date = new Date('2041-02-03T04:05:06Z');
+  expect(captureValue({ capturedDate: date, keptDate: date })).toEqual({
+    value: { capturedDate: REDACTED, keptDate: date.toISOString() },
+    masked: ['capturedDate'],
   });
 });

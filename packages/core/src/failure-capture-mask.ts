@@ -34,9 +34,13 @@ function walk(
     return REDACTED;
   }
   // A bundle is replayed by `x repro` and shown in the dashboard: the app's value patterns apply.
-  if (typeof value === 'string' || typeof value === 'number') return redactedScalar(value, path);
+  if (typeof value === 'string' || typeof value === 'number') {
+    const kept = redactedScalar(value, path);
+    if (kept === REDACTED) masked.push(at === '' ? '(the value)' : at);
+    return kept;
+  }
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return walk(value.toISOString(), at, path, depth, masked);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
   if (Array.isArray(value)) {
     return value.map((entry, index) =>
