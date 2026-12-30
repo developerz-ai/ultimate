@@ -1,6 +1,6 @@
 {
   "name": "@ultimat3/realtime",
-  "version": "33.4.1",
+  "version": "33.4.2",
   "description": "Three-tier realtime: channels, live queries, local-first sync — one protocol, one mutator shape",
   "keywords": [
     "ultimate",
@@ -56,10 +56,10 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@ultimat3/core": "33.4.1",
-    "@ultimat3/entity": "33.4.1",
-    "@ultimat3/policy": "33.4.1",
-    "@ultimat3/query": "33.4.1",
+    "@ultimat3/core": "33.4.2",
+    "@ultimat3/entity": "33.4.2",
+    "@ultimat3/policy": "33.4.2",
+    "@ultimat3/query": "33.4.2",
     "nats": "2.29.3"
   }
 }

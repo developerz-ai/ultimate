@@ -142,8 +142,9 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
-  /** `run` on a client and a watch of its own: no announcement an earlier test sent can move them. */
-  const onOwnReach = async (run: (own: PostgresClient) => Promise<void>): Promise<void> => {
+  const onOwnReach = async (
+    run: (own: PostgresClient, ownWatch: RowSecurityReachWatch) => Promise<void>,
+  ): Promise<void> => {
     const own = postgresClient({
       url: inDatabase(url ?? '', ROLE),
       role: 'web',
@@ -153,7 +154,7 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     await ownWatch.settled();
     setDbClient(rowSecureClientWithReach(own, ownWatch.current));
     try {
-      await run(own);
+      await run(own, ownWatch);
     } finally {
       setDbClient(rowSecureClientWithReach(app, watch?.current ?? (() => undefined)));
       await ownWatch.stop();
@@ -161,13 +162,14 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   };
 
-  test('the catalog read as the app role: the open table is open, the guarded one is not', async () => {
-    const reach = await rowSecurityReachOf(app);
-    expect(reach.open.has('x_rsc_open')).toBe(true);
-    expect(reach.open.has('x_rsc_guarded')).toBe(false);
-    expect(reach.guarded.has('x_rsc_guarded')).toBe(true);
-    expect(watch?.current()?.open.has('x_rsc_open')).toBe(true);
-  });
+  test('the catalog read as the app role: the open table is open, the guarded one is not', () =>
+    onOwnReach(async (own, ownWatch) => {
+      const reach = await rowSecurityReachOf(own);
+      expect(reach.open.has('x_rsc_open')).toBe(true);
+      expect(reach.open.has('x_rsc_guarded')).toBe(false);
+      expect(reach.guarded.has('x_rsc_guarded')).toBe(true);
+      expect(ownWatch.current()?.open.has('x_rsc_open')).toBe(true);
+    }));
 
   test('a bare read of an open table under a tenant is one statement', async () => {
     settings = { 'x.tenant': A };
@@ -407,29 +409,25 @@ describe.skipIf(!hasPostgres)('live · postgres · rowSecureClient framing', () 
     }
   });
 
-  /**
-   * `shadow` run on a client and a watch of this test's own (`max: 1`, one session, so the view it
-   * creates shadows every later read): an attributed read of the open table is one statement
-   * before, framed after, and answers A's row through the view, never the policy's empty answer.
-   */
   const framedOnceShadowed = async (shadow: () => Promise<unknown>): Promise<void> => {
     settings = { 'x.tenant': A };
     await onOwnReach(async (own) => {
-      const before = await sent(() =>
+      const read = () =>
         repositoryRead(() =>
           db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
-        ),
-      );
-      expect(before.texts).toEqual(['select id from x_rsc_open order by id']);
-      await shadow();
-      expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);
-      const { texts, value } = await sent(() =>
-        repositoryRead(() =>
-          db().query<{ id: number }>(sql`select id from x_rsc_open order by id`),
-        ),
-      );
-      expect(texts[0]).toBe(BOUND_READ_ONLY);
-      expect(value).toEqual([{ id: 1 }]);
+        );
+      expect((await sent(read)).texts).toEqual(['select id from x_rsc_open order by id']);
+      try {
+        await shadow();
+        expect((await rowSecurityReachOf(own)).guarded.has('x_rsc_open')).toBe(true);
+        const { texts, value } = await sent(read);
+        expect(texts[0]).toBe(BOUND_READ_ONLY);
+        expect(value).toEqual([{ id: 1 }]);
+      } finally {
+        // Other sessions see the shadow in pg_class until Postgres removes it on disconnect.
+        await own.execute(raw('drop view if exists pg_temp.x_rsc_open'));
+      }
+      expect((await rowSecurityReachOf(app)).open.has('x_rsc_open')).toBe(true);
     });
   };
 
