@@ -70,6 +70,18 @@ describe('unit · an app wraps defineRoute', () => {
     expect(second.hydrate).toBe('never');
   });
 
+  test('a rejected route leaves no islands for the next page', () => {
+    island({ src: './rejected.island.tsx' });
+    expect(() =>
+      defineRoute({ render: 'ssr', offline: 'runtime', policy: undefined as never, meta }),
+    ).toThrow(RouteModeInvalidError);
+
+    island({ src: './roster.island.tsx' });
+    const config = memberRoute({ meta });
+    expect(config.islands.map((spec) => spec.src)).toEqual(['./roster.island.tsx']);
+    expect(config.hydrate).toBe('interaction');
+  });
+
   test('load feeds meta through the wrapper', async () => {
     const config = memberRoute({
       load: () => ({ org: 'Ledger' }),
