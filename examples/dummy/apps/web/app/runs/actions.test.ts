@@ -2,7 +2,7 @@
 // tests in `runs.test.ts` do not reach: connecting, the key an admin issues and revokes, and what
 // each says when there is no queue to ask.
 import { driver } from '@postly/db';
-import { memoryAuditSink } from '@ultimat3/action';
+import { memoryAuditSink, memoryIdempotencyStore } from '@ultimat3/action';
 import { ctxOf, runWithContext } from '@ultimat3/core';
 import { jobDriver, memoryJobDriver } from '@ultimat3/jobs';
 import { installJobDriver, resetJobDriver } from '@ultimat3/jobs/adapter';
@@ -140,6 +140,103 @@ unitTest('a cancel names its missing queue instead of failing on undefined', asy
     .as(writer, { orgId: ORG, runId: run.runId })
     .catch((error: unknown) => error);
   expect(refused).toBeUltimateError('X_RUN_QUEUE_UNAVAILABLE');
+});
+
+async function expectOneCancellation(keys?: readonly [string, string]): Promise<void> {
+  const base = memoryJobDriver();
+  const introspect = base.introspect;
+  const cancel = introspect?.cancel;
+  if (introspect === undefined || cancel === undefined)
+    expect.unreachable('memory queue can cancel');
+
+  const bothEntered = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const releaseSecond = Promise.withResolvers<void>();
+  let entered = 0;
+  await swapAdapter('jobs', {
+    ...base,
+    introspect: {
+      ...introspect,
+      async cancel(jobId, reason) {
+        entered += 1;
+        if (entered === 2) bothEntered.resolve();
+        const release = reason === `cancelled by ${writer.id}` ? releaseFirst : releaseSecond;
+        await release.promise;
+        return cancel(jobId, reason);
+      },
+    },
+  });
+  const made = await connectSite.as(writer, { orgId: ORG, label: 'Ledger', credential: 'x' });
+  const run = await startRun.as(writer, { orgId: ORG, connectionId: made.id });
+  const input = { orgId: ORG, runId: run.runId };
+  const first = cancelRun.as(writer, input, { idempotencyKey: keys?.[0] ?? null });
+  const second = cancelRun.as(admin, input, { idempotencyKey: keys?.[1] ?? null });
+  try {
+    // Both handlers passed the live-state read before either can change the queue.
+    await Promise.race([bothEntered.promise, first, second]);
+    expect(entered).toBe(2);
+    expect((await introspect.job(run.jobId))?.state).toBe('ready');
+    releaseFirst.resolve();
+    releaseSecond.resolve();
+    expect(await Promise.all([first, second])).toEqual([
+      { runId: run.runId },
+      { runId: run.runId },
+    ]);
+    expect((await introspect.job(run.jobId))?.state).toBe('cancelled');
+    const events = await runWithContext(ctxOf({ actor: writer }), () =>
+      repo.eventsOf(run.runId, 10),
+    );
+    expect(events.map(({ kind, message }) => [kind, message])).toEqual([['failed', 'X_ABORTED']]);
+  } finally {
+    releaseFirst.resolve();
+    releaseSecond.resolve();
+    await Promise.allSettled([first, second]);
+  }
+}
+
+unitTest('overlapping unkeyed cancels record only one ending', () => expectOneCancellation());
+
+unitTest('overlapping cancels with distinct keys record only one ending', async () => {
+  await swapAdapter('idempotencyStore', memoryIdempotencyStore());
+  await expectOneCancellation(['cancel-first', 'cancel-second']);
+});
+
+unitTest('a cancelled queue job with a queued run recovers exactly one ending', async () => {
+  const base = memoryJobDriver();
+  const introspect = base.introspect;
+  if (introspect?.cancel === undefined) expect.unreachable('memory queue can cancel');
+  await swapAdapter('jobs', base);
+  const made = await connectSite.as(writer, { orgId: ORG, label: 'Ledger', credential: 'x' });
+  const run = await startRun.as(writer, { orgId: ORG, connectionId: made.id });
+  expect(await introspect.cancel(run.jobId, 'cancelled before finalization')).toMatchObject({
+    state: 'cancelled',
+  });
+  expect((await introspect.job(run.jobId))?.state).toBe('cancelled');
+  const readRun = () => runWithContext(ctxOf({ actor: writer }), () => repo.runById(run.runId));
+  const readEvents = () =>
+    runWithContext(ctxOf({ actor: writer }), () => repo.eventsOf(run.runId, 10));
+  expect(await readRun()).toMatchObject({ status: 'queued', code: null });
+  expect(await readEvents()).toEqual([]);
+
+  const input = { orgId: ORG, runId: run.runId };
+  expect(await cancelRun.as(writer, input)).toEqual({ runId: run.runId });
+  expect(await readRun()).toMatchObject({ status: 'failed', code: 'X_ABORTED' });
+  expect(await cancelRun.as(writer, input)).toEqual({ runId: run.runId });
+  expect((await readEvents()).map(({ kind, message }) => [kind, message])).toEqual([
+    ['failed', 'X_ABORTED'],
+  ]);
+});
+
+unitTest('a live run with no matching job still fails cancellation', async () => {
+  const made = await connectSite.as(writer, { orgId: ORG, label: 'Ledger', credential: 'x' });
+  useMemoryQueue();
+  const run = await startRun.as(writer, { orgId: ORG, connectionId: made.id });
+  useMemoryQueue();
+  await expect(cancelRun.as(writer, { orgId: ORG, runId: run.runId })).rejects.toBeUltimateError(
+    'X_JOB_NOT_CANCELLABLE',
+  );
+  const events = await runWithContext(ctxOf({ actor: writer }), () => repo.eventsOf(run.runId, 10));
+  expect(events).toEqual([]);
 });
 
 unitTest('a started run has its own row, queued, naming the job that runs it', async () => {

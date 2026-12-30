@@ -6,10 +6,10 @@
  * context's FACTS, and annotating `Ctx` would make the factory that builds `ctx.runs` need it.
  */
 
-import { LIVE_RUN_STATUSES } from '@postly/db';
+import { db, LIVE_RUN_STATUSES } from '@postly/db';
 import { defineService } from '@ultimat3/core';
 import type { JobDriver } from '@ultimat3/jobs';
-import { cancelJob, jobDriver } from '@ultimat3/jobs';
+import { cancelJob, JobNotCancellableError, jobDriver } from '@ultimat3/jobs';
 import { answerPrompt as publishAnswer } from '@ultimat3/scraping';
 import type { ConnectInput, ConnectionView, RunKeyIssued, RunStarted } from './entity';
 import { ConnectionNotFound, RunNotFound, RunQueueUnavailable } from './errors';
@@ -81,8 +81,25 @@ export const runsService = defineService('runs', (ctx) => ({
     const run = await repo.runById(runId);
     if (run === null) throw new RunNotFound(runId);
     if (!LIVE_RUN_STATUSES.includes(run.status)) return;
-    await cancelJob(queue('cancelling a run'), run.jobId, `cancelled by ${ctx.actor.id}`);
-    await repo.appendEvent({ orgId: run.orgId, runId, kind: 'failed', message: CANCELLED });
+    const driver = queue('cancelling a run');
+    try {
+      await cancelJob(driver, run.jobId, `cancelled by ${ctx.actor.id}`);
+    } catch (error) {
+      if (!(error instanceof JobNotCancellableError)) throw error;
+      let cancelled = false;
+      try {
+        cancelled = (await driver.introspect?.job(run.jobId))?.state === 'cancelled';
+      } catch {
+        // Without confirmation, report the original cancellation failure.
+      }
+      if (!cancelled) throw error;
+    }
+    // A queue cancellation can outlive a failed finalization. Recheck under the row lock so
+    // either caller can record the ending, but the event and projection commit only once.
+    await db.runs.lock(runId, async (current) => {
+      if (!LIVE_RUN_STATUSES.includes(current.status)) return;
+      await repo.appendEvent({ orgId: current.orgId, runId, kind: 'failed', message: CANCELLED });
+    });
   },
 
   issueKey(orgId: string): Promise<RunKeyIssued> {

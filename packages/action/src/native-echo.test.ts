@@ -1,7 +1,7 @@
 // `native.echo` over the real pipeline: a refused form gets back the text the person sent, whatever
 // type the action's schema read it as. What may never come back is `native-answer.test.ts`'s too.
 
-import { expect, test } from 'bun:test';
+import { beforeEach, expect, test } from 'bun:test';
 import { defineError } from '@ultimat3/core';
 import { ACTION_ANSWER_PARAM } from '@ultimat3/core/page';
 import { defineHttpConfig, httpServer, type Route } from '@ultimat3/http';
@@ -20,6 +20,10 @@ const FullError = defineError({
 });
 
 const seen: unknown[] = [];
+beforeEach(() => {
+  seen.length = 0;
+});
+
 const book = action({
   input: t.object({
     name: t.string.min(3),

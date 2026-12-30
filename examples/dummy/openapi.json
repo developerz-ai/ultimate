@@ -10948,7 +10948,18 @@
     "/api/runs/cancel": {
       "post": {
         "operationId": "cancelRun",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Replays the first response for a repeated key.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -10994,24 +11005,11 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Problem"
-                    },
-                    {
-                      "properties": {
-                        "type": {
-                          "enum": [
-                            "urn:ultimate:error:X_REPLAY_PRINCIPAL_MISMATCH"
-                          ]
-                        }
-                      }
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "X_REPLAY_PRINCIPAL_MISMATCH",
+            "description": "X_IDEMPOTENCY_CONFLICT | X_REPLAY_PRINCIPAL_MISMATCH",
             "x-ultimate-errors": [
               "X_REPLAY_PRINCIPAL_MISMATCH"
             ]
@@ -11033,7 +11031,7 @@
         ],
         "x-ultimate": {
           "capability": "run:write",
-          "idempotent": false,
+          "idempotent": true,
           "invalidates": [],
           "mcpTool": "cancelRun",
           "rateLimit": null
