@@ -268,13 +268,27 @@ async function guardNavigation(url: string, ctx: PageContext): Promise<void> {
 export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required<ScrapePage> =>
   pageOver(target, ctx, { tainted: false });
 
+/** A page that may be added to. A frozen one as a copy, where a method of its class is still its own. */
+const open = (page: ScrapePage): ScrapePage => {
+  if (Object.isExtensible(page)) return page;
+  return new Proxy(
+    { ...page },
+    {
+      get(copy, key) {
+        if (Object.hasOwn(copy, key)) return Reflect.get(copy, key);
+        const held: unknown = Reflect.get(page, key);
+        return typeof held === 'function' ? held.bind(page) : held;
+      },
+    },
+  );
+};
+
 /**
  * A driver's page as a run is handed it. One written for 33.4 lacks the verbs `ScrapePage` leaves
- * optional: it is given a refusal for each that acts, and lists no dialog. Put on the page itself,
- * whose methods may be its class's; on a copy of one that is frozen.
+ * optional: it is given a refusal for each that acts, and lists no dialog.
  */
 export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> =>
-  Object.assign(Object.isExtensible(page) ? page : { ...page }, {
+  Object.assign(open(page), {
     popup: page.popup ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
     answerDialogs:
       page.answerDialogs ??

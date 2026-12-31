@@ -295,13 +295,19 @@ describe('a session the write never saw', () => {
     expect(await rows()).toEqual([]);
   });
 
-  test('stands without a stamp, as one of a release before it does, until the next change', async () => {
-    await change(pinned);
+  // As a release before the stamp stores every session.
+  test('without a stamp is from before the first change: it stands until then, and never after', async () => {
     const old = await unseen(null);
     expect(await ids(pinned)).toEqual([old.id]);
     expect((await pinned.getSessionWithUser?.(old.id))?.user?.id).toBe(ADA);
+    // Kept by the change, it has a stamp from then on.
     expect((await change(pinned, old.id))?.sessionsRevoked).toBe(0);
+    const late = await unseen(null);
     expect(await ids(pinned)).toEqual([old.id]);
+    expect(await pinned.getSession(late.id)).toBeNull();
+    expect(await pinned.getSessionWithUser?.(late.id)).toBeNull();
+    const rotated = rotateSession(defineAuth({ adapter: pinned }).sessions, late);
+    expect(await refusal(rotated)).toBe('X_UNAUTHENTICATED');
     expect((await change(pinned))?.sessionsRevoked).toBe(1);
   });
 

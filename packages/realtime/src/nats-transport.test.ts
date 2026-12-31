@@ -1,10 +1,9 @@
-// Tests for the production transport: cross-node fanout, the bucket it asserts on every connect,
-// and what it does with a client that drops. The wire and the reconnect belong to the library now,
-// so what is proven here is the integration — the bucket, the error contract, the one dial, and the
-// jitter we still hand down — never a control line or a re-bind.
+// Test the production transport's integration with the broker, not the library's wire protocol.
 
 import { describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock, isUltimateError, logger, subscriberCount } from '@ultimat3/core';
+import { topic } from './channel-decl';
+import { capturePosition, comparePosition, POSITION_RETENTION_MS } from './channel-position';
 import { TransportUnavailableError } from './errors';
 import type { NatsClientOptions, NatsConnect } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
@@ -40,8 +39,8 @@ interface Bus {
   readonly reconnectDelay: () => (() => number) | undefined;
 }
 
-function bus(options: { version?: string } = {}): Bus {
-  const clock = frozenClock(1_700_000_000_000);
+function bus(options: { version?: string; clock?: ReturnType<typeof frozenClock> } = {}): Bus {
+  const clock = options.clock ?? frozenClock(1_700_000_000_000);
   const broker = new FakeNatsBroker({ clock, ...options });
   const reported: unknown[] = [];
   const open = fakeNatsConnect(broker);
@@ -252,20 +251,45 @@ describe('NatsTransport', () => {
     const transport = harness.transport();
     await transport.connect();
     await transport.shared.put('presence.room', 'm1', 'alice', 30_000);
+    const name = topic('position-room');
+    const position = await capturePosition(transport, name);
 
-    // A restarted single node comes back with no bucket at all. Nothing below the transport knows
-    // that a KV bucket was ever meant to exist there.
+    // A restarted single node can come back without either bucket.
     harness.broker.drop();
     harness.broker.forget();
     harness.broker.restore();
     await settle();
-
     expect(harness.broker.streams).toEqual(['KV_x-test']);
     await transport.shared.put('presence.room', 'm2', 'bob', 30_000);
-    expect((await transport.shared.entries('presence.room')).map((entry) => entry.value)).toEqual([
-      'bob',
-    ]);
+    expect(await comparePosition(transport, name, position)).toEqual({ verdict: 'unknown' });
+    expect(harness.broker.streams).toEqual(['KV_x-test']);
+    expect(await transport.shared.entries(`channel-position:${name}`)).toEqual([]);
+    expect(harness.broker.streams).toEqual(['KV_x-test', 'KV_x-test_retained']);
+    const members = await transport.shared.entries('presence.room');
+    expect(members.map((entry) => entry.value)).toEqual(['bob']);
     await transport.close();
+  });
+
+  test('positions outlive presence until the exact 24-hour boundary', async () => {
+    const clock = frozenClock(1_700_000_000_000);
+    const { broker, transport } = bus({ clock });
+    const node = transport();
+    try {
+      await node.shared.put('presence.room', 'ada', 'here', 30_000);
+      const name = topic('position-room');
+      const position = await capturePosition(node, name);
+      clock.advance(30_000);
+      expect(await node.shared.entries('presence.room')).toEqual([]);
+      const afterPresence = await comparePosition(node, name, position);
+      expect(afterPresence).toEqual({ verdict: 'unknown' });
+      clock.advance(POSITION_RETENTION_MS - 30_001);
+      expect(await capturePosition(node, name)).toBe(position);
+      clock.advance(1);
+      expect(await comparePosition(node, name, position)).toEqual({ verdict: 'unknown' });
+      expect(broker.streamConfig('KV_x-test_retained')?.['max_age']).toBe(86_400_000_000_000);
+    } finally {
+      await node.close();
+    }
   });
 
   test('presence survives a drop and a restore: the bucket outlives the connection', async () => {

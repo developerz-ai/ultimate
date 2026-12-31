@@ -194,7 +194,33 @@ describe('how far it reads', () => {
       gaveUp = steps > 1000 * STEPS_PER_MS;
       return Math.min(steps, 1200 * STEPS_PER_MS);
     };
-    expect(await found(cost)).toHaveLength(1);
+    const { run, clock } = counted(cost);
+    const forget = async (): Promise<void> => {
+      gaveUp = false;
+    };
+    const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock, forget });
+    expect(slow).toHaveLength(1);
+  });
+
+  // The engine's own: `Bun.shrink` is what makes it forget, and nothing but this says it still does.
+  test('a real pattern it gives up, on the real clock', async () => {
+    const hopeless = /^(?:a+)+$/;
+    // Cheap up to one rung and past all patience at the next: one half as steep is proven sooner.
+    const build = (n: number): string => (n < 40 ? 'b' : `${'a'.repeat(n)}b`);
+    const shape: Shape = { label: 'a × n, b', build };
+    const { found: slow } = await measureGrowth((text) => hopeless.test(text), [shape], {
+      limit: 640,
+    });
+    expect(slow).toHaveLength(1);
+  }, 60_000);
+
+  test.each([1, 5, 9])('one pause as long as that is none of it, at reading %d', async (at) => {
+    let call = 0;
+    const cost = (n: number): number => {
+      call += 1;
+      return 20 * n + (call === at ? 410 * STEPS_PER_MS : 0);
+    };
+    expect(await found(cost)).toEqual([]);
   });
 
   test('and so is one that doubles per twelve', async () => {

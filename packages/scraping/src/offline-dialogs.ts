@@ -9,7 +9,7 @@ import { boundedRing } from './rings';
 
 export interface OfflineDialogs {
   readonly ring: DialogRing;
-  answer(answers: ResolvedDialogAnswers): void;
+  answer(answers: ResolvedDialogAnswers, on: () => string): void;
   /** `clicked`: every spelling of what was clicked, or nothing for the page's own load. */
   raise(page: PageRecording, clicked?: readonly string[]): void;
 }
@@ -17,15 +17,17 @@ export interface OfflineDialogs {
 export function offlineDialogs(clock: SleepClock): OfflineDialogs {
   const ring = boundedRing<PageDialog>();
   let answers = DEFAULT_DIALOG_ANSWERS;
+  let chosenOn = (): string => '';
   return {
     ring,
-    answer(next): void {
+    answer(next, on): void {
       answers = next;
+      chosenOn = on;
     },
     raise(page, clicked): void {
       for (const { type, message, on } of page.dialogs ?? []) {
         if (on === undefined ? clicked !== undefined : clicked?.includes(on) !== true) continue;
-        const { answer } = answerFor(type, answers);
+        const { answer } = answerFor(type, answers, page.url, chosenOn());
         ring.push({ type, message, answer, at: clock.now().getTime() });
       }
     },

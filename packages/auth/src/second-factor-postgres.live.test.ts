@@ -245,7 +245,7 @@ describe.skipIf(LIVE_URL === '')('live · one write ends the sessions before it'
           if (typeof member !== 'function') return member;
           if (key !== 'query') return member.bind(target);
           return async (statement: Parameters<PostgresClient['query']>[0]) => {
-            if (statement.text.includes('user_epoch is null')) await go;
+            if (statement.text.includes('and not (coalesce(s.user_epoch')) await go;
             return await target.query(statement);
           };
         },

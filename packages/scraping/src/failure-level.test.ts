@@ -107,6 +107,21 @@ describe('unit · one failed attempt is one scrape line', () => {
     ).toEqual([['warn', 'scrape.failed', 'X_SCRAPE_AUTH_FAILED', 'auth']]);
   });
 
+  test('a code that is a secret is in no line, the step`s own included', async () => {
+    const name = 'SCRAPE_FAILURE_LEVEL_KEY';
+    process.env[name] = 'X_LIVE_KEY_1';
+    try {
+      const lines = await run({
+        secrets: [name],
+        run: () => Promise.reject(coded('X_LIVE_KEY_1')),
+      });
+      expect(JSON.stringify(lines)).not.toContain('X_LIVE_KEY_1');
+      expect(loud(lines)).toEqual([['error', 'scrape.failed', '[redacted]', 'body']]);
+    } finally {
+      delete process.env[name];
+    }
+  });
+
   test('a run somebody stopped is one info line', async () => {
     const stop = new AbortController();
     const lines = await run(

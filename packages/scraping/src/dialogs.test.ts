@@ -4,8 +4,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
+import { dialogAnswerer } from './cdp-dialogs';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { DialogType } from './dialogs';
+import { resolveDialogAnswers } from './dialogs';
 import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
@@ -220,6 +222,57 @@ describe('unit · the browser driver answers every dialog', () => {
     expect(first?.message.length).toBeLessThan(20_000);
     for (let i = 0; i < 205; i += 1) raise('alert');
     expect([session.page.dialogs().length, session.page.dialogsDropped()]).toEqual([200, 6]);
+  });
+});
+
+describe('unit · what a prompt is told is for the site the run is on', () => {
+  const answers = { confirm: 'accept', prompt: { accept: 'Ada' } } as const;
+
+  test('a tab of another site is told no, and a question of it is answered as any', () => {
+    const { ring, answer, choose } = dialogAnswerer(noWaitClock, 'test');
+    let on = HOME;
+    choose(resolveDialogAnswers(answers), () => on);
+    expect(answer('prompt', 'name?', `${HOME}account`)).toEqual({
+      answer: 'accept',
+      promptText: 'Ada',
+    });
+    expect(answer('prompt', 'code?', 'https://ads.test/')).toEqual({ answer: 'dismiss' });
+    expect(answer('confirm', 'stay?', 'https://ads.test/')).toEqual({ answer: 'accept' });
+    // Asked again each time: the run may choose before it goes there.
+    on = 'https://ads.test/in';
+    expect(answer('prompt', 'code?', 'https://ads.test/').promptText).toBe('Ada');
+    expect(ring.entries().map((each) => each.answer)).toEqual([
+      'accept',
+      'dismiss',
+      'accept',
+      'accept',
+    ]);
+  });
+
+  test('offline too: a recorded tab of another site', async () => {
+    const asks = (url: string, popups = {}) =>
+      parseRecording({
+        url,
+        html: '<button id="ad">ad</button><button id="mine">mine</button>',
+        popups,
+        dialogs: [{ type: 'prompt', message: url }],
+      });
+    const { page } = await opened(
+      fakeBrowser([
+        asks(HOME, { '#ad': 'https://ads.test/', '#mine': `${HOME}mine` }),
+        asks('https://ads.test/'),
+        asks(`${HOME}mine`),
+      ]).open({ ...init, rules: { allowHosts: ['*'] } }),
+    );
+    page.answerDialogs(answers);
+    await page.goto(HOME);
+    await page.click('#ad');
+    await page.click('#mine');
+    expect(page.dialogs().map(({ message, answer }) => [message, answer])).toEqual([
+      [HOME, 'accept'],
+      ['https://ads.test/', 'dismiss'],
+      [`${HOME}mine`, 'accept'],
+    ]);
   });
 });
 

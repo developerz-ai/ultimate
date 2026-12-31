@@ -202,10 +202,10 @@ entry's own. A tagged entry that 33.4 wrote carries none and is loaded once more
 `buildId: null`, or a deploy with no build id, meets one.
 
 Cost, `As of 33.5`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
-trip where a generation has to be begun, one script per busted entity. A hit reads the generations of its
-tags with one `MGET` per entity beside its value, in the round trip it already makes: it adds about 0.1 ms
-for 100 row tags and 2 ms for 1,000. Tags of the entry that the read did not name cost a second round
-trip. An entry grows by about 60 bytes a row tag. Redis holds one small key for each row tag and two for
+trip where a generation has to be begun, one script per busted entity, run twice where a
+bust names several. A hit reads the generations of its tags with one `MGET` per entity beside its value,
+in the round trip it already makes: it adds about 0.1 ms for 100 row tags and 2 ms for 1,000. Tags of the
+entry that the read did not name cost a second round trip. An entry grows by about 60 bytes a row tag. Redis holds one small key for each row tag and two for
 each entity, two minutes longer than the last entry under it. Tag busts only: a `stack.drop(key)` or
 `stack.write(key)` fences other fills in this process alone.
 

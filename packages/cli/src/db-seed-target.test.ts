@@ -20,7 +20,14 @@ describe('unit · x db seed at a database on another machine', () => {
   test.each([
     ['a shell that names nothing', {}, PROD, 'db.prod.example.com'],
     ['a host in the query', {}, external('postgres:///app?host=db.example.com'), 'db.example.com'],
-    ['a URL that does not parse', {}, external('not a url'), 'a URL that does not parse'],
+    ['an address', {}, external('postgres://app@[2001:db8::1]/app'), '[2001:db8::1]'],
+    ['a URL that does not parse', {}, external('not a url'), 'a URL that names no host'],
+    [
+      'a whole URL pasted as the host',
+      {},
+      external('postgres:///app?host=postgres://app:s3cr3t@db.example.com'),
+      'a URL that names no host',
+    ],
     ['an environment that is named', { ULTIMATE_ENV: 'development' }, PROD, undefined],
     ['one the platform names', { NODE_ENV: 'production' }, PROD, undefined],
     ['the embedded database', {}, embedded, undefined],

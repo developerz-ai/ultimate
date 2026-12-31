@@ -28,3 +28,4 @@
 - A page that threw under `x dev` before it reached its `defineRoute` handed its islands to the next page loaded, which then reported a missing island file that was never its own.
 - `x shot` with an earlier page still loading took its picture before the new page had finished: images could be missing. It waits for the page it asked for.
 - An embedded database whose lock file belongs to another user, as a container running as root leaves it, was opened with no lock. It is now refused with `X_DEV_STATE_UNWRITABLE`, which names the file to make writable.
+- `x heavy run --short` gave its place back while a process the command had just started was still running, and the sweeps after a step's deadline and a killed gate could miss one the same way: Linux shows no environment for a program it is still loading, and an empty one was taken for somebody else's. It is asked again until the program is loaded.

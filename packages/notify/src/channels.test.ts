@@ -3,12 +3,14 @@
 // a package one tier sideways.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { userActor } from '@ultimat3/core';
 import { resetJobs } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { installNotifyStores, resetNotifyStores } from './adapter';
 import { inAppChannel } from './channel-in-app';
 import type { NotifyMail } from './channel-mail';
 import { mailChannel } from './channel-mail';
+import type { InboxWrite } from './inbox';
 import { memoryInboxStore } from './inbox';
 import { notifier } from './notifier';
 import type { TestParams } from './notify-fixture';
@@ -42,6 +44,21 @@ describe('unit · shipped channels', () => {
     await driver().finish(handle, { params, recipients });
     expect(inbox.size).toBe(2);
     expect(await inbox.unreadCount('ana')).toBe(1);
+  });
+
+  // A digest says whose each event is, and "no org's" is an answer: the worker's own is none.
+  test('the in-app channel files an event of no org under none, whoever the worker is', async () => {
+    const written: InboxWrite[] = [];
+    const inbox = memoryInboxStore();
+    installNotifyStores({
+      inbox: { ...inbox, add: (write) => inbox.add(written[written.push(write) - 1] ?? write) },
+    });
+    const { ctx } = driver({ actor: userActor({ id: 'worker', orgId: 'org-a' }) });
+    const event = { notifier: 'post.liked', key: 'like:1', params, at: ctx.now() };
+    const args = { ctx, recipient: { id: 'ana' }, event, batch: [event], signal: ctx.signal };
+    await inAppChannel<TestParams>().deliver({ ...args, tenantOf: () => undefined });
+    await inAppChannel<TestParams>().deliver(args);
+    expect(written.map(({ tenant }) => tenant)).toEqual([undefined, 'org-a']);
   });
 
   test('the in-app channel with no inbox installed refuses by name', async () => {

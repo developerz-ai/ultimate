@@ -67,13 +67,24 @@ export interface DialogAnswer {
   readonly promptText?: string | undefined;
 }
 
-/** The one decision both kinds of driver make. */
-export const answerFor = (type: DialogType, answers: ResolvedDialogAnswers): DialogAnswer => {
+const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : url);
+
+/**
+ * The one decision both kinds of driver make. What a prompt is told is for the site the run is `on`,
+ * where it chose the answers: a tab of another one, `asking` as well, is told no.
+ */
+export const answerFor = (
+  type: DialogType,
+  answers: ResolvedDialogAnswers,
+  asking: string,
+  on: string,
+): DialogAnswer => {
   if (type === 'alert') return { answer: 'accept' };
   const answer = answers[type];
-  return type === 'prompt' && answer === 'accept'
+  if (type !== 'prompt' || answer === 'dismiss') return { answer };
+  return originOf(asking) === originOf(on)
     ? { answer, promptText: answers.promptText }
-    : { answer };
+    : { answer: 'dismiss' };
 };
 
 const DIALOG_TYPES: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload'];

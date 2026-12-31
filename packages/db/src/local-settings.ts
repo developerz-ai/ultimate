@@ -44,8 +44,11 @@ export async function withoutTimeouts<T>(session: DbClient, fn: () => Promise<T>
   } finally {
     for (const { name, setting } of had) {
       const back = `select set_config(${literal(name).text}, ${literal(setting).text}, false)`;
-      // It can only fail on a connection that is gone, and its settings with it.
-      await session.execute(raw(back)).catch(() => undefined);
+      // Not put back, on a connection that stays, it is the next borrower's: so the connection goes.
+      await session
+        .execute(raw(back))
+        .catch(() => session.execute(raw('select pg_terminate_backend(pg_backend_pid())')))
+        .catch(() => undefined);
     }
   }
 }

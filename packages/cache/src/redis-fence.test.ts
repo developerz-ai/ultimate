@@ -212,10 +212,11 @@ describe('what the fence costs on the wire', () => {
     await bustFromAnotherReplica(client, [tag('post', '1'), tag('post', '2'), tag('user')]);
 
     const busts = client.sent.filter(([command]) => command === 'EVAL');
-    expect(busts.map(keysOf)).toEqual([
+    const round = [
       ['x:g:{post}:r:1', 'x:g:{post}:a', 'x:g:{post}:r:2'],
       ['x:g:{user}:c', 'x:g:{user}:a'],
-    ]);
+    ];
+    expect(busts.map(keysOf)).toEqual([...round, ...round]);
     for (const bust of busts) expect(bust.at(-1)).toBe('120000');
   });
 
@@ -319,6 +320,8 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
     ['a list built from a row', 'post', 'post:1', []],
     ['a row built from the list', 'post:1', 'post', []],
     ['a row built from itself, as another is busted', 'post:1', 'post:1', [tag('post', '2')]],
+    ['a list built from another entity', 'post', 'user', []],
+    ['a list built from the entity before it', 'user', 'post', []],
   ])('at whichever command a bust is, %s keeps no old rows', async (_what, outer, inner, other) => {
     const [OUTER, INNER] = [outer, inner].map((of) => ({ ttlMs: 60_000, tags: [parseTag(of)] }));
     let commands = 1;
@@ -329,7 +332,7 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
       await read('inner', async () => 'old rows');
       let sent = 0;
       const { slow, reached, release } = holding(client, () => sent++ === nth);
-      const bust = tierFor(slow).invalidateTags([tag('post', '1')]);
+      const bust = tierFor(slow).invalidateTags([tag('post', '1'), tag('user')]);
       await reached;
       await bustFromAnotherReplica(client, other);
       const fill = async (): Promise<string> => {

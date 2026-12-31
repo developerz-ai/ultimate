@@ -4,7 +4,7 @@
 
 import { type DbClient, type SqlFragment, sql } from '@ultimat3/db';
 import type { SessionSwap, StoredMfaSecret, UserPatch } from './adapter';
-import { type Row, text } from './builtin-adapter-rows';
+import { type Row, STANDS, text } from './builtin-adapter-rows';
 
 export async function mfaSecretsStored(db: DbClient): Promise<readonly StoredMfaSecret[]> {
   const rows = await db.query<Row>(
@@ -110,7 +110,7 @@ export function endingSessions(userId: string, { patch, keep, factor }: Ending):
         select s.id, s.user_epoch from x_sessions s, account where s.user_id = account.id for update of s
       ), held as (
         select theirs.id from theirs, account
-         where theirs.user_epoch is null or theirs.user_epoch >= account.session_epoch
+         where coalesce(theirs.user_epoch, 0) >= account.session_epoch
       ), written as (
         update x_users set ${patched(patch)}, session_epoch = session_epoch + 1
          where id = ${userId} and exists (select 1 from account)
@@ -138,14 +138,11 @@ export function endingSessions(userId: string, { patch, keep, factor }: Ending):
 }
 
 /**
- * The sessions the write did not see, asked for once it is committed: each is ended as any other, so that what
- * hangs off it (a push device) ends too. And a release before the stamp still takes them for good: a replica of
- * it beside this one, or an adapter with an INSERT of its own, stamps nothing and reads none.
+ * The sessions the write did not see, over already and asked for once it is committed: each is ended as any other,
+ * so that what hangs off it (a push device) ends too, and a replica of a release that reads no stamp finds no row.
  */
 export const leftBehind = (userId: string): SqlFragment => sql`
-      select id from x_sessions
-       where user_id = ${userId}
-         and (user_epoch is null or user_epoch < (select session_epoch from x_users where id = user_id))`;
+      select s.id from x_sessions s where s.user_id = ${userId} and not ${STANDS}`;
 
 /**
  * The row is locked, and the `where` is re-checked against the version a concurrent redemption just

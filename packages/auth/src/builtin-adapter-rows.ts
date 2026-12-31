@@ -117,11 +117,18 @@ export const toApiKey = (row: Row): AuthApiKeyRecord => ({
 });
 
 /**
- * Whether `x_sessions s` still stands: not stamped behind its account. Not `=`: a statement that waited for a
+ * Whether `x_sessions s` still stands: not behind its account. No stamp counts as 0, so what a release before it
+ * stores is over from the account's first change on, whenever it was stored. Not `=`: a statement that waited for a
  * row re-reads that row alone, and one stamped anew meanwhile is ahead of the account as it first saw it.
  */
-export const STANDS: SqlFragment = sql`(s.user_epoch is null
-  or s.user_epoch >= (select u.session_epoch from x_users u where u.id = s.user_id))`;
+export const STANDS: SqlFragment = sql`(coalesce(s.user_epoch, 0)
+  >= (select u.session_epoch from x_users u where u.id = s.user_id))`;
+
+/** The count a row carries, for `sessionWithUserOf`, which asks what `STANDS` does. */
+const epoch = (row: Row, key: string): number => {
+  const value = row[key];
+  return typeof value === 'number' ? value : 0;
+};
 
 /**
  * The columns of `row` whose names start with `prefix`, under their bare names: one side of a join
@@ -164,8 +171,7 @@ export function sessionWithUserOf(row: Row): SessionWithUser | null {
   const session = unprefixed(row, 's_');
   if (textOrNull(session, 'id') === null) return null;
   const user = unprefixed(row, 'u_');
-  const [stamp, epoch] = [session['user_epoch'], user['session_epoch']];
-  if (typeof stamp === 'number' && typeof epoch === 'number' && stamp < epoch) return null;
+  if (epoch(session, 'user_epoch') < epoch(user, 'session_epoch')) return null;
   return {
     session: toSession(session),
     user: textOrNull(user, 'id') === null ? null : toUser(user),

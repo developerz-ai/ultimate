@@ -8,7 +8,7 @@ import type { TabBook } from './cdp-tab-book';
 import type { DialogAnswer } from './dialogs';
 
 /** Decides one dialog and lists it. Nobody else can answer one of these tabs: always an answer. */
-export type AnswerDialog = (type: string, message: string) => DialogAnswer;
+export type AnswerDialog = (type: string, message: string, url: string) => DialogAnswer;
 
 export interface TabWatch {
   readonly answer: AnswerDialog;
@@ -88,7 +88,7 @@ export async function watchSiteTabs(
     const { method, params } = inner(message);
     if (method !== 'Page.javascriptDialogOpening') return;
     const dialog = record(params);
-    const said = watch.answer(text(dialog['type']), text(dialog['message']));
+    const said = watch.answer(text(dialog['type']), text(dialog['message']), text(dialog['url']));
     tell(sessionId, 2, 'Page.handleJavaScriptDialog', {
       accept: said.answer === 'accept',
       ...(said.promptText === undefined ? {} : { promptText: said.promptText }),

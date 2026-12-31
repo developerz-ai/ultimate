@@ -217,7 +217,9 @@ export const closeOtherSession = async (page: Required<ScrapePage>): Promise<rea
 };
 ```
 
-`answerDialogs()` holds for every tab until the next call, and a row left out is the default again. A
+`answerDialogs()` holds for every tab until the next call, and a row left out is the default again. The
+text of a `prompt` is for the site that the page it was called on shows: another tab, of another origin,
+that asks as well is told no. To answer that one, take it with `popup()` and call it there. A
 launcher that listens for dialogs itself keeps answering them until the run calls it. From then on the
 run is the only one that does, and the launcher's listeners are removed; where they cannot be, the call
 is `X_SCRAPE_LAUNCHER_INCOMPLETE`. Before that they are
@@ -394,6 +396,7 @@ into a prompt, whether or not `secrets:` names it.
 | | |
 |---|---|
 | a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
+| any other name of a character in HTML | `&copy;`, `&eacute;` |
 | what an address rewrites | a tab or a line break inside the value, which `new URL()` drops, and a `\` that it turns into `/` in a path |
 | a value typed in pieces, a code over six inputs | in a page that shows the pieces |
 | a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |

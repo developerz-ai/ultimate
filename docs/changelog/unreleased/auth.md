@@ -28,7 +28,9 @@
   at boot
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#mfa-verification-api-keys-workloads)).
 - `@ultimat3/auth`: `x_users` gains `session_epoch` and `x_sessions` gains `user_epoch`. The migrate step adds them,
-  no table is rewritten, and servers of the release before run beside them.
+  no table is rewritten, and servers of the release before run beside them: a session one of those stores is over once the account's
+  password, authenticator or disabled state has changed on a new one. SQL of your own that inserts into
+  `x_sessions` sets `user_epoch` too.
 - `@ultimat3/policy`: `signedIn()`, the policy for what any person may do once they are signed in, with no
   permission asked for. Strangers, API keys and workers are refused
   ([Policies](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz#signedin)).

@@ -11,10 +11,10 @@ import { boundedRing, clamped } from './rings';
 
 export interface DialogAnswerer {
   readonly ring: DialogRing;
-  /** From now on, for every tab. */
-  choose(answers: ResolvedDialogAnswers): void;
-  /** Decides one dialog and lists it. */
-  answer(type: string, message: string): DialogAnswer;
+  /** From now on, for every tab. `on`: where the tab is that the run chose on, asked at each dialog. */
+  choose(answers: ResolvedDialogAnswers, on: () => string): void;
+  /** Decides one dialog, of the document at `url`, and lists it. */
+  answer(type: string, message: string, url: string): DialogAnswer;
   arm(page: CdpPageLike): void;
 }
 
@@ -35,6 +35,7 @@ const asDialog = (payload: unknown): DialogLike | undefined => {
 export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswerer {
   const ring = boundedRing<PageDialog>();
   let answers = DEFAULT_DIALOG_ANSWERS;
+  let chosenOn = (): string => '';
   let chosen = false;
   let takeOver = (): void => undefined;
   const list = (type: string, message: string, answer?: PageDialog['answer']): void =>
@@ -46,13 +47,14 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
     });
   const answerer: DialogAnswerer = {
     ring,
-    choose(next): void {
+    choose(next, on): void {
       if (!chosen) takeOver();
       answers = next;
+      chosenOn = on;
       chosen = true;
     },
-    answer(type, message): DialogAnswer {
-      const said = answerFor(asDialogType(type), answers);
+    answer(type, message, url): DialogAnswer {
+      const said = answerFor(asDialogType(type), answers, url, chosenOn());
       list(type, message, said.answer);
       return said;
     },
@@ -69,7 +71,7 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
           list(type, message);
           return;
         }
-        const { answer, promptText } = answerer.answer(type, message);
+        const { answer, promptText } = answerer.answer(type, message, page.url());
         // Caught, never floated: it rejects when the tab is gone or something else answered first.
         (answer === 'dismiss' ? dialog.dismiss() : dialog.accept(promptText)).catch(
           () => undefined,

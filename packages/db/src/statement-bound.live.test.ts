@@ -4,7 +4,8 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { type PostgresClient, postgresClient } from './client';
-import { sql } from './sql';
+import { withoutTimeouts } from './local-settings';
+import { raw, sql } from './sql';
 import { withStatementTimeout } from './statement-bound';
 
 const url = Bun.env['TEST_DATABASE_URL'];
@@ -48,6 +49,29 @@ describe.skipIf(!hasPostgres)('live · postgres · withStatementTimeout', () => 
     });
     expect(rows).toEqual([{ one: 1 }]);
     // A session `set_config(…, false)` would survive this COMMIT and leave 2000 on the backend.
+    expect(await roleBound()).toBe('10000');
+  });
+
+  test('a bound taken off that cannot be put back goes with its connection', async () => {
+    {
+      using pin = await client.reserve();
+      let returning = false;
+      // Every statement of the way back is cancelled, on a connection that stays.
+      const session: typeof pin = {
+        ...pin,
+        execute: (one) =>
+          pin.execute(
+            returning && one.text.includes('set_config')
+              ? raw("do $$ begin raise exception using errcode = '57014'; end $$")
+              : one,
+          ),
+      };
+      const built = await withoutTimeouts(session, async () => {
+        returning = true;
+        return 'built';
+      });
+      expect(built).toBe('built');
+    }
     expect(await roleBound()).toBe('10000');
   });
 });

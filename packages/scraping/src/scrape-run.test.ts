@@ -296,6 +296,8 @@ describe('unit · a driver written for 33.4, whose page has no tabs and no dialo
     'an object': (page) => page,
     'a frozen object': (page) => Object.freeze(page),
     'an instance of a class': ({ text: _text, ...page }) => Object.assign(new TheirPage(), page),
+    'a frozen instance of a class': ({ text: _text, ...page }) =>
+      Object.freeze(Object.assign(new TheirPage(), page)),
   };
 
   test.each(Object.entries(pages))('%s: refuses by code in every callback', async (_what, over) => {

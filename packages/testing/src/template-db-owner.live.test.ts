@@ -16,7 +16,7 @@ liveTest(
       const name = server.own(databaseNameFor(template, 1));
       server.own(`${name}_2`);
       // The first run: this process makes the clone, and another one that lives is named its owner.
-      const other = Bun.spawn(['sleep', '60']);
+      const other = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1_000)']);
       const first = await acquire(template);
       await server.sql.unsafe(ownSql(name, { pid: other.pid }));
       const session = new Bun.SQL(urlFor(adminUrl, name), { max: 1 });

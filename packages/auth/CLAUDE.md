@@ -148,7 +148,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   matched, and refuses one in another org than the key (`memberOf`: an app's own membership table, only
   `true` is yes); `disableUser` and `removeFromOrg` revoke their keys. `grantsOf` gets the key's org. †
 - **A new password, a disable and an authenticator end the sessions IN their write** (`endingSessions`): it raises
-  `x_users.session_epoch`, and a session stamped behind it is none to any reader. No lock, no sweep. An app's
+  `x_users.session_epoch`, and a session behind it (no stamp: 0) is none to any reader. No lock, no sweep. An app's
   adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.

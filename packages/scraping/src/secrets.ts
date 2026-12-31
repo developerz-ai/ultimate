@@ -138,12 +138,15 @@ export function redactorOf(
  * `text` with one placeholder for each stretch the values cover, those that overlap taken as one.
  * All are found before any is replaced: replaced one after another, the first hid the rest of a
  * longer one. A text held to its cap may have been cut THROUGH a value, and what is left of it is no
- * whole value to look for: so the beginning of one, at the cut, goes as well.
+ * whole value to look for: so the beginning of one, at the cut, goes as well. The mark of a cut is
+ * looked through too: a page may write one itself.
  */
 function replaced(text: string, needles: readonly Needle[]): string {
   const cut = cutAt(text);
-  const kept = cut === undefined ? text : text.slice(0, cut);
-  const stretches = [...stretchesOf(kept, needles, cut !== undefined)];
+  const stretches = [
+    ...stretchesOf(text, needles, false),
+    ...(cut === undefined ? [] : stretchesOf(text.slice(0, cut), needles, true)),
+  ];
   let out = '';
   let done = 0;
   for (const { from, to } of stretches.sort((a, b) => a.from - b.from)) {

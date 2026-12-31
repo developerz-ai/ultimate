@@ -35,6 +35,15 @@ describe('a refusal names the rule', () => {
   });
 });
 
+test('the pattern of a secret is said to be there and never printed, nor by the fix', () => {
+  const secret = { secret: true, pattern: /^sk_live_ada/ } as const;
+  const schema = { KEY: { type: 'string', ...secret }, DSN: { type: 'url', ...secret } } as const;
+  const report = checkEnv(schema, { env: { ROLE: 'web', KEY: 'sk_test', DSN: 'http://a.test' } });
+  expect(report.issues[0]?.expected).toBe('a non-empty string matching its own pattern');
+  expect(report.warnings?.[0]?.expected).toBe('an absolute URL matching its own pattern');
+  expect(JSON.stringify([report.issues, report.warnings])).not.toContain('sk_live');
+});
+
 describe("a url's own pattern", () => {
   const schema = {
     HOOK_URL: { type: 'url', pattern: /^https:/g, required: false },

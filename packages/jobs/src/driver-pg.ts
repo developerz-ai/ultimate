@@ -258,7 +258,7 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       await refuseTaken();
       // ONE statement moves the row and drops its steps: nothing is deleted for a requeue that
       // did not land.
-      const params = [jobId, requeueOptions?.fromStep ?? null];
+      const params = [jobId, requeueOptions?.fromStep ?? null, current.claim ?? 0];
       const [row] = await exec().query<JobRow>(SQL_JOB_REQUEUE, params);
       if (row === undefined) {
         // Read as finished and free a moment ago: an enqueue took the key, or another caller the row.

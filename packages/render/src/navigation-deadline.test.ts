@@ -37,8 +37,9 @@ function heldDeadlines(win: { setTimeout: (fn: () => void, ms?: number) => numbe
   };
   return {
     pending: (): number => due.length,
-    expire: (): void => {
-      for (const fn of due.splice(0)) fn();
+    /** The oldest `count` of them, or all. */
+    expire: (count = due.length): void => {
+      for (const fn of due.splice(0, count)) fn();
     },
   };
 }
@@ -351,6 +352,54 @@ describe('two navigations at once: a page whose scripts are still loading, and a
     expect(doc.ran).toEqual(before);
     expect(doc.head.querySelector('script[src="/second.js"]')).toBeNull();
   });
+});
+
+test.each([
+  ['gives up on the script', 1],
+  ['gets the script too', 0],
+])('a modal closed and opened again is its own: the first one %s', async (_first, expired) => {
+  const real = globalThis.setTimeout;
+  const deadline = heldDeadlines(globalThis);
+  try {
+    const modal = () =>
+      page('M', {}, [h('script', { src: '/stalled.js' }), h('script', {}, 'needsBoot()')]);
+    const { win, doc } = tab({
+      '/b': () => {
+        const answer = modal();
+        answer.head.append(h('meta', { name: 'ultimate-presentation', content: 'modal' }));
+        return htmlAnswer('modal:M', answer);
+      },
+    });
+    win.setTimeout = (fn, ms) => real(fn, ms) as unknown as number;
+    let told = 0;
+    doc.addEventListener(NAVIGATED_EVENT, () => {
+      told += 1;
+    });
+    click(win, 'to-b');
+    await settle();
+    const slow = doc.querySelector('dialog')?.querySelector('script[src="/stalled.js"]');
+    fire(
+      doc.querySelector('dialog') as unknown as EventTarget,
+      'cancel',
+      doc.querySelector('dialog'),
+    );
+    await settle();
+    expect(doc.querySelector('dialog')).toBeNull();
+    click(win, 'to-b');
+    await settle();
+    expect(deadline.pending()).toBe(2);
+    deadline.expire(expired);
+    await settle();
+    expect(told).toBe(0);
+    // The script comes after all: the modal on screen starts, and nothing loads over it.
+    (slow as unknown as { onload?: () => void }).onload?.();
+    await settle();
+    expect(doc.ran).toContain('needsBoot()');
+    expect(doc.querySelector('dialog')).not.toBeNull();
+    expect([told, win.assigned]).toEqual([1, []]);
+  } finally {
+    globalThis.setTimeout = real;
+  }
 });
 
 describe('withinDeadline', () => {

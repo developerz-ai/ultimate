@@ -151,10 +151,11 @@ const OPENS = /["'\\]|\/\*|url\(/i;
  * be read once and told apart by its group. A `url(` that ends a longer name (`xurl(`) is a function,
  * whose brackets and strings count. Of the escapes outside both, one of a mark is a character of a name
  * (`--spacing-2\.5`); one of a letter or a digit is never closed, for it can spell the name of either:
- * `u\rl(a"b);position:fixed` is a url to CSS and was a string to this.
+ * `u\rl(a"b);position:fixed` is a url to CSS and was a string to this. White space is CSS's five, never
+ * `\s`: a no-break space is a character of the url, and the quote after it opens no string.
  */
 const CLOSED =
-  /(\\[ -/:-@[-`{-~\u0080-\uffff])|\/\*[\s\S]*?(?:\*\/|($))|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\(\s*(?=["'])|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\(\s*(?:(?:[^"'()\\\s]|\\[^\n\r\f])+\s*)?\)|"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/gi;
+  /(\\[ -/:-@[-`{-~\u0080-\uffff])|\/\*[\s\S]*?(?:\*\/|($))|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\([\t\n\f\r ]*(?=["'])|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\([\t\n\f\r ]*(?:(?:[^"'()\\\t\n\f\r ]|\\[^\n\r\f])+[\t\n\f\r ]*)?\)|"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/gi;
 
 /**
  * Whether `value` is the value of ONE declaration. `style={{ color: row.colour }}` over a row holding
@@ -168,7 +169,7 @@ function isOneValue(name: string, value: string): boolean {
     ? value.replace(CLOSED, (piece, escaped?: string, endless?: string) => {
         if (escaped !== undefined) return '_';
         if (endless !== undefined) return '/*';
-        return /^url\(\s*$/i.test(piece) ? '(' : ' ';
+        return /^url\([\t\n\f\r ]*$/i.test(piece) ? '(' : ' ';
       })
     : value;
   // `color:{a}top:0` is a rule and a declaration to CSS: only a custom property has a block for a value.

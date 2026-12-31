@@ -164,6 +164,7 @@ export interface ScrapePage extends ScrapeFrame {
    * What the next JavaScript dialogs are answered, on every tab of this session, until the next
    * call. A `confirm` and a `prompt` are answered NO until this says otherwise, so set it before
    * the click that asks: `page.answerDialogs({ confirm: 'accept' })`. Rows left out are the default.
+   * A prompt's text is for the site this page is on: a tab of another origin is told no.
    */
   answerDialogs?(answers: DialogAnswers): void;
   /**

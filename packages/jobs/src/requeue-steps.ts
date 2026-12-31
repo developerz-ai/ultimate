@@ -60,10 +60,11 @@ export interface RequeuePlan {
  * The records that go. A step sharing the named one's millisecond is not provably later, and stays:
  * running the charge before the receipt again is the worse mistake.
  *
- * The run goes FORWARD again when its `unwinding` goes, by `fromStep` or because the cancel that wrote
- * it is over. Then every step that was undone goes with it, and all that started after the first of
- * them, whatever step was named. A run that failed and is retried plainly keeps `unwinding`: it goes on
- * undoing.
+ * The run goes FORWARD again when a step of it is named, or the cancel that wrote `unwinding` is over. No
+ * step of the body starts once that is written, so the named one came first whatever two clocks say: told
+ * by the time, a tie kept the mark and dropped the receipt of a refund, which was made twice. Every step
+ * that was undone goes with it, and all that started after the first of them, whatever step was named. A
+ * run that failed and is retried plainly keeps `unwinding`: it goes on undoing.
  *
  * In the order they may go one by one (`MemoryJobDriverOptions.steps`): the newest step first, so that
  * what is left is the run as it stood earlier, what says a step was undone only after that step, and
@@ -84,7 +85,7 @@ export function droppedOnRequeue(
   const mark = steps.find((step) => step.name === UNWINDING_STEP);
   const forward =
     mark !== undefined &&
-    (dropped.has(mark.name) || (cancelled && unwindMark(mark)?.cancelled === true));
+    (from !== undefined || (cancelled && unwindMark(mark)?.cancelled === true));
   if (!forward) return inOrder(steps, dropped);
   const taken = new Set(
     steps
@@ -119,11 +120,9 @@ export const dropOnRequeue = (
   { fromStep, cancelled }: { readonly fromStep: string; readonly cancelled: string },
 ): string => `delete from x_job_steps s
    using (
-     select p.*, p.turned and (p.over or coalesce(p.turned_at > p.from_at, false)
-                                or coalesce(${fromStep}::text = '${UNWINDING_STEP}', false)) as forward
+     select p.*, p.turned and (p.over or p.from_at is not null) as forward
        from (
          select r.run_id, t.started_at as from_at, m.run_id is not null as turned,
-                m.started_at as turned_at,
                 coalesce(${cancelled} and m.output->>'cancelled' = 'true', false) as over,
                 (select min(f.started_at) from x_job_steps f
                   where f.run_id = r.run_id and ${undone('f')}) as undone_at

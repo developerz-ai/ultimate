@@ -16,9 +16,12 @@ function boundsOf(decl: { readonly min?: number | undefined; readonly max?: numb
   return bounds.length === 0 ? '' : ` ${bounds.join(' and ')}`;
 }
 
-/** ` matching /^sk_/`: the rule a refused value broke, where the type alone reads as satisfied. */
-const matching = (pattern: RegExp | undefined): string =>
-  pattern === undefined ? '' : ` matching ${String(pattern)}`;
+/**
+ * ` matching /^sk_/`: the rule a refused value broke, where the type alone reads as satisfied. The
+ * pattern of a secret may be built from it, and is not printed.
+ */
+const matching = (pattern: RegExp | undefined, secret: boolean | undefined): string =>
+  pattern === undefined ? '' : ` matching ${secret ? 'its own pattern' : String(pattern)}`;
 
 /** What the declaration takes, WHOLE: `CODE is not a non-empty string` was said of `abc`. */
 export function expectation(decl: EnvVarDecl): string {
@@ -34,9 +37,9 @@ export function expectation(decl: EnvVarDecl): string {
     case 'boolean':
       return `one of ${[...TRUE_VALUES, ...FALSE_VALUES].join(' | ')}`;
     case 'url':
-      return `an absolute URL${matching(decl.pattern)}`;
+      return `an absolute URL${matching(decl.pattern, decl.secret)}`;
     default:
-      return `a non-empty string${matching(decl.pattern)}`;
+      return `a non-empty string${matching(decl.pattern, decl.secret)}`;
   }
 }
 

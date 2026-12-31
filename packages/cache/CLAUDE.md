@@ -45,9 +45,9 @@ Tier 1. Tagged caching + THE invalidation graph.
   after the LAST rung, and awaits the fleet sample only at the tier that has one.
 - **An entry is a hit only while every generation of ITS tags is there and the same** (`g`, `since`,
   `redis-fence.ts`). A fill begins the ones that are missing (`openGenerations`), a bust replaces them
-  first, an entity's in ONE script: in two commands, either order let a fill keep old rows under a new
-  stamp. One that is gone is a miss. So no sweep, delete or lease is needed for it to hold: those are
-  memory, and what a 33.4 pod reads. All of them are asked, beside the `GET`; never one for the others.
+  first, an entity's in ONE script and several entities' TWICE: moved one after the other, once, either
+  order let a fill keep old rows under a new stamp. One that is gone is a miss. So no sweep, delete or
+  lease is needed for it to hold: those are memory, and what a 33.4 pod reads. All of them are asked, beside the `GET`; never one for the others.
   `g` is by KEY, never recomputed from `t`: `parseTag` reads `shop:post` as a row. `set`
   with no `fence` samples as of now, never for a fence whose sample was refused.
   `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.

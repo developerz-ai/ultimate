@@ -1076,7 +1076,9 @@ revoked. An adapter of your own over `@ultimat3/db` wraps its reads in `withPrim
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
 `org_id` index. `As of 2026-12` it has `session_epoch integer not null default 0` and `x_sessions` a nullable
-`user_epoch` ([what they are for](#adapter-seam)); a session with none, as a release before them stores, stands.
+`user_epoch` ([what they are for](#adapter-seam)). A session with none, as a release before them stores, counts as
+0: over once the account's has gone up. So an `insert into x_sessions` of your own, in a `createSession` that
+replaces ours too, sets it to `(select session_epoch from x_users where id = …)`.
 `x_accounts` is indexed on `user_id`, and `x_api_keys` on
 `(org_id, created_at desc, id collate "C" desc)`, the order `listOrgApiKeys` pages in: at 100,000
 rows a page read 3,215 buffers and now reads 5. `x_api_keys` and `x_passkey_evidence` are indexed on

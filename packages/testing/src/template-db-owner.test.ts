@@ -15,7 +15,7 @@ describe(testName('unit', 'whose a worker database is'), () => {
     inUse({ owner: `${host}:${String(pid)}:${String(NOW - ago)}`, entered, now: String(NOW) });
 
   test('a run on this machine is asked for by its process, whatever its sessions', async () => {
-    const child = Bun.spawn(['sleep', '30']);
+    const child = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1_000)']);
     try {
       expect(of(numberedHere(), child.pid)).toBe(true);
     } finally {

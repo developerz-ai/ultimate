@@ -43,9 +43,9 @@ export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
   SQL_JOB_REQUEUE: {
     sql: SQL_JOB_REQUEUE,
     cases: [
-      { label: 'from a step', params: [SEEDED.dead, 'charge'] },
-      { label: 'a cancelled run of 1,500 steps, undone', params: [SEEDED.undone, null] },
-      { label: 'that run from a step', params: [SEEDED.undone, 'page:1450'] },
+      { label: 'from a step', params: [SEEDED.dead, 'charge', 0] },
+      { label: 'a cancelled run of 1,500 steps, undone', params: [SEEDED.undone, null, 0] },
+      { label: 'that run from a step', params: [SEEDED.undone, 'page:1450', 0] },
     ],
   },
   SQL_JOB_TALLY: {

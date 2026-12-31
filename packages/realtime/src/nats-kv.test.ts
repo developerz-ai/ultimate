@@ -2,7 +2,7 @@
 // of them. Everything runs against the in-memory broker, so expiry is driven by a frozen clock the
 // broker and the set share — the same clock the real server would be keeping on its own.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock, isUltimateError, serviceResource } from '@ultimat3/core';
 import { busNamespace } from './bus-subject';
 import { topic } from './channel';
@@ -13,6 +13,7 @@ import {
   assertBucket,
   assertServerVersion,
   ensureKvBucket,
+  jsCall,
   kvGet,
   kvLast,
   kvWrite,
@@ -47,11 +48,11 @@ interface Harness {
   readonly tick: (ms: number) => void;
 }
 
-async function harness(options: { version?: string } = {}): Promise<Harness> {
+async function harness(options: { version?: string; ttlMs?: number } = {}): Promise<Harness> {
   const clock = frozenClock(1_700_000_000_000);
   const broker = new FakeNatsBroker({ clock, ...options });
   const client = broker.client();
-  await ensureKvBucket(client, BUCKET, 30_000);
+  await ensureKvBucket(client, BUCKET, options.ttlMs ?? 30_000);
   const set = new NatsKvSet({
     client: async () => client,
     bucket: BUCKET,
@@ -60,6 +61,54 @@ async function harness(options: { version?: string } = {}): Promise<Harness> {
   });
   return { set, broker, client, tick: (ms) => clock.advance(ms) };
 }
+
+test('refresh reads current stream age exactly once per live member', async () => {
+  const { set, client, tick } = await harness({ ttlMs: 90_000 });
+  const key = 'presence.room';
+  const members = ['ada', 'bob', 'cam'];
+  const info = '$JS.API.STREAM.INFO.KV_x-test';
+  const { config } = await jsCall(client, info, {});
+  const update = (maxAge: number) =>
+    jsCall(client, '$JS.API.STREAM.UPDATE.KV_x-test', {
+      ...(config as Record<string, unknown>),
+      max_age: maxAge,
+    });
+  for (const member of members) await set.put(key, member, member, 90_000);
+  using requests = spyOn(client, 'request');
+  for (const member of members) expect(await set.touch(key, member, 90_000)).toBe(true);
+  expect(requests.mock.calls.filter(([subject]) => subject === info)).toHaveLength(members.length);
+  await update(60_000_000_000);
+  tick(1);
+  const before = await set.entries(key);
+  requests.mockClear();
+  const refusal = { code: 'X_TRANSPORT_PROTOCOL' };
+  await expect(set.touch(key, 'ada', 90_000)).rejects.toMatchObject(refusal);
+  await expect(set.put(key, 'new', 'no', 90_000)).rejects.toMatchObject(refusal);
+  expect(requests.mock.calls.filter(([subject]) => subject === info)).toHaveLength(2);
+  expect(requests.mock.calls.some(([subject]) => subject.startsWith('$KV.'))).toBe(false);
+  expect(await set.entries(key)).toEqual(before);
+  requests.mockClear();
+  expect(await set.touch(key, 'missing', 90_000)).toBe(false);
+  expect(requests.mock.calls.some(([subject]) => subject === info)).toBe(false);
+  await set.put(key, 'new', 'yes', 60_000);
+  await update(0);
+  await set.put(key, 'unlimited', 'yes', 90_000);
+  expect((await set.entries(key)).map((entry) => entry.member)).toContain('unlimited');
+});
+
+test('only exact device location, records and roster keys keep legacy retention semantics', async () => {
+  const { set } = await harness();
+  for (const key of ['device.["/d","tenant","id"]', 'device.open."/d"', 'device.nodes."/d"']) {
+    await set.put(key, 'member', 'device state', 300_000);
+    expect(await set.touch(key, 'member', 300_000)).toBe(true);
+    expect((await set.entries(key))[0]?.value).toBe('device state');
+  }
+  for (const key of ['device.anything', 'device.open."/d"extra', 'device.["/d","tenant"]']) {
+    await expect(set.put(key, 'member', 'no', 300_000)).rejects.toMatchObject({
+      code: 'X_TRANSPORT_PROTOCOL',
+    });
+  }
+});
 
 describe('guards', () => {
   test('a bucket name outside [a-zA-Z0-9_-] is refused before it reaches a subject', () => {

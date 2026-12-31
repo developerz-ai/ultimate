@@ -53,7 +53,8 @@ event at most.
 
 Two orgs may answer one `key` (`week:52`) when `tenant` names the org: each has its own delivery and its
 own inbox row (`As of 2026-12`). A digest window is the person's, across their orgs: name the org in
-`group` for one each. A ledger or inbox you wrote yourself gets the
+`group` for one each. Each event goes to the address its own run had (`recipient.to`): a window with
+two addresses in it is two deliveries. A ledger or inbox you wrote yourself gets the
 org as `claim.tenant` / `write.tenant`, and has to keep the two apart. Under `tenant: 'none'`, put the
 org in the `key`.
 

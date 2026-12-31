@@ -7,6 +7,7 @@ import type { FrozenClock } from '@ultimat3/core';
 import { ctxOf } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { JobDriver, JobState } from './driver';
+import { claimOf } from './driver';
 import { executeJob } from './execute';
 import type { AnyJobHandle, JobRunArgs } from './job';
 import { job, resetJobs } from './job';
@@ -159,6 +160,31 @@ export function requeueUndone(driverName: string, harness: RequeueUndoneHarness)
     await drain();
     expect(await state()).toBe('done');
     expect(effects).toEqual([...UNDONE, ...AGAIN]);
+  });
+
+  test(`${driverName}: nor does it matter that the step began with the mark, or later by another worker's clock`, async () => {
+    for (const markedAt of [20, 10]) {
+      const driver = await harness.driver();
+      const { id, runId } = await driver.enqueue({
+        ...{ name: 'checkout', queue: 'default', input: {}, idempotencyKey: 'k', maxAttempts: 1 },
+      });
+      const [held] = await driver.claim({
+        ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: LEASE_MS, workerId: 'w' },
+      });
+      const by = claimOf(held ?? expect.unreachable('the row was claimable'));
+      const steps = { charge: 1, ship: 20, unwinding: markedAt, 'compensate:charge': 30 };
+      for (const [name, startedAt] of Object.entries(steps)) {
+        const output = name === 'unwinding' ? { error: 'carrier down' } : null;
+        await driver.steps.put({
+          ...({ runId, name, status: 'completed', output } as const),
+          ...{ startedAt, completedAt: startedAt, attempts: 1 },
+        });
+      }
+      await driver.nack(id, { ...by, delayMs: 0, deadLetter: true });
+      await driver.introspect?.requeue(id, { fromStep: 'ship' });
+      // Its receipt gone and the mark kept, the charge was refunded a second time.
+      expect(await driver.steps.list(runId)).toEqual([]);
+    }
   });
 
   test(`${driverName}: a dead run retried plainly goes on undoing, and never forward`, async () => {

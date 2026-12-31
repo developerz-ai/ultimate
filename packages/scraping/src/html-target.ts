@@ -285,7 +285,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     network: networkRing,
     pageErrors: pageErrorRing,
     dialogs: dialogs.ring,
-    answerDialogs: (answers) => dialogs.answer(answers),
+    answerDialogs: (answers) => dialogs.answer(answers, () => page.url),
     url: () => page.url,
     async goto(url: string, _options: GotoOptions): Promise<void> {
       opened = undefined;

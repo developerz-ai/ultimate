@@ -12,7 +12,7 @@ import type { NotifyEvent, Recipient } from './notification';
 export const eventTenant = <Params>(
   { ctx, tenantOf }: Pick<DeliveryArgs<Params>, 'ctx' | 'tenantOf'>,
   event: NotifyEvent<Params>,
-): string | undefined => tenantOf?.(event) ?? ctx.actor?.orgId ?? undefined;
+): string | undefined => (tenantOf === undefined ? ctx.actor?.orgId : tenantOf(event));
 
 /** What every `deliver` gets, whichever arity. */
 interface DeliveryCommon<Params> {

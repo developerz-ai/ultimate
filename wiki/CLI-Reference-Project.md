@@ -242,7 +242,8 @@ rather than rendering an empty one as an answer.
 |---|---|---|
 | `DATABASE_URL` | PGlite in this process | that Postgres |
 | `NATS_URL` | in-process fanout | that NATS server — set, it is the bus for every role; a bus of the app's own is `transport` in `export const runtime = { … }` in `apps/<app>/runtime.ts` instead |
-| `NATS_KV_BUCKET` | the KV bucket `x_presence` | that bucket — one per app on a shared cluster |
+| `NATS_KV_BUCKET` | the KV bucket `x_presence` | presence and device state; a base name for the default position bucket |
+| `NATS_RETAINED_KV_BUCKET` | `<NATS_KV_BUCKET>_retained` | 24-hour channel positions; override if the derived name is another app's presence bucket. Share settings across [all position readers and writers](Configuration#env-vars). |
 | `S3_ENDPOINT` | `.x/storage` on disk | that S3 |
 
 `realtime.enabled: false` in `app.config.ts` drops the `sync` and `replicator` roles from the set `x dev` starts, and a container's `ROLE=sync` answers the same way — no node, so no live feed.

@@ -88,13 +88,17 @@ export async function bumpGenerations(
       keyOf(ns, entity, 'a'),
     ]),
   );
-  // Fresh and random, never `INCR`: a counter that expired restarts at 1 and can repeat a value.
-  const stamp = [crypto.randomUUID(), String(GENERATION_LEASE_MS)];
-  await Promise.all(
-    byEntity(moved).map((keys) =>
-      client.send('EVAL', [REDIS_BUST_SCRIPT, String(keys.length), ...keys, ...stamp]),
-    ),
-  );
+  const entities = byEntity(moved);
+  // Two entities are two slots, so two steps: a fill that began between them is overtaken by a second round.
+  for (let round = 0; round < Math.min(entities.length, 2); round += 1) {
+    // Fresh and random, never `INCR`: a counter that expired restarts at 1 and can repeat a value.
+    const stamp = [crypto.randomUUID(), String(GENERATION_LEASE_MS)];
+    await Promise.all(
+      entities.map((keys) =>
+        client.send('EVAL', [REDIS_BUST_SCRIPT, String(keys.length), ...keys, ...stamp]),
+      ),
+    );
+  }
 }
 
 export async function readGenerations(

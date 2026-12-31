@@ -13,6 +13,7 @@
 // remaining spellings by key and every `Secret` by value.
 
 import type { Logger, SleepClock } from '@ultimat3/core';
+import { hasErrorCode } from '@ultimat3/core';
 import { errorCode } from './failures';
 
 export interface ScrapeEventFields {
@@ -69,11 +70,13 @@ export async function withStepEvent<T>(event: StepEvent, run: () => Promise<T>):
     });
     return result;
   } catch (thrown) {
+    const code = errorCode(thrown);
     event.logger.debug('scrape.step.failed', {
       step: event.name,
       attempt: event.attempt,
       durationMs: Math.round(event.clock.monotonic() - startedAt),
-      code: errorCode(thrown),
+      // One nobody registered may be any text, a secret too: `scrape.failed` says it, redacted.
+      code: code !== undefined && hasErrorCode(code) ? code : undefined,
     });
     throw thrown;
   }

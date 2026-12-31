@@ -129,6 +129,21 @@ describe('styleValue, over values off a row', () => {
     }
   });
 
+  test('only what CSS calls white space stands between `url(` and its quote', () => {
+    for (const space of ['\u00a0', '\v', '\u2028', '\ufeff', ' \u3000 ']) {
+      // To CSS the quote is a character of a broken url, which ends at the first bracket.
+      const value = `url(${space}"a);color:red;--x:")`;
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+    for (const space of ['', ' ', '\t\n\f\r ']) {
+      const value = `url(${space}"a);b"${space})`;
+      expect(styleValue({ '--v': value })).toBe(`--v:${value}`);
+    }
+    expect(styleValue({ backgroundImage: 'url(/my\u00a0photo.png)' })).toBe(
+      'background-image:url(/my\u00a0photo.png)',
+    );
+  });
+
   test('a block is the value of a custom property, and of no other', () => {
     for (const value of [
       '{ color: red; }',

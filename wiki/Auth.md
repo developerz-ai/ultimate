@@ -103,16 +103,15 @@ opens nothing. So whoever you tell that the reset is done signs
 in with the new password and stays signed in, on any of your servers. `disableUser` is the same write, so
 `enableUser` brings no session back. Three things are left:
 
-- While servers of a release before 33.5 still run beside new ones: those neither count nor ask. What one of them
-  stores in the moment of a reset is ended right after the commit, and a process that dies just then leaves it. After
-  a rollback to 33.4 such a crash counts for every server: 33.4 lets in whatever row is still there. If one died,
-  call `revokeUserSessions(auth, userId, reason)`.
+- Servers of a release before 33.5 neither count nor ask. A session one of them stores has no count, which new
+  servers read as 0: while both run, somebody whose password changed on a new server and who then signs in on an old
+  one signs in once more. An old server itself lets in what it always did.
 - An `AuthAdapter` of your own, one that wraps ours included, writes the password, then ends the sessions, as before
   33.5 ([which ones](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#adapter-seam)). A
   process that dies in between leaves them, and so does a transaction your code opened by hand (`BEGIN`, another
-  library's), for a sign-in it overlaps. The same call ends them. When the database does not answer, the look after
-  the commit is tried four times and then logged as `auth.session.check_after_commit_failed`, with that call as its
-  `fix`.
+  library's), for a sign-in it overlaps. `revokeUserSessions(auth, userId, reason)` ends them. When the database
+  does not answer, the look after the commit is tried four times and then logged as
+  `auth.session.check_after_commit_failed`, with that call as its `fix`.
 - One without `replacePasswordHash` can store the old password again when a sign-in with it upgrades an older hash
   during the reset. The `web` role says so at boot, once.
 

@@ -94,7 +94,9 @@ function readOnce({ text, was }: Reading): Reading | undefined {
 
 function readings(text: string): readonly Reading[] {
   const all: Reading[] = [];
-  let next: Reading | undefined = { text, was: (at) => at };
+  // The digits of a `%2f` are the same in either case, in a value that holds one as well.
+  const folded = text.replace(/%[\da-f]{2}/gi, (said) => said.toUpperCase());
+  let next: Reading | undefined = { text: folded, was: (at) => at };
   while (next !== undefined && all.length <= MOST_READINGS) {
     all.push(next);
     next = readOnce(next);

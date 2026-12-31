@@ -29,6 +29,12 @@ describe('the fix of X_DB_STATEMENT_FAILED', () => {
     },
   );
 
+  test('08007 is an outcome nobody knows: a look comes first, for a whole transaction too', () => {
+    expect(commandOf('08007')).toBe('psql "$DATABASE_URL" -c "select pg_postmaster_start_time()"');
+    expect(statementFailedFix('08007')).toContain('landed before you run any of it again');
+    expect(statementFailedFix('08007')).not.toContain('a transaction whole');
+  });
+
   test.each(['42601', '22P02', '57P04', '57P05'])(
     '%s stays the statement to run by hand',
     (state) => {

@@ -11,6 +11,8 @@ import { installNotifyStores, resetNotifyStores } from './adapter';
 import type { BulkNotifyChannel, NotifyChannel } from './channel';
 import { bulkChannel, deliveryChannel } from './channel';
 import { inAppChannel } from './channel-in-app';
+import type { Mailer } from './channel-mail';
+import { mailChannel } from './channel-mail';
 import { memoryDigestStore } from './digest';
 import { memoryInboxStore } from './inbox';
 import { memoryDeliveryLedger } from './ledger';
@@ -134,6 +136,40 @@ describe('unit · two orgs under one notifier key', () => {
     expect(transport.sent.map((sent) => sent.idempotencyKey)).toEqual([
       smsIdempotencyKey('weekly', window, 'sms', 'ana'),
     ]);
+  });
+
+  // One person, a contact of their own in each org: the run that sends holds the first org's alone.
+  test('an event of a window goes to the address its own run had, and to no other', async () => {
+    const digest = memoryDigestStore();
+    installNotifyStores({ ledger: memoryDeliveryLedger(), digest });
+    const told: string[] = [];
+    let refused = 1;
+    const mailer: Mailer<Week> = {
+      send: async ({ to, batch }) => {
+        const lost = to === 'ana@b.example' && refused-- > 0;
+        await (lost && Promise.reject(new TypeError('connection reset')));
+        told.push(`${to}: ${batch.map(({ params }) => params.orgId).join()}`);
+      },
+    };
+    const handle = weekly(mailChannel<Week>({ mailer }), '15m');
+    const addressed = { 'org-a': 'ana@a.example', 'org-b': 'ana@b.example', 'org-c': undefined };
+    const runs = [...Object.entries(addressed), ['org-d', 'ana@a.example'] as const].map(
+      ([orgId, to]) => ({
+        run: driver<Week>({ runId: orgId }),
+        payload: { ...payloadOf(orgId), recipients: [{ id: 'ana', to }] },
+      }),
+    );
+    for (const { run, payload } of runs) await run.once(handle, payload);
+    const [first] = runs;
+    if (first === undefined) return expect.unreachable('the run that opened the window');
+    // 33.4 names no address: such an event goes where the run that sends reaches the person.
+    const slot = { recipient: 'ana', notifier: 'weekly', channel: 'email', group: 'weekly' };
+    const { params } = payloadOf('org-e');
+    const event = { notifier: 'weekly', key: 'week:52', params, at: first.run.clock.now() };
+    await digest.append({ slot, event, windowMs: 1, now: new Date(START), appender: 'old:ana' });
+    await expect(first.run.once(handle, first.payload)).rejects.toThrow('X_NOTIFY');
+    await first.run.finish(handle, first.payload);
+    expect(told).toEqual(['ana@a.example: org-a,org-d,org-e', 'ana@b.example: org-b']);
   });
 
   // Muted while the window is open, so both events are in it. Whoever came first used to answer for

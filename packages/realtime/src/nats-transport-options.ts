@@ -15,8 +15,10 @@ import {
 
 export interface NatsTransportOptions {
   readonly url: string;
-  /** KV bucket backing `shared`. Created on first connect when the cluster has none. */
+  /** KV bucket for presence and device state, provisioned according to `presenceBucket`. */
   readonly bucket: string;
+  /** Position bucket, provisioned on first access. Defaults to `${bucket}_retained`. */
+  readonly retainedBucket?: string;
   readonly maxReconnectAttempts?: number;
   readonly backoff?: ReconnectBackoff;
   readonly clock?: Clock;
@@ -66,7 +68,9 @@ export interface NatsTransportOptions {
    * messages: an old node's, which a scoped copy never duplicates. While it is on, apps on the
    * account are not isolated (the boot warns once): every bare copy crosses app lines, and a bare
    * message from another app's old node is heard. Set `NATS_LEGACY_SUBJECTS=0` on every role once
-   * every app on the account runs 32.1.0 or later.
+   * every app on the account runs 32.1.0 or later. For retained positions, first upgrade and
+   * drain every sync node, then upgrade position readers and writers with the bridge on.
+   * Captures made with it on remain non-comparable after it is disabled; refresh the page.
    */
   readonly legacySubjects?: boolean;
 }

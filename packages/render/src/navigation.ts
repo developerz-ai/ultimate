@@ -105,6 +105,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   let inflight: AbortController | undefined;
   /** The visit whose page is on screen, its holes still its own: aborted by the next swap and `abandon`. */
   let filling: AbortController | undefined;
+  /** The visit that filled the modal last: the same address, closed and opened again, is another one's. */
+  let presented: AbortController | undefined;
   /** What `recover` holds while a newer navigation is on its way. */
   let recoverOnSettle: (() => void) | undefined;
   const live = announcer(doc);
@@ -315,7 +317,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         const hold = holdFor(doc, refresh, hops > 0);
         if (hold === null) return;
         if (shown === 'modal') {
-          onScreen = () => modal.address === addressOf(landed);
+          presented = mine;
+          onScreen = () => presented === mine && modal.address !== undefined;
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
           arrived(landed);
           return;

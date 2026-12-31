@@ -31,6 +31,7 @@ const STATUS_NOT_FOUND = 404;
 
 const STREAM_INFO = '$JS.API.STREAM.INFO.';
 const STREAM_CREATE = '$JS.API.STREAM.CREATE.';
+const STREAM_UPDATE = '$JS.API.STREAM.UPDATE.';
 const DIRECT_GET = '$JS.API.DIRECT.GET.';
 const KV_PREFIX = '$KV.';
 
@@ -45,6 +46,7 @@ export interface FakeNatsOptions {
 }
 
 interface StoredMessage {
+  readonly stream: string;
   readonly subject: string;
   readonly payload: Uint8Array;
   /** The write's own headers, keys lowercased — a later read hands `KV-Operation` back from here. */
@@ -318,6 +320,7 @@ export class FakeNatsBroker {
     this.#maybeFail(subject);
     if (subject.startsWith(STREAM_INFO)) return this.#streamInfo(subject);
     if (subject.startsWith(STREAM_CREATE)) return this.#streamCreate(subject, payload);
+    if (subject.startsWith(STREAM_UPDATE)) return this.#streamCreate(subject, payload, true);
     if (subject.startsWith(DIRECT_GET)) return this.#directGet(subject);
     if (subject.startsWith(KV_PREFIX)) return this.#store(subject, payload, headers);
     throw unavailable(`no responders for ${subject}`);
@@ -375,15 +378,18 @@ export class FakeNatsBroker {
       subject,
       stream === undefined
         ? { error: { code: STATUS_NOT_FOUND, err_code: 10_059, description: 'stream not found' } }
-        : { config: { name } },
+        : { config: { max_age: 0, ...stream.config, name } },
     );
   }
 
-  #streamCreate(subject: string, payload: Uint8Array): NatsMessage {
+  #streamCreate(subject: string, payload: Uint8Array, update = false): NatsMessage {
     const name = subject.slice(STREAM_CREATE.length);
     const config = bodyOf(payload);
     const subjects = stringList(config['subjects']);
     const existing = this.#streams.get(name);
+    if (update && existing === undefined) {
+      return json(subject, { error: { code: STATUS_NOT_FOUND, description: 'stream not found' } });
+    }
     // Same name, different subjects is the one create a server refuses outright.
     if (existing !== undefined && existing.subjects.join(' ') !== subjects.join(' ')) {
       return json(subject, {
@@ -391,6 +397,8 @@ export class FakeNatsBroker {
       });
     }
     const maxAge = numberOr(config['max_age'], 0);
+    // An age increase cannot revive messages already expired under the previous config.
+    if (update) this.#current();
     this.#streams.set(name, {
       name,
       config,
@@ -398,7 +406,7 @@ export class FakeNatsBroker {
       history1: config['max_msgs_per_subject'] === 1,
       maxAgeMs: maxAge > 0 ? maxAge / NS_PER_MS : undefined,
     });
-    return json(subject, { config: { name } });
+    return json(subject, { config: { max_age: 0, ...config, name } });
   }
 
   /** A KV write: a publish that waits for JetStream's ack, so an unstored put never reads as one. */
@@ -412,17 +420,16 @@ export class FakeNatsBroker {
     const ttlSeconds = Number.parseInt(written.get('nats-ttl') ?? '', 10);
     const perMessage =
       Number.isNaN(ttlSeconds) || ttlSeconds <= 0 ? undefined : now + ttlSeconds * MS_PER_SECOND;
-    const ceiling = stream.maxAgeMs === undefined ? undefined : now + stream.maxAgeMs;
-    const limits = [perMessage, ceiling].filter((at): at is number => at !== undefined);
     this.#seq += 1;
     if (stream.history1) this.#messages = this.#messages.filter((m) => m.subject !== subject);
     this.#messages.push({
+      stream: stream.name,
       subject,
       payload,
       headers: written,
       seq: this.#seq,
       writtenAt: now,
-      expiresAt: limits.length === 0 ? undefined : Math.min(...limits),
+      expiresAt: perMessage,
     });
     return json(subject, { stream: stream.name, seq: this.#seq });
   }
@@ -453,9 +460,13 @@ export class FakeNatsBroker {
   /** Every unexpired message, in write order, one per subject: expiry is judged, never swept. */
   #current(): readonly StoredMessage[] {
     const now = this.#clock.now().getTime();
-    this.#messages = this.#messages.filter(
-      (stored) => stored.expiresAt === undefined || stored.expiresAt > now,
-    );
+    this.#messages = this.#messages.filter((stored) => {
+      const age = this.#streams.get(stored.stream)?.maxAgeMs;
+      return (
+        (stored.expiresAt === undefined || stored.expiresAt > now) &&
+        (age === undefined || stored.writtenAt + age > now)
+      );
+    });
     const latest = new Map<string, StoredMessage>();
     for (const stored of this.#messages) latest.set(stored.subject, stored);
     return [...latest.values()];

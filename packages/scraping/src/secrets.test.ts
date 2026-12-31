@@ -111,6 +111,22 @@ describe('unit · redaction is BY VALUE, not by key name', () => {
     expect(line?.text.slice(pad.length)).toBe('[redacted]…');
   });
 
+  test('a page that writes the mark of a cut itself hides nothing behind it, nor in it', () => {
+    const secrets = bag({ PIN: '1234' });
+    expect(redactSecrets('failed... (1234 more characters)', secrets)).toBe(
+      'failed... ([redacted] more characters)',
+    );
+    const text = `${'-'.repeat(MAX_PAGE_ERROR_CHARS - 6)}1234 …`;
+    expect(redactSecrets(text, secrets)).toBe(text.replace('1234', '[redacted]'));
+  });
+
+  test('a value that is little more than escapes is found in either case of them', () => {
+    const secrets = bag({ KEY: '%2F%20' });
+    for (const text of ['k=%2F%20&', 'k=%2f%20&']) {
+      expect(redactSecrets(text, secrets)).toBe('k=[redacted]&');
+    }
+  });
+
   test('secrets that overlap leave neither tail, those side by side are two', () => {
     const secrets = bag({ A: 'abcdef', B: 'defghi', C: 'aaaa' });
     expect(redactSecrets('<abcdefghi> <defghiabcdef> <aaaaaa>', secrets)).toBe(

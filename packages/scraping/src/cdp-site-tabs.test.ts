@@ -50,8 +50,8 @@ const watch = () => {
   return {
     heard,
     moves,
-    answer: (type: string, message: string) => {
-      heard.push(`${type} ${message}`);
+    answer: (type: string, message: string, url: string) => {
+      heard.push(`${type} ${message} ${url}`);
       return type === 'prompt'
         ? ({ answer: 'accept', promptText: 'Ada' } as const)
         : ({ answer: type === 'alert' ? 'accept' : 'dismiss' } as const);
@@ -64,7 +64,10 @@ const watch = () => {
 };
 
 const opening = (type: string, message: string): string =>
-  JSON.stringify({ method: 'Page.javascriptDialogOpening', params: { type, message } });
+  JSON.stringify({
+    method: 'Page.javascriptDialogOpening',
+    params: { type, message, url: 'https://a.test/' },
+  });
 
 describe('unit · the tabs a site opens', () => {
   test("a new tab's document waits until its dialogs are answered; others never wait", async () => {
@@ -88,7 +91,9 @@ describe('unit · the tabs a site opens', () => {
     chrome.says('S1', opening('alert', 'open'));
     chrome.says('S1', opening('confirm', 'sure?'));
     chrome.says('S1', opening('prompt', 'name?'));
-    expect(said.heard).toEqual(['alert open', 'confirm sure?', 'prompt name?']);
+    expect(said.heard).toEqual(
+      ['alert open', 'confirm sure?', 'prompt name?'].map((asked) => `${asked} https://a.test/`),
+    );
     expect(chrome.told().slice(1)).toEqual([
       ['Page.handleJavaScriptDialog', { accept: true }],
       ['Page.handleJavaScriptDialog', { accept: false }],

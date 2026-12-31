@@ -117,7 +117,8 @@ select ${JOB_ROW_COLUMNS}
  * or raced to live in between. `woke` announces the row in the statement that made it claimable
  * (`driver-pg-wake-sql.ts`): `x jobs retry` is a job starting now, not at an idle worker's poll.
  *
- * $2 is `fromStep`, or null. The row moves only as the version this statement began on (`xmin`): its
+ * $2 is `fromStep`, or null; $3 the claims the row had when the caller read it as finished: one more, and
+ * it has run since. The row moves only as the version this statement began on (`xmin`): its
  * lock is newer than what it reads of the steps, and a cancel and a refund that committed in between were
  * in the row and not in them, so the charge stood. A row that moved on matches nothing, and the retry is
  * refused. The steps are dropped HERE, off the row this statement moved (`requeue-steps.ts` says which).
@@ -128,7 +129,7 @@ select ${JOB_ROW_COLUMNS}
 export const SQL_JOB_REQUEUE = `
 with finished as (
   select f.id as row_id, f.xmin as version, f.state = 'cancelled' as was_cancelled from x_jobs f
-   where f.id = $1 and f.state in ('dead', 'cancelled', 'done', 'failed')
+   where f.id = $1 and f.claims = $3 and f.state in ('dead', 'cancelled', 'done', 'failed')
 ), requeued as (
   update x_jobs
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),

@@ -55,9 +55,12 @@ const SHORT = 300;
 const EXPLODES = 16;
 /**
  * After about a second of backtracking the engine gives a pattern up and runs it another way from
- * then on, so what took this long is a finding as it stands: asked again it would answer at once.
+ * then on: asked again it answers at once, as if a pause had made the first reading dear. A pause of
+ * the garbage collector in a gate's worker did read 410 ms, so the engine is made to forget first
+ * (`forgetPatterns`), and what is hopeless then costs its second once more.
  */
 const HOPELESS_MS = 400;
+const FORGETS_MS = 50;
 /** Then one longer reading, which finds a suspect wherever the work is done a character at a time. */
 const FIRST_SIZE = 4096;
 /** The few worth a second look are read this long, enough to outgrow a fixed cost per call. */
@@ -109,7 +112,18 @@ export interface MeasureOptions {
   /** The longest input the reader is ever handed. */
   readonly limit: number;
   readonly clock?: CpuClock;
+  /** Makes the engine forget which patterns it gave up. A seam beside the clock, for the same tests. */
+  readonly forget?: () => Promise<void>;
 }
+
+/**
+ * Drops the engine's compiled code, and with it what it knew of a pattern: 917 ms again where the
+ * reading before had cost 0.02. The engine does it once idle, so the caller's turn has to end.
+ */
+const forgetPatterns = async (): Promise<void> => {
+  Bun.shrink();
+  await Bun.sleep(FORGETS_MS);
+};
 
 /** One reading. The text is built and flattened first: `repeat` answers a rope, joined on first read. */
 async function once(run: Run, text: string, clock: CpuClock): Promise<number> {
@@ -244,6 +258,7 @@ async function climb(
   shape: Shape,
   limit: number,
   clock: CpuClock,
+  forget: () => Promise<void>,
 ): Promise<Growth | undefined> {
   let before = 0;
   for (const size of LOW_RUNGS) {
@@ -255,7 +270,12 @@ async function climb(
     if (size >= SHORT) {
       if (ms > BLOWN_MS) growth = await judge(run, shape, size, limit, clock);
     } else if (ms > FLOOR_MS && ratio > EXPLODES) {
-      if (ms > HOPELESS_MS) return { shape, size, ms, ratio };
+      if (ms > HOPELESS_MS) {
+        await forget();
+        const again = await once(run, shape.build(size), clock);
+        // Half: one that was given up a little above the line may be a little below it now.
+        if (again > HOPELESS_MS / 2) return { shape, size, ms: Math.min(ms, again), ratio };
+      }
       growth = await explodes(run, shape, size, limit, clock);
     }
     if (growth !== undefined) return growth;
@@ -279,7 +299,7 @@ const suspects = (seen: readonly Glance[]): readonly Glance[] => {
 export async function measureGrowth(
   run: Run,
   shapes: readonly Shape[],
-  { limit, clock = threadCpu }: MeasureOptions,
+  { limit, clock = threadCpu, forget = forgetPatterns }: MeasureOptions,
 ): Promise<Reading> {
   const found: Growth[] = [];
   const enough = (): boolean => found.length >= FOUND_ENOUGH;
@@ -287,7 +307,7 @@ export async function measureGrowth(
   const seen: Glance[] = [];
   for (const shape of shapes) {
     if (enough()) break;
-    const early = await climb(run, shape, limit, clock);
+    const early = await climb(run, shape, limit, clock, forget);
     if (early !== undefined) {
       found.push(early);
       continue;

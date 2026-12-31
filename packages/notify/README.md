@@ -100,7 +100,8 @@ everything its `key` names holds one event at most.
 
 **Two orgs may answer one `key`** (`week:52`), when `tenant` names the org: each org's delivery and
 inbox row is its own. A digest window is the person's, across their orgs: name the org in `group`
-for one each. A channel is told whose an event of a digest is: `tenantOf(event)`, beside `batch`.
+for one each. Each event goes to the address its own run had (`recipient.to`), so a window with two
+addresses in it is two deliveries. A channel is told whose an event of a digest is: `tenantOf(event)`, beside `batch`.
 One that hands a provider an idempotency key builds it on `dedupeKey`: the same on every attempt and
 no other org's, where a digest's `event` is the newest its gates left, and may be another on the
 retry. An app-written `DeliveryLedger` gets the org as `claim.tenant` and an `InboxStore` as

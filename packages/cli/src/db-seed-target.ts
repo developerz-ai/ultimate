@@ -13,8 +13,9 @@ type Env = Readonly<Record<string, string | undefined>>;
 export function unnamedRemoteSeed(env: Env, database: RollbackDatabase): string | undefined {
   if (database.mode !== 'external' || !remoteDatabase(database.url)) return undefined;
   if (!namesNoEnvironment(env)) return undefined;
-  // The host alone: the rest of the URL is a credential.
-  return databaseHost(database.url) ?? 'a URL that does not parse';
+  // The host alone: the rest of the URL is a credential, and so may be what stands as `?host=`.
+  const host = databaseHost(database.url) ?? '';
+  return /^(?:[\w.-]+|\[[\da-f:.]+\])$/i.test(host) ? host : 'a URL that names no host';
 }
 
 /** On stderr under `--json` too, and before the first row: a reader can still stop it. */

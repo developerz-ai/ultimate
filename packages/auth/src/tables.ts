@@ -68,7 +68,7 @@ const X_USERS_UPGRADE = [
 
 // `id` is the public half of the cookie; `token_hash` is sha256 of the secret half. `user_epoch` is the
 // account's `session_epoch` as the statement that stored the session saw it: behind it, the session is over,
-// whoever looks and whether anybody swept. Null for one a release before the column stored, which stands.
+// whoever looks and whether anybody swept. Null, as a release before the column stores it, counts as 0.
 const X_SESSIONS_TABLE = `create table if not exists x_sessions (
   id                    text primary key,
   user_id               uuid not null references x_users (id) on delete cascade,

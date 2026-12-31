@@ -5,6 +5,7 @@
 // Exactly one run opens a given window, so exactly one sleeps on it — which is what stops fifty
 // events in one hour from scheduling fifty flushes of the same digest.
 
+import { fingerprint } from '@ultimat3/core';
 import type { StepOutput } from '@ultimat3/jobs';
 import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
@@ -22,6 +23,14 @@ export interface DigestDelivery<Params> {
   readonly channel: NotifyChannel<Params>;
   readonly delivery: ResolvedDelivery<Params>;
   readonly wants: EventGate<Params>;
+}
+
+/**
+ * An event as its window keeps it: with the address its OWN run had for the person, `null` for none. One
+ * that 33.4 put there names no address, and goes where the run that sends reaches them.
+ */
+interface Held<Params> extends NotifyEvent<Params> {
+  readonly to?: string | null;
 }
 
 /** One recipient's window this run owns, emptied into its `digest-drain:` step. */
@@ -86,11 +95,14 @@ export async function openDigest<Params>(input: DigestDelivery<Params>): Promise
     // a second digest. The appender id is the store's own defence behind the step: an append whose
     // write committed but whose answer was lost, or a run whose step history is gone, gets back the
     // window it already landed in — `opened` included — for as long as that window exists.
-    for (const id of appended.ids) {
+    const ids = new Set(appended.ids);
+    for (const { id, to } of chunk) {
+      if (!ids.has(id)) continue;
+      const held: Held<Params> = { ...event, to: to ?? null };
       const bucket = await step.run(`digest:${channel.name}:${id}`, () =>
         digest.append({
           slot: slotFor(id),
-          event,
+          event: held,
           windowMs,
           now: ctx.now(),
           appender: `${runId}:${id}`,
@@ -168,49 +180,57 @@ async function flushDigest<Params>(
         suppressed: drained.length - allowed.size,
       };
       for (const { recipient, endsAt } of drained) {
-        const window = allowed.get(recipient);
+        const window: readonly Held<Params>[] | undefined = allowed.get(recipient);
         if (window === undefined) continue;
+        const own = recipient.to ?? null;
+        // One delivery an ADDRESS: another org's run may reach this person at one of its own, and what
+        // that org tells them is not for the first one's.
+        const addressed = new Map<string | null, NotifyEvent<Params>[]>();
         // Per EVENT, because the window holds other runs' events too: asked about this run's alone,
         // one stale event dropped every event that had joined it.
-        const events: NotifyEvent<Params>[] = [];
-        for (const entry of window) {
-          if (await stillWants(entry)) events.push(entry);
+        for (const { to = own, ...entry } of window) {
+          if (!(await stillWants(entry))) continue;
+          const batch = addressed.get(to) ?? [];
+          batch.push(entry);
+          addressed.set(to, batch);
         }
-        const newest = events.at(-1);
-        if (newest === undefined) {
-          answer.skipped += 1;
-          continue;
-        }
+        if (addressed.size === 0) answer.skipped += 1;
         // The window, not the event: a digest is one delivery for many events, so its identity, in the
         // ledger and at a provider, is the slot plus the window it closed. Two different windows for the
         // same recipient are two deliveries and must not dedupe into one. THIS recipient's end, never
         // the run's maximum: two runs whose maxima coincide would share one key.
-        const key = `digest:${slotFor(recipient.id).group}:${String(endsAt)}`;
-        const sent = await attemptDelivery(
-          {
-            ledger: notifyStores().ledger,
-            claim: {
+        const closed = `digest:${slotFor(recipient.id).group}:${String(endsAt)}`;
+        for (const [to, batch] of addressed) {
+          const newest = batch.at(-1);
+          if (newest === undefined) continue;
+          const key = to === own ? closed : `${closed}:${fingerprint(to)}`;
+          const sent = await attemptDelivery(
+            {
+              ledger: notifyStores().ledger,
+              claim: {
+                notifier: plan.name,
+                key,
+                recipient: recipient.id,
+                channel: channel.name,
+                tenant: walk.tenant,
+              },
               notifier: plan.name,
-              key,
-              recipient: recipient.id,
               channel: channel.name,
-              tenant: walk.tenant,
+              recipients: 1,
+              ctx,
+              send: (abort) =>
+                channel.deliver({
+                  ...{ ctx, event: newest, batch, signal: abort },
+                  recipient: { ...recipient, to: to ?? undefined },
+                  dedupeKey: key,
+                  tenantOf: (event) => plan.tenantFor(event.params),
+                }),
             },
-            notifier: plan.name,
-            channel: channel.name,
-            recipients: 1,
-            ctx,
-            send: (abort) =>
-              channel.deliver({
-                ...{ ctx, recipient, event: newest, batch: events, signal: abort },
-                dedupeKey: key,
-                tenantOf: (event) => plan.tenantFor(event.params),
-              }),
-          },
-          signal,
-        );
-        if (sent) answer.delivered += 1;
-        else answer.replayed += 1;
+            signal,
+          );
+          if (sent) answer.delivered += 1;
+          else answer.replayed += 1;
+        }
       }
       return answer;
     });

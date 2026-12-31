@@ -317,7 +317,7 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     // per-frame ring would hide a throw from an iframe behind whichever handle the caller held.
     pageErrors,
     dialogs: dialogs.ring,
-    answerDialogs: (answers) => dialogs.choose(answers),
+    answerDialogs: (answers) => dialogs.choose(answers, () => init.page.url()),
     url: () => init.page.url(),
     goto: (url: string, options: GotoOptions) =>
       untilStopped(
