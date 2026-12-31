@@ -790,11 +790,16 @@ interpolation broke. Omit the header to run un-keyed; the published `maxLength: 
 by the same refusal. An anonymous caller has no identity to narrow to, so anonymous callers of a
 public idempotent action still share a key space: a UUID key is what keeps them apart.
 
-**A failed first attempt is replayed too, not re-run.** `guardAction()` and the input parse both happen
-*before* the idempotency gate, so everything it can see throw is post-authorization and possibly
-post-commit: a handler that took the money and then failed its own `output:` schema is the case.
-The reservation is settled as a FAILURE and the retry re-throws it under the first attempt's own
-code. Releasing it there is what made idempotency the cause of a double charge.
+**A handler or output failure is replayed, not re-run.** A handler can take the money and then fail
+its own `output:` schema. The reservation settles as failed and the retry replays the original code.
+Matching an `idempotencyRelease.release` code does not change that.
+
+**Opt in only for read-only checks.** A listed refusal from `idempotencyRelease.beforeEffects`
+returns the original error and attempts to release only the current in-flight reservation, never a
+settled failure. A successful release permits retry; if the store rejects release, the original
+error still returns, but the key stays in flight and a retry gets `X_IDEMPOTENCY_CONFLICT`.
+Use the hook to check blockers, not to write or schedule work. See
+[Actions: Retry a pre-effect refusal](https://github.com/developerz-ai/ultimate/wiki/Actions#retry-a-pre-effect-refusal).
 
 **A finished record answers its own retry before any row rule is asked.** A retried delete's row is
 gone, so a rule asked again judges `null` and refuses a write that committed. With a settled or

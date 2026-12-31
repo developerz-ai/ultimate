@@ -12,6 +12,7 @@
 
 import type { Ctx } from '@ultimat3/core';
 import {
+  abandonment,
   actorOf,
   anonymousActor,
   ctxOf,
@@ -44,11 +45,14 @@ import {
 import { bustAfterCommit } from './cache-gate';
 import { judgedHandler } from './declared-errors';
 import { ActionForeignError, ActionUnregisteredError } from './errors';
+import { MeterExceededError } from './errors-meter';
 import type { HandlerOverride } from './handler-override';
 import { handlerOverrideOf, setHandlerOverride } from './handler-override';
-import { getIdempotencyStore, withIdempotency } from './idempotency';
+import { getIdempotencyStore, withActionIdempotency } from './idempotency';
 import { idempotencyKeyFor } from './idempotency-key';
+import { actionPreflight } from './idempotency-preflight';
 import { drawActionMeter } from './meter-gate';
+import { getMeterStore } from './meter-store';
 import { guardAction, guardActionBeforeInput } from './policy-gate';
 import { spendActionLimit, withCallerAddress, withJobFrame } from './rate-limit-gate';
 import {
@@ -351,7 +355,6 @@ async function perform(
   // The SAME `input` object reaches `def.row` here and `def.handle` below, by reference:
   // `transition()` keys what its rule read on it (`transition-observe.ts`, #702).
   const judgeRow = async (): Promise<void> => {
-    // `row` and `handle` are the two places `errors:` judges a throw (`declared-errors.ts`).
     const load = def.row;
     const row =
       load === undefined
@@ -379,8 +382,38 @@ async function perform(
   // Output parsing sits inside `run` so a replayed idempotent response is the parsed value too —
   // one shape on the wire, first call and every retry. No span of its own: `execute` above holds
   // the one that covers this invocation, and a second here would only re-time its tail.
+  const preflight = actionPreflight(def, name);
+  let meterRefusal: MeterExceededError | undefined;
   let started = false;
   const run = async (): Promise<unknown> => {
+    if (preflight !== undefined) {
+      await preflight.run({ input, ctx: useContext() });
+      const stopped = abandonment();
+      if (stopped !== undefined) throw stopped;
+      const meter = def.meter;
+      if (meter !== undefined) {
+        const meters = getMeterStore();
+        let denied = false;
+        try {
+          await drawActionMeter(name, meter, useContext(), {
+            scope: meters.scope,
+            async draw(request) {
+              const result = await meters.draw(request);
+              denied = !result.allowed;
+              return result;
+            },
+            claimWarning: meters.claimWarning.bind(meters),
+            releaseWarning: meters.releaseWarning.bind(meters),
+          });
+        } catch (error) {
+          // Only the meter's confirmed no-draw result is safe to retry, not an adapter throw.
+          if (denied && error instanceof MeterExceededError) meterRefusal = error;
+          throw error;
+        }
+      }
+      const expired = abandonment();
+      if (expired !== undefined) throw expired;
+    }
     started = true;
     HANDLER_REACHED.set(def, (HANDLER_REACHED.get(def) ?? 0) + 1);
     // Read here, not closed over: under a key this runs in `runToCompletion`'s scope, and a handler
@@ -394,8 +427,8 @@ async function perform(
   };
   // The meter is drawn LAST before the handler, on every surface `surface: 'server'` included: a
   // call refused by the policy, the parse or the rate limit used none of the allowance. Under a key
-  // it is drawn only for a reservation this call CREATED (`beforeRun`), so a replay — of a success
-  // or of a settled failure — draws nothing, and a refusal releases the key for a retry next period.
+  // it is drawn only for a reservation this call CREATED, so a replay — of a success
+  // or of a settled failure — draws nothing. A confirmed denial releases the key for a retry.
   const metered = (): Promise<void> =>
     def.meter === undefined ? Promise.resolve() : drawActionMeter(name, def.meter, ctx);
   // The peek can be stale: a record that lapsed after it leaves this call a FRESH reservation, and
@@ -404,18 +437,30 @@ async function perform(
   const beforeRun = async (): Promise<void> => {
     if (!spentEarly) await spend();
     if (answered) await judgeRow();
-    await metered();
+    if (preflight === undefined) await metered();
   };
 
   try {
     if (store === undefined || trace.idempotencyKey === null) {
-      await metered();
+      if (preflight === undefined) await metered();
       return await run();
     }
-    const outcome = await withIdempotency(store, trace.idempotencyKey, input, run, {
-      sent: raw,
-      ...(spentEarly && !answered && def.meter === undefined ? {} : { beforeRun }),
-    });
+    const outcome = await withActionIdempotency(
+      store,
+      trace.idempotencyKey,
+      input,
+      run,
+      {
+        sent: raw,
+        ...(spentEarly && !answered && (preflight !== undefined || def.meter === undefined)
+          ? {}
+          : { beforeRun }),
+      },
+      preflight === undefined
+        ? undefined
+        : (error) =>
+            preflight.refused(error) || (meterRefusal !== undefined && error === meterRefusal),
+    );
     if (outcome.replayed) options.onReplay?.();
     trace.replayed = outcome.replayed;
     // A replay is parsed like a first call. The memory store hands back the live value and the

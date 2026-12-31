@@ -391,5 +391,7 @@
  * from execution failures. Both are web-only.
  * Raised 1978 to 1979, measured 1979 (#2194): the retention module on `SERVING_ROLE_CEILING`.
  * No web-only module added.
+ * Raised 1978 to 1979, measured 1979 (#2196): the action preflight module on `MIGRATE_CEILING`.
+ * Combined ceiling 1980 (#2194 and #2196): both independent modules above, no web-only addition.
  */
-export const WEB_ROLE_CEILING = 1979;
+export const WEB_ROLE_CEILING = 1980;

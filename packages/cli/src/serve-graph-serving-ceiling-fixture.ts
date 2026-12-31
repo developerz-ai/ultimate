@@ -471,5 +471,7 @@
  * (`actor-moved.ts`).
  * Raised 1768 to 1769, measured 1769 (#2194): `realtime/src/transport-retention.ts` shares the
  * TTL ceiling checks and retained-store selection between embedded and NATS transport paths.
+ * Raised 1768 to 1769, measured 1769 (#2196): the action preflight module on `MIGRATE_CEILING`.
+ * Combined ceiling 1770 (#2194 and #2196): both independent modules above, one added by each branch.
  */
-export const SERVING_ROLE_CEILING = 1769;
+export const SERVING_ROLE_CEILING = 1770;
