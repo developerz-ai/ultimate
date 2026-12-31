@@ -227,6 +227,7 @@ export interface AppConfig {
   readonly jobs: JobsConfig;
   readonly realtime: RealtimeConfig;
   readonly notify: NotifyConfig;
+  readonly admin?: AdminConfig | undefined;
   readonly ai: AiConfig;
   readonly drain: DrainConfig;
   readonly health: HealthConfig;
@@ -241,6 +242,12 @@ export interface AppConfig {
   readonly time: timeSection.AppTimeConfig;
   /** Optional in the TYPE only (a pre-31.52 literal compiles): `defineConfig` always fills it. */
   readonly outbound?: outboundSection.OutboundConfig | undefined;
+}
+
+export interface AdminConfig {
+  readonly auditRetentionMs?: number | undefined;
+  readonly humanAuditRetentionMs?: number | undefined;
+  readonly machineAuditRetentionMs?: number | undefined;
 }
 
 /**
@@ -275,6 +282,7 @@ export interface AppConfigInput
   readonly jobs?: Input<JobsConfig> | undefined;
   readonly realtime?: Input<RealtimeConfig> | undefined;
   readonly notify?: Input<NotifyConfig> | undefined;
+  readonly admin?: Input<AdminConfig> | undefined;
   readonly ai?: AiConfigInput | undefined;
   readonly drain?: Input<DrainConfig> | undefined;
   readonly health?: Input<HealthConfig> | undefined;
@@ -287,10 +295,7 @@ const NAME_RE = /^[a-z][a-z0-9-]{1,63}$/;
 
 function validate(config: AppConfig): void {
   const issues: string[] = [];
-  // Zero or one entry, and it exists for the upgrade: an 8.0.0 app carrying `['memo', 'shared']`
-  // in an untyped config file reaches here rather than the compiler, and needs the new spelling.
   const tierFix: string[] = [];
-  // Same shape again: carried only when an installable app is missing what an install needs.
   const pwaFix: string[] = [];
 
   // `typeof` first: `NAME_RE.test(undefined)` tests the string "undefined", which matches.
@@ -300,9 +305,7 @@ function validate(config: AppConfig): void {
     issues.push(`name "${config.name}" must match ${String(NAME_RE)}`);
   }
   if (config.roles.length === 0) issues.push('roles must list at least one runtime role');
-  // ONE check per key, each against the key's own domain. A number is never a bare `< 1` — every
-  // comparison with `NaN` is false, so `concurrency < 1` passed `NaN`, `2.5` and `Infinity` — and
-  // a switch is never read for truthiness: `ssl: 'false'` and `enabled: 'false'` were both ON.
+  // Domain checks must reject NaN counts and string booleans, not just out-of-range values.
   const perKey: readonly (string | undefined)[] = [
     ...config.roles.map((role) => oneOfIssue('roles', role, ROLES)),
     ...jobsConcurrencyIssues(config.jobs.concurrency),
@@ -339,6 +342,12 @@ function validate(config: AppConfig): void {
     ),
     ...drainIssues(config.drain),
     readinessModeIssue(config.health.readiness),
+    ...(['auditRetentionMs', 'humanAuditRetentionMs', 'machineAuditRetentionMs'] as const).map(
+      (key) => {
+        const ms = config.admin?.[key];
+        return ms === undefined ? undefined : countIssue(`admin.${key}`, ms, 1);
+      },
+    ),
   ];
   for (const issue of perKey) if (issue !== undefined) issues.push(issue);
   nameListIssues('jobs.queues', config.jobs.queues, 'queue', issues);
@@ -382,11 +391,7 @@ function validate(config: AppConfig): void {
   }
 }
 
-/**
- * Every layer, in order, merged per section and KEY BY KEY — see `layered`. `name` comes from the
- * input alone because it identifies the app: an overlay may not rename it. No layer at all is the
- * defaults, which is the reference `shapeIssues` compares each layer against.
- */
+// Without layers this is the reference for shape validation; overlays cannot rename the app.
 function merge(name: string, layers: readonly AppConfigOverlay[]): AppConfig {
   const base = configDefaults();
   return {
@@ -435,6 +440,10 @@ function merge(name: string, layers: readonly AppConfigOverlay[]): AppConfig {
     notify: layered(
       base.notify,
       layers.map((layer) => layer.notify),
+    ),
+    admin: layered(
+      base.admin,
+      layers.map((layer) => layer.admin),
     ),
     ai: {
       mcp: layered(

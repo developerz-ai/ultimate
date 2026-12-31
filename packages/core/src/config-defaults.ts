@@ -30,7 +30,9 @@ type Sectioned =
   | 'outbound'
   | 'assets';
 
-export function configDefaults(): Omit<AppConfig, Sectioned> {
+export function configDefaults(): Omit<AppConfig, Sectioned | 'admin'> & {
+  readonly admin: NonNullable<AppConfig['admin']>;
+} {
   return {
     theme: { defaultMode: 'system' },
     auth: { signInPath: null },
@@ -70,6 +72,11 @@ export function configDefaults(): Omit<AppConfig, Sectioned> {
       maxQueued: undefined,
     },
     notify: { inboxReadRetentionMs: undefined, inboxUnreadRetentionMs: undefined },
+    admin: {
+      auditRetentionMs: undefined,
+      humanAuditRetentionMs: undefined,
+      machineAuditRetentionMs: undefined,
+    },
     ai: { mcp: { expose: true } },
     // Read from the process env when the config is DEFINED — the same env the drain will run in.
     drain: {

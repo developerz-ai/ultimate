@@ -34,6 +34,7 @@ export { freshDefaultEventBus, installEventBus, resetEventBus } from './events';
 export type { JobStatusRow, TenantJobQuery, TenantJobs } from './job-status-port';
 export type { LeaseStore } from './leases';
 export type { OutboxRecord, OutboxStore } from './outbox';
+export { countedBatch, purgeBatching, purgeInBatches } from './purge-batches';
 export type { DefaultRetry } from './retry-default';
 export { installDefaultRetry, resetDefaultRetry } from './retry-default';
 export { fireThroughDriver } from './scheduler-state';

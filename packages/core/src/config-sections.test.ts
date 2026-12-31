@@ -17,6 +17,40 @@ const refusal = (run: () => unknown): string => {
   return expect.unreachable('expected X_CONFIG_INVALID, nothing was thrown');
 };
 
+describe('admin audit retention', () => {
+  const keys = ['auditRetentionMs', 'humanAuditRetentionMs', 'machineAuditRetentionMs'] as const;
+
+  test('all windows are unset by default and overlays merge per key', () => {
+    const defaults = defineConfig({ name: 'app' });
+    for (const key of keys) expect(defaults.admin?.[key]).toBeUndefined();
+    expect(
+      defineConfig(
+        { name: 'app', admin: { auditRetentionMs: 100, machineAuditRetentionMs: 50 } },
+        { admin: { humanAuditRetentionMs: 200 } },
+        { admin: { machineAuditRetentionMs: 25 } },
+      ).admin,
+    ).toEqual({ auditRetentionMs: 100, humanAuditRetentionMs: 200, machineAuditRetentionMs: 25 });
+  });
+
+  test.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, '1h', null])(
+    'refuses %p for each window, naming the key',
+    (value) => {
+      for (const key of keys) {
+        expect(
+          refusal(() => defineConfig({ name: 'app', admin: { [key]: value as number } })),
+        ).toContain(`admin.${key}`);
+      }
+    },
+  );
+
+  test('refuses malformed sections and misspelled keys', () => {
+    const config = (admin: unknown) =>
+      defineConfig({ name: 'app', admin } as Parameters<typeof defineConfig>[0]);
+    expect(refusal(() => config([]))).toContain('admin');
+    expect(refusal(() => config({ auditRetentionMS: 1 }))).toContain('admin.auditRetentionMS');
+  });
+});
+
 describe('overlays merge key by key', () => {
   test('an overlay patching one jobs key keeps the base config’s other jobs keys', () => {
     // `Object.assign` over the whole input replaced the section: `{ jobs: { maxAttempts: 9 } }`

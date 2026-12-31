@@ -1,8 +1,8 @@
 # @ultimat3/admin — boundary
 
-Tier 5. May import tiers 0–4. Exactly one importer: `@ultimat3/cli` — `cli → admin` is a declared sideways edge (`scripts/lib/tiers.ts`). It imports `@ultimat3/admin/dev` to **mount** `/_x`, and the root barrel only DYNAMICALLY and only when an app declared an admin (`packages/cli/src/runtime-admin.ts`).
+Tier 5. May import tiers 0–4. The only framework importer is `cli` (declared sideways edge). It mounts `/_x` through `./dev` and imports the root barrel lazily only for a declared app admin (`runtime-admin.ts`).
 
-Two products, one package: `@ultimat3/admin/dev` (`src/dev/index.ts`) = the `/_x` dev dashboard, `@ultimat3/admin` (`src/index.ts`) = the app admin (production, authz'd, AI-first). Keep them apart: no admin view imports `src/dev/`, and the root barrel does not re-export it — the CLI mounting `/_x` must not load a Solid component. Leaves: `./adapter` (`GatewayAdapter`, type only), `./schema`, `./error-groups`.
+Keep the dev dashboard (`src/dev/`) out of the production admin: no view imports it and the barrel never re-exports it. Leaves: `./adapter` (`GatewayAdapter`, type only), `./schema`, `./error-groups`, `./audit-retention`.
 
 ## Rules
 
@@ -59,7 +59,7 @@ Two products, one package: `@ultimat3/admin/dev` (`src/dev/index.ts`) = the `/_x
 - **A batch is the button's gate once per row** (`batch.ts`): policy, `when`, handler, one audit entry each. Checked ids or "all matching" (`listWhere`, keyset by id, `MAX_BATCH_ROWS` / `MAX_BATCH_QUEUED_ROWS`). `batch: { threshold }` queues `admin.batch` jobs under a derived `batchIdOf`, run AS the operator. Zero JS (`batch-bar.tsx`). ONE MCP tool per action — a batch action's tool takes `ids`.
 - **Sections and form groups never hide a field** (`resource-layout.ts`): undeclared fields fall into a default group drawn last; a name that is not a drawn field, or claimed twice, is refused at `defineAdmin`. `on: 'create' | 'update'` is enforced on the write too (`onlyFor`, `crud-input.ts`).
 - **A related list IS the related resource's list** (`related.ts`): a `hasMany` of the entity, read through `adminList` (its gate, its `rows`), filtered to this row; a resource the actor may not list is left out. One label read per target for the whole detail page.
-- **The audit log is the store, a sink is a copy.** `AuditLog.entries()` is async, keyset (`before`), `changes: true` drops allowed reads; `atomic(run)` puts a write and its entry in one transaction (`auditedWrite`). `postgresAuditLog()` writes `x_admin_audit` (`audit-pg.ts`), skips allowed reads unless `reads: true`. `audit-pg.contract.test.ts` boots PGlite.
+- **The log stores entries, sinks copy them.** `entries()` is async and keyset (`before`); `changes: true` hides allowed reads. `atomic(run)` commits a write and its entry together (`auditedWrite`). `postgresAuditLog()` writes `x_admin_audit`, omitting allowed reads unless `reads: true`. `audit-pg.contract.test.ts` uses PGlite.
 - **The jobs dashboard is every admin's, built from these pieces only** (`jobs/`): resources `x_jobs`, `x_job_queues`, `x_job_tasks`, `x_job_workers` with `repo:`s over `JobIntrospection`, scopes, a row scope and `job-actions.ts`, plus ONE screen (`overview.tsx`). `job:read` lists, `job:manage` acts; an `orgId` actor sees its org's jobs and none of the fleet. `jobs/boundary.test.ts`.
 - **A job-store predicate the store cannot answer is refused by name** (`job-where.ts`, `X_ADMIN_FILTER_INVALID`): one order (`createdAt desc`), equality on state/queue/name/tenant, an id PREFIX for the id box. `listScreen` answers a repo's refusal 400, as the URL's. "All matching" over jobs is `AdminAction.matching` onto the store's bulk verbs, never a walk.
 - **A resource's permissions are named after its `permission` noun** (`resource.permission`, default the entity name) — every `permissionsForOperation` site reads it, never `resource.name`.
@@ -69,6 +69,7 @@ Two products, one package: `@ultimat3/admin/dev` (`src/dev/index.ts`) = the `/_x
 - **`matching` is "all matching" as ONE call** (`batch-matching.ts`): the list's `where`, gated by the batch's grant, confirmed as `<entity>:all matching`, audited once (`admin.batch.matching`). A checked selection never reaches it.
 - **An action's input field is labelled `admin.input.<action>.<field>`** — never under `admin.action.<action>`, which is a leaf: a JSON catalog cannot hold both.
 - **`./schema` (`audit-schema.ts` + `error-groups-schema.ts`) is the DDL leaf**, exempt in `serve-graph.test.ts`. **`./error-groups`**: sink + stores, no screen, off the barrel.
+- **`./audit-retention` is lazy and opt-in.** Only its target deletes `x_admin_audit` rows on the boot database. The retention index is built before enabling that target, never on a plain schema upgrade. `actor_class` is nullable and derived from the original actor kind. No backfill or sink changes.
 - Money via `assertMoney`, timestamps via `assertZone`, pagination via `pagination.ts`. No `offset`, ever.
 - **One cursor codec.** `pagination.ts` is the only file calling core's `encodeCursor`/`decodeCursor`; it wraps them as `encodeAdminCursor`/`decodeAdminCursor`, scoped `admin:<resource>`. An invalid cursor is page one here, not an error page — but the signature is checked first, so a forged one cannot seek.
 - Labels are i18n keys derived in `resource.ts` (`admin.<entity>.field.<name>`); only `.tsx` calls `t()`. An action's is `actionLabelKey` (`action-label.ts`), never respelled. `AdminApp.catalogKeys()` (`catalog-keys.ts`) is every derived key — the CLI's `i18n` step audits exactly that list. MCP tool descriptions are literal English (protocol payload).
@@ -98,7 +99,7 @@ Two products, one package: `@ultimat3/admin/dev` (`src/dev/index.ts`) = the `/_x
 | `action-row.ts` / `action-input.ts` / `action-form.tsx` / `screen-action.tsx` | one action on one row / input schema ⇄ form fields / the action's form / row-action and batch writes |
 | `batch.ts` / `batch-queue.ts` / `batch-bar.tsx` / `batch-job.ts` / `batch-facts.ts` | a batch through the gate / its queued half / the bar and row checkboxes / the `admin.batch` job / who queued it |
 | `resource-fields.ts` / `resource-layout.ts` / `related.ts` / `list-columns.tsx` | one column → one field / sections and form groups / related lists / a resource's table columns |
-| `audit.ts` / `audit-seam.ts` / `audit-pg.ts` / `json-text.ts` / `audit-request.ts` | the log interface + memory log / a draft's declared fields, a lost entry noticed / the Postgres log / readable JSON for a cell or a diff / the trail's URL ⇄ `AuditRequest`, the history cursor |
+| `audit.ts` / `audit-seam.ts` / `audit-pg.ts` / `json-text.ts` / `audit-request.ts` | log interface and memory store / draft fields and lost entries / Postgres store / readable JSON / audit URL and cursor |
 | `mcp-tools.ts` / `mcp-scopes.ts` / `mcp.ts` / `mcp-dispatch.ts` | tool derivation, each tool's scope (pure) / scope → tools for `defineAppMcp`, a token's scopes / transport / one call |
 | `test-ctx.ts` | `adminTestCtx({ actor?, granted? })` — the `CrudCtx` a test hands a page or a CRUD call; `staticAuthz` over a grant list, its own audit log |
 | `jobs/` | the jobs dashboard: entities, repos, the where translation, actions, labels, resources, the overview and its `/_x` tab |

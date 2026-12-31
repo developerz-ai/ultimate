@@ -16,5 +16,6 @@ create table "x_admin_audit" (
   "reason" text not null,
   "diff" jsonb not null,
   "recorded_at" timestamp with time zone default now() not null,
+  "actor_class" text,
   constraint "x_admin_audit_pkey" PRIMARY KEY (id)
 );

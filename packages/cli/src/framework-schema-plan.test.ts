@@ -84,6 +84,18 @@ describe('unit · nextSchemaStep', () => {
     ).toEqual([{ kind: 'column', table: 'x_jobs', name: 'progress' }]);
   });
 
+  test('an existing admin audit table gets the nullable class without a retention index', async () => {
+    const drop = 'alter table x_admin_audit drop column actor_class';
+    const add = 'alter table x_admin_audit add column actor_class text';
+    expect(await planAfter(drop)).toEqual([
+      { kind: 'column', table: 'x_admin_audit', name: 'actor_class' },
+    ]);
+    expect(await planAfter(drop, add)).toEqual([]);
+    expect(
+      await client.query(raw("select to_regclass('x_admin_audit_retention_idx') as name")),
+    ).toEqual([{ name: null }]);
+  });
+
   test('a missing table comes back whole, with the indexes and columns that follow it', async () => {
     const own = FRAMEWORK_STATEMENTS.map(({ target }) => target).filter(
       (target) =>
