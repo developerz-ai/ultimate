@@ -59,6 +59,7 @@ Declared one per file in a feature's `actions/` (`actions/publish-post.ts`, what
 | `rateLimit` | `{ limit: number \| (({ ctx }) => number \| Promise<number>); windowMs: number }` | no | `limit` may be resolved **per call** from `ctx` (the tenant's plan, read by the app), before any bucket is touched; a resolver answering `NaN`, `0`, `Infinity` or a non-number is `X_RATE_LIMIT_INVALID`, never allow-all. A per-call limit publishes as `rateLimit: null` + `rateLimitPerCall: { windowMs }` in `describe()` and `x-ultimate.rateLimit.limit: 'per-call'` in `openapi.json`. Spent **inside `invoke`**, so the HTTP route, the MCP tool, the in-app agent's tool call and `.job()` draw on ONE bucket — the third call to a `limit: 2` action is `X_RATE_LIMITED` whichever surface it came through; a direct in-process call spends nothing. Keyed actor → org → IP; counted in `@ultimat3/http`'s installed store — the `rateLimitStore` adapter port, filled by the boot on every role, `postgresRateLimitStore` unless `apps/<app>/runtime.ts` names one ([Adapters](Adapters#ratelimitstore)). Over HTTP the refusal is `429` + `Retry-After` and `RateLimit-*`, and the route is not also capped by the `default` bucket; the same `toBucket` conversion feeds `openapi.json`, so the published numbers are the enforced ones. `/mcp` additionally buckets by verb class (`MCP_RATE_LIMITS`, read 120/min, write 20/min per token) |
 | `meter` | `{ name, period: 'hour' \| 'day' \| 'month', limit, warnAt?, onWarn? }` | no | a durable per-period allowance — see [Usage meters](#usage-meters-meter); an amount measured after the work is [`drawMeter`](#programmatic-draws-drawmeter). Drawn on **every** surface, `server` included, after the policy and before `handle`; spent, `X_METER_EXCEEDED` (429) |
 | `idempotent` | `boolean` | no — **required `true` on a `mutator`** | marks the action safe to retry with an `Idempotency-Key` header — over MCP, the tool's optional `idempotencyKey` argument. Inside a transaction the Postgres store settles the record with the write's own `COMMIT`, so a rollback never leaves a `settled` record behind. A retry is the same request when what was sent is the same, or parses to the same input: a release that adds a field with a default replays the writes saved before it (`As of 2026-12`). One that changes how a field already sent is read (a trim, a unit) may refuse a retry that crosses it. A field core redacts by name (`apiKey`, `password`, `*Token`…) or a `Secret` is stored as `[redacted]`, and the replay of such an answer is `X_IDEMPOTENT_REPLAY_REDACTED` |
+| `idempotencyRelease` | `{ release, beforeEffects }` | no | with `idempotent: true`, lets a caller [retry a pre-effect refusal](#retry-a-pre-effect-refusal) with the same key |
 | `http.path` | `string` | no | pins the URL whatever the app's `pathStyle` derives — for a path a caller already holds (`'/api/uploads/signed'`) or a resource-shaped one (`'/orders/:id/refund'`). Lowercase static segments and `:param`s, never `/_x`; each `:param` a REQUIRED `t.string` key of `input:`, else `X_ACTION_HTTP_PATH_INVALID` at registration. The URL's value joins the body before the input is parsed, so the schema, the policy, `row` and the handler read one object; a body naming the key with another value is **400** `X_HTTP_PATH_INPUT_CONFLICT`, never overridden. Under a bearer mount the pin is served at the prefix (`/v1/orders/:id/refund`) — and still at its own path, with the cookie session, as every pin is; the policy decides both. `derivePath(name)` refuses a template; `actionHttpPath(name, { id })` fills it. A `deprecated.replacedBy` naming one is `X_ACTION_DEPRECATION_INVALID`. An inbound webhook is not this door: it is `webhookReceiver()` ([Jobs and workflows](Jobs-And-Workflows#inbound-webhooks)) |
 | `http.method` | `'POST'` · `'PUT'` · `'PATCH'` · `'DELETE'` | no — `'POST'` | the verb the pin answers; needs `http.path`. `X_ACTION_PATH_DUPLICATE` keys on method and path, so `PUT /orders/:id` and `DELETE /orders/:id` are two actions. `action.client()` sends it and fills the URL from the input (each value one encoded segment, the key left out of the body); `rpc()` by name cannot see a pin. In `openapi.json`: `{id}`, an `in: path` required parameter, the key gone from the request body, the operation under the declared verb. `x.manifest.json` writes `http: { path, method }` for a pin only; moving it is breaking. `As of 2026-11`. A pinned query on the same template shares the path item, merged PER METHOD (`As of 2026-12`: before, the query's item replaced the actions' operations in the spec and the typed client); one method both declare is `X_OPENAPI_METHOD_CLASH`, and so are two pins spelling one template with different parameter names (`/orders/:id` beside `/orders/:orderId`, whatever their methods): OpenAPI reads them as one path, so name the parameter the same on every pin (`As of 2026-12`) |
 | `errors` | `readonly string[]` | no — `x g action` writes `errors: []` | the refusals a caller may branch on, each a registered 4xx code listed once (`X_ACTION_ERRORS_INVALID` otherwise, at `action()`). Declared, the list is CLOSED — see [Declared refusals](#declared-refusals-errors). Absent: today's open contract, bytes unchanged. `As of 2026-11` |
@@ -128,6 +129,58 @@ It is on the handler's arguments, not on `ctx`: `Ctx` is shared by every primiti
 action call carries a key. The store keys on the namespaced key (action + actor + this value), so a
 handler never sees or builds that one.
 
+### Retry a pre-effect refusal
+
+Put a temporary blocker check in `idempotencyRelease.beforeEffects`. The hook receives parsed
+`input` and `ctx` after authorization, before the usage draw and handler. It runs inside a fresh
+reservation's deadline, never on a replay or conflict. Without a key it runs once per admitted call.
+
+`release` must name at least one registered 4xx code, each listed once. If `errors:` is declared,
+include every release code in that list too. A listed hook refusal returns the original error and
+attempts to release the current reservation. On successful release, the same actor can retry with
+the same key and input. If the store rejects release, the original error still returns, but the
+key stays in flight and a retry gets `X_IDEMPOTENCY_CONFLICT`.
+Unlisted refusals settle and replay. A handler or output validator throwing the same code still
+settles and replays: it may follow a write.
+
+```ts
+import { action, t } from '@ultimat3/action';
+import { defineError } from '@ultimat3/core/page';
+import { allow } from '@ultimat3/policy';
+
+const OrderOnHold = defineError({
+  code: 'X_ORDER_ON_HOLD',
+  title: 'order is on hold',
+  status: 409,
+  cause: 'the order has a temporary hold',
+  fix: 'retry with the same Idempotency-Key after the hold clears',
+});
+
+declare function isOnHold(id: string): Promise<boolean>; // the app's read-only lookup
+declare function ship(id: string): Promise<void>; // the app's write
+
+export const releaseOrder = action({
+  input: t.object({ id: t.string }),
+  output: t.object({ shipped: t.boolean }),
+  policy: allow(),
+  idempotent: true,
+  errors: [OrderOnHold.code],
+  idempotencyRelease: {
+    release: [OrderOnHold.code],
+    async beforeEffects({ input }) {
+      if (await isOnHold(input.id)) throw new OrderOnHold();
+    },
+  },
+  async handle({ input }) {
+    await ship(input.id);
+    return { shipped: true };
+  },
+});
+```
+
+The hook is a read-only contract, not a sandbox. Do not write, enqueue jobs or make effectful calls
+there. Keep any invariant that can change between the check and write enforced at the write itself.
+
 ## Usage meters: `meter:`
 
 A meter counts calls per tenant per period, durably, inside `invoke`. Prices, plans and the payment provider stay with the app: the framework resolves a number from `ctx` and counts the draw. `As of 2026-11`.
@@ -162,7 +215,7 @@ export const callTool = action({
 | period | **UTC** boundaries (`hour`, `day`, `month`); the stored key spells the zone (`day@UTC`), so a zone-aware period added later is a new counter, never a reinterpreted one. Two actions naming one meter with one period share the counter |
 | limit | a whole number ≥ 0 (`0` refuses every call), or a function of `{ ctx }`, sync or async, resolved per call — a plan change applies to the next call. Anything else is `X_METER_INVALID` (500), at `action()` for a number, per call for a resolver |
 | atomic | one conditional increment: `insert … on conflict … where used + 1 <= limit` in Postgres, a synchronous check-and-add in memory. N parallel calls at the edge admit exactly the remainder |
-| retries | an idempotent call draws inside its reservation: a replay — of a success or a settled failure — draws nothing; a refusal releases the key, so the same key runs once the period resets. A non-idempotent retry is a new call and draws again |
+| retries | an idempotent call draws inside its reservation: a replay of a success or settled failure draws nothing. With `idempotencyRelease`, only a confirmed meter denial attempts to release the key; a resolver or adapter throwing `X_METER_EXCEEDED` settles and replays. Without that hook, a pre-handler meter failure attempts release. A successful release permits the same key to run once the period resets; a rejected release leaves it in flight. A non-idempotent retry draws again |
 | refusal | `X_METER_EXCEEDED`, 429, `meta: { meter, limit, resetsAt, retryAfterSeconds }`; over HTTP `Retry-After` is the seconds to the period's end and the problem document carries `meta: { meter, limit, resetsAt }` — `@ultimat3/http`'s reviewed framework row (`problem-meta-framework.ts`), every other key stays server-side. `retry: 'retry-after'`, so a job waits rather than spending attempts |
 | `warnAt` + `onWarn` | both or neither. Crossing `warnAt × limit` claims the period's warning once per tenant (deduplicated across replicas and restarts), then calls `onWarn.enqueue(warning, { outbox: false, tenantId })` — a `job({ input: MeterWarning, … })` satisfies it. An enqueue that fails is logged, never fails the call, and the claim is released for the next draw |
 | store | `memoryMeterStore()` by default (`scope: 'process'`, bounded); the CLI boot installs `postgresMeterStore({ executor })` over `x_meter`, one row per tenant × meter × period declaration rolled over in place — bounded by tenants, so it ships no purge. No usage history: an app that bills on usage records its own |
