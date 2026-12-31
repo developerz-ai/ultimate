@@ -14,6 +14,7 @@ Not released yet: one file per change in [`docs/changelog/unreleased/`](docs/cha
 
 | Version | Date | Summary |
 |---|---|---|
+| [33.5.0](docs/changelog/33.5.0.md) | 2026-12-31 | **An agent can wait days for an answer.** Give it a tool with `defer: true` and no `execute`: the run ends when the |
 | [33.4.2](docs/changelog/33.4.2.md) | 2026-12-30 | **The refusal of a tool call nested more than 256 levels deep is audited like any other invalid argument**, with the tenant's actor and the name called. |
 | [33.4.1](docs/changelog/33.4.1.md) | 2026-12-29 | **There is nothing to change in your app.** This release is four fixes, and `x new` starts with a newer Biome. |
 | [33.4.0](docs/changelog/33.4.0.md) | 2026-12-27 | **A list or a live screen of yours can show fewer rows, and that is the fix.** On a `live: true` or a `scoped()` query, a rule that reads `row` now holds on every read alike: over HTTP, in MCP, in `.page()` and on a live screen, which sends what the query's `sql` returns and nothing else. So does a `scoped()` inside an `and()`; the live screen asks its conditions of the row it sends, so do not mask a column they compare. On any other query such a rule is asked about no row, and a download applies neither, as before: `query.policy.row_unasked` in the log names each. A scope that a live screen or a source cannot apply is refused with `X_QUERY_SCOPE_UNCOMPOSABLE`, not served without it. [Find the rows that go](https://github.com/developerz-ai/ultimate/wiki/Upgrading#3340-which-rows-go) before you upgrade. |
