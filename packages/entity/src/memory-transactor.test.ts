@@ -102,6 +102,39 @@ describe('an effect registered late', () => {
 });
 
 describe('a nested memory transaction is a savepoint', () => {
+  test('rolled back, no effect registered on it later runs, nor on one released inside it', async () => {
+    const late: Record<string, Tx> = {};
+    const scope = (name: string, fails: boolean) =>
+      memoryTransactor()
+        .run(async (tx) => {
+          late[name] = tx;
+          await memoryTransactor().run(async (inner) => {
+            late[`in ${name}`] = inner;
+          });
+          if (fails) throw new Rollback('rollback');
+        })
+        .catch(() => undefined);
+    const ran: string[] = [];
+    const register = (when: string): void => {
+      for (const [name, tx] of Object.entries(late)) {
+        afterCommit(tx, () => ran.push(`${name}, ${when}`));
+      }
+    };
+    await memoryTransactor().run(async () => {
+      await scope('kept', false);
+      await scope('undone', true);
+      register('root open');
+      expect(ran).toEqual([]);
+    });
+    register('root committed');
+    expect(ran).toEqual([
+      'kept, root open',
+      'in kept, root open',
+      'kept, root committed',
+      'in kept, root committed',
+    ]);
+  });
+
   test('its effects wait for the root, and a root ROLLBACK drops them', async () => {
     const ran: string[] = [];
     await memoryTransactor()

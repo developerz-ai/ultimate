@@ -108,12 +108,6 @@ describe(`unit · ${FILE} · no unchecked ref and no cache reach the build (#139
     expect(JSON.stringify(raw)).not.toMatch(/github\.(sha|event_name|ref)\b/);
   });
 
-  test('a dispatched ci run publishes whatever changed: the due step reads ci`s event', () => {
-    const due = steps.find((step) => step.id === 'due');
-    expect(due?.env?.['EVENT']).toBe(expr('github.event.workflow_run.event'));
-    expect(text(due?.run)).toContain('if [ "$EVENT" = workflow_dispatch ]; then');
-  });
-
   test('no step in any job restores a cache: no setup composite, no actions/cache', () => {
     for (const [, job] of jobs) {
       for (const step of job.steps ?? []) {

@@ -70,9 +70,10 @@ pr:
   # The verdict job; `ci.yml`'s header says why it is the one that answers for the run.
   required_checks: [verify]
   auto_merge: true
-  # WHOSE pull requests the bot merges: its own and the dependency bots' (owner ruling 2026-12-24; it
-  # narrows the "every author" scope of 2026-10-23). It reviews everyone else's, and a person with write
-  # access merges those once CI is green and every comment is resolved.
+  # WHOSE pull requests the bot merges: its own, the dependency bots' (owner ruling 2026-12-24; it
+  # narrows the "every author" scope of 2026-10-23) and those this repository's own workflows open from a
+  # branch of it, as the weekly benchmark one is (owner, 2026-12-30: nobody looked after them). It reviews
+  # everyone else's, and a person with write access merges those once CI is green and every comment is resolved.
   # An OUTSIDE PR that changes CI, release or publish automation is still declined by the
   # `non_goals` line above (security audit, 2026-10-14): `main`'s ruleset requires `verify` and no
   # review, and `npm-publish` has no reviewer, so an auto-merged workflow edit that passes the gate
@@ -80,7 +81,7 @@ pr:
   # it: the comment under `require_review` below.
   # Whether an author is outside is the platform's read of their real repo permission, never
   # `author_association`.
-  auto_merge_scope: own_and_dependency_bots
+  auto_merge_scope: own_dependency_bots_and_workflows
   require_review: true
   # No `human_merge` lane: none of the bot's own merges waits for a person (owner, 2026-10-14). The risk is
   # stated, not hidden (security audit, 2026-10-14; protection re-read 2026-11-15). `main` carries

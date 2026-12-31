@@ -277,6 +277,7 @@ forgetting the policy, and the reason is what tells the next reader which of the
 | `column-kinds.ts` | `kindsOf(relation)` — the declared kind of each column, which every comparison is decided by |
 | `sealed-shape.ts` | a live read may not filter or order on a `.sealed()` column — refused at subscribe |
 | `live-collation.ts` | a live read ordered by a declared text column not `collate('C')` — refused at subscribe, `X_LIVE_ORDER_COLLATION` |
+| `live-range.ts` | a live read, or its policy's scope, comparing such a column with `gt`/`gte`/`lt`/`lte`: said once per query and column, `query.live.range_collation` |
 | `scope-compose.ts` | a `scoped()` policy's predicate composed into the read before the page is cut; the rule per row, for a scoped and for a `live: true` read; `assertLiveScope` and `inLiveScope`, a live subscriber's half |
 | `policy-warnings.ts` | what a read says, once, about a policy it could not apply as written: `query.policy.row_unasked`, `.column_unselected`, `.live_scope_after_cut`, `.rule_threw` |
 | `row-tally.ts` | what a rule did about the rows of one read: which error is a row's, when the read fails with it, and that a short answer is not kept |

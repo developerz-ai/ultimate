@@ -9,6 +9,11 @@
 // device cannot roll the mint back (the old id is claimed by the delete that follows), so the
 // rotation completes and the failure is reported. Every other kind stays fail-closed.
 //
+// The other exception is what ends the sessions in the write that changes the account, and so announces after it
+// (`writeEndingSessions`, where the adapter is one of ours).
+// For a password change or a disable a throw still fails the call, and calling again tells the listener again.
+// `confirmTotpEnrolment` and `saveTotpSecret` tell it again themselves and then report it.
+//
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
@@ -22,7 +27,7 @@ import type { SessionStore } from './adapter';
  * - `ended`: one session, by `logout`, `revokeSession`, an expiry or a disabled account's request —
  *   and each session `revokeSessionsCreatedBefore` deletes, when the adapter can list them.
  * - `ended-for-user`: every session of the user but `keepSessionId` (`null`: every one) —
- *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, a member removed.
+ *   `revokeUserSessions`, `revokeOtherSessions`, `disableUser`, a password change, an authenticator added, a member removed.
  * - `rotated`: `rotateSession` gave the session a new id; what hung off `from` belongs to `to`.
  * - `ended-for-org`: `revokeOrgSessions`, with `userIds`, every member (disabled ones included) as
  *   `listUsersByOrg` read them just before the delete: each one's sessions all end. A member who

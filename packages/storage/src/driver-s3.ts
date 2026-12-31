@@ -20,7 +20,6 @@ import {
   assertPutOptions,
   type CopyOptions,
   contentTypeOf,
-  DEFAULT_CONTENT_TYPE,
   type ListOptions,
   type PutOptions,
   resolveListLimit,
@@ -45,7 +44,7 @@ import { readS3Range } from './driver-s3-range';
 import { regionMismatch } from './driver-s3-region';
 import { bunTypeOf, settleLostPut } from './driver-s3-settle';
 import type { S3FetchLike, S3Refusal } from './driver-s3-signed';
-import { streamS3Pinned } from './driver-s3-stream';
+import { headS3Object, readS3Object, streamS3Body } from './driver-s3-stream';
 import {
   checksumMismatch,
   deleteFailed,
@@ -90,13 +89,16 @@ export interface S3DriverOptions {
   readonly sessionTokenEnv?: string | undefined;
   /** Injected in tests; production reads `process.env`. */
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  /** Injected in tests; production constructs `Bun.S3Client`. */
+  /**
+   * Injected in tests; production constructs `Bun.S3Client`. One of your own answers `stat()` and
+   * every unpinned read itself, so a fake needs no `fetch` beside it.
+   */
   readonly client?: S3ClientLike | undefined;
   /**
    * Injected in tests; production uses the global `fetch`. Carries the SIGNED requests the Bun
    * client has no option for — a `put()` with `metadata`, `cacheControl`, `retention` or
-   * `legalHold`, and `retentionOf()` — signed by core's `signAwsRequest` against the same
-   * endpoint, region and credentials.
+   * `legalHold`, `retentionOf()`, every `stat()` and every body read — signed by core's
+   * `signAwsRequest` against the same endpoint, region and credentials.
    */
   readonly fetch?: S3FetchLike | undefined;
   /** Signs the signed requests and screens a `retainUntil`. Default `systemClock`. */
@@ -191,27 +193,36 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
   const present = (key: string): Promise<boolean> =>
     conn().file(key).exists().catch(refusedRead(key));
 
+  /** The disk's one HEAD, `undefined` for nothing there: `stat()`, and what a lost write is settled by. */
+  const statOf = (key: string): Promise<StorageObject | undefined> =>
+    headS3Object(options, key, refusedRead(key)).catch(refusedRead(key));
+  /** For an object that has to be there: just written, or about to be read. */
   const statObject = async (key: string): Promise<StorageObject> => {
-    const stat = await conn().file(key).stat().catch(refusedRead(key));
-    return {
-      key,
-      size: stat.size,
-      contentType: stat.type ?? DEFAULT_CONTENT_TYPE,
-      etag: stat.etag ?? '',
-      ...dated(stat.lastModified),
-    };
+    const object = await statOf(key);
+    if (object === undefined) throw objectNotFound(diskName, key);
+    return object;
   };
 
-  /** A pinned read's two refusals: the provider's, coded as a read, and another revision's. */
-  const pinned = (key: string, etag: string) => ({
+  /** A ranged GET answered with other bytes than it asked for, or with no word on which they are. */
+  const unreadable = (key: string, why: string): never => {
+    throw readFailed(
+      DRIVER_NAME,
+      key,
+      why,
+      `aws s3api get-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")} --range bytes=0-0 /dev/null   # what the provider answers a ranged GET`,
+    );
+  };
+
+  /** What a body read is refused as: by the provider, as another revision's, as other bytes. */
+  const answers = (key: string, etag = '') => ({
     refused: (refusal: S3Refusal): never => refusedRead(key)(refusal),
     changed: (): never => {
       throw revisionChanged(diskName, key, etag);
     },
+    unreadable,
   });
 
-  /** The HEAD a lost write's answer is settled against, and the `.catch` of a single PUT. */
-  const statOf = async (key: string) => ((await present(key)) ? statObject(key) : undefined);
+  /** The `.catch` of a single PUT. */
   const lostPut = (key: string, bytes: Uint8Array, attributes: PutOptions | undefined) =>
     settleLostPut(statOf, { driver: DRIVER_NAME, key, bytes, attributes }, refusedWrite(key));
 
@@ -286,8 +297,7 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     },
 
     async stat(key: string): Promise<StorageObject | undefined> {
-      const safe = assertSafeKey(key);
-      return (await present(safe)) ? statObject(safe) : undefined;
+      return statOf(assertSafeKey(key));
     },
 
     async get(key: string, getOptions?: GetOptions): Promise<StorageRead> {
@@ -301,38 +311,26 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
           maxGetBytes,
           refused: (key, refusal) => refusedRead(key)(refusal),
           sizeOf: async (key) => {
-            if (!(await present(key))) throw objectNotFound(diskName, key);
             return (await statObject(key)).size;
           },
-          unreadable: (key, why) => {
-            throw readFailed(
-              DRIVER_NAME,
-              key,
-              why,
-              `aws s3api get-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")} --range bytes=0-0 /dev/null   # what the provider answers a ranged GET`,
-            );
-          },
+          unreadable,
         });
       }
-      const file = conn().file(safe);
-      if (!(await present(safe))) throw objectNotFound(diskName, safe);
-      // The HEAD comes FIRST, and it is the whole point: a client PUT straight into the bucket is
-      // bounded by nothing on this disk, so `arrayBuffer()` on whatever is there was heap growth
-      // the uploader chose. Refused on the provider's own size before a byte is read.
-      const object = await statObject(safe);
-      if (object.size > maxGetBytes) throw getTooLarge(DRIVER_NAME, safe, object.size, maxGetBytes);
-      const bytes = new Uint8Array(await file.arrayBuffer().catch(refusedRead(safe)));
-      return { object, bytes };
+      // The ceiling is the whole point: a client PUT straight into the bucket is bounded by nothing
+      // on this disk, so buffering whatever is there was heap growth the uploader chose.
+      const refuse = (total: number) => getTooLarge(DRIVER_NAME, safe, total, maxGetBytes);
+      const limit = { driver: DRIVER_NAME, maxBytes: maxGetBytes, refuse };
+      const read = await readS3Object(options, safe, limit, answers(safe)).catch(refusedRead(safe));
+      if (read === undefined) throw objectNotFound(diskName, safe);
+      return read;
     },
 
     async stream(key: string, streamOptions?: StreamOptions): Promise<ReadableStream<Uint8Array>> {
       const safe = assertSafeKey(key);
       const etag = streamOptions?.etag;
-      if (etag !== undefined)
-        return streamS3Pinned(options, safe, etag, undefined, pinned(safe, etag));
-      const file = conn().file(safe);
-      if (!(await present(safe))) throw objectNotFound(diskName, safe);
-      return file.stream();
+      // An injected client has no refusal to read: an absent key there is an empty stream.
+      if (options.client !== undefined && etag === undefined) await statObject(safe);
+      return streamS3Body(options, safe, { etag }, answers(safe, etag)).catch(refusedRead(safe));
     },
 
     async streamRange(
@@ -342,19 +340,14 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     ): Promise<ReadableStream<Uint8Array>> {
       const safe = assertSafeKey(key);
       assertStreamRange(DRIVER_NAME, range);
-      if (!(await present(safe))) throw objectNotFound(diskName, safe);
       // The HEAD first: past the end, Bun's slice raises from inside the stream, after a caller has
       // already answered 206. Refused here it is still a status.
       const { size } = await statObject(safe);
       const [first, last] = streamedRange(DRIVER_NAME, safe, range, size);
       const etag = streamOptions?.etag;
-      if (etag !== undefined) {
-        return streamS3Pinned(options, safe, etag, [first, last], pinned(safe, etag));
-      }
-      return conn()
-        .file(safe)
-        .slice(first, last + 1)
-        .stream();
+      return streamS3Body(options, safe, { etag, range: [first, last] }, answers(safe, etag)).catch(
+        refusedRead(safe),
+      );
     },
 
     /**

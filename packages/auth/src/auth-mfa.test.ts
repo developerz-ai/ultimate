@@ -285,6 +285,13 @@ describe('a recovery code finishes the second factor, once', () => {
     expect((await completeMfa(auth, await challengeFrom(auth), typed)).session.userId).toBe(userId);
   });
 
+  test('and is spent whatever else the options hold: what replaces an authenticator leaves it', async () => {
+    const { auth, userId, codes } = await withCodes();
+    const forwarded = { ip: null, leavesRecoveryCode: true, newStep: 1 };
+    await completeMfa(auth, await challengeFrom(auth), codes[0] ?? '', forwarded);
+    expect((await auth.adapter.findUserById(userId))?.recoveryCodeHashes).toHaveLength(2);
+  });
+
   test('two requests carrying one code: exactly one finishes', async () => {
     const { auth, userId, codes } = await withCodes();
     const challenge = await challengeFrom(auth);

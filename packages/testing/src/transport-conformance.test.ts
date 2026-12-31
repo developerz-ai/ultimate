@@ -3,7 +3,8 @@
 // client can stage — a library that throws — lifted from `realtime/src/transport-parity.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
-import { frozenClock, isUltimateError } from '@ultimat3/core';
+import type { Clock } from '@ultimat3/core';
+import { frozenClock, isUltimateError, systemClock } from '@ultimat3/core';
 import type { Transport } from '@ultimat3/realtime/adapter';
 import type { NatsClient, NatsClientOptions, NatsConnect } from '@ultimat3/realtime/server';
 import {
@@ -18,11 +19,11 @@ import { TRANSPORT_CHECKS, transportConformance } from './transport-conformance'
 
 const AT = 1_700_000_000_000;
 
-function natsOver(connect: NatsConnect): NatsTransport {
+function natsOver(connect: NatsConnect, clock: Clock = frozenClock(AT)): NatsTransport {
   return new NatsTransport({
     url: 'nats://bus.test:4222',
     bucket: 'x-test',
-    clock: frozenClock(AT),
+    clock,
     rng: () => 0.5,
     onError: () => undefined,
     connect,
@@ -34,8 +35,9 @@ describe(testName('unit', 'the in-process transport'), () => {
 });
 
 describe(testName('unit', 'the NATS transport on the in-memory server'), () => {
+  // On the process's clock, which is the one the lifetime check moves.
   behavesLike(transportConformance, () =>
-    natsOver(fakeNatsConnect(new FakeNatsBroker({ clock: frozenClock(AT) }))),
+    natsOver(fakeNatsConnect(new FakeNatsBroker({ clock: systemClock })), systemClock),
   );
 });
 
@@ -66,6 +68,33 @@ describe(testName('unit', 'a transport that breaks the contract fails conformanc
     await check('a publish reaches').run(prefixBus());
     await expect(check('`*` matches exactly one token').run(prefixBus())).rejects.toThrow();
   });
+
+  test('a store with one lifetime for every member fails the ttl check', async () => {
+    // What a bucket's own `max_age` does to every ttl a caller names above it.
+    const capped = (ttlMs: (asked: number) => number): Transport => {
+      const inner = new InProcessTransport();
+      return {
+        name: 'capped',
+        onReconnect: () => inner.onReconnect(),
+        close: () => inner.close(),
+        publish: (subject, payload) => inner.publish(subject, payload),
+        subscribe: (subject, handler) => inner.subscribe(subject, handler),
+        shared: {
+          put: (key, member, value, asked) => inner.shared.put(key, member, value, ttlMs(asked)),
+          touch: (key, member, asked) => inner.shared.touch(key, member, ttlMs(asked)),
+          drop: (key, member) => inner.shared.drop(key, member),
+          entries: (key) => inner.shared.entries(key),
+        },
+      };
+    };
+    const lifetimes = check('shared: a member lasts');
+    await expect(lifetimes.run(capped((asked) => Math.min(asked, 30_000)))).rejects.toThrow();
+    await expect(lifetimes.run(capped(() => 60_000))).rejects.toThrow();
+    // Lets a short one go and keeps every other for good: green until both deadlines were asked for.
+    const forever = capped((asked) => (asked > 1_000 ? Number.MAX_SAFE_INTEGER : asked));
+    await expect(lifetimes.run(forever)).rejects.toThrow();
+    await lifetimes.run(capped((asked) => asked));
+  }, 20_000);
 
   test('every check has a name of its own', () => {
     const names = TRANSPORT_CHECKS.map((each) => each.name);

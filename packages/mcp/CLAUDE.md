@@ -48,6 +48,7 @@ import. The CLI wires it.
 | `meta-errors.ts` · `framework-error.ts` · `failure-report.ts` | meta boot refusals · a thrown value rendered · logged, and reported once |
 | `retry-call.ts` | the call a refusal spells: `fix` text and `meta` off ONE argument list (#1875) |
 | `server-voice.ts` · `surface-budget.ts` | `instructions`, `errorAudience`, the invalid-args RESULT · `tools/list`/`list_resources` size, measured and budgeted |
+| `remote-era.ts` · `remote-headers.ts` | a remote refusal's era · `x-mcp-header` marks → `Mcp-Param-*` |
 | `job-*` · `recipe*` · `remote-*` | `jobTool`/`job_status` · `recipes:`/`docs` · `mcpTools`/`mcpClient`/`tools.lock.json` — [history](../../docs/history/mcp.md) |
 
 ## Invariants
@@ -116,12 +117,11 @@ import. The CLI wires it.
   `ResourceRegistry.resolve` in `ToolRegistry.resolve`'s order through the same `visibleToCaller`.
   The not-found branch carries no `data` (a catalog there enumerates it). `resource-security.test.ts`
   is the contract, for hand-built resources AND `defineAppMcp({ resources })`.
-- **Every provider call is inside a `try`** (an injected `read` thunk can throw ENOENT): a framework
+- **Every provider call is inside a `try`** (an injected `read` can throw): a framework
   error keeps its code/cause/fix, anything else is `-32603`.
 - **A declared `pattern` is compiled once per schema NODE, never per `tools/call`** — a `WeakMap`
   keyed on the node (never on the pattern string, which grows forever), caching an uncompilable
-  pattern's `null` too. `compiledPatternCount()` is the test-only probe; `validate-args.test.ts`
-  asserts it does not climb over 100 calls. Compiled WITH `x-ultimate-pattern-flags` (schema's),
+  pattern's `null` too (`compiledPatternCount()`, `validate-args.test.ts`). Compiled WITH `x-ultimate-pattern-flags` (schema's),
   `lastIndex` reset.
 - **`format` is NOT in the wire subset** (`wire.ts` types it `never`): its meaning is
   `@ultimat3/schema`'s; `pattern` is kept. `validate-args-subset.test.ts` asserts every published
@@ -165,20 +165,17 @@ import. The CLI wires it.
   in BOTH: the registry half passes while the declaration surface silently drops the field.
 - **Exposure is core's `isMcpExposed`** (private `exposed` and `exposureOf`; no exported
   wrapper since 25.0.0) — the one answer shared with `action`, `query`, `ai`, `manifest`; the pin
-  lives in `@ultimat3/cli`. Never spell `=== true` inline here again.
+  lives in `@ultimat3/cli`. Never spell `=== true` inline.
 - Exposure is declared at the primitive, never in `defineAppMcp`. A primitive NAMED in
-  `actions:`/`queries:` without `mcp: { expose: true }` is `X_MCP_TOOL_UNDECLARED` at boot;
-  `include: 'exposed'` sweeps the registries and skips. Both lists go through **one**
-  `toolsListed` call, so one boot names every offender.
+  `actions:`/`queries:` without `mcp: { expose: true }` is `X_MCP_TOOL_UNDECLARED` at boot, all
+  offenders at once (one `toolsListed` call); `include: 'exposed'` sweeps the registries and skips.
 - `actions:`/`queries:` take the **real primitives** (`actions: [publishPost]`), adapted by
   `projectable.ts` into the same `ProjectablePrimitive` the sweep builds. `ProjectablePrimitive`
   stays in the union for programmatic catalogs (`@ultimat3/admin`); `isAction`/`isQuery` read each
   package's private store, so a look-alike falls through.
 - The adapter is **one function with two callers**, never a copy per route: the written-out list
   and `include: 'exposed'` land on the same `run` — `invoke` for an action, `sourceFor` for a
-  query. Writing a primitive out NAMES a tool; it never re-shapes or re-runs one. An action
-  with no export name is `X_ACTION_UNREGISTERED` rather than a tool called `''`, which no
-  `tools/call` and no `scopes:` entry could ever address.
+  query. An action with no export name is `X_ACTION_UNREGISTERED`, never a tool called `''`.
 - **This package NAMES a tool, never derives one**: `primitive.name`, verbatim from
   `projectable.ts`; core's `McpExposureDeclaration` is the one block, no `name` (`type-pins.ts`). `x-ultimate.mcpTool` and
   `ActionDescriptor.mcp.tool` owe the same string (`cross-surface.test.ts`).
@@ -249,8 +246,10 @@ import. The CLI wires it.
 - **`mcpConfirmations` also registers its gate by name** (`@ultimat3/ai`'s adapter reads it). Invalid
   args REFUSE (`X_INPUT_INVALID`), never `run()`: an action's parse drops unknown keys. First
   registered answers in-app; any server without its own asks it. Proof: `scripts/ai-tool-confirmation.test.ts`.
+- **`modernRequest` sends every REQUIRED `_meta` field**, or a conforming server's 400 reads as a
+  legacy one (`remote-client-modern.test.ts`). A `ContentBlock` goes out through `wireContent`.
 - **`transport-stdio.ts`'s default `write` is AWAITED** — fd 1 is a pipe; unawaited, a 4 MB
-  frame lost its tail at exit.
+  frame lost its tail.
 - **A schema property lands through `Object.defineProperty` too** (`wire-schema.ts`, the twin of
   `validate-args.ts`'s `put`): a `__proto__` field never vanishes. Full rule: `docs/history/mcp.md`.
 - `transport-stdio.ts` never writes stdout except the wire (diagnostics → stderr) and caps one

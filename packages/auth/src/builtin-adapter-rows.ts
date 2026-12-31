@@ -117,6 +117,20 @@ export const toApiKey = (row: Row): AuthApiKeyRecord => ({
 });
 
 /**
+ * Whether `x_sessions s` still stands: not behind its account. No stamp counts as 0, so what a release before it
+ * stores is over from the account's first change on, whenever it was stored. Not `=`: a statement that waited for a
+ * row re-reads that row alone, and one stamped anew meanwhile is ahead of the account as it first saw it.
+ */
+export const STANDS: SqlFragment = sql`(coalesce(s.user_epoch, 0)
+  >= (select u.session_epoch from x_users u where u.id = s.user_id))`;
+
+/** The count a row carries, for `sessionWithUserOf`, which asks what `STANDS` does. */
+const epoch = (row: Row, key: string): number => {
+  const value = row[key];
+  return typeof value === 'number' ? value : 0;
+};
+
+/**
  * The columns of `row` whose names start with `prefix`, under their bare names: one side of a join
  * whose two tables share column names (`id`, `created_at`), aliased apart in the select list.
  */
@@ -138,7 +152,8 @@ export const SESSION_WITH_USER_COLUMNS: SqlFragment = sql`
   s.id as s_id, s.user_id as s_user_id, s.token_hash as s_token_hash,
   s.created_at as s_created_at, s.absolute_expires_at as s_absolute_expires_at,
   s.last_seen_at as s_last_seen_at, s.ip as s_ip, s.user_agent as s_user_agent,
-  s.mfa_satisfied as s_mfa_satisfied,
+  s.mfa_satisfied as s_mfa_satisfied, s.user_epoch as s_user_epoch,
+  u.session_epoch as u_session_epoch,
   u.id as u_id, u.email as u_email, u.email_verified_at as u_email_verified_at,
   u.password_hash as u_password_hash, u.org_id as u_org_id, u.roles as u_roles,
   u.permissions as u_permissions, u.scopes as u_scopes, u.mfa_secret as u_mfa_secret,
@@ -147,7 +162,8 @@ export const SESSION_WITH_USER_COLUMNS: SqlFragment = sql`
 
 /**
  * A row carrying `SESSION_WITH_USER_COLUMNS` read into the session and its user: `null` when the row
- * holds no session, `user: null` when the session outlived its user. Columns of any other prefix
+ * holds no session, or one that ended with the password or the authenticator it was opened on,
+ * `user: null` when the session outlived its user. Columns of any other prefix
  * are ignored. The session is NOT admitted here: hand it to `verifySessionWithUser`, which checks
  * the secret and both clocks before it answers the user.
  */
@@ -155,6 +171,7 @@ export function sessionWithUserOf(row: Row): SessionWithUser | null {
   const session = unprefixed(row, 's_');
   if (textOrNull(session, 'id') === null) return null;
   const user = unprefixed(row, 'u_');
+  if (epoch(session, 'user_epoch') < epoch(user, 'session_epoch')) return null;
   return {
     session: toSession(session),
     user: textOrNull(user, 'id') === null ? null : toUser(user),

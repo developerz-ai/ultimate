@@ -1,6 +1,6 @@
 // Every framework jobs statement, EXPLAIN ANALYZEd against a seeded queue (tens of thousands of
 // `x_jobs` rows across states, queues and tenants) inside a transaction that is rolled back. A
-// sequential scan of `x_jobs`, `x_outbox` or the webhook ledger's tables, or any node of one reading
+// sequential scan of `x_jobs`, `x_job_steps`, `x_outbox` or the webhook ledger's tables, or any node of one reading
 // past `READ_FLOOR`, fails it: those grow with what the queue has finished and delivered, so a
 // scan of one costs more every day the app runs (182k scans reading 4.55B tuples,
 // production 2026-11-14, from a statement evicted out of `pg_stat_statements`). The table of cases
@@ -33,6 +33,9 @@ const DDL: ReadonlySet<string> = new Set(['SQL_JOBS_TABLE', 'SQL_WEBHOOK_LEDGER_
 
 /** The tables a scan of which grows with the queue's history, or its endpoints'. */
 const WATCHED = new Set(Object.keys(SEEDED_FLOOR));
+
+/** The one statement that may walk a watched table: once a day, documented as a scan (`jobs-retention.ts`). */
+const WALKS: Readonly<Record<string, string>> = { SQL_JOBS_RETENTION_ORPHANS: 'x_job_steps' };
 
 /**
  * The tables whose every index a framework statement must read. Not the webhook ledger's:
@@ -199,6 +202,7 @@ describe.skipIf(!hasPostgres)('live · postgres · every jobs statement plans wi
         const scans = await plan(statement.sql, cases[name]?.cases[index]?.params ?? []);
         const offending = scans
           .filter((scan) => scan.type === 'Seq Scan' || scan.read > READ_FLOOR)
+          .filter((scan) => WALKS[name] !== scan.relation)
           .map(render);
         // The whole plan rides the failure: which index each node did read, beside the one that scanned.
         expect({ name, offending, scans: scans.map(render) }).toEqual({

@@ -94,6 +94,22 @@ describe('tree arithmetic', () => {
     expect(treeTypeahead(FLAT, open, 'docs', 'h', 'en')).toBeUndefined();
   });
 
+  test('a longer word stays on the node it still fits, and goes to the one it only fits now', () => {
+    const files = flattenTree(
+      ['Alpha', 'Abacus', 'My files', 'My faults'].map((label) => ({ id: label, label })),
+    );
+    const find = (from: string, typed: string) =>
+      treeTypeahead(files, new Set(), from, typed, 'en');
+    expect(find('Alpha', 'a')).toBe('Abacus');
+    expect(find('Abacus', 'ab')).toBe('Abacus');
+    expect(find('Abacus', 'al')).toBe('Alpha');
+    expect(find('Alpha', 'aa')).toBe('Abacus');
+    expect(find('Alpha', 'my fa')).toBe('My faults');
+    expect(find('Alpha', 'ax')).toBeUndefined();
+    // Off the list, by a filter or a closed branch: there is nothing to look after, so from the first.
+    expect([find('gone', 'a'), find('gone', 'ab')]).toEqual(['Alpha', 'Abacus']);
+  });
+
   test('a selected node’s ancestors are what must open for it to show', () => {
     expect(treeAncestors(FLAT, 'http')).toEqual(['api', 'docs']);
     expect(treeAncestors(FLAT, undefined)).toEqual([]);

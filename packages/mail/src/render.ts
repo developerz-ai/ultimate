@@ -146,6 +146,10 @@ const BUTTON_LINK_STYLE = styleAttr([
   'border-radius:8px',
 ]);
 
+/** Space above as well: a button is a table, and leaves none under itself. */
+const LINK_LINE_STYLE = styleAttr(['margin:16px 0', 'font-size:14px', 'line-height:20px']);
+const LINK_STYLE = styleAttr([`color:${token('linkText')}`, 'text-decoration:underline']);
+
 const DIVIDER_STYLE = styleAttr([
   `border-top:1px solid ${token('borderSubtle')}`,
   'font-size:0',
@@ -178,6 +182,9 @@ function htmlOf(block: MailBlock, t: Translator): string {
     case 'button': {
       const href = escapeHtml(safeMailHref(block.href));
       const label = escapeHtml(t(block.key, block.vars));
+      if (block.look === 'link') {
+        return `<p ${LINK_LINE_STYLE}><a data-x="a" href="${href}" ${LINK_STYLE}>${label}</a></p>`;
+      }
       const anchor = `<a data-x="btn" href="${href}" ${BUTTON_LINK_STYLE}>${label}</a>`;
       return `<table ${TABLE_ATTRS}><tr><td>${anchor}</td></tr></table>`;
     }

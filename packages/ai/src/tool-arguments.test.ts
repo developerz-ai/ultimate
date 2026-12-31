@@ -27,6 +27,7 @@ const usage: TokenUsage = {
   cacheWriteTokens: 0,
 };
 const cost: Money = { minor: 1, currency: 'USD' };
+const costExact: Money = { minor: 250_000, currency: 'USD', scale: 8 };
 
 /** The code a turn holding one unreadable call is refused with, or `undefined` when it passes. */
 function verdict(stopReason: StopReason, unknownFinish?: string): unknown {
@@ -38,6 +39,7 @@ function verdict(stopReason: StopReason, unknownFinish?: string): unknown {
       malformed: [{ name: 'save', chars: 7 }],
       usage,
       cost,
+      costExact,
       unknownFinish,
     });
     return undefined;

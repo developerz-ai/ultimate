@@ -101,7 +101,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **`desynced` is a mark with a reader**: the next delivery, the drain, the retry or `repairMarked` (at
   once on a bus reconnect or a resync); `result.refill` is checked BEFORE it.
 - **A change the window already holds is refused** (`change.lsn <= entry.lsn`, `staleChanges`).
-  **A gap is detected** (`producer` + `seq`, `x.change.-tail`; `SeqGapDetector.#chain`, `replicator-{tail,handover}.ts`). †
+  **A gap is detected** (`producer`, `seq`, `carriesOf`; `SeqGapDetector`, `replicator-{tail,handover}.ts`). †
 - **`stop()` reads the walsender's goodbye before `Terminate`** (`pg-replication-goodbye.ts`). †
 - **A bulk write stales only its entity's readers** (`onBulk`); a stale re-read re-snapshots all. †
 - **`startLiveReplicator` SUBSCRIBES to `entity.row`/`entity.bulk`**, never a slot: `stop()`
@@ -131,12 +131,12 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `X_TRANSPORT_UNAVAILABLE`; `'publish'` dials in background. Never `waitOnFirstConnect`
   (retries forever). A publish with no live connection is refused.
 - **`nats` is imported by `nats-lib-{client,transport}.ts` alone**; its reconnect re-subscribes. GIVEN UP
-  (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; the backoff wait is armed on
-  its `scheduler` option, so a test fires it by hand (`ManualScheduler`) and never sleeps.
+  (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; a test fires the wait
+  (`ManualScheduler`).
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
-- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects (README).
+- **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects.
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or
@@ -145,7 +145,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   (`sync-origin.ts`); `allowedOrigins` is the WHOLE list. Detail: `docs/history/realtime-agent-notes.md`.
 - **A socket the node evicts ITSELF goes through `evict(socket, code, reason)`** (the full
   `teardown`), never `sockets.remove`. **`drain()` waits for the presence leaves it started** —
-  `evictInChunks` (`drain-evictions.ts`, `DRAIN_EVICT_CHUNK`, `allSettled`).
+  `evictInChunks` (`drain-evictions.ts`, `DRAIN_EVICT_CHUNK`, ≤ 5 s).
 - **The idle sweep is armed by `start()`**, on `Clock.monotonic()`; `SocketRegistry.idle()` is a query.
 - **`drain()` and `stop()` both call one idempotent `release()`**; `drain()` releases after the
   sockets are gone and before `hub.close()`.
@@ -162,8 +162,8 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **The grant is recorded BEFORE `server.upgrade`**; `onUngranted` is REQUIRED on `UpgradeDeps`. †
 - **A grant expires; a socket does not**: expired grants are re-decided on an interval
   (`hub.onActorChange`, `registry.reauthorize`). No `refresh` = close `1008`; one that raises retries,
-  except a session refusal, which closes `1008` like `null`. So does a re-decision silent for
-  the deadline: some seats still stand on the old actor's answer.
+  to `reauthFailureLimitMs` if set, but a session refusal closes `1008` like `null`. So does a re-decision
+  silent for the deadline: some seats are the old one's.
 - **Inbound frames run in a lane, never the socket**: `subscribe` is `sub:<sid>` or `topic:<name>`,
   everything else unlaned (`frame-lanes.ts`).
 - **A dropped `records` frame is counted AND repaired**: per-node `seq`/`epoch` per channel; a refused

@@ -29,7 +29,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | facts known by name alone (a queue's), refused when read: `withheldFacts`; which facts are held: `factNames` | `actor.ts` |
 | who an answer kept past the request is filed under: `actorAuthority` (facts included, `undefined` = keep nothing), `grantAuthority` (without them) | `actor-authority.ts` |
 | whether a permission grant reaches a name — `grantCovers`, `*` and `<prefix>:*` | `actor.ts` |
-| acting as another actor, with an origin and a reason | `impersonate.ts` |
+| acting as another actor, with an origin and a reason; nested, the origin stays the first actor of the chain | `impersonate.ts` |
 | is an error worth retrying? one classification per code | `error-retry.ts` |
 | how long to wait before the next attempt — one curve, one jitter table | `backoff.ts` |
 | the retry executor, bound to its caller's lifetime | `retry.ts` |
@@ -94,7 +94,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | the sampling decision, and `OTEL_TRACES_SAMPLER*` | `sampler.ts` |
 | OTLP/HTTP JSON: endpoint, headers, value encoding | `otlp.ts` |
 | one OTLP POST, retried on the specification's transient answers | `otlp-post.ts` |
-| `SpanExporter` on the wire, batched | `otlp-span-exporter.ts` |
+| `SpanExporter` on the wire, batched. A full queue drops the oldest, counted in `otlp_dropped_total{signal}` and said by one `otlp queue overflow` line | `otlp-span-exporter.ts`, `otlp-batch.ts` |
 | `MetricExporter` on the wire | `otlp-metric-exporter.ts` |
 | `otlpLogExporter()` — OTLP logs (`/v1/logs`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`), installed as `subscribe('log.record', (e) => logs.export(e.payload))`; `log.record` is every process-logger line after redaction, joined to the active trace | `otlp-log-exporter.ts` |
 | `outbound()` on the bus: one `outbound.request` event and one `outbound.<vendor>` client span per call (retries inside), `server.address` / `http.request.method` / `http.response.status_code`, never the path or query | `outbound-instrument.ts` |
@@ -450,7 +450,10 @@ is passed through unchanged, a `default` included — only an unset or empty key
 variable whose value may be whitespace says so: `required: false, default: ','` is still typed
 `string`. `checkEnv(schema).warnings` is the same list as data, absent when there are none, and
 `ok` stays `true` beside it. Every other type, and a `pattern` a blank does not match, already
-refuses one.
+refuses one. A refusal names the rule the value broke (`a non-empty string matching /^[A-Z]{3}$/`,
+`an integer >= 1 and <= 10`), never its type alone. A value set for a `url` that does
+not match its own `pattern` is on the same warning list for now, optional keys included; the next
+major refuses that value too. A `default` is never held against the `pattern`, of any type.
 
 `.env.example` is a **projection** of that schema, never a second list:
 `renderEnvExample(schema)` writes it and `checkEnvExample(schema, text)` reports `missing` /

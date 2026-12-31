@@ -14,6 +14,11 @@ export type MailBlock =
       readonly key: string;
       readonly href: string;
       readonly vars?: TranslateVars | undefined;
+      /**
+       * `'link'` for `blocks.link`: the way out beside the one thing the mail asks for. A look of a
+       * button and not a kind of its own, so an app's exhaustive `switch` over `kind` still compiles.
+       */
+      readonly look?: 'link' | undefined;
     }
   | {
       readonly kind: 'callout';
@@ -31,6 +36,14 @@ export const blocks = Object.freeze({
   paragraph: (key: string, vars?: TranslateVars): MailBlock => ({ kind: 'paragraph', key, vars }),
   button: (key: string, href: string, vars?: TranslateVars): MailBlock => ({
     kind: 'button',
+    key,
+    href,
+    vars,
+  }),
+  /** A plain text link: "it was not me", "open in the browser". A mail has one button. */
+  link: (key: string, href: string, vars?: TranslateVars): MailBlock => ({
+    kind: 'button',
+    look: 'link',
     key,
     href,
     vars,

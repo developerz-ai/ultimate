@@ -24,6 +24,7 @@ import type { WsLike } from './socket';
 import { principalFor } from './subscription-book';
 import type { SyncAuthenticator, SyncGrant } from './sync-auth';
 import { upgradeOrigin } from './sync-origin';
+import { originRefusalsOf } from './sync-origin-log';
 import { encode, PROTOCOL_VERSION, toWireError, type WireError } from './sync-protocol';
 import type { AcceptBudget, Rng } from './thundering-herd';
 
@@ -174,10 +175,9 @@ async function answerUpgrade(
   const origin = upgradeOrigin(request, url, deps.allowedOrigins ?? [], deps.admitReachedOrigin);
   if (!origin.ok) {
     const asked = { asked: request.headers.get('origin'), admitted: admittedList(deps) };
-    return wireErrorResponse(
-      403,
-      new SocketOriginRefusedError({ reason: origin.reason, ...asked }),
-    );
+    const refused = new SocketOriginRefusedError({ reason: origin.reason, ...asked });
+    originRefusalsOf(deps.accept).refused(refused);
+    return wireErrorResponse(403, refused);
   }
   // The count and readiness. Decided before `authenticate` so a full node costs no token service
   // call.

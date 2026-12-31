@@ -23,6 +23,7 @@ export interface DigestSlot {
 
 export interface DigestAppend {
   readonly slot: DigestSlot;
+  /** Kept whole, whatever is in it: the fan-out adds the address its run had for this recipient. */
   readonly event: NotifyEvent<unknown>;
   readonly windowMs: number;
   readonly now: Date;

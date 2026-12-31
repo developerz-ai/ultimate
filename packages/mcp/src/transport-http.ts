@@ -35,7 +35,7 @@ import {
   resourceUrl,
   supportedScopes,
 } from './oauth-metadata';
-import { headerRefusal, httpStatusOf } from './protocol-era';
+import { answerIn, headerRefusal, httpStatusOf, revisionOf } from './protocol-era';
 import type { McpCaller, McpRole, McpVerbClass } from './registry';
 import type { McpServer } from './server';
 import {
@@ -372,7 +372,7 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
       if (response === null) return new Response(null, { status: 202, headers: NO_STORE_HEADERS });
       // JSON-RPC errors are 200s: the transport succeeded, the call did not. A malformed envelope,
       // an unserved version and a modern unknown method are the HTTP-level ones.
-      return json(response, httpStatusOf(body, response));
+      return json(answerIn(revisionOf(request.headers), response), httpStatusOf(body, response));
     },
   };
 }

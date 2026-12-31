@@ -5,11 +5,13 @@
 
 import { type DbClient, withStatementAttribution } from '@ultimat3/db';
 import { aggregateColumnOf, aggregateMinor, assertOneUnit, type MoneyUnit } from './aggregate';
+import type { GroupedReads } from './aggregate-by';
 import { decodeAggregate } from './aggregate-decode';
 import { moneyColumns } from './column';
 import { countsFrom, groupColumnOf, groupValue, MAX_GROUPS } from './count-by';
 import type { EntityCore } from './entity';
 import { type CountByOptions, type MeasureReads, screenMeasureFilter } from './measures';
+import { postgresAggregateBy } from './pg-aggregate-by';
 import { postgresMeasures } from './pg-measures';
 import type { ReadShape } from './pg-sql';
 import {
@@ -33,7 +35,8 @@ type AggregateReads<Row> = Pick<
   Required<Repo<Row>>,
   'aggregate' | 'approximateCount' | 'countBy' | 'series'
 > &
-  MeasureReads;
+  MeasureReads &
+  GroupedReads;
 
 const shapeOf = (args: FindManyArgs): ReadShape => ({
   includeDeleted: args.includeDeleted === true,
@@ -94,6 +97,7 @@ export const postgresAggregates = <Row>(
 
   return {
     ...postgresMeasures(entity, client),
+    ...postgresAggregateBy(entity, client),
 
     async countBy(column, args = {}, options: CountByOptions = {}) {
       const op = 'countBy';

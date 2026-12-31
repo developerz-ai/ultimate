@@ -47,6 +47,8 @@ export interface TestResponseSpec {
   readonly assertionId?: string;
   readonly lifetimeMs?: number;
   readonly notBefore?: Date;
+  /** The end the IdP sets for its own session. Absent: the assertion names none. */
+  readonly sessionNotOnOrAfter?: Date;
   readonly status?: string;
   readonly signAssertion?: boolean;
   readonly signResponse?: boolean;
@@ -114,6 +116,10 @@ function assertionXml(spec: TestResponseSpec, id: string): string {
     name === null
       ? ''
       : `<saml:Attribute Name="displayName"><saml:AttributeValue>${esc(name)}</saml:AttributeValue></saml:Attribute>`;
+  const sessionEnd =
+    spec.sessionNotOnOrAfter === undefined
+      ? ''
+      : ` SessionNotOnOrAfter="${at(spec.sessionNotOnOrAfter)}"`;
   return (
     `<saml:Assertion xmlns:saml="${SAML_NS}" ID="${id}" IssueInstant="${at(spec.now)}" Version="2.0">` +
     `<saml:Issuer>${esc(spec.issuer ?? TEST_IDP_ENTITY_ID)}</saml:Issuer><saml:Subject>` +
@@ -122,7 +128,7 @@ function assertionXml(spec: TestResponseSpec, id: string): string {
     ` NotOnOrAfter="${notOnOrAfter}" Recipient="${escAttr(spec.recipient ?? spec.acsUrl)}"></saml:SubjectConfirmationData>` +
     `</saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="${notBefore}" NotOnOrAfter="${notOnOrAfter}">` +
     `<saml:AudienceRestriction><saml:Audience>${esc(spec.audience)}</saml:Audience></saml:AudienceRestriction>` +
-    `</saml:Conditions><saml:AuthnStatement AuthnInstant="${at(spec.now)}" SessionIndex="s-1">` +
+    `</saml:Conditions><saml:AuthnStatement AuthnInstant="${at(spec.now)}" SessionIndex="s-1"${sessionEnd}>` +
     '<saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password' +
     '</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement>' +
     emailAttribute +

@@ -19,6 +19,8 @@ interface JobScope {
   readonly answered: (() => Promise<void>) | undefined;
   /** Whoever holds something for the steps started here. */
   readonly holders: readonly Holder[];
+  /** What `jobBatch` reaches of the run (`BatchSeams`); opaque here, or this file would import it. */
+  readonly seams: unknown;
 }
 
 interface Holder {
@@ -36,13 +38,17 @@ const ends = (): readonly AbortSignal[] => scope.get()?.ends ?? [];
 export const inJobRun = <T>(
   end: AbortSignal,
   body: () => T,
-  { over, answered }: Partial<Pick<JobScope, 'over' | 'answered'>> = {},
-): T => scope.run({ step: undefined, ends: [end], over, answered, holders: [] }, body);
+  { over, answered, seams }: Partial<Pick<JobScope, 'over' | 'answered' | 'seams'>> = {},
+): T => scope.run({ step: undefined, ends: [end], over, answered, holders: [], seams }, body);
+
+/** What `executeJob` handed to the run this is called in; `undefined` outside one. */
+export const jobRunSeams = <T>(): T | undefined => scope.get()?.seams as T | undefined;
 
 /** Run one step body with its name in flight, under its ceiling. `steps-write.ts` is the one caller. */
 export const inStep = <T>(name: string, ceiling: AbortSignal, body: () => T): T => {
   const at = scope.get();
-  const within = { over: at?.over, answered: at?.answered, holders: at?.holders ?? [] };
+  const { over, answered, holders = [], seams } = at ?? {};
+  const within = { over, answered, holders, seams };
   return scope.run({ ...within, step: name, ends: [...ends(), ceiling] }, body);
 };
 

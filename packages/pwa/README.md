@@ -63,6 +63,12 @@ in `install`, so a deploy takes over without every tab closing; it never reloads
 Overrides: `offline: 'network-only'` forces `network-only`; a per-route `strategy` wins over
 everything. `api/` routes get no cache rule at all.
 
+A route's `strategy` is what it declares as `workerStrategy` (`defineRoute`). A page with
+`cache-first` or `stale-while-revalidate` is answered from its copy at once, on any network
+(`As of 2026-12`). The browser's own request behind it is still listened to, which is how a new
+release is noticed, and the client router's `refresh()` asks the network first: it gets the copy only
+where the network does not answer.
+
 | `offline` | Meaning |
 |---|---|
 | `precache` | fetched at install, keyed by content hash |
@@ -219,6 +225,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `buildId`, `detectSkew` | version skew (`detectSkew` also on `./client`) |
 | `generateWebManifest` | the manifest + `theme-color` metas for both schemes, from a `WebManifestInput`. Called by `@ultimat3/cli` (`pwa-artifacts.ts`) `As of 2026-08-27`, so `x dev`, the container and the static export all emit `manifest.webmanifest` |
 | `planIcons`, `requireSourceIcon` | icons and splashes from one source |
+| `manifestIcons(own, generated)` | the manifest's `icons`: a purpose the app drew itself (`pwa.icons`) is its own whole, any other is generated. Icons of the app's own that leave the manifest without a 192 and a 512 px `any` one are `X_PWA_ICON_MISSING`: no browser would offer to install it. With none of its own nothing is checked here |
 | `BuiltinImagePipeline` | renders that plan: one square PNG per entry, deterministic |
 | `requireOfflineFallback` | the mandatory offline route |
 | `backgroundSyncSource`, `registerBackgroundSyncSource` | the Background Sync trigger. No retry policy: the handler rejects and the PLATFORM reschedules it |

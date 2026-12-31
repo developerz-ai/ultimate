@@ -1,5 +1,6 @@
 // The whole forked-chain path at command altitude: two branches' migrations on one disk, the
 // refusal from every reader, its printed fix followed as printed, then a real replay and `drift`.
+// slow: every reader is a real command on an embedded Postgres of its own, and each step reads what the last one wrote.
 
 import { afterAll, describe, expect, test } from 'bun:test';
 // why: `node:fs`/`node:os` — Bun has no temp-directory API; `node:path` — no Bun path joiner.

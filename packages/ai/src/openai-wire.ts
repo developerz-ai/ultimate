@@ -8,7 +8,8 @@
 
 import { type DetailScreen, inBandErrorOf, unkeyedDetail } from './error-body';
 import { AiTransportError } from './errors';
-import type { StopDetails, StopReason, TokenUsage } from './provider';
+import type { CacheCounter, StopDetails, StopReason, TokenUsage } from './provider';
+import { usageStating } from './token-usage';
 import type { MalformedToolCall } from './tool-arguments';
 import { parseToolArguments } from './tool-arguments';
 import type { LlmToolCall } from './tools';
@@ -122,7 +123,8 @@ export function parseFinishReason(raw: unknown): StopReason | undefined {
  *
  * `cache_write_tokens` is OpenRouter's (`prompt_tokens_details.cache_write_tokens`, "Number of
  * tokens written to the cache"), reported for a model whose vendor bills a write. An endpoint that
- * never sends it — OpenAI's own, where a write is free — reads as zero.
+ * never sends it — OpenAI's own, where a write is free — reads as zero, and names the counter in
+ * `unreported`, as one that says nothing of `cached_tokens` does: a 0 nobody stated is not a miss.
  */
 export function parseOpenAiUsage(raw: unknown): TokenUsage | undefined {
   const record = asRecord(raw);
@@ -131,18 +133,27 @@ export function parseOpenAiUsage(raw: unknown): TokenUsage | undefined {
   const completion = countOf(record['completion_tokens']);
   if (prompt === undefined && completion === undefined) return undefined;
   const details = asRecord(record['prompt_tokens_details']);
-  const total = prompt ?? 0;
+  const read = countOf(details?.['cached_tokens']);
+  const write = countOf(details?.['cache_write_tokens']);
   // Each clamped to what is left of the prompt: a counter larger than the prompt it is part of is
-  // the endpoint's mistake, and an unclamped one bills tokens that were never sent.
-  const cached = Math.min(countOf(details?.['cached_tokens']) ?? 0, total);
-  const written = Math.min(countOf(details?.['cache_write_tokens']) ?? 0, total - cached);
-  return {
-    inputTokens: total - cached - written,
-    // `completion_tokens` already contains `reasoning_tokens`; adding them is a double count.
-    outputTokens: completion ?? 0,
-    cacheReadTokens: cached,
-    cacheWriteTokens: written,
-  };
+  // the endpoint's mistake, and an unclamped one bills tokens that were never sent. With no prompt
+  // count there is nothing to hold them to, and they are what is known of it.
+  const total = prompt ?? (read ?? 0) + (write ?? 0);
+  const cached = Math.min(read ?? 0, total);
+  const written = Math.min(write ?? 0, total - cached);
+  const stated = new Set<CacheCounter>();
+  if (read !== undefined) stated.add('cacheReadTokens');
+  if (write !== undefined) stated.add('cacheWriteTokens');
+  return usageStating(
+    {
+      inputTokens: total - cached - written,
+      // `completion_tokens` already contains `reasoning_tokens`; adding them is a double count.
+      outputTokens: completion ?? 0,
+      cacheReadTokens: cached,
+      cacheWriteTokens: written,
+    },
+    stated,
+  );
 }
 
 /** One non-streamed chat completion. Refusal is read BEFORE anything else trusts the content. */

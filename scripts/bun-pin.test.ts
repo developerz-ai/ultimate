@@ -335,15 +335,13 @@ describe('the Bun series is pinned once, in agreement', () => {
 
 /**
  * The files whose setup-bun may spell the patch: the composite every CI job starts with — the
- * measured pin the patch test above reads — and the two jobs whose output ships (release.yml
- * publishes, deploy-social-demo.yml builds the demo's image). Every other job names no Bun of its
- * own: it reads `.bun-version` (`bun-version-file:`), so a bump cannot leave it behind — the docs
+ * measured pin the patch test above reads — and release.yml, whose output ships. Every other job
+ * names no Bun of its own: it reads `.bun-version` (`bun-version-file:`), so a bump cannot leave it behind — the docs
  * site built on 1.4.4 after a bump would have passed every assertion above (#1403).
  */
 const LITERAL_PIN_SITES = new Set([
   '.github/actions/setup/action.yml',
   '.github/workflows/release.yml',
-  '.github/workflows/deploy-social-demo.yml',
 ]);
 /**
  * The one expression each of these files may hand on, never any other: compat.yml runs a matrix of

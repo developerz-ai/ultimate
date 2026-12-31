@@ -3,7 +3,7 @@
 // `packages/cli/src/runtime-cache-redis.live.test.ts` holds them against a real server.
 
 import { describe, expect, test } from 'bun:test';
-import type { Scheduler } from '@ultimat3/core';
+import { isUltimateError, type Scheduler } from '@ultimat3/core';
 import type { PubSubListener, RedisPublisherLike, RedisSubscriberLike } from './redis-pubsub';
 import {
   cacheBusConnectionName,
@@ -223,6 +223,25 @@ describe('redisPubSub', () => {
     );
     expect([await first, second]).toEqual(['refused', 'refused']);
     expect(clock.armed()).not.toContain(PUBLISHER_CONNECT_WAIT_MS);
+  });
+
+  // A Redis that is up and answers nothing: the bust runs on an action's commit path, so the write that
+  // had committed was a 504. Measured through a relay that stopped forwarding: 12 s and still waiting.
+  test('a publish the server never answers is refused after the command bound', async () => {
+    const { server, bus, clock } = await pair();
+    const answered = server.publish.bind(server);
+    server.publish = () => new Promise(() => undefined);
+    const outcome = bus.publish('x', 'a').then(
+      () => 'sent',
+      (error: unknown) => (isUltimateError(error) ? error.code : 'uncoded'),
+    );
+    await settle();
+    expect(clock.fire(PUBSUB_COMMAND_TIMEOUT_MS)).toBe(1);
+    expect(await outcome).toBe('X_CACHE_DRIVER_UNAVAILABLE');
+
+    server.publish = answered;
+    await bus.publish('x', 'b');
+    expect(clock.armed()).toEqual([]);
   });
 
   test('a refused subscribe is thrown to the caller and holds nothing', async () => {

@@ -13,10 +13,9 @@
 // regeneration, and `x verify`'s drift step was green over all three because drift judges the
 // declared side. The same defect `foreignKeyPlan` closed on 2026-08-19, one arm over.
 //
-// KNOWN LIMIT, named rather than half-built: a UNIQUE index that a foreign key on ANOTHER table
-// still references cannot be dropped (2BP01), and this arm sees one table at a time. That
-// declaration is already broken — the key has nothing to point at — and the failure arrives with
-// the server's own words naming both ends.
+// A UNIQUE index that a foreign key on another table stands on is dropped with the keys moved onto
+// what replaces it (`index-under-key.ts`). With nothing to replace it the declaration is broken, the
+// key has nothing to point at, and the failure arrives with the server's own words (2BP01).
 
 import {
   buildConcurrently,
@@ -44,8 +43,18 @@ import { indexDependsOn } from './retype-dependents';
  * `X_MIGRATION_LOCK_HEAVY` refuses one the generator did not mark. A partitioned parent is the
  * exception Postgres makes (`0A000`, `X_MIGRATION_CONCURRENT_PARTITIONED`): built plainly, marked.
  */
-const buildsConcurrently = (entity: EntityDescriptionLike, index: IndexDescriptionLike): boolean =>
-  index.concurrently !== false && entity.partition === undefined;
+const buildsConcurrently = (
+  entity: EntityDescriptionLike,
+  index: IndexDescriptionLike,
+  { underKeys }: ConcurrentPlan,
+): boolean => {
+  if (entity.partition !== undefined) return false;
+  if (index.concurrently !== false) return true;
+  // The replacement of an index foreign keys stand on goes in the step that moves them, whatever it
+  // says: built ahead of it, its `down` would drop it with the keys still on it, one this migration
+  // gave up among them, since `down` adds that one while both indexes stand and it takes the older.
+  return index.unique && underKeys.held(entity.table, index.columns);
+};
 
 /**
  * A plain build on a table that was already there is a lock the author chose (`concurrently:
@@ -104,7 +113,7 @@ export function indexPlan(
     // `concurrently` only where the table is live and the index is the only thing moving: a
     // rebuilt or retyped column already holds ACCESS EXCLUSIVE inside the transaction, so a
     // concurrent rebuild after it buys nothing and leaves the table without the index between.
-    const concurrently = buildsConcurrently(entity, index) && !gone;
+    const concurrently = buildsConcurrently(entity, index, context.concurrent) && !gone;
     if (recorded !== undefined && !gone) {
       if (concurrently) {
         redefineConcurrently(entity.table, index, recorded, context.concurrent);

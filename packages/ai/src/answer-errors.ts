@@ -6,6 +6,8 @@
 import { UltimateError } from '@ultimat3/core';
 import type { Billed } from './billed';
 import { BILLED_META } from './billed';
+import type { StopReason } from './provider';
+import { SCHEMA_MISS } from './wire';
 
 /**
  * The answer was cut off at the enforced ceiling. Thrown BEFORE the answer is read, and instead of
@@ -19,11 +21,20 @@ export class LlmTruncatedError extends UltimateError {
     maxTokens: number;
     /** The factory whose declaration carries the ceiling. */
     subject?: 'llm' | 'agent';
+    /** Which of the two ceilings was reached. Absent reads as `max_tokens`. */
+    reason?: StopReason;
   }) {
+    // The window is not the declaration's ceiling: a higher `maxTokens` asks for more of a window
+    // the prompt has already filled.
+    const window = input.reason === 'model_context_window_exceeded';
     super({
       code: 'X_LLM_TRUNCATED',
-      cause: `prompt "${input.prompt}" was cut off at its ${input.maxTokens}-token ceiling`,
-      fix: `{ maxTokens: ${input.maxTokens * 2} }   // on the ${input.subject ?? 'llm'}() declaration — or drop fields from its output schema`,
+      cause: window
+        ? `prompt "${input.prompt}" and its answer outgrew the model's context window, so the answer was cut off below its ${input.maxTokens}-token ceiling`
+        : `prompt "${input.prompt}" was cut off at its ${input.maxTokens}-token ceiling`,
+      fix: window
+        ? `vars: ({ input }) => ({ … })   // on the ${input.subject ?? 'llm'}() declaration, loading less into the prompt — or model: a registered id whose contextWindow is larger`
+        : `{ maxTokens: ${input.maxTokens * 2} }   // on the ${input.subject ?? 'llm'}() declaration — or drop fields from its output schema`,
       meta: { prompt: input.prompt, maxTokens: input.maxTokens },
     });
   }
@@ -66,17 +77,24 @@ export class LlmToolArgumentsError extends UltimateError {
 }
 
 /**
- * A chat-completions endpoint finished a turn with a reason this build does not know, and the turn
- * is not whole — a tool call whose arguments do not parse — or the reason was `error`. Not
- * truncation (nothing says the ceiling was reached) and not a transport failure (the endpoint
- * answered, and billed): its own code, carrying the reason and the bill.
+ * A provider ended a turn for a reason that leaves no usable answer. Two of them, told apart by
+ * `meta.reason`: a chat-completions finish reason this build does not know on a turn that is not
+ * whole (or `error`), and, on either wire, `SCHEMA_MISS` — the model's strict tool call broke its
+ * schema, twice, for `llm()` and `agent()` already sent the request again. Not truncation (nothing says the ceiling was
+ * reached) and not a transport failure (the endpoint answered, and billed).
  */
 export class AiProviderUnexpectedError extends UltimateError {
   constructor(input: { provider: string; model: string; reason: string; billed: Billed }) {
+    const missed = input.reason === SCHEMA_MISS;
     super({
       code: 'X_AI_PROVIDER_UNEXPECTED',
-      cause: `provider "${input.provider}" finished a turn of model "${input.model}" with the finish reason ${JSON.stringify(input.reason.slice(0, 64))}, which this build does not know, and the answer is not complete`,
-      fix: "x doctor --json   # then check what the endpoint means by the reason in cause: a truncation needs a higher maxTokens on the declaration, anything else is the endpoint's to explain",
+      retry: missed ? 'terminal' : 'retryable',
+      cause: missed
+        ? `model "${input.model}" on provider "${input.provider}" wrote a tool call that does not match its strict schema, and the provider ended the turn (${SCHEMA_MISS}); the answer was billed and discarded`
+        : `provider "${input.provider}" finished a turn of model "${input.model}" with the finish reason ${JSON.stringify(input.reason.slice(0, 64))}, which this build does not know, and the answer is not complete`,
+      fix: missed
+        ? 'output: t.object({ dueAt: t.string.nullable() })   # let the schema say "not there" for every value the input may lack, and have the template ask for exactly the keys it names, then bump the prompt version'
+        : "x doctor --json   # then check what the endpoint means by the reason in cause: a truncation needs a higher maxTokens on the declaration, anything else is the endpoint's to explain",
       meta: {
         provider: input.provider,
         model: input.model,

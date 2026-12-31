@@ -4,6 +4,15 @@
 
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { parse, t } from '@ultimat3/schema';
+import type { DialogType } from './dialogs';
+
+/** A dialog the recorded page opens. Nothing offline runs a script, so its answer changes no page. */
+export interface DialogRecording {
+  readonly type: DialogType;
+  readonly message: string;
+  /** The click target that raises it, as a selector or `#id`. Absent: raised as the page loads. */
+  readonly on?: string | undefined;
+}
 
 export interface PageRecording {
   readonly url: string;
@@ -18,6 +27,14 @@ export interface PageRecording {
   readonly frames?: Readonly<Record<string, string>> | undefined;
   /** Click-target selector -> the file that click produces, as `filename:contents`. */
   readonly downloads?: Readonly<Record<string, string>> | undefined;
+  /**
+   * Click-target selector -> the page that click opens in a tab of its own (`page.popup()`), which
+   * is recorded like any other: the click loads it, and fails when it is not there. An
+   * `<a target="_blank">` needs no entry.
+   */
+  readonly popups?: Readonly<Record<string, string>> | undefined;
+  /** The dialogs this page opens, for `page.dialogs()` to list. */
+  readonly dialogs?: readonly DialogRecording[] | undefined;
   /** ISO 8601. Absent means "no age", and `fixtureBrowser({ maxAge })` cannot judge it. */
   readonly recordedAt?: string | undefined;
 }
@@ -44,6 +61,16 @@ export const pageRecordingSchema: StandardSchemaV1<unknown, PageRecording> = t.o
   evaluate: t.optional(t.record(t.string)),
   frames: t.optional(t.record(recordedText)),
   downloads: t.optional(t.record(t.string)),
+  popups: t.optional(t.record(t.string)),
+  dialogs: t.optional(
+    t.array(
+      t.object({
+        type: t.enum(['alert', 'confirm', 'prompt', 'beforeunload']),
+        message: recordedText,
+        on: t.optional(t.string),
+      }),
+    ),
+  ),
   recordedAt: t.optional(t.string),
 }) as unknown as StandardSchemaV1<unknown, PageRecording>;
 

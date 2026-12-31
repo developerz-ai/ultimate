@@ -89,12 +89,14 @@ One interface, three drivers, no driver type in it.
 | `goto(url, { timeout })` | refused before a byte leaves on a blocked host or a disallowed path. Where the site then redirects to is [asked too](#pages-reached-without-goto) |
 | `waitFor(selector, { state, timeout })` | `attached` → `visible` → `enabled` → `actionable`; each implies the ones above |
 | `click` / `type` / `fill` / `select` | every one waits for `actionable` first |
-| `values` / `text` / `html` / `count` | reads; `text()` with no argument is the whole document |
-| `evaluate(expression)` | returns `unknown` — parse it |
+| `values` / `text` / `html` / `count` | reads; `text()` with no argument is the whole document. A read sent while the page is being replaced is [asked again of the next one](#a-click-that-changes-the-page) |
+| `evaluate(expression)` | returns `unknown` — parse it. Sent once, whatever the page does meanwhile |
 | `frame(nameOrSelector)` | re-resolves on every call; nothing hands out a stale handle |
 | `screenshot` | `{ fullPage }` or `{ clip }`, never both |
 | `pdf` | the print layout: `format` (`a4`, `letter`, …) or `widthMm` + `heightMm`, `marginMm`, `printBackground`, `preferCssPageSize`, `headerHtml` / `footerHtml`. Two sizes, half a size or a size beside `preferCssPageSize` is `X_SCRAPE_PDF_OPTIONS_INVALID` (422), before any driver |
-| `download({ timeout })` | the file the **last** click, key or navigation produced — the newest since it, older ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. A file from an earlier trigger, or one that landed after its own `download()` timed out, never answers a later one. Off the wire on the browser driver, never a download directory, capped at `maxDownloadBytes` — see [The port is complete](#the-port-is-complete) |
+| `download({ timeout })` | the file the **last** click, key or navigation produced — the newest since it, older ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. A file from an earlier trigger, or one that landed after its own `download()` timed out, never answers a later trigger's. Off the wire on the browser driver, never a download directory, capped at `maxDownloadBytes` — see [The port is complete](#the-port-is-complete) |
+| `popup({ timeout })` | [the tab](#tabs-a-site-opens) the last click, key or navigation opened, as a page of its own, or `X_SCRAPE_TIMEOUT` |
+| `answerDialogs(answers)` / `dialogs()` / `dialogsDropped()` | what an `alert`, `confirm` or `prompt` [is answered](#dialogs), and the ones there were |
 | `cookies` / `session` | the handoff to the HTTP leg, as a value you can inspect |
 | `query(selector)` | every match as a snapshot — tag, attributes, text, **and `visible`**. The one definition of "visible" in the framework; nothing else may compute it |
 | `offline(enabled)` | the browser's own offline mode. **Not** `@ultimat3/testing`'s sealed network, which patches `fetch` in the *test process* and a browser's requests never traverse — a test built on that would pass against a fully online app |
@@ -146,6 +148,84 @@ what survived eviction and not what happened.
 
 `click` takes **no index**. It clicks the first match, on every driver.
 
+### A click that changes the page
+
+```ts
+import type { ScrapePage } from '@ultimat3/scraping';
+
+export const signIn = async (page: ScrapePage): Promise<void> => {
+  await page.click('#sign-in');
+  await page.waitFor('#accounts');
+};
+```
+
+Between the two there is a moment with no page: the old document is gone and the next is not there
+yet. A browser answers a read sent in that moment with an error, though nothing is wrong with it.
+`As of 33.5` every read (`waitFor`, `query`, `values`, `text`, `html`, `count`, `accessibility`,
+`session`, and the wait before each act) is asked again of the page that comes next, inside its own
+timeout. Measured before, on a real Chrome: 54 of 60 runs of the two lines above ended
+`X_SCRAPE_BROWSER_UNREACHABLE`.
+
+`evaluate()`, and an act the page went away under, are **not** repeated: they may have run. Their
+error says the page navigated and carries `meta.documentReplaced: true` (`isDocumentReplaced(error)`),
+which is how to tell it from a browser that is gone.
+
+### Tabs a site opens
+
+```ts
+import type { ScrapePage } from '@ultimat3/scraping';
+
+export const exportStatement = async (page: Required<ScrapePage>) => {
+  await page.click('a.statement'); // target="_blank", or window.open()
+  await using tab = await page.popup();
+  await tab.click('#export');
+  return await tab.download(); // awaited here: leaving the block closes the tab
+};
+```
+
+| | |
+|---|---|
+| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. One that loads slowly and arrives after the next click is still the click's before it, and answers nothing |
+| What it is | a whole page: every verb on this list, and `close()`. Leaving the `await using` block closes it |
+| What it shares | cookies, `allowHosts`, `rate`, robots, secrets, `network()`, `dialogs()`. A secret typed in one tab refuses a picture of any |
+| What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
+| The page it came from | stays where it was. A verb on either tab brings that tab to the front first, because Chrome delivers no click to a tab behind another |
+| None opened | `X_SCRAPE_TIMEOUT`. A site that loads in the same tab opens none: read `page` |
+| In a helper of yours | `page: Required<ScrapePage>`, the type every run is handed. `ScrapePage` alone, also as `ScrapeRunArgs['page']`, leaves `popup`, `answerDialogs`, `dialogs` and `dialogsDropped` optional, for a page of your own written before 33.5 |
+| On a driver of your own from before 33.5 | `popup()` and `answerDialogs()` are `X_SCRAPE_LAUNCHER_INCOMPLETE`, and `dialogs()` is empty |
+
+`download()` is the tab's own, and one that has closed since still has its file. Of the files its last
+click made and that have arrived, it answers the one that began last, and none that began before that
+one after it: a click that makes two files may leave you with one. A file from a tab
+the run did not take is the opener's, so a `target="_blank"` link straight to a file is
+`page.click()`, then `page.download()`.
+The HTML kept when a run fails is the first page's.
+
+### Dialogs
+
+A dialog nobody answers holds its page, and every call to it, so each is answered the moment it
+opens. An `alert` is accepted. A `confirm` and a `prompt` are answered **no** until the run says
+otherwise, and "leave this page?" is answered yes.
+
+```ts
+import type { ScrapePage } from '@ultimat3/scraping';
+
+export const closeOtherSession = async (page: Required<ScrapePage>): Promise<readonly string[]> => {
+  page.answerDialogs({ confirm: 'accept', prompt: { accept: 'Ada' } }); // before the click that asks
+  await page.click('#close-other-session');
+  return page.dialogs().map((dialog) => dialog.message); // redacted like html()
+};
+```
+
+`answerDialogs()` holds for every tab until the next call, and a row left out is the default again. The
+text of a `prompt` is for the site the run took the page to, by the last `goto()` or by calling it there. Asked
+from another origin it is told no: in another tab, in a frame inside the page, as an ad is, or once a link or a
+script has led the page on. To answer there, call it again; a tab is taken with `popup()` first. A
+launcher that listens for dialogs itself keeps answering them until the run calls it. From then on the
+run is the only one that does, and the launcher's listeners are removed; where they cannot be, the call
+is `X_SCRAPE_LAUNCHER_INCOMPLETE`. Before that they are
+listed with no `answer`, and one that only listens leaves the dialog open: call `answerDialogs({})`.
+
 ## Two transports, one session
 
 Drive the browser through login and navigation, then pull the bulk off the site's own JSON endpoints. `http.request()` carries the browser's cookies (scoped per RFC 6265 §5.1.3/§5.1.4), its headers, its proxy, the same `allowHosts`, the same robots gate, the same pacing and the same cancellation. A redirect is followed one hop at a time under the same gates — each `Location` is screened against `allowHosts` and robots, recorded in `page.network()` under the URL actually requested, and re-scoped for cookies — so a scraped endpoint cannot 302 the worker onto a host the allow list never named. A hop to another origin carries no credential you set (`authorization`, `proxy-authorization`, a hand-written `cookie`), and it stays dropped for the rest of the chain; a same-origin hop keeps them. A `301`/`302` re-asks a `POST` as a `GET` and leaves every other method — a `PUT` or a `DELETE` — intact with its body, `303` re-asks everything but `GET`/`HEAD`, and `307`/`308` carry both. `res.url` is the final URL, a chain past `MAX_REDIRECT_HOPS` (10) is `X_SCRAPE_REDIRECT_LOOP`, and a `javascript:` URL is refused outright rather than read as a hostless scheme. Header names are case-insensitive, so a header you declare **replaces** the session's in any spelling — `{ 'User-Agent': 'Mine', Cookie: '…' }` wins over the browser's agent and the jar instead of being joined to them.
@@ -169,6 +249,8 @@ Response bodies are counted **as they arrive**, capped at `DEFAULT_HTTP_MAX_BYTE
 
 **Neither browser driver rides Bun's WebSocket client** (`As of 2026-11-29`, #1410: under load it misread intact frames and dropped a live browser). `localBrowser` always launches with `pipe: true` — set after `options`, so `options: { pipe: false }` does not undo it. `remoteBrowser` dials the URL over its own socket and hands the launcher `connect({ ...options, transport })`; a launcher wrapping `puppeteer.connect` passes them through. `options.headers` go on that socket's upgrade (a handshake header — `Host`, `Upgrade`, `Sec-WebSocket-*` — is refused), the upgrade is bounded by the page timeout, and `options` naming `transport`, `browserWSEndpoint`, `browserURL` or `channel` is `X_SCRAPE_LAUNCH_ARGS_INVALID` when the driver is declared: the URL, or its resolver, is the one browser the driver attaches to. The raw `cdpConnect` in `@ultimat3/scraping/cdp` is not a driver and still uses Bun's `WebSocket`.
 
+**What a launched browser leaves behind** (`As of 33.5`). `localBrowser()` gives Chrome a profile of its own in the temp root and removes it when the session closes. A worker killed outright closes nothing: Chrome ends with it, and the profile, the session's cookies in it, is removed by the next browser started in the same container, or on the same machine when there is none. A container that was itself killed and restarted on the same files, or a machine that rebooted, finds the profiles of before and leaves them: nothing tells them from those of another container that is running. Give each container a temp directory that ends with it, such as a `tmpfs` on `/tmp`, or name a `profileDir` and remove it yourself ([Known gaps](Known-Gaps#open-by-decision)). A `profileDir` or `userDataDir` you name is yours and is never removed. A run stopped while its browser is still starting ends then, and does not wait for it.
+
 **The launcher is passed in, never imported.** `CdpLauncherLike` is two methods — `launch` and `connect` — so `puppeteer`, `puppeteer-core` or anything with the same shape satisfies it, and this package declares no browser dependency at all. A launcher with no `launch` is `X_SCRAPE_REMOTE_REQUIRED`, not a crash. The browser it hands back must expose `target().createCDPSession()` — puppeteer's does — because `allowHosts` is enforced at the browser too, on every tab a scraped page opens; its pages and the browser must carry every verb the page forwards to, checked when the session opens (`X_SCRAPE_LAUNCHER_INCOMPLETE`, see [The port is complete](#the-port-is-complete)).
 
 `driver-parity.test.ts` runs one suite against all three and pins the single honest divergence: the offline drivers have no layout engine, so `ElementSnapshot.box` and `hitTarget` are absent rather than faked. What they read out of a page is [what a browser reads](#what-an-offline-page-answers).
@@ -180,13 +262,15 @@ Response bodies are counted **as they arrive**, capped at `DEFAULT_HTTP_MAX_BYTE
 | Verb | Browser driver | Offline drivers |
 |---|---|---|
 | `download()` | the file's bytes off the wire: the browser-level `Fetch` pause at the Response stage streams the body (`Fetch.takeResponseBodyAsStream` + `IO.read`) under a byte cap — `localBrowser({ maxDownloadBytes })`, default `DEFAULT_MAX_DOWNLOAD_BYTES` (25 MiB) — and fulfils the response with the bytes read; `Browser.downloadWillBegin` names it, and Chrome's own copy is denied. Over the cap nothing is buffered: a declared `Content-Length` over it is left to Chrome (`download()` times out), an undeclared attachment is abandoned at the cap and failed, an undeclared non-attachment is never read. Works on `remoteBrowser()`, whose disk is not yours. A script-made `blob:` download is read through the page, its size checked first | the recorded `downloads` entry the LAST click armed — a click that downloads nothing, or a key, disarms it |
+| `popup()` | the library's `popup` event, on a page that listens from the first moment. Its document waits until its dialogs have an answer | a click on `<a target="_blank">`, or on a control the recording's `popups` names. Without a `popup()` call the link's page still loads in place, as it always did here |
+| `dialogs()` / `answerDialogs()` | answered through the library on the first page and through the browser's own session on a tab the site opened | the recording's `dialogs`, listed and answered by the same rule. No script runs, so the answer changes no page |
 | `offline(enabled)` | the browser's own network condition | every navigation — `goto`, a link's click — fails `X_SCRAPE_BROWSER_UNREACHABLE` while set, the code a browser's failed navigation carries. No JS runs, so an assertion on what the app's offline code renders fails rather than passing |
 | `accessibility()` | what the browser computed — on a frame handle, scoped to the frame's document, found through the page's own session (`Page.getFrameTree` → `DOM.getFrameOwner` → its `contentDocument`). A cross-site frame under site isolation renders in another process the page session cannot read: `X_SCRAPE_FRAME_OUT_OF_PROCESS`, fixed by `localBrowser({ launcher, options: { args: ['--disable-site-isolation-trials'] } })` (measured on Chrome 157) | the HTML-AAM mapping of the markup — the frame's own markup on a frame handle: explicit `role`, else the implicit one; the name from `aria-labelledby`, `aria-label`, `<label for>`, `alt`, content, `title`, `placeholder`. CSS and script are not seen. A `<div onclick>` answers no role and no name |
 | `press` / `focus` / `colorScheme` / `prepare` / `cookies` / `session` | `CdpPageLike` and `CdpBrowserLike` keep `keyboard`, `focus`, `createCDPSession`, `setOfflineMode`, `emulateMediaFeatures`, `evaluateOnNewDocument`, `cookies`, `setCookie` optional in the type, so a launcher written against 31.x still compiles — and checks every one **when the session opens**: a missing one is `X_SCRAPE_LAUNCHER_INCOMPLETE` naming each, and the launched browser is closed. Never a refusal on the first run that reached the verb. `CompleteLauncher` is the same shape with each required, which the built-in launchers are declared as | unchanged |
 
 **A frame handle reads its frame.** `page.frame(…).accessibility()` answers from the frame's document on every driver; it was `X_NOT_IMPLEMENTED` on all three until 2026-11-15.
 
-**What a browser dependency beside `scraping` still buys.** A direct `puppeteer` import for a download, an offline toggle, a keyboard chord, an accessibility read, an init script, a theme, cookies or a frame's form is now a page verb, on every driver, with `allowHosts`, robots, pacing, redaction and the wedge watchdog applied. What the port does not cover, and a direct import still does: request/response bodies of subresources, a download Chrome makes from an HTML response with no `Content-Disposition`, file uploads, and multiple tabs.
+**What a browser dependency beside `scraping` still buys.** A direct `puppeteer` import for a download, an offline toggle, a keyboard chord, an accessibility read, an init script, a theme, cookies or a frame's form is now a page verb, on every driver, with `allowHosts`, robots, pacing, redaction and the wedge watchdog applied. What the port does not cover, and a direct import still does: request/response bodies of subresources, a download Chrome makes from an HTML response with no `Content-Disposition`, file uploads, and opening a tab the site did not (one it did is `page.popup()`).
 
 ## The silent-green alarm
 
@@ -214,7 +298,18 @@ A collapsed run is **not recorded**. Three broken runs at 2 rows would make the 
 | `robots` | `'obey'` | `X_SCRAPE_ROBOTS_DISALLOWED` on `goto()` and on the HTTP leg, each redirect hop included. Any other page the browser opens: a warning on this major, [below](#pages-reached-without-goto) |
 | `rate` | 1 navigation/second | none — it paces, across both legs |
 
-**A wildcard admits names, then checks where they lead.** It never admits `localhost` or `*.localhost` — loopback by name, and a name Chrome would send around an egress proxy; `allowHosts: ['*', 'localhost']` is the opt-in. A browser launched with an exit gets `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. On the two legs this package dials itself — the HTTP leg and the robots read — a host admitted only by `'*'` or `'*.example.com'` is resolved, and an answer that is loopback, private, link-local or the metadata address is `X_SCRAPE_HOST_BLOCKED`; the request is then pinned to the approved address. An exact rule (`'intranet.example'`) is the decision to reach that host and is not resolved. Through a proxy the proxy resolves, so nothing is checked locally. The browser leg screens the same way before it releases a request — the page's own and a popup's: an inward or unresolvable answer fails the request and lands in `page.network()` as `refused: 'host'`. It cannot pin, because the browser resolves again for itself, so a name that rebinds between the two is open, and a WebSocket opened by a page is not intercepted at all → [Known gaps](Known-Gaps).
+**A wildcard admits names, then checks where they lead.** It never admits `localhost` or `*.localhost` — loopback by name, and a name Chrome would send around an egress proxy; `allowHosts: ['*', 'localhost']` is the opt-in. A browser launched with an exit gets `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. On the two legs this package dials itself — the HTTP leg and the robots read — a host admitted only by `'*'` or `'*.example.com'` is resolved, and an answer that is loopback, private, link-local or the metadata address is `X_SCRAPE_HOST_BLOCKED`; the request is then pinned to the approved address. An exact rule (`'intranet.example'`) is the decision to reach that host and is not resolved. Through a proxy the proxy resolves, so nothing is checked locally. The browser leg screens the same way before it releases a request — the page's own and a popup's: an inward or unresolvable answer fails the request and lands in `page.network()` as `refused: 'host'`. It cannot pin, because the browser resolves again for itself, so a name that rebinds between the two is open → [Known gaps](Known-Gaps).
+
+**What a page opens without a request to screen**, a `WebSocket` and the pages a `<script type="speculationrules">` has loaded ahead of a click, is held to the list by the browser's own resolver (`As of 33.5`): `localBrowser()` starts Chrome with `--host-resolver-rules`, so a host off the list has no address there. A rule only Chrome would read as a pattern (`shop*.test`) lists nothing in either place.
+
+| Session | A WebSocket or a load ahead of a click |
+|---|---|
+| `localBrowser()`, hosts by name | reaches the listed hosts and no other |
+| `localBrowser()`, with `'*'` | reaches any host but `localhost` and the names under it, with a dot at the end or not, `127.0.0.1`, `0.0.0.0`, `::1` and `169.254.169.254`. Another private address is open: list the hosts by name |
+| `options: { args }` with a `--host-resolver-rules` or `--host-rules` of your own | yours is kept, and this one is not added |
+| through an exit, or `remoteBrowser()` | open: the exit's network, or the browser's, is the boundary |
+
+**An address is `http:` or `https:`.** The HTTP leg refuses any other, a redirect's included, with `X_SCRAPE_HOST_BLOCKED`: Bun's `fetch` opens `s3://bucket/key` with the worker's own `AWS_*` keys, so a site could have had the run read your bucket.
 
 Ignoring robots takes a written reason: `robots: { ignore: 'contract with the operator, ticket OPS-441' }`. A bare `false` is a decision with no author.
 
@@ -258,12 +353,34 @@ run: async ({ page, secrets }) => {
 }
 ```
 
-**Redaction is by VALUE, on four surfaces**: `page.html()`, `page.console()`, `page.network()` URLs
-and `page.pageErrors()` — plus the HTTP leg's response body, which reaches an error `cause` and
-from there a dead-letter row that `x jobs show` prints. Three of those were unredacted until
-2026-08-25 while this package's own header promised all of them. **Every spelling of a value is
-redacted**: raw, percent-encoded (hex escapes in either case), form-encoded (`+` for a space) and HTML-escaped as text, as an
-attribute or by a template (`&#39;`) — a password in a query string is never the raw string.
+**Redaction is by VALUE, on five surfaces**: `page.html()`, `page.console()`, `page.network()` URLs,
+`page.pageErrors()` and `page.dialogs()` — plus the HTTP leg's response body, which reaches an error
+`cause` and from there a dead-letter row that `x jobs show` prints. A value is found when each of its
+characters stands there in one of these forms, mixed or not:
+
+| Form | `/` is |
+|---|---|
+| as it is | `/` |
+| percent-encoded, in either case; `+` for a space | `%2F` |
+| an HTML number, decimal or hex, with any zeros in front; `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` `&nbsp;` | `&#47;` `&#0047;` `&#x2F;` |
+| a JSON or script escape: `\u` and four digits, a backslash before a quote, a slash or a backslash, `\n` and its kind | `\u002F` `\/` |
+
+Escaped twice is found too: an address in the query of another, JSON in an attribute. So is the value
+inside base64, as in a `Basic` header or a token's claims. **No other encoding is.**
+
+**So is the error the run ends with** (`As of 33.5`), whoever threw it. A refusal quotes the address it refused, and a key in a query string was in the log line, the dead-letter row and what a `recover` hook reads. An error your body catches and writes down itself is not: log its `code`.
+
+In a run that holds a secret, a `recover` hook and the job are handed that error **said again**, never
+the object your body threw:
+
+| Thrown | Arrives as |
+|---|---|
+| a `ScrapeError`, or any `UltimateError` | a `ScrapeError`, or an `UltimateError`: `name`, `code`, `cause`, `fix`, `callerFix`, `docs`, `retry` and the frames of `stack`, and `meta` as `--json` prints it |
+| any other error, or an object with a `message` | an `Error` with its `name`, `message`, `code` when that is text, the frames of `stack`, and its cause as one line. Test `name`, not `instanceof` |
+| text | the text |
+
+What else your own error carries stays behind: put what a hook needs in the `meta` of an
+`UltimateError`. A run with no secret is handed the very error.
 
 A credential-bearing URL — a proxy exit, a provider's connect URL — hands the redaction set the
 whole URL, its password, its query, and only those query values and path segments that are
@@ -272,10 +389,20 @@ credential-shaped (a key whose words — split on `_`, `-`, `.` and camelCase �
 letters-and-digits run; or the id after `/devtools/browser/` or `/devtools/page/`). `stealth=true&proxy=residential` does not blank every
 `true` and `residential` in the artifact.
 
-**One stated limit**: a secret shorter than 4 characters is not redacted. A 3-character token would
-match too much ordinary page text to be safe to blank; declare a longer one.
+A `Secret` the run makes itself, `secret(code)`, is redacted from the moment it is typed or accepted
+into a prompt, whether or not `secrets:` names it.
 
-Typing a `Secret` **taints the page**. A later `screenshot()` or `pdf()` is refused with `X_SCRAPE_SECRET_EXPOSED` — a screenshot of a filled login form *is* the password, in pixels, in object storage, forever. Refused rather than masked: a mask over pixels is a guess about layout, and `page.html()` already gives a redacted artifact that is exact.
+**What is not found:**
+
+| | |
+|---|---|
+| a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
+| any other name of a character in HTML | `&copy;`, `&eacute;` |
+| what an address rewrites | a tab or a line break inside the value, which `new URL()` drops, and a `\` that it turns into `/` in a path |
+| a value typed in pieces, a code over six inputs | in a page that shows the pieces |
+| a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |
+
+Typing a `Secret`, or accepting a prompt with one, **taints the page**. A later `screenshot()` or `pdf()` is refused with `X_SCRAPE_SECRET_EXPOSED` — a screenshot of a filled login form *is* the password, in pixels, in object storage, forever. Refused rather than masked: a mask over pixels is a guess about layout, and `page.html()` already gives a redacted artifact that is exact.
 
 ## Sessions
 
@@ -287,6 +414,10 @@ Reuse is both the fast path and the safe path — logging in on every run is slo
 | `ensureAuthenticated(plan)` | log in when there is nothing to restore |
 | `burnSession(plan, seen)` | delete it — a flagged profile stays flagged, so a retry that reloads it re-trips the block. `seen` is the `version` of the record this run found — restorable or not — or saved (`recordVersion(restored)`; a record from before versions shipped reads its `savedAt`). A record another run on the same key saved since is left in place; the refusal tombstone a failed login writes follows the same rule. The compare narrows the race and does not close it: neither the store nor `StorageDriver` has a conditional write |
 | `memorySessionStore()` / `storageSessionStore(() => disk('sessions'))` | where it lives. The disk is a THUNK, read per call: a scrape is declared when its module loads, and the app's disks exist only after boot ran `defineStorage()` |
+
+**A login whose last page never loaded is not kept.** The site's `localStorage` cannot be read from
+Chrome's error page, so the record would be half a login. The log says `scrape.session.unsaved`, and
+the next run logs in again.
 
 **A stored session is sealed.** `storageSessionStore` writes `{ "sealed": "x1.…" }` — core's
 `seal()` under the app's master key (`x secrets init`), purpose `scrape-session`. No cookie value,
@@ -397,7 +528,7 @@ export const syncAccounts = scrape({
 
 | Field | Rule |
 |---|---|
-| `egress` | the run's exit, resolved in the WORKER: `(input, ctx)`, sync or async, under the job's tenant. The input names a row; the row holds the exit. An exit whose password is also in the input rode the queue payload — `x_jobs` holds it in the clear, and `redactInput` hides a key by name for display only — so it is refused before the browser opens: `X_SCRAPE_EGRESS_IN_PAYLOAD`, terminal. Both legs dial it and the robots read leaves through it. `localBrowser({ options: { args } })` keeps the caller's args and appends `--proxy-server` after them; a proxy switch of the caller's own (`--proxy-server`, `--proxy-bypass-list`, `--proxy-pac-url`, `--proxy-auto-detect`, `--no-proxy-server`) or args that are not a list of strings are `X_SCRAPE_LAUNCH_ARGS_INVALID`, terminal, before anything launches. Credentials in the URL never reach the process arguments — a launched browser answers the proxy through `page.authenticate()` — and are redacted by value everywhere |
+| `egress` | the run's exit, resolved in the WORKER: `(input, ctx)`, sync or async, under the job's tenant. The input names a row; the row holds the exit. An exit whose password is also in the input rode the queue payload — `x_jobs` holds it in the clear, and `redactInput` hides a key by name for display only — so it is refused before the browser opens: `X_SCRAPE_EGRESS_IN_PAYLOAD`, terminal. Both legs dial it and the robots read leaves through it. `localBrowser({ options: { args } })` keeps the caller's args and appends `--proxy-server` after them; a proxy switch of the caller's own (`--proxy-server`, `--proxy-bypass-list`, `--proxy-pac-url`, `--proxy-auto-detect`, `--no-proxy-server`) or args that are not a list of strings are `X_SCRAPE_LAUNCH_ARGS_INVALID`, terminal, before anything launches. Credentials in the URL never reach the process arguments — a launched browser gives them to the exit when the EXIT asks, over the browser's own session, and never to a site that answers 401 — and are redacted by value everywhere |
 | `cdpUrl: resolver` | called once per `open()` with `{ scrape, runId, egress, signal }`. `release()` runs **exactly once**: in the session's `close()` after the browser is quit — on success, failure and cancellation — and straight away when the attach itself fails. The framework ships no vendor |
 | `cdpUrl: 'ws://…'` + `egress` | `X_SCRAPE_EGRESS_UNSUPPORTED` when the exits differ: a fixed URL is a browser already bound to one |
 | `concurrency: { key, limit, whenBusy }` | the job's field. `whenBusy: 'fail'` settles a second run of one connection `failed` with `X_JOB_KEY_BUSY`, body never run |
@@ -432,15 +563,23 @@ prompt: async (request) => {
 },
 ```
 
+### The line a failed run writes
+
+One: `scrape.failed`, with the `code`, the `step` it was in (`open`, `auth`, `body` or `extract`) and
+its [usage](#usage). The job's `jobs.attempt.failed` beside it says what happens next: a retry, or the end.
+`scrape.step.failed` repeats the first one and is `debug` since 33.5.
+
+| What ended the run | Level |
+|---|---|
+| somebody stopped it, a deploy cut it short, another worker owns it | `info` |
+| anything else | `error`, or what `failureLogLevels` says for its code: `{ X_SCRAPE_AUTH_FAILED: 'warn' }`, wrong credentials being the customer's to fix |
+
 ### Usage
 
 `ScrapeReport.usage`, and the same counts on the `scrape.ok` / `scrape.failed` log lines.
 
-`scrape.failed` logs `X_ABORTED` at `info`, even if the definition lists a different level for that
-code. Set levels for other codes on the scrape definition, for example
-`failureLogLevels: { X_SCRAPE_HOST_BLOCKED: 'warn' }`. Supported levels: `trace`, `debug`, `info`,
-`warn`, `error`, `fatal`. Failures without a matching override log at `error`. The logger's threshold
-still applies. This setting does not change job outcomes, retries, `scrape.step.failed`, or
+`failureLogLevels` takes `trace`, `debug`, `info`, `warn`, `error` and `fatal`. The logger's threshold
+still applies. It does not change job outcomes, retries, `scrape.step.failed`, or
 `jobs.attempt.failed`.
 
 | Field | Counts |
@@ -524,6 +663,25 @@ Everything else is terminal, including `X_SCRAPE_SELECTOR_MISSING` (the markup c
 `fakeBrowser` and `fixtureBrowser` never touch the network. An unrecorded page or request **throws** rather than falling through, so a green suite cannot be secretly live.
 
 **One request escapes that, and it is the robots read.** Under the default `robots: 'obey'`, an offline driver still fires a real `fetch` at `https://<host>/robots.txt` before the first navigation — the gate is built in `scrape-run.ts` and knows nothing about which driver `open()` will return. Measured again `As of 2026-08-20`: one egress per origin per run. Under `bun test` the sealed network refuses it, and a refused read is **unreachable**, so the run fails `X_SCRAPE_ROBOTS_DISALLOWED` on its first navigation — the leak is now loud rather than green. Declare `robots: { ignore: 'offline fixture' }` on an offline scrape until it is closed → [Known gaps](Known-Gaps).
+
+### Tabs and dialogs, recorded
+
+```ts
+import { fakeBrowser } from '@ultimat3/scraping';
+
+const site = fakeBrowser([
+  {
+    url: 'https://shop.test/',
+    html: '<button id="print">Print</button><button id="close">Close</button>',
+    popups: { '#print': '/print' }, // a click on it opens that page in a tab
+    dialogs: [
+      { type: 'alert', message: 'Session already open' }, // as the page loads
+      { type: 'confirm', message: 'Close it?', on: '#close' }, // on that click
+    ],
+  },
+  { url: 'https://shop.test/print', html: '<h1>Receipt</h1>' },
+]);
+```
 
 ### What an offline page answers
 

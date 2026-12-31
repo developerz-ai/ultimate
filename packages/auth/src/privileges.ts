@@ -3,7 +3,7 @@
 // ends every other session the user holds.
 
 import type { AuthUser, UserInOrg, UserPatch } from './adapter';
-import { sweepAfterCommit } from './after-commit';
+import { writeEndingSessions } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import { assertNotHeld } from './oauth-link-rules';
@@ -34,8 +34,8 @@ export interface UpdatePrivilegesResult {
   /** Which of `PRIVILEGE_FIELDS` the patch actually named. Empty means nothing rotated. */
   readonly changed: readonly string[];
   /**
-   * Sessions a `passwordHash` change ended. Zero for every other patch. Inside a `withTransaction` the
-   * ones opened beside it are ended once it has committed, too late to be counted here.
+   * Sessions a `passwordHash` change ended. Zero for every other patch. One being opened at that very
+   * moment ends too, and is not counted.
    */
   readonly sessionsRevoked: number;
 }
@@ -67,23 +67,28 @@ export async function updatePrivileges(
   patch: UserPatch,
   session?: IssuedSession['session'] | undefined,
 ): Promise<UpdatePrivilegesResult> {
-  const updated = await changePrivileges(auth, userId, patch, { session });
+  const updated = await changePrivileges(auth, userId, { patch, session });
   if (updated === null) throw authWriteFailed('updateUser', 'x_users');
   return updated;
 }
 
-interface ChangeOptions {
-  readonly session?: IssuedSession['session'] | undefined;
-  /** The org the patch was decided for: the write is `updateUser`'s third argument's. */
-  readonly from?: UserInOrg | undefined;
-}
+/**
+ * `from` is the org the patch was decided for: the write is `updateUser`'s third argument's, and `null` where
+ * the account has moved. Never with a password, by type: `writeEndingSessions` takes no org.
+ */
+export type PrivilegeChange = { readonly session?: IssuedSession['session'] | undefined } & (
+  | { readonly patch: UserPatch; readonly from?: undefined }
+  | {
+      readonly patch: UserPatch & { readonly passwordHash?: undefined };
+      readonly from: UserInOrg;
+    }
+);
 
 /** `updatePrivileges` for a caller that reads `null`, nothing written, itself. Not on `index.ts`. */
 export async function changePrivileges(
   auth: Auth,
   userId: string,
-  patch: UserPatch,
-  { session, from }: ChangeOptions,
+  { patch, session, from }: PrivilegeChange,
 ): Promise<UpdatePrivilegesResult | null> {
   const changed = changedFields(patch);
   const own = session !== undefined && session.userId === userId ? session : undefined;
@@ -94,27 +99,26 @@ export async function changePrivileges(
     const holder = await auth.adapter.findUserById(userId);
     if (holder !== null) await assertNotHeld(auth, holder);
   }
-  const user = await auth.adapter.updateUser(userId, patch, from);
+  // Every OTHER session ends with the password, and BEFORE the rotation, keyed on the caller's current id
+  // (which the rotation deletes anyway). Rotation refuses a session that is already gone, and a password
+  // change must not leave the lifted cookies it was made to kill alive because of that refusal.
+  const ended = credentialChanged
+    ? await writeEndingSessions(auth.adapter, userId, patch, own?.id ?? null)
+    : undefined;
+  const user =
+    ended === undefined
+      ? await auth.adapter.updateUser(userId, patch, from)
+      : (ended?.user ?? null);
   if (user === null) return null;
   if (changed.length === 0) return { user, changed, sessionsRevoked: 0 };
-  // Said before the sweeps and the rotation: one of them may throw, and the caller commit all the same.
-  if (credentialChanged) sweepAfterCommit(auth.adapter, userId, own?.id ?? null);
-
-  // Every OTHER session ends BEFORE the rotation, keyed on the caller's current id (which the
-  // rotation deletes anyway). Rotation refuses a session that is already gone, and a password
-  // change must not leave the lifted cookies it was made to kill alive because of that refusal.
-  let sessionsRevoked = 0;
-  if (credentialChanged) {
-    sessionsRevoked = await endUserSessions(auth.adapter, userId, own?.id ?? null);
-  }
+  let sessionsRevoked = ended?.sessionsRevoked ?? 0;
   const issued =
     own !== undefined && auth.sessions.policy.rotateOnPrivilegeChange
       ? await rotateSession(auth.sessions, own)
       : undefined;
-  // And once more AFTER it: a login that landed between the early sweep and the rotation was minted
-  // under the old password too. The early sweep stays — it is what still runs when rotation
-  // refuses a session that is already gone — and this one keeps only the replacement.
-  if (credentialChanged && own !== undefined) {
+  // Swept once more AFTER it: a login that landed between the first sweep and the rotation was minted
+  // under the old password too. This one keeps only the replacement.
+  if (ended?.swept === true && own !== undefined) {
     sessionsRevoked += await endUserSessions(auth.adapter, userId, issued?.session.id ?? own.id);
   }
   if (issued === undefined) return { user, changed, sessionsRevoked };

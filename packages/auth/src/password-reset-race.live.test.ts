@@ -171,7 +171,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
     ['updatePrivileges', 'disable'],
     ['rotateSession', 'reset'],
     ['rotateSession', 'disable'],
-  ])('given a new id by %s after a %s landed, it is ended under that id', async (by, landed) => {
+  ])('given a new id by %s after a %s landed, it is refused', async (by, landed) => {
     const [entered, go] = [gate(), gate()];
     const signing = withTransaction(
       async (tx) => {
@@ -190,10 +190,10 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
     if (landed === 'reset') await reset();
     else await disableUser(over(postgresAuthAdapter(resetting)), id, 'incident');
     go.open();
-    const token = await signing;
-    expect(await nobodyIn()).toBe(true);
+    // Over already as the other committed, so there is nothing to renew.
+    expect(await refusal(signing)).toBe('X_UNAUTHENTICATED');
     if (landed === 'disable') await enableUser(auth, id);
-    expect(await opens(token)).toBe(false);
+    expect(await adapter.listSessions(id)).toEqual([]);
   });
 
   test('both inside open transactions: whichever commits last ends the session', async () => {
@@ -335,7 +335,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
     await onlyTheNewPasswordOpens();
   });
 
-  test('a reset to the same password refuses nobody', async () => {
+  test('a reset to the same password refuses no sign-in, and ends the sessions stored before it', async () => {
     const same = await hashPassword(OLD, FAST_PARAMS);
     const again = () =>
       updatePrivileges(over(postgresAuthAdapter(resetting)), id, { passwordHash: same });
@@ -346,7 +346,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
     held.release();
     const { token } = await attempt;
     expect(await opens(token)).toBe(true);
-    // Nor after the commit of a sign-in's own transaction, where the password is asked again too.
+    // One stored in a transaction still open is one of those: the reset is all it can tell them apart by.
     let inside = '';
     const open = await openTransaction(signingIn, async (tx) => {
       inside = (await signIn(OLD, over(postgresAuthAdapter(tx)))).token;
@@ -355,9 +355,8 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during a password 
       passwordHash: await hashPassword(OLD, FAST_PARAMS),
     });
     await open.end();
-    // real-clock: another process's time, the server's
-    await Bun.sleep(100);
-    expect(await opens(inside)).toBe(true);
+    expect(await opens(inside)).toBe(false);
+    expect(await refusal(signIn(OLD))).toBeNull();
   });
 
   test('forty correct sign-ins at once all open, on a hash each of them would replace', async () => {

@@ -8,12 +8,13 @@ import { join } from 'node:path';
 import { stringField } from '@ultimat3/core';
 import { readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
-import { startedOf } from './dev-lock-identity';
+import { reusedPid, startedOf } from './dev-lock-identity';
+import { dropPresence, type LockedHost, pidsAreHere, readLockedHost } from './dev-lock-presence';
 
 /** Where the running dev server records itself, inside the state directory it already owns. */
 export const DEV_LOCK_FILE = 'dev.lock';
 
-export interface DevLock {
+export interface DevLock extends LockedHost {
   readonly pid: number;
   readonly port: number;
   readonly url: string;
@@ -72,6 +73,7 @@ export const parseLock = (raw: string): DevLock | null => {
         ? { supervisor: { pid: supervisor.pid, ...startTime(supervisor) } }
         : {}),
       ...(value.waiting === true ? { waiting: true } : {}),
+      ...readLockedHost(value),
       ...(typeof dir?.path === 'string' && typeof dir.id === 'string'
         ? { dir: { path: dir.path, id: dir.id } }
         : {}),
@@ -145,7 +147,11 @@ export const writtenLock = (stateDir: string): DevLock | undefined => {
  * Whether the lock still names this process. `.x` may be deleted under a running `x dev`, and the
  * next one's lock lies there then: it is not this process's to stamp, hand over or remove.
  */
-export const holdsLock = (stateDir: string): boolean => writtenLock(stateDir)?.pid === process.pid;
+export const holdsLock = (stateDir: string): boolean => {
+  const lock = writtenLock(stateDir);
+  // Two containers of one image number their processes alike.
+  return lock?.pid === process.pid && pidsAreHere(lock);
+};
 
 /**
  * The lock a LIVE `x dev` holds on this state directory, or `undefined` — for a command that must
@@ -154,8 +160,18 @@ export const holdsLock = (stateDir: string): boolean => writtenLock(stateDir)?.p
  */
 export const liveDevLock = (stateDir: string): DevLock | undefined => {
   const lock = writtenLock(stateDir);
-  return lock !== undefined && isProcessAlive(lock.pid) ? lock : undefined;
+  return lock !== undefined && pidsAreHere(lock) && isProcessAlive(lock.pid) ? lock : undefined;
 };
+
+/**
+ * Whether a process `lock` names runs here: itself, or the supervisor it names. Its pid is one of
+ * this numbering, alive, and not handed to another process since.
+ */
+export const runsHere = async (
+  lock: DevLock,
+  named: LockedProcess = lock,
+  alive: (pid: number) => boolean = isProcessAlive,
+): Promise<boolean> => pidsAreHere(lock) && alive(named.pid) && !(await reusedPid(named));
 
 /** A sibling of the lock, unique to this process and call, where its bytes are staged. */
 export const stagingPath = (path: string): string =>
@@ -202,10 +218,13 @@ export const handOver = (stateDir: string, held: DevLock): void => {
  * the real one.
  */
 export const clearLock = (stateDir: string): void => {
-  if (!holdsLock(stateDir)) return;
   try {
-    unlinkSync(lockPath(stateDir));
+    if (holdsLock(stateDir)) unlinkSync(lockPath(stateDir));
   } catch {
     // Never written, already removed, or removed by a concurrent shutdown. Nothing to report.
+  } finally {
+    // After the lock: one still there and held by nobody is another container's to clear and claim,
+    // and the unlink above would then remove the claim it made.
+    dropPresence(stateDir);
   }
 };

@@ -23,6 +23,7 @@ export {
   scopeClasses,
   stripCharset,
 } from './css-modules';
+export { clearDeclaredIslands } from './island';
 export type { WaitingVisitors } from './kept-render';
 export { keptFlight, renderKept, waitingVisitor } from './kept-render';
 // ---- the two Bun loaders: `.tsx` → the server JSX factory, `.scss` → css + a class map ----------

@@ -328,13 +328,13 @@ export function modalController(
       if (history === 'push') win.history.pushState(state, '', url);
       else win.history.replaceState(state, '', url);
     }
-    await runScripts(headScripts, ran, (fresh) => {
+    // Closed, or another page in its place.
+    const onScreen = (): boolean => content.some((node) => node.isConnected);
+    await runScripts(headScripts, ran, onScreen, (fresh) => {
       doc.head.append(fresh);
       head.add(fresh);
     });
-    await runScripts([...open.querySelectorAll('script')], ran, (fresh, inert) =>
-      inert.replaceWith(fresh),
-    );
+    await runScripts([...open.querySelectorAll('script')], ran, onScreen);
   };
 
   return {

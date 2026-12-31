@@ -44,15 +44,26 @@ export interface RedisPublisherLike {
 export const PUBLISHER_CONNECT_WAIT_MS = 1_000;
 
 /**
- * How long one SUBSCRIBE or UNSUBSCRIBE may hold the lane. A command sent on a socket that died
- * under it never answers, and unbounded it stalled every resubscribe queued behind it: a replica
- * that never dropped what it held. A healthy server answers in single milliseconds.
+ * How long one command may go unanswered. A SUBSCRIBE or UNSUBSCRIBE sent on a socket that died under
+ * it never answers, and unbounded it stalled every resubscribe queued behind it: a replica that never
+ * dropped what it held. A PUBLISH a paused server takes and never answers held the bust, and with it
+ * the action whose write had committed. A healthy server answers in single milliseconds.
  */
 export const PUBSUB_COMMAND_TIMEOUT_MS = 1_000;
 
 /** 250 ms doubling to 10 s, full jitter: a refused resubscribe is asked again, never in lockstep. */
 const defaultResubscribeRetryMs = (attempt: number): number =>
   backoffDelay({ attempt, base: 250, max: 10_000, jitter: 'full' });
+
+/** What a command that went unanswered leaves behind, and what an operator runs about it. */
+const LANE = {
+  leaves: 'the next subscriber command was sent',
+  fix: 'redis-cli -u "$REDIS_URL" CLIENT LIST TYPE pubsub — a resubscribe is retried on its own once the server answers',
+};
+const PUBLISH = {
+  leaves: 'the other replicas may not have heard this bust yet',
+  fix: 'redis-cli -u "$REDIS_URL" --latency — the bust is published again with the next one Redis answers, or when the connection is back',
+};
 
 const timeoutSchedule: Scheduler = (fn, ms) => {
   const handle = setTimeout(fn, ms);
@@ -136,14 +147,14 @@ export function redisPubSub(options: RedisPubSubOptions): InvalidationBus {
     return run;
   };
   /** `command` answered, or refused once its deadline passes; a late answer changes nothing. */
-  const bounded = <T>(command: string, run: () => Promise<T>): Promise<T> =>
+  const bounded = <T>(command: string, run: () => Promise<T>, unanswered = LANE): Promise<T> =>
     new Promise<T>((resolve, reject) => {
       const cancel = schedule(() => {
         reject(
           new CacheDriverUnavailableError({
             driver: 'redis',
-            cause: `${command} on the pub/sub connection did not answer within ${String(PUBSUB_COMMAND_TIMEOUT_MS)} ms; the next subscriber command was sent`,
-            fix: 'redis-cli -u "$REDIS_URL" CLIENT LIST TYPE pubsub — a resubscribe is retried on its own once the server answers',
+            cause: `${command} on the pub/sub connection did not answer within ${String(PUBSUB_COMMAND_TIMEOUT_MS)} ms; ${unanswered.leaves}`,
+            fix: unanswered.fix,
           }),
         );
       }, PUBSUB_COMMAND_TIMEOUT_MS);
@@ -262,7 +273,7 @@ export function redisPubSub(options: RedisPubSubOptions): InvalidationBus {
         });
         await waiting;
       }
-      await publisher.publish(subject, payload);
+      await bounded('PUBLISH', () => publisher.publish(subject, payload), PUBLISH);
     },
     async subscribe(subject, handler) {
       const held = handlers.get(subject) ?? new Set();

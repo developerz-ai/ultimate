@@ -5,7 +5,7 @@
 // that `??` guards nullish, `NaN` is not nullish, and every comparison against a non-finite bound
 // reads false — so `maxConnections: NaN` is a node that accepts without limit and says nothing.
 
-import { finiteOption } from '@ultimat3/core';
+import { finiteCount, finiteOption } from '@ultimat3/core';
 import { DEFAULT_HEARTBEAT_MS } from './client-heartbeat';
 
 const SUBJECT = 'the sync node';
@@ -43,6 +43,7 @@ export interface SyncNodeNumericOptions {
   readonly reauthenticateIntervalMs?: number | undefined;
   readonly maxFrameBytes?: number | undefined;
   readonly drainSpreadMs?: number | undefined;
+  readonly reauthFailureLimitMs?: number | undefined;
 }
 
 export interface SyncNodeBounds {
@@ -50,6 +51,8 @@ export interface SyncNodeBounds {
   readonly reauthenticateIntervalMs: number;
   readonly maxFrameBytes: number;
   readonly drainSpreadMs: number;
+  /** `undefined`: none, the default until the next major. */
+  readonly reauthFailureLimitMs: number | undefined;
 }
 
 export function syncNodeBounds(options: SyncNodeNumericOptions): SyncNodeBounds {
@@ -74,6 +77,10 @@ export function syncNodeBounds(options: SyncNodeNumericOptions): SyncNodeBounds 
       'drainSpreadMs',
       options.drainSpreadMs ?? DEFAULT_DRAIN_SPREAD_MS,
     ),
+    reauthFailureLimitMs:
+      options.reauthFailureLimitMs === undefined
+        ? undefined
+        : finiteCount(SUBJECT, 'reauthFailureLimitMs', options.reauthFailureLimitMs, 1),
   };
 }
 

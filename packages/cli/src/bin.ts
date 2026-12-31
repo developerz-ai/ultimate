@@ -52,17 +52,21 @@ if (Bun.argv[2] === 'dev') {
   const { devSupervision, superviseDev } = await import('./dev-supervisor');
   const supervision = devSupervision(Bun.argv.slice(2), Bun.env);
   if (supervision !== undefined) {
+    const cwd = cwdFromArgv(supervision.argv, process.cwd());
     process.exit(
       await superviseDev({
         bin: import.meta.path,
         argv: supervision.argv,
         env: Bun.env,
+        claim: async (argv) => {
+          const { claimAhead } = await import('./dev-lock-ahead');
+          return claimAhead({ argv, env: Bun.env, cwd });
+        },
         nextSave: async (stopped) => {
           const [{ nextSave }, { requireAppRoot }] = await Promise.all([
             import('./dev-next-save'),
             import('./app-root'),
           ]);
-          const cwd = cwdFromArgv(supervision.argv, process.cwd());
           return nextSave(requireAppRoot('dev', cwd).dir, stopped);
         },
       }),

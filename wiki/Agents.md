@@ -65,9 +65,10 @@ The framework ships no default model and no catalogue row (25.0.0): every id is 
 | How do I make one agent call another agent? | List it in the caller's `tools`. An agent **is** an action, so it needs nothing else → [An agent is a tool of another agent](#an-agent-is-a-tool-of-another-agent) |
 | How do I cancel an agent run when the user closes the tab? | `ctx.signal`. Over HTTP it fires on the **request deadline** or a **closed tab**, the two joined by `AbortSignal.any` `As of 2026-11` → [Cancellation](#cancellation) |
 | How do I run an agent over 2 million rows without blowing my budget? | `backfill()` for the sweep, `hive()` or `agentJob()` per page, `budget.tokensPerRun` on both, and a shared `BudgetStore` for the fleet-wide ceiling → [Millions of rows](#millions-of-rows) |
-| Do agent tool calls run in parallel? | Yes — every tool of **one turn**, concurrently and unbounded. Turns themselves are serial → [Tools of one turn run concurrently](#tools-of-one-turn-run-concurrently) |
+| Do agent tool calls run in parallel? | Yes — every tool of **one turn**, concurrently, at most `maxToolConcurrency` (default 8) at once. Turns themselves are serial → [Tools of one turn run concurrently](#tools-of-one-turn-run-concurrently) |
 | How do I stop paying full price for the same long prompt every turn? | Nothing — `agent()` asks the provider to cache each turn's prefix by default. Put text every run shares in `system().stable` → [Provider prompt caching](#provider-prompt-caching) |
 | What stops an agent that loops, or hangs, with nobody watching? | `maxRepeatedToolCalls` (default 3) and `deadlineMs` → [Unattended runs](#unattended-runs) |
+| How does an agent wait days for a person's answer? | `inProcessTool({ defer: true })`: the run ends with a signed handle, and `.continue(input, { transcript, toolResults })` answers the call → [A tool answered later](#a-tool-answered-later-defer) |
 | How do I show progress while an agent is thinking? | Ask its route for `accept: text/event-stream`: each turn's `text`, `tool_call`, `tool_result` and `turn` arrive as chunks, then `done`. Server-side, `onTurn` → [Progress](#progress-onturn) |
 
 ## A worked example
@@ -173,7 +174,7 @@ An unknown tool name answers `unknown tool: <name>` as an error result rather th
 
 `mcpConfirmations({ tools: ['refundOrder'], … })` gates that name wherever it is called from: over MCP, and from `agent({ tools: [refundOrder] })`. The order is the tool's policy (actor half), then the gate, then `invoke`, so a caller the tool refuses outright opens no row.
 
-No new run outcome and no deferred tool. The call is a `tool_result` flagged `is_error`, `X_MCP_CONFIRMATION_PENDING`, carrying the id and what a caller does next:
+The run does not stop for it, which is what sets it apart from [a deferred tool](#a-tool-answered-later-defer). The call is a `tool_result` flagged `is_error`, `X_MCP_CONFIRMATION_PENDING`, carrying the id and what a caller does next:
 
 1. The model reports the pending confirmation through `output`. Give `output` a field for it.
 2. A person approves through the decision action (`view`, then `approve` with exactly the `arguments` it showed).
@@ -230,6 +231,63 @@ export const kbRead = inProcessTool({
 | Its refusals | an `UltimateError` it throws reaches the model as `{"error":{"code","cause","fix"}}` (row above). `cause` is cut to 1,000 characters and `fix` to 500 **before** it is serialised, so `maxToolResultChars` never cuts the JSON mid-string |
 | What a refusal must not say | the `cause` and `fix` you write are sent to the model's provider, which keeps every request. **Never put another tenant's data, a row's contents or SQL in them** — name the id the model passed and what to do instead. The framework cannot check this: it is the app's own text |
 | Withholding them | one tool: `inProcessTool({ discloseErrors: false })`. Every in-process tool of one agent: `agent({ discloseToolErrors: false })`. Either way the model reads the code and a fixed sentence, as it does for a projected tool |
+
+### A tool answered later (`defer`)
+
+`As of 2026-12`. The answer comes from outside the process: a person, a webhook, a build that takes an hour. Declare the tool with `defer: true` and no `execute`. A call to it **ends the run** as `X_AGENT_PARKED`; nothing is left running, and the handle is the whole wait.
+
+```ts
+import type { AgentAction, AgentParked } from '@ultimat3/ai';
+import { inProcessTool, parkedOf } from '@ultimat3/ai';
+import type { Ctx } from '@ultimat3/core';
+import { t } from '@ultimat3/schema';
+
+export const askEditor = inProcessTool({
+  name: 'askEditor',
+  description: 'Ask the editor one question.',
+  input: t.object({ question: t.string }),
+  defer: true,
+});
+
+type In = ReturnType<typeof t.object<{ topic: typeof t.string }>>;
+type Out = ReturnType<typeof t.object<{ title: typeof t.string }>>;
+declare const writer: AgentAction<In, Out>; // declared with tools: [askEditor]
+declare function savePark(topic: string, parked: AgentParked): Promise<void>;
+
+export async function write(ctx: Ctx, input: { topic: string }) {
+  try {
+    return (await writer.run(input, { ctx })).output;
+  } catch (error) {
+    const parked = parkedOf(error);
+    if (parked === undefined) throw error;
+    await savePark(input.topic, parked); // plain JSON: { transcript, pending: [{ id, name, input }] }
+    return undefined;
+  }
+}
+
+// Days later, in another process.
+export async function answered(ctx: Ctx, input: { topic: string }, parked: AgentParked, said: string) {
+  const toolResults = parked.pending.map(({ id }) => ({ toolUseId: id, content: said }));
+  return writer.continue(input, { transcript: parked.transcript, toolResults }, { ctx });
+}
+```
+
+| | |
+|---|---|
+| Beside other calls of the same turn | those run, once, and their results are in the handle. The resumed turn answers every call in the order the model made them |
+| The answers | one per pending call, by its `id`: all of them at once. An id the handle does not wait on, a missing one or one given twice is `X_AGENT_TRANSCRIPT_INVALID`, before anything is sent. `isError: true` tells the model it was refused |
+| `user` beside `toolResults` | optional: said after the results. A parked run cannot go on with a `user` turn alone: call a wait off by answering it |
+| An answer is a tool result | redacted, cut to `maxToolResultChars` and counted as one. It is a person's text in the model's prompt: nothing in it can name an actor |
+| The arguments | parsed by `input` before the run parks, and `pending[].input` is what the parse gave: defaults filled in, undeclared keys gone. Show and act on that. It is JSON, so a date is its text and a `Map` is empty; a parse JSON cannot write (a bigint) leaves the arguments as the model sent them. The transcript keeps the model's own. Arguments that fail read back to the model as `X_INPUT_INVALID`, and the run goes on |
+| Who may answer | whoever may continue the run: the agent's `policy` decides again, and the handle is bound to its tenant. Check that this person was the one asked in your own action |
+| Twice | the handle is data and can be continued twice. Take the row in a transaction before you call `.continue()` |
+| Limits | `maxTurns`, `tokensPerRun` and `costPerRun` go on from the handle; `deadlineMs` is per call, so the wait costs none. On the run's **last** turn it does not park: no turn is left to read an answer, and the run ends as `X_AGENT_MAX_TURNS` — or as `X_LLM_OUTPUT_INVALID`, when an earlier turn's answer had failed the `output` schema |
+| A handle too heavy to resume | the run does not park on what `.continue()` would refuse, a transcript over 2,000,000 characters above all: nobody is asked. The call reads as not answered, the run goes on, and the log says why (`ai.agent.not_parked`). Keep `compact` on for a run that can grow that long |
+| Cut off before it parked | a deadline, an abort or a drain that ends the turn first is that error, not a park: nobody was asked. Its handle tells the model so, and a `.continue()` with a `user` turn asks again |
+| The provider's cache | everything up to and including the turn that asked is sent back byte for byte. A provider forgets it after minutes, so a long wait pays the prefix once more |
+| A plain call | parks the same way and keeps **no** handle: `parkedOf(error)` is `undefined`. Use `.run()`, or `onCheckpoint`, whose event carries `pending` |
+| `agentJob()`, `hive()` | cannot wait: the park fails the job (`terminal`) or the member. Call `.run()` inside a `job()` of your own |
+| In an eval | the tool's double answers, and nothing parks |
 
 ## An agent is a tool of another agent
 
@@ -432,6 +490,8 @@ export const kbAgent = agent({
 
 **Reading it back.** `onTurn`'s `usage` carries `cacheReadTokens` and `cacheWriteTokens` per turn, `run` carries the running total (`run.usage`, `run.cost`), and the `agent.turn` span event carries `ultimate.llm.cache.read_tokens` / `ultimate.llm.cache.write_tokens`. A run whose later turns read nothing has an unstable prefix.
 
+`As of 2026-12`. A `0` means "no hit" only when the provider said so. `usage.unreported` names the counters it never stated (`['cacheReadTokens']`), on a turn, a run total and a bill alike, and the span event carries them as `ultimate.llm.cache.unreported`. Absent, both were reported.
+
 **What it costs.** `costOf` prices a read at the model row's `cacheReadPerMillion` (absent: 0.1x input) and a write at `cacheWritePerMillion` (absent: 1.25x input). A token budget (`tokensPerRun`, `tokensIn`, the gateway's actor and org ceilings) counts **every** token the provider processed — input, output, cache read and cache write, each as one — so caching lowers what a run costs, not how many tokens it is allowed. The pre-flight estimate prices the prompt as a cache write **only when a provider serving the model would actually mark the request** (an Anthropic model; not Gemini, OpenAI or an unknown host, whose estimate is what it was), and at the dearer of the write and input rates — so `costPerCall` holds on turn one.
 
 **One total.** Cost is computed exactly and rounded up once. `run.cost` is the run's usage summed and priced once. The ledger — `gateway.spent()`, and what `costPerCall` and every token ceiling are enforced against — sums the exact cost of every recorded call and rounds once when it is read, so for a run on the built-in providers the two agree. A `Provider` an app wrote that states no `costExact` is summed from its rounded `cost`, and can then read higher by under one minor unit per call.
@@ -474,7 +534,7 @@ export async function metered<T>(runId: string, run: () => Promise<T>): Promise<
 | Field | Meaning |
 |---|---|
 | `usage` | the four token counters, summed over every provider call of the run that **answered** |
-| `cost` | the price of `usage`, `Money`, rounded up once |
+| `cost` | the price of `usage`, `Money`, rounded up once to the currency's minor unit: `{ minor: 1, currency: 'USD' }`. Exact instead, with a `scale`, as soon as an answer from beneath the run is in it: a tool that asked another model, a `fallbackModels` model, anything under `meteredRun`. `{ minor: 250000, currency: 'USD', scale: 8 }` is a quarter of a cent, so never store `minor` without its `scale`; `roundUpCost(cost)` (`@ultimat3/ai`) is the amount in cents either way |
 | `calls` | how many calls answered |
 | `unsettled` | calls that were started and never reported usage — aborted by the caller or the deadline, cut mid-stream, failed in transport. **Their bill cannot be known**: a provider may charge for what it generated before the socket closed, and usage is the last thing a response carries. They are counted, never estimated, and their budget reservation is given back |
 
@@ -527,6 +587,7 @@ export async function writeThenFix(ctx: Ctx, problem: string): Promise<{ title: 
 | | |
 |---|---|
 | `.run(input, opts)` | the same action — policy, audit, rate limit, budget — resolving to `{ output, transcript, turns, usage }` |
+| `.continue(input, { transcript, toolResults, user? }, opts)` | resumes a **parked** run with the answers it waits for → [A tool answered later](#a-tool-answered-later-defer) |
 | `.continue(input, { transcript, user }, opts)` | appends ONE user turn and resumes the loop. `input` is the run's own input again (the policy and `system()` read it); `vars()` is not called and the prompt is not re-rendered — the transcript holds it. `user` is redacted like the prompt |
 | what is re-sent | the whole transcript, byte for byte, then the new turn. A provider has no session, so the tokens are sent again — but the prefix is the one the previous request cached, so it is read at the cache rate, and **no tool runs twice** |
 | thinking | `As of 2026-12`. On the Messages API the model's thinking blocks are kept in the transcript and sent back unchanged, ahead of the tool calls they led to. They are valid only under the system prompt and tools they were written under: when `system()` says something else by the time of the `.continue()` (a date), or a tool's description changed, they are left out and the run goes on. A transcript stored without them loads as before |
@@ -535,7 +596,7 @@ export async function writeThenFix(ctx: Ctx, problem: string): Promise<{ title: 
 | `deadlineMs`, `maxRepeatedToolCalls` | per call |
 | `usage`, `onTurn`'s `run` and `turn` | cumulative across continuations; `meta.billed` on a failure is the failed **call's** own bill |
 
-**The handle is signed data.** `AgentTranscript` is plain JSON that the app stores; treat it as opaque. It holds what the model was sent (already redacted), what the tools answered and the model's thinking — with `thinking: 'adaptive'` a readable summary, which no redactor has edited: an edited block is refused — so store it where tool results may live. Thinking that alone would take a handle over `MAX_TRANSCRIPT_CHARS` is left out of it. It also carries the run's own ceilings — `turns` and `usage` — so it is **signed**: an HMAC-SHA256 over its canonical bytes with the framework's signing secret (`ULTIMATE_CURSOR_SECRET`, under a label of its own), and **bound** to the agent (`id@version` of its prompt: a bumped prompt starts a new run), the model the run is on, the set of tool names the run was offered (every declared one unless [`offerTools()`](#per-run-picks-offertools-model-limits) narrowed it), and the tenant (`orgId`) of the actor it was written for. On the way back, before anything is loaded or spent, `.continue()` checks: at most `MAX_TRANSCRIPT_CHARS` (2,000,000) of JSON; the signature; each binding (a handle written for org A is refused for an actor of org B); then its shape — roles alternating, only the three block kinds a loop writes in `content` (thinking is kept beside it, not in it), every tool call answered by the next message, every tool call naming a tool the agent declares. Anything else is `X_AGENT_TRANSCRIPT_INVALID` (422, `terminal` for a job). An edited handle is therefore refused, not trusted: zeroing `usage`, lowering `turns`, rewriting a message or fabricating a tool result all break the signature. Rotating the secret invalidates stored handles. In production a process still on the shipped development key refuses `.continue()` and names `ULTIMATE_CURSOR_SECRET`; in development and test the development key signs. What the signature does not do: it does not make the transcript an authority — tools still run as `ctx.actor` under their own policies — and it does not stop a holder of a **valid** handle from continuing it, so store it per tenant like any other row.
+**The handle is signed data.** `AgentTranscript` is plain JSON that the app stores; treat it as opaque. It holds what the model was sent (already redacted), what the tools answered and the model's thinking — with `thinking: 'adaptive'` a readable summary, which no redactor has edited: an edited block is refused — so store it where tool results may live. Thinking that alone would take a handle over `MAX_TRANSCRIPT_CHARS` is left out of it. It also carries the run's own ceilings — `turns`, `usage`, and `cost` where a dearer model answered part of the run (`As of 2026-12`; a handle without it is priced from its tokens) — so it is **signed**: an HMAC-SHA256 over its canonical bytes with the framework's signing secret (`ULTIMATE_CURSOR_SECRET`, under a label of its own), and **bound** to the agent (`id@version` of its prompt: a bumped prompt starts a new run), the model the run is on, the set of tool names the run was offered (every declared one unless [`offerTools()`](#per-run-picks-offertools-model-limits) narrowed it), and the tenant (`orgId`) of the actor it was written for. On the way back, before anything is loaded or spent, `.continue()` checks: at most `MAX_TRANSCRIPT_CHARS` (2,000,000) of JSON; the signature; each binding (a handle written for org A is refused for an actor of org B); then its shape — roles alternating, only the three block kinds a loop writes in `content` (thinking is kept beside it, not in it), every tool call answered by the next message. Anything else is `X_AGENT_TRANSCRIPT_INVALID` (422, `terminal` for a job). An edited handle is therefore refused, not trusted: zeroing `usage`, lowering `turns`, rewriting a message or fabricating a tool result all break the signature. Rotating the secret invalidates stored handles. In production a process still on the shipped development key refuses `.continue()` and names `ULTIMATE_CURSOR_SECRET`; in development and test the development key signs. What the signature does not do: it does not make the transcript an authority — tools still run as `ctx.actor` under their own policies — and it does not stop a holder of a **valid** handle from continuing it, so store it per tenant like any other row.
 
 **A failed call leaves a handle too.** When `.run()` or `.continue()` throws after a provider answered, the error carries a signed handle — `transcriptOf(error)` — holding the transcript up to the request the failed turn was answering, with `turns` and `usage` counting everything the failed call was billed. **A job stores that handle, not the one it started with.** Continuing from the old handle forgets the failed call's spend: `maxTurns` and `budget.tokensPerRun` then count from the old figures, and only the actor and org ceilings bound the retries. A call aborted before it reported usage is not in the handle (its bill is unknown — `billedOf(error).unsettled`). A plain call keeps nothing and leaves no handle. **A handle cut inside a tool batch keeps every result the batch completed** (`As of 2026-11-19`; a throwing `onCheckpoint`, `X_AGENT_TOOL_LOOP`, the deadline or an abort): a completed call carries its real result, a call in flight when the run stopped is answered `Interrupted: … its outcome is unknown. Check whether it took effect before calling it again.`, and one never started `Not run: the run stopped before this call started.` — both `is_error`, so continuing never re-runs a tool that already charged. A failure before any tool started leaves the handle at the request, as before.
 
@@ -604,9 +665,11 @@ export async function review(ctx: Ctx, input: { postId: string }) {
 
 | Rule | Detail |
 |---|---|
-| the event | `{ turn, transcript, run }` — the same signed, bound handle `.run()` returns, so an edited or cross-tenant copy is refused by the same screen (`X_AGENT_TRANSCRIPT_INVALID`) |
+| the event | `{ turn, transcript, run, appended, pending? }` — the same signed, bound handle `.run()` returns, so an edited or cross-tenant copy is refused by the same screen (`X_AGENT_TRANSCRIPT_INVALID`) |
 | the second argument | the run's own `{ input, ctx }`, as `vars()` gets them: where the handle lives is the app's row, stored as tool results may be |
-| resuming | the existing `.continue(input, { transcript, user })`. `maxTurns`, `tokensPerRun` and `costPerRun` count from the handle; `deadlineMs` is per call |
+| resuming | the existing `.continue(input, { transcript, user })`; when the event carried `pending`, `.continue(input, { transcript, toolResults })`, one answer per call, for a `user` turn alone is then refused. `maxTurns`, `tokensPerRun` and `costPerRun` count from the handle; `deadlineMs` is per call |
+| `appended` | `As of 2026-12`. The messages this turn added, exactly as the model reads them: its text and tool calls, then the results, redacted and cut. A copy: hide a field in it and the run does not notice. For a live view or your own table; the prompt is not in it, and the last answer is what `.run()` returns. Always sent; its type is optional, for the events your own tests build |
+| `pending` | the calls a parked run waits on → [A tool answered later](#a-tool-answered-later-defer); absent for any other turn |
 | awaited; a throw fails the run | as `onTurn`'s: a checkpoint that silently stopped reads exactly like one that works |
 | cost | sealed only when declared; a run without the hook is byte-identical |
 | after a compaction | the next checkpoint holds the compacted messages and the signed `compacted` count |
@@ -692,7 +755,7 @@ onTurn: ({ turn, maxTurns, model, toolCalls, stopReason, usage, cost }) => {
 | `run.cost` / `run.costExact` | the run so far, priced once from the summed usage: 14 turns of 0.45 cents are 7 cents, not 14 |
 | `repairOf` | on a **repair turn** only: the schema issues of the previous turn's answer — what the model was told to fix before it produced this one |
 
-`llm()` has the same hook per provider call — `onCall({ attempt, model, provider, stopReason, usage, cost, costExact, repairOf, run })` — `attempt` 2 being its one repair turn. It is not called on a semantic-cache hit: nothing was sent.
+`llm()` has the same hook per provider call — `onCall({ attempt, model, provider, stopReason, usage, cost, costExact, repairOf, run })` — `attempt` 2 being its one repair turn. Attempts are answers held to `output`, not requests: one the provider takes back (`schema_enforcement_failed`) is sent once more inside its attempt, so a call makes four requests at most, all billed. It is not called on a semantic-cache hit: nothing was sent.
 
 **Cost is exact, and rounded once.** `exactCostOf(model, usage)` prices a call in micro-units of the currency's minor unit, in integers; `costOf` is that figure rounded up to the minor unit. A ledger (`gateway.spent()`, `BudgetLedger.report()`) sums the exact figures and rounds once when it is read (`cost`, with `costExact` beside it). A price below one minor unit per million tokens is a row with a `scale`: `inputPerMillion: { minor: 75, currency: 'USD', scale: 3 }` is $0.075 per million.
 
@@ -911,9 +974,11 @@ Similar prompts do not have similar answers once the answer depends on what `loo
 | `X_AGENT_DEADLINE` | the run outlived its declared `deadlineMs` | `deadlineMs: 300_000` on the agent, once a trace shows the run converging; otherwise lower `maxTurns` |
 | `X_AGENT_CONTEXT_EXHAUSTED` | the next request would not fit the model's context window and [compaction](#auto-compaction-compact) could not bring it under. Refused before it is sent — or after the provider refused it twice (`meta.refused`) | `compact: { at: 0.6, keepTurns: 2 }` on the agent; or lower `maxToolResultChars`, or a model with a larger `contextWindow` |
 | `X_AI_CONTEXT_OVERFLOW` | a provider refused a request as over the model's window (400/413 and its own wording). Never retried, `terminal` for a job; `agent()` compacts once and re-sends before it stops as `X_AGENT_CONTEXT_EXHAUSTED` | `compact: { at: 0.6, keepTurns: 2 }` on the agent; or a shorter prompt, or a model with a larger `contextWindow` |
+| `X_AGENT_PARKED` | the model called a deferred tool: the run ended to wait. Not a failure of the run, `terminal` for a job | store `parkedOf(error)`, then `.continue(input, { transcript, toolResults: [{ toolUseId, content }] })` |
+| `X_AI_PROVIDER_UNEXPECTED` | the provider ended a turn for a reason that left no usable answer, `meta.reason` naming it. `schema_enforcement_failed`: the model's tool call broke its strict schema, twice (the framework sent the request again once; both are billed), and a job ends there (`terminal`). For any other reason a job keeps its attempts | give the `output` or the tool's `input` schema a way to say "not there" (`.nullable()`), and have the template ask for the keys it names |
 | `X_LLM_OUTPUT_INVALID` | every turn's answer failed the `output` schema | describe the shape in the template and bump its version, or widen `output` |
 | `X_LLM_REFUSED` | the provider's classifiers declined; `stopDetails.category` names why | set `model:` to the more capable one the thrown `fix:` names, or edit the template and bump its version |
-| `X_LLM_TRUNCATED` | a turn hit `maxTokens` before finishing — read before the answer, so nothing truncated is ever validated or run. A tool call cut off mid-arguments is this code too, streamed or not | raise `maxTokens:` on the declaration, or drop fields from `output`. A model that reasons spends the same ceiling on reasoning: a measured 28,000-character answer used 12,954 output tokens |
+| `X_LLM_TRUNCATED` | a turn hit `maxTokens`, or filled the context window, before finishing — read before the answer, so nothing truncated is ever validated or run. A tool call cut off mid-arguments is this code too, streamed or not | raise `maxTokens:` on the declaration, or drop fields from `output`; for a full window, load less in `vars()`. A model that reasons spends the same ceiling on reasoning: a measured 28,000-character answer used 12,954 output tokens |
 | `X_AGENT_TRANSCRIPT_INVALID` | `.continue()` was handed a transcript that did not pass its screen | start a new `.run()` and store its transcript; pass back exactly the value returned, to the same agent and prompt version |
 | `X_LLM_TOOL_ARGUMENTS_INVALID` | the turn finished and a tool call's arguments are not JSON. Billed (`meta.billed`), recorded on the ledger, not retried by the gateway, `terminal` for a job | raise `maxTokens:` if the arguments were long, and shorten or split the string fields of that tool's input schema; to try once more, catch the code and re-enqueue deliberately |
 | `X_HIVE_EMPTY` | `split()` produced zero members | return at least one member input, or guard the call site |
@@ -928,6 +993,7 @@ Full list: [Error codes](Error-Codes).
 
 - `agent()` is a factory over `action()`. A new capability arrives as a factory over an existing primitive, never as a new kind of thing.
 - Tools are real `action()`s, each `mcp: { expose: true }`, each deciding its own calls with its own policy.
+- A deferred tool (`inProcessTool({ defer: true })`) ends the run; the signed handle is the only state, and only its own pending ids can be answered.
 - A tool in `mcpConfirmations({ tools })` waits for a person from an agent exactly as over MCP (`X_MCP_CONFIRMATION_PENDING`).
 - The actor is `ctx.actor`, read once. A model can never name the identity it acts as.
 - Structured output is the forced `respond` tool. There is no JSON mode and no second structured-output path.

@@ -1,7 +1,8 @@
 // The swap, step by step, over the fake DOM: what the head keeps and loses, stylesheets before the
 // swap and retired after it, islands disposed unless carried, a persisted element's attributes and
 // active item re-synced, scripts re-created so they run — once. Chrome proves the same end to end.
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
 import { FakeDocument, type FakeElement, h, routerHead } from './navigation-dom-fixture';
 import {
   documentHead,
@@ -88,6 +89,16 @@ describe('stylesheets', () => {
     expect(await loadStylesheets(dom(doc), ['https://app.test/b.css'], owned)).toBe(true);
     expect(await loadStylesheets(dom(doc), [], owned)).toBe(true);
   });
+
+  // Every later `refresh()` yields to a navigation in flight, so one that never ended stopped them all.
+  test('a sheet that never answers is a sheet that failed, once the wait is over', async () => {
+    const doc = new FakeDocument();
+    const hrefs = ['https://app.test/ok.css', 'https://app.test/stalled.css'];
+    expect(await loadStylesheets(dom(doc), hrefs, new WeakSet(), 5)).toBe(false);
+    expect(doc.head.querySelectorAll('link').map((l) => l.getAttribute('href'))).toEqual([
+      'https://app.test/ok.css',
+    ]);
+  });
 });
 
 describe('persisted elements', () => {
@@ -172,7 +183,7 @@ describe('runScripts', () => {
     await runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
       ran,
-      (fresh, inert) => inert.replaceWith(fresh),
+      () => true,
     );
     expect(doc.ran).toEqual(['/boot.js', 'hydrate()', '/fail.js']);
     expect([...ran].sort()).toEqual([
@@ -181,6 +192,98 @@ describe('runScripts', () => {
       'https://app.test/seen.js',
     ]);
     expect(body.querySelector('script[type="module"]')?.nonce).toBe('n0nce');
+  });
+});
+
+describe('runScripts, over a script that never answers', () => {
+  // The clock is the test's: what must not run before the deadline is asked for before it passes.
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const STALLED = 'https://app.test/stalled.js';
+  /** `scripts` put in the page and set running, over one tab's `ran`. */
+  const running = (scripts: FakeElement[], ran = new Set<string>()) => {
+    const doc = new FakeDocument();
+    const body = h('body', {}, scripts);
+    doc.documentElement.replaceChild(doc.adoptNode(body), doc.body);
+    const done = runScripts(
+      body.querySelectorAll('script') as unknown as HTMLScriptElement[],
+      ran,
+      () => true,
+    ).then(
+      () => 'done',
+      (error: unknown) => (error as DOMException).name,
+    );
+    return { doc, ran, done };
+  };
+  const microtasks = async (): Promise<void> => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+
+  test('nothing after it runs, before the deadline or past it, on its own page or the next to name it', async () => {
+    const page = () => [
+      h('script', { src: '/stalled.js', defer: '' }),
+      h('script', {}, 'needsBoot()'),
+    ];
+    const first = running(page());
+    await microtasks();
+    expect(first.doc.ran).toEqual(['/stalled.js']);
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await first.done).toBe('TimeoutError');
+    expect(first.doc.ran).toEqual(['/stalled.js']);
+    // Not asked for again: a browser joins the request that stalled, it does not send another.
+    const next = running(page(), first.ran);
+    await microtasks();
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await next.done).toBe('TimeoutError');
+    expect(next.doc.ran).toEqual([]);
+  });
+
+  test('an `async` one holds nothing up, and never stands in the queue of the ordered ones', async () => {
+    const { doc, done } = running([
+      h('script', { src: '/stalled.js', async: '' }),
+      h('script', { src: '/boot.js' }),
+      h('script', {}, 'after()'),
+    ]);
+    expect(await done).toBe('done');
+    expect(doc.ran).toEqual(['/stalled.js', '/boot.js', 'after()']);
+    // Chrome runs what is placed with `async = false` in order: behind a stalled one, never.
+    expect(doc.body.querySelectorAll('script[src]').map((script) => script.async)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  test('a page that needs the `async` one an earlier page left stalled does not run without it', async () => {
+    const first = running([h('script', { src: '/stalled.js', async: '' })]);
+    expect(await first.done).toBe('done');
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    await microtasks();
+    const next = running(
+      [h('script', { src: '/stalled.js' }), h('script', {}, 'needsIt()')],
+      first.ran,
+    );
+    await microtasks();
+    jest.advanceTimersByTime(NAVIGATION_TIMEOUT_MS);
+    expect(await next.done).toBe('TimeoutError');
+    expect(next.doc.ran).toEqual([]);
+  });
+
+  test('the next page waits for one it names too, still on its way from the page before', async () => {
+    const first = running([h('script', { src: '/stalled.js' })]);
+    await microtasks();
+    expect([...first.ran]).toEqual([STALLED]);
+    const next = running(
+      [h('script', { src: '/stalled.js' }), h('script', {}, 'needsBoot()')],
+      first.ran,
+    );
+    await microtasks();
+    expect(next.doc.ran).toEqual([]);
+    const boot = first.doc.body.querySelector('script') as FakeElement;
+    boot.onload?.();
+    expect(await next.done).toBe('done');
+    // Asked for once, and its dependent only after it.
+    expect(next.doc.ran).toEqual(['needsBoot()']);
   });
 });
 
@@ -200,7 +303,7 @@ describe('runScripts over a streamed document', () => {
     await runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
       new Set(),
-      (fresh, inert) => inert.replaceWith(fresh),
+      () => true,
     );
     expect(doc.ran).toEqual([REVEAL_BODY, 'runtime()', REVEAL_CALL, 'hole-runtime()']);
     expect(body.querySelector('script[async]')?.getAttribute('type')).toBe('module');

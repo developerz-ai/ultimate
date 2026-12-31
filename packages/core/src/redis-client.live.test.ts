@@ -22,7 +22,9 @@ async function until(ready: () => Promise<boolean> | boolean, limitMs: number): 
 
 describe.skipIf(!hasRedis)('live · redisClient · a killed connection', () => {
   // A path of its own, so this file's client is not one another suite in the process holds.
-  const target = `${url ?? ''}/0`;
+  // Memoised per URL and closed at the end, so each run names its own (`?run=`, ignored by the
+  // server): a repeated run was handed the closed one.
+  const target = `${url ?? ''}/0?run=${crypto.randomUUID()}`;
   // Built on first use, never in the describe body: `describe.skipIf` still runs that body, and an
   // empty URL throws `Invalid URL format` before the skip applies (CI's coverage run strips it).
   let opened: Bun.RedisClient | undefined;
@@ -48,7 +50,8 @@ describe.skipIf(!hasRedis)('live · redisClient · a killed connection', () => {
       () => expect.unreachable('a command on a killed connection answered instead of refusing'),
       (error: unknown) => error,
     );
-    expect(performance.now() - started).toBeLessThan(50);
+    // At once, never a dial timeout later (1 s): a busy machine takes longer than 50 ms.
+    expect(performance.now() - started).toBeLessThan(800);
     expect((refusal as { code?: unknown }).code).toBe('ERR_REDIS_CONNECTION_CLOSED');
 
     await until(

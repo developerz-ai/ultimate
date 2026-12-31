@@ -115,9 +115,10 @@ describe('writeWherePlan', () => {
     }
     expect(refused).toBeUltimateError('X_WRITE_UNFILTERED');
     expect(String((refused as { cause: string }).cause)).toContain('userId');
-    expect(String((refused as { fix: string }).fix)).toContain(
-      'ww_likes.where({ userId }).deleteAll()',
-    );
+    // The filter to put right and the rest of the chain, never a delete by `userId` alone.
+    const { fix } = refused as { fix: string };
+    expect(fix).toStartWith('db.ww_likes.where(…).where({ userId })   # where(…) is the rest');
+    expect(fix).not.toContain('deleteAll');
     // An `in` with no list is the same bug.
     expect(() =>
       writeWherePlan(likes, {}, { where: [{ ...inUsers, value: undefined }] }, 'updateWhere'),

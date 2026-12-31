@@ -137,6 +137,38 @@ test('a normal render returns both parts, inlined, with no token names leaked', 
   expect(rendered.html).not.toContain('var(--');
 });
 
+test('a link is an underlined anchor in the reading flow, in both parts and both schemes', () => {
+  const reset: RenderableMail<Payload> = {
+    ...normalMail,
+    template: ({ data }) => [
+      blocks.button('test.render.cta', data.url),
+      blocks.link('test.render.notYou', 'mailto:help@example.test?subject=not%20me', {
+        name: data.name,
+      }),
+    ],
+  };
+  registerCatalog(
+    'en',
+    loadCatalog({ test: { render: { notYou: 'It was not me, {name} & co' } } }),
+  );
+  const payload = { name: 'Ada', url: 'https://example.test/report' };
+  const { html, text, misses } = renderMail(reset, payload, options);
+  expect(misses).toEqual([]);
+  const [link] = html.match(/<a [^>]*mailto:[^>]*>[^<]*<\/a>/) ?? [];
+  expect(link).toContain('>It was not me, Ada &amp; co</a>');
+  expect(link).toContain('text-decoration:underline');
+  expect(link).toContain(`color:${MAIL_TOKENS.linkText.light}`);
+  // The page has one button, and this is not it.
+  expect(html.match(/<a data-x="btn"/g)).toHaveLength(1);
+  // The role `darkModeCss` recolours: left out, the light blue stays on the dark card.
+  expect(link).toContain('data-x="a"');
+  expect(html).toContain(`[data-x="a"]{color:${MAIL_TOKENS.linkText.dark}!important}`);
+  expect(text).toContain('It was not me, Ada & co: mailto:help@example.test?subject=not%20me');
+
+  const unsafe = { ...reset, template: () => [blocks.link('test.render.cta', 'javascript:x')] };
+  expect(renderMail(unsafe, payload, options).html).toContain('href="#"');
+});
+
 test('interpolated values are HTML-escaped in the html part', () => {
   const rendered = renderMail(
     normalMail,

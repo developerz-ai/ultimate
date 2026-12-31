@@ -91,6 +91,19 @@
     "outOfRange": "Introdu o valoare între {min} și {max}",
     "mismatch": "Valorile nu se potrivesc"
   },
+  "money": {
+    "refused": {
+      "notText": "Scrie suma ca text.",
+      "noDigits": "Suma nu conține nicio cifră.",
+      "unexpectedMark": "„{mark}” nu face parte dintr-o sumă aici.",
+      "repeatedDecimalMark": "„{mark}” apare de două ori. Se scrie o singură dată, înaintea zecimalelor.",
+      "groupAfterDecimalMark": "„{mark}” separă miile și nu poate sta după separatorul zecimal.",
+      "misplacedGroupMark": "„{mark}” separă miile și nu se află acolo unde se termină miile.",
+      "secondSign": "„{mark}” este un semn în plus: parantezele fac deja suma negativă.",
+      "tooManyDecimals": "Cifre după separatorul zecimal: {digits}. Cel mult pentru această sumă în {currency}: {places}.",
+      "tooLarge": "Suma este prea mare."
+    }
+  },
   "auth": {
     "signIn": {
       "title": "Conectare",
@@ -239,6 +252,7 @@
       "row-missing": "Niciun rând nu are acest id.",
       "secret-required": "Valoarea este obligatorie: coloana este sigilată și nu are valoare implicită.",
       "action-not-applicable": "Acțiunea nu se aplică rândului în starea lui actuală.",
+      "amount-minor-units": "Această sumă a venit în unități minime, cum o trimite un formular deschis înaintea unei actualizări, și nu este un număr întreg de ele. Nu s-a salvat nimic: scrie-o cum o arată acum caseta, de exemplu {sample}.",
       "row-out-of-scope": "După această scriere, rândul ar ieși din rândurile pe care contul le poate vedea.",
       "batch-not-offered": "Acțiunea nu rulează pe o selecție de rânduri.",
       "row-changed": "Altcineva a modificat rândul după ce l-ai deschis. Valorile tale au fost păstrate peste rândul actual: verifică-le și salvează din nou."

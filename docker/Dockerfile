@@ -107,11 +107,10 @@ RUN bun run scripts/compile-x.ts --outfile /out/app \
 # ---------- runtime: distroless, non-root, no shell ----------
 # `cc-*` rather than `base-*`: a Bun single-file executable links against libstdc++, which base does
 # not carry. The header here claimed "roughly 80MB total" and no version of this image has ever been
-# that: `--compile` bakes the Bun runtime in, so `/app/x` alone is 92MB and the image measures
-# 184MB (`docker images`, linux/amd64, re-measured on the Bun 1.4 bump, `As of 2026-08-20`). It read
-# 104MB / 189MB on `oven/bun:1.3-slim`, and 104MB / 197MB when the 1.3 reversal was trialled on
-# 2026-08-27 — the runtime Bun bakes in is what moved, so this pair is re-measured whenever the
-# series above does, not carried forward.
+# that: `--compile` bakes the Bun runtime in, 161MB of it on 1.5.0, so `/app/x` alone is 192MB and
+# the image is 221MB unpacked (`docker export`, linux/amd64, `As of 2026-12-30`). `/app/x` was 92MB on
+# Bun 1.4 and 104MB on 1.3: the runtime is most of what moves, so the pair is re-measured whenever
+# the series above does, not carried forward.
 #
 # `-debian13`, and the digit is load-bearing: it must be the SAME Debian as the build stage above.
 # `oven/bun:1.5-slim` is trixie (glibc 2.41) and `cc-debian12` is bookworm (glibc 2.36), so a binary

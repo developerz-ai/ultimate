@@ -1,5 +1,6 @@
 // The sweep of `x_verifications` beside the requests that write the same rows, on two connections:
-// it waits for nobody, and a link mailed while it runs opens. Skips unless `TEST_DATABASE_URL` is set.
+// it waits for nobody, and a link mailed while it runs opens. And its plan, on a table large enough for
+// Postgres to choose one. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
@@ -14,7 +15,7 @@ import {
   untilBlocked,
 } from './live-database-fixture';
 import { sha256Hex } from './tokens';
-import { verificationsPurgeTarget } from './verification-purge';
+import { SQL_VERIFICATION_PURGE_BATCH, verificationsPurgeTarget } from './verification-purge';
 
 const DAY = 86_400_000;
 const executorOf = (client: DbClient): PgExecutor => ({
@@ -78,5 +79,67 @@ describe.skipIf(LIVE_URL === '')('live · the sweep beside requests for the same
     await issued;
     expect(await opens('old')).toBe(false);
     expect(await opens('new')).toBe(true);
+  });
+});
+
+describe.skipIf(LIVE_URL === '')('live · what a sweep with nothing due reads', () => {
+  const INDEX = 'x_verifications_expires_at_idx';
+  const [MARKS, LINKS] = [120_000, 30_000];
+  let database: LiveDatabase;
+  let client: PostgresClient;
+
+  beforeAll(async () => {
+    database = await liveDatabase('verify_plan');
+    client = database.connect('purge-plan', { max: 1 });
+    // The marks of joined members, long expired and kept, outnumber the links that still open: they only
+    // add up. Dated by the clock the sweep is handed, which under a test is not the server's.
+    const at = `timestamptz '${new Date(Date.now()).toISOString()}'`;
+    await client.execute(
+      raw(`insert into x_verifications (id, purpose, identifier, token_hash, expires_at)
+           select 'mark-' || i, 'member-invite:joined', 'm' || i, 'joined:' || i,
+                  ${at} - (i % 700 + 2) * interval '1 day'
+             from generate_series(1, ${MARKS}) i
+           union all
+           select 'link-' || i, 'password-reset', 'l' || i, md5(i::text),
+                  ${at} + (i % 1200) * interval '1 minute'
+             from generate_series(1, ${LINKS}) i`),
+    );
+    await client.execute(raw('analyze x_verifications'));
+  }, LIVE_SETUP_MS);
+  afterAll(async () => {
+    await database?.drop();
+  });
+
+  /** What one pass reads: the plan, and the rows it looked at and left. Nothing is due, so it deletes none. */
+  const passOver = async (on: DbClient): Promise<{ plan: string; left: number }> => {
+    const rows = await on.query<{ readonly 'QUERY PLAN': string }>({
+      text: `explain (analyze) ${SQL_VERIFICATION_PURGE_BATCH}`,
+      values: [Date.now(), DAY, 1_000],
+    });
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+    const left = [...plan.matchAll(/Rows Removed by Filter: (\d+)/g)];
+    return { plan, left: left.reduce((sum, [, count]) => sum + Number(count), 0) };
+  };
+
+  test('the index of the rows it may delete, and not one row of the table', async () => {
+    const { plan, left } = await passOver(client);
+    expect(plan).toContain(INDEX);
+    expect(plan).not.toContain('Seq Scan on x_verifications');
+    expect(left).toBe(0);
+    expect(await sweep(client)).toBe(0);
+  });
+
+  test('with no index the whole table is read, and with one that holds the marks every mark', async () => {
+    const without = await openTransaction(client, async (tx) => {
+      await tx.execute(raw(`drop index ${INDEX}`));
+      const none = await passOver(tx);
+      expect(none.plan).toContain('Seq Scan on x_verifications');
+      expect(none.left).toBe(MARKS + LINKS);
+      await tx.execute(raw(`create index ${INDEX} on x_verifications (expires_at)`));
+      await tx.execute(raw('analyze x_verifications'));
+      expect((await passOver(tx)).left).toBeGreaterThanOrEqual(MARKS);
+    });
+    await without.undo();
+    expect((await passOver(client)).left).toBe(0);
   });
 });

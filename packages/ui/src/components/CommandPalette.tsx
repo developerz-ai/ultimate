@@ -18,6 +18,7 @@ import { solid } from '../theme/solid-adapter';
 import styles from './CommandPalette.module.scss';
 import { type CommandPaletteItem, groupItems } from './command-palette-view';
 import { Kbd } from './Kbd';
+import { thunk } from './thunk';
 
 /** Every string the palette renders, already translated. */
 export interface CommandPaletteLabels {
@@ -72,6 +73,10 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
 
   /** Whether the list is drawn: loading, and nothing found, each show a line in its place. */
   const listed = (): boolean => props.loading !== true && props.items.length > 0;
+  const status = (): string => {
+    if (props.loading === true) return ui.t(UI_KEYS.loading);
+    return props.items.length === 0 ? props.labels.emptyText : '';
+  };
   const activeIndex = (): number => props.items.findIndex((item) => item.id === props.activeId);
 
   // The attribute is ALSO written imperatively: a JSX-bound `open` compiles to a property
@@ -185,13 +190,11 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           />
           <Kbd>{props.labels.escHint}</Kbd>
         </div>
-        {props.loading === true ? (
-          <p class={styles['empty']} role="status">
-            {ui.t(UI_KEYS.loading)}
-          </p>
-        ) : props.items.length === 0 ? (
-          <p class={styles['empty']}>{props.labels.emptyText}</p>
-        ) : (
+        {/* Always there: a region that arrives with its words in it is one few readers hear. */}
+        <p class={status() === '' ? undefined : styles['empty']} role="status">
+          {thunk(status)}
+        </p>
+        {listed() ? (
           <div
             id={listId}
             role="listbox"
@@ -218,7 +221,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
               );
             })}
           </div>
-        )}
+        ) : null}
       </div>
     </dialog>
   );

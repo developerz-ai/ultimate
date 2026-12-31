@@ -9,6 +9,7 @@ import {
   renderFixShellArg,
   UltimateError,
 } from '@ultimat3/core';
+import { HEADER_MISMATCH } from './wire';
 
 /**
  * How a call failed, apart from a tool's own `isError` (a SUCCESSFUL call reporting failure): no
@@ -31,7 +32,10 @@ export class McpRemoteRefusedError extends UltimateError {
     super({
       code: 'X_MCP_REMOTE_REFUSED',
       cause: `the remote MCP server "${input.server}" (${renderCauseValue(input.url)}) ${input.reason}`,
-      fix: `curl -sS -X POST ${renderFixShellArg(input.url, '<url>')} -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'   # then correct mcpTools({ url, auth })`,
+      fix:
+        input.rpcCode === HEADER_MISMATCH
+          ? 'await client.listTools()   // the list says which arguments this tool wants as headers: then call it again'
+          : `curl -sS -X POST ${renderFixShellArg(input.url, '<url>')} -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'   # then correct mcpTools({ url, auth })`,
       meta: {
         server: input.server,
         failure: input.failure,

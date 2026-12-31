@@ -330,16 +330,17 @@ alone. Every other Deployment rolled in the same apply and its new pods met an u
 An init container orders only the pod that carries it; the Job orders the release.
 
 **Since 24.0.0 the order is enforced, not advised.** Only `ROLE=migrate` (and `x db migrate`)
-applies the framework's own tables — `x_jobs`, `x_outbox`, `x_users` and the rest — in one
-transaction behind the migration advisory lock, with `lock_timeout` bounded at the migrate pool's
-3 s, and stamps the build on `x_jobs`' table comment. A `web`, `sync`, `worker`, `scheduler` or
-`replicator` pod on an external `DATABASE_URL` runs **no DDL**: it reads the stamp and refuses to
-boot with `X_FRAMEWORK_SCHEMA_UNAPPLIED` (`fix: x db migrate`) when its build is not there. Every
+applies the framework's own tables — `x_jobs`, `x_outbox`, `x_users` and the rest — one table
+per transaction behind the migration advisory lock, each statement waiting at most 500 ms for its
+table (`DDL_LOCK_TIMEOUT_MS`), and stamps the build on `x_jobs`' table comment. A `web`, `sync`, `worker`, `scheduler` or
+`replicator` pod on an external `DATABASE_URL` runs **no DDL**: it reads the stamp and, when its
+build is not there, waits unready, then exits with `X_FRAMEWORK_SCHEMA_UNAPPLIED` (`fix: x db migrate`;
+[how long](./07-deploy-contract.md#a-role-over-a-schema-that-is-behind)). Every
 pod used to run the DDL itself, so a pod start queued an `ACCESS EXCLUSIVE` `alter table` behind any
 open transaction and every enqueue in the fleet queued behind that. An old pod restarting mid-roll
 still boots — its build is further down the stamp — and one whose MAJOR differs from the newest
 applied build logs `ultimate framework major skew` and serves. A migrate that meets an open
-transaction fails in seconds with `X_FRAMEWORK_SCHEMA_FAILED` wrapping `X_DB_LOCK_TIMEOUT`; the
+transaction retries for about 25 s, then fails with `X_FRAMEWORK_SCHEMA_FAILED` wrapping `X_DB_LOCK_TIMEOUT`; the
 Job's `backoffLimit` retries it.
 
 Two failure modes worth inheriting rather than rediscovering:
@@ -455,7 +456,7 @@ This repo's `docker/helm/` sets all of this. The chart `x new` writes sets the s
 | Setting | Value | Why |
 |---|---|---|
 | `runAsNonRoot` / `runAsUser` | `true` / `65532` in **this repo's** chart; `true` / `1000` (plus `runAsGroup` and `fsGroup: 1000`) in the chart `x new` writes | each matches its own image (`As of 2026-10`): this repo's is distroless `nonroot`, 65532; a scaffolded app's is `oven/bun:1.5-alpine` with `USER 1000:1000`, the base image's `bun` user — one constant, `RUNTIME_UID` in [`scaffold-helm.ts`](../../packages/cli/src/templates/scaffold-helm.ts), read by both its Dockerfile and its chart. A hand-written manifest set reads the uid out of its own image (`docker run --rm <image> id -u`) rather than copying either number |
-| `readOnlyRootFilesystem` | `true` | with an `emptyDir` at `/tmp`, **and** `ULTIMATE_STATE_DIR=/tmp/x` in the release's Secret: as of 2026-09-23 a boot still creates `.x/` (the embedded-state directory) whenever any binding is embedded — `NATS_URL` unset is one — and `/app/.x` is on the read-only root (plan 101 slice 12 k narrows it to an embedded database or disk) |
+| `readOnlyRootFilesystem` | `true` | with an `emptyDir` at `/tmp`, **and**, for a release with no object storage (`S3_ENDPOINT` unset), `ULTIMATE_STATE_DIR=/tmp/x` in its Secret: the embedded database and the embedded disk live in `.x/`, and `/app/.x` is on the read-only root. With `DATABASE_URL` and `S3_ENDPOINT` set nothing creates it (`packages/cli/src/runtime-bindings.ts`) |
 | `allowPrivilegeEscalation` | `false` | — |
 | `capabilities.drop` | `[ALL]` | but see below |
 | `seccompProfile` | `RuntimeDefault` | — |

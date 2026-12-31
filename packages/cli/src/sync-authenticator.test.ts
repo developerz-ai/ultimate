@@ -8,7 +8,7 @@ import { dbUnavailable } from '@ultimat3/db';
 import { configureAuthenticator, MAX_CREDENTIAL_TTL_MS, resetAuthenticator } from '@ultimat3/http';
 import type { SyncGrant } from '@ultimat3/realtime/server';
 import { GrantBook, sweepGrants } from '@ultimat3/realtime/server';
-import { syncAuthenticator } from './sync-authenticator';
+import { reauthFailureLimit, syncAuthenticator } from './sync-authenticator';
 
 /** A fixed instant, so an expiry is a number this file can name rather than a range. */
 const NOW = 1_760_000_000_000;
@@ -76,6 +76,13 @@ describe('the sync node reads the app’s own authenticator', () => {
     });
     const grant = await syncAuthenticator('test', { clock: frozenClock(NOW) })?.(upgrade());
     expect(grant?.expiresAt).toBe(NOW + 60_000);
+  });
+
+  test('how long a socket outlives a failing authenticator is the app`s to declare, and none by default', () => {
+    configureAuthenticator(() => null);
+    expect(reauthFailureLimit()).toEqual({});
+    configureAuthenticator(() => null, { reauthFailureLimitMs: 900_000 });
+    expect(reauthFailureLimit()).toEqual({ reauthFailureLimitMs: 900_000 });
   });
 
   test('the grant expires, so the sweep that closes a revoked socket has something to find', async () => {

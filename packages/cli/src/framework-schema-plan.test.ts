@@ -132,6 +132,45 @@ describe('unit · nextSchemaStep', () => {
     ).toEqual([{ kind: 'drop-index', name: 'x_jobs_name_tenant_idempotency_live_idx' }]);
   });
 
+  const rename =
+    'alter index x_jobs_name_tenant_idempotency_live_idx rename to x_jobs_name_idempotency_live_idx';
+
+  test('on a large table an index is built beside the writes, in a step of its own', async () => {
+    const planned = async (ddl: string, sessionless = false) => {
+      await client.execute(raw('begin'));
+      try {
+        await client.execute(raw(ddl));
+        const catalog = await readFrameworkCatalog(client);
+        return [NONE, new Set([built])].map((ran) =>
+          nextSchemaStep({ catalog, stamped: true, ran, large: new Set(['x_jobs']), sessionless }),
+        );
+      } finally {
+        await client.execute(raw('rollback'));
+      }
+    };
+    const built = 'create index concurrently if not exists x_jobs_run_idx on x_jobs (run_id)';
+    const [first, again] = await planned('drop index x_jobs_run_idx');
+    expect(first?.map(({ text, beside }) => ({ text, beside }))).toEqual([
+      { text: built, beside: true },
+    ]);
+    // Sent, and there under no name all the same: once more as it always was, and never in a loop.
+    expect(again?.map(({ beside }) => beside)).toEqual([undefined]);
+    // Behind a transaction pooler there is no session to build it in.
+    const [pooled] = await planned('drop index x_jobs_run_idx', true);
+    expect(pooled?.map(({ beside }) => beside)).toEqual([undefined]);
+    // The one it replaces leaves in the step after, so no moment is without the rule.
+    const [swap] = await planned(rename);
+    expect(swap?.map(({ text }) => text.slice(0, 57))).toEqual([
+      'create unique index concurrently if not exists x_jobs_nam',
+    ]);
+    expect(
+      await planAfter(
+        rename,
+        'create index x_jobs_name_tenant_idempotency_live_idx on x_jobs (name)',
+      ),
+    ).toEqual([{ kind: 'drop-index', name: 'x_jobs_name_idempotency_live_idx' }]);
+  });
+
   test('a setting a hand reset, or changed, is written again', async () => {
     const expected: ReturnType<typeof targetOf>[] = [
       { kind: 'settings', table: 'x_jobs', settings: new Map([['fillfactor', 80]]) },

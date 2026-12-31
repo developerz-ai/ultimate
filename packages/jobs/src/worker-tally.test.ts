@@ -7,7 +7,9 @@ import type { JobExecution } from './execute-result';
 import { JOB_OUTCOME_LABELS } from './metrics';
 import { createWorkerTally } from './worker-tally';
 
-const attempt = (extra: Pick<JobExecution, 'outcome' | 'cancelled'>): JobExecution => ({
+const attempt = (
+  extra: Pick<JobExecution, 'outcome' | 'cancelled' | 'turnedRound'>,
+): JobExecution => ({
   ...extra,
   jobId: 'j',
   job: 'checkout',
@@ -21,6 +23,13 @@ test('a drained attempt is counted as interrupted, a cancelled run as nothing', 
   const tally = createWorkerTally();
   const untouched = tally.snapshot();
   tally.count(attempt({ outcome: 'interrupted', cancelled: true }));
+  expect(tally.snapshot()).toEqual(untouched);
+  // Nor one whose body threw as it was stopped: it kept the word for the throw.
+  tally.count(attempt({ outcome: 'dead-lettered', cancelled: true }));
+  tally.count(attempt({ outcome: 'retried', cancelled: true }));
+  // Nor one a cancel turned round: the attempt that undoes its steps ends the run.
+  tally.count(attempt({ outcome: 'retried', turnedRound: true }));
+  tally.count(attempt({ outcome: 'completed', turnedRound: true }));
   expect(tally.snapshot()).toEqual(untouched);
   tally.count(attempt({ outcome: 'interrupted' }));
   expect(tally.snapshot()).toEqual({ ...untouched, interrupted: 1 });

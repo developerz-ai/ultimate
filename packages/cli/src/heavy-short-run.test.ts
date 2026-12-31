@@ -1,5 +1,6 @@
 // The limit of a short run, on real processes: what it ends, what a killed wrapper leaves, and that no
 // wall clock moves it. Every process here is asked for by the pid it printed.
+// slow: real processes that ignore the stop are given their whole time before they are ended, in each kind of group.
 
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 // why: a temp ledger and the descriptor a command prints into; Bun ships neither primitive.
@@ -377,6 +378,7 @@ describe.skipIf(NO_FLOCK)('a short run started from a terminal', () => {
     const { CI: _ci, [HEAVY_HOLD_ENV]: _hold, ...rest } = Bun.env;
     for (const name of CI_RUNNER_ENV) delete rest[name];
     let screen = '';
+    let typedAt = 0;
     const run = Bun.spawn(
       ['bun', join(import.meta.dir, 'bin.ts'), 'heavy', 'run', '--short', '--', 'sh', '-c', script],
       {
@@ -388,12 +390,14 @@ describe.skipIf(NO_FLOCK)('a short run started from a terminal', () => {
           data(terminal, data) {
             const before = screen.includes('ready');
             screen += new TextDecoder().decode(data);
-            if (!before && screen.includes('ready')) terminal.write(keys);
+            if (before || !screen.includes('ready')) return;
+            typedAt = Date.now();
+            terminal.write(keys);
           },
         },
       },
     );
-    return { code: await run.exited, screen };
+    return { code: await run.exited, screen, typedAt };
   };
 
   test('the command has it: a prompt there is written, and what is typed is read', async () => {
@@ -413,7 +417,8 @@ describe.skipIf(NO_FLOCK)('a short run started from a terminal', () => {
     );
     expect(first).toBeGreaterThan(0);
     // One that is still there after the grace is sent another, as `handOff` says: a slow machine's.
-    expect(again.filter((at) => at - first < INTERRUPT_GRACE_MS)).toEqual([]);
+    // Counted from the key: that machine says the first late, and the other then seemed too early.
+    expect(again.filter((at) => at - run.typedAt < INTERRUPT_GRACE_MS)).toEqual([]);
     expect(run.code).toBe(5);
     const left = Number(/pid (\d+)\./.exec(run.screen)?.[1]);
     pids.push(left);

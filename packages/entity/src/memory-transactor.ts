@@ -49,20 +49,22 @@ export const memoryTransactor = (): Transactor => ({
     const outcome: MemoryOutcome = (outer && memoryOutcomeOf(outer)) ?? { value: 'open' };
     const undos: (() => void)[] = [];
     const commits: (() => void)[] = [];
-    let ended = false;
+    let ended: 'released' | 'rolled-back' | undefined;
     txCounter += 1;
     const id = `tx-${txCounter}`;
     const tx: Tx = {
       id,
       onRollback: (undo) => {
         if (outcome.value !== 'open') throw memoryTxClosed(id, outcome.value);
-        if (!ended) undos.push(undo);
+        if (ended === undefined) undos.push(undo);
         else outer?.onRollback(undo);
       },
       onCommit: (effect) => {
-        if (outcome.value === 'committed') runEffects([effect]);
-        else if (outcome.value === 'rolled-back') return;
-        else if (!ended) commits.push(effect);
+        // The root's commit, to come or past, is no commit of a savepoint rolled back in it.
+        if (outcome.value === 'rolled-back' || ended === 'rolled-back') return;
+        const committed = outcome.value === 'committed';
+        if (committed && outer === undefined) runEffects([effect]);
+        else if (!committed && ended === undefined) commits.push(effect);
         else outer?.onCommit?.(effect);
       },
     };
@@ -72,12 +74,12 @@ export const memoryTransactor = (): Transactor => ({
       result = await inMemoryJournal(tx, () => work(tx));
       settleScope(tx);
     } catch (error) {
-      ended = true;
+      ended = 'rolled-back';
       if (outer === undefined) outcome.value = 'rolled-back';
       for (const undo of undos.reverse()) undo();
       throw error;
     }
-    ended = true;
+    ended = 'released';
     if (outer === undefined) {
       outcome.value = 'committed';
       runEffects(commits);

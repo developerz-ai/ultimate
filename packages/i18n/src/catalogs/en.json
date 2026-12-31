@@ -90,6 +90,19 @@
     "outOfRange": "Enter a value between {min} and {max}",
     "mismatch": "Values don't match"
   },
+  "money": {
+    "refused": {
+      "notText": "Type the amount as text.",
+      "noDigits": "There are no digits in this amount.",
+      "unexpectedMark": "“{mark}” is not part of an amount here.",
+      "repeatedDecimalMark": "“{mark}” is there twice. It goes in once, before the decimals.",
+      "groupAfterDecimalMark": "“{mark}” separates thousands, and it cannot come after the decimal mark.",
+      "misplacedGroupMark": "“{mark}” separates thousands, and it is not where thousands end.",
+      "secondSign": "“{mark}” is one sign too many: the parentheses already make this amount negative.",
+      "tooManyDecimals": "Digits after the decimal mark: {digits}. The most this amount in {currency} takes: {places}.",
+      "tooLarge": "This amount is too large."
+    }
+  },
   "auth": {
     "signIn": {
       "title": "Sign in",
@@ -237,6 +250,7 @@
       "row-missing": "No row has that id.",
       "secret-required": "A value is required: this column is sealed and has no default.",
       "action-not-applicable": "This action does not apply to the row as it is now.",
+      "amount-minor-units": "This amount came in minor units, as a form opened before an update sends it, and is not a whole number of them. Nothing was saved: type it as this box shows it now, for example {sample}.",
       "row-out-of-scope": "The row this write would leave is outside the rows this account may see.",
       "batch-not-offered": "This action does not run over a selection of rows.",
       "row-changed": "Someone changed this row after you opened it. Your values are kept over the row as it is now: review them and save again."

@@ -38,6 +38,18 @@ export interface SecretComparePin {
  * every row in `data.counts`; no number below is a claim the command cannot check.
  */
 export const SECRET_COMPARE_PINS: Readonly<Record<string, SecretComparePin>> = {
+  'packages/jobs/src/job-batch.ts: key === claimed.idempotencyKey': {
+    // why: a batch that lists its own parent would wait for itself.
+    count: 1,
+    reason:
+      'Both are idempotency keys the app wrote for its own jobs, read inside the worker: a name to tell one job from another, and no caller times the answer.',
+  },
+  'scripts/lib/public-api-widened.ts: own(rows, ` specifier name `)?.code === current.hash': {
+    // why: the hash of a public type, from a file in this repository.
+    count: 1,
+    reason:
+      'A digest of an exported type as this public tree spells it, compared with the one a reviewed row names.',
+  },
   'packages/realtime/src/client-channels.ts: entry.state === nextState': {
     // why: channel membership status is public, not an OAuth state or credential.
     count: 1,

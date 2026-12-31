@@ -1,6 +1,6 @@
 // The shared tier's tag -> keys layout and every command that reads or writes it. A bucket is a
 // sorted set scored by when its member may be forgotten, so every write prunes the dead and a
-// bucket holds live keys only; a bust reads it in pages. One key per command, always: slot-local
+// bucket holds live keys only; a bust reads it in pages. One slot per command, always: local
 // on Redis Cluster and Dragonfly by construction, and plain commands the recording fake can hold.
 
 import { CacheDriverUnavailableError } from './errors';
@@ -29,13 +29,16 @@ const SWEEP_CONCURRENCY = 8;
  * The bucket's own lease, which only ever GROWS: a 60s member must not shorten a bucket a 1h member
  * is in, or that value key becomes unreachable by tag. `EXPIRE … GT` treats a key with no TTL as
  * infinite, so a fresh bucket would keep none — read-then-set inside a script covers both, with no
- * Redis 7. The prune bounds a bucket that is written; this lease removes one that is not.
+ * Redis 7. The prune bounds a bucket that is written; this lease removes one that is not. As many keys
+ * as share a slot.
  */
 export const REDIS_TAG_LEASE_SCRIPT = `
 local ttl = tonumber(ARGV[1])
-local current = redis.call('TTL', KEYS[1])
-if current < 0 or current < ttl then
-  redis.call('EXPIRE', KEYS[1], ttl)
+for _, key in ipairs(KEYS) do
+  local current = redis.call('TTL', key)
+  if current < 0 or current < ttl then
+    redis.call('EXPIRE', key, ttl)
+  end
 end
 return 1
 `.trim();

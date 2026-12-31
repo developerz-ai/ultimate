@@ -14,7 +14,12 @@ export interface Call {
   readonly sessionId?: string | undefined;
 }
 
-export type Answer = (call: Call) => Record<string, unknown> | undefined;
+type Result = Record<string, unknown> | undefined;
+/** A promise is an answer that comes late. */
+export type Answer = (call: Call) => Result | Promise<Result>;
+
+/** An answer that never comes: Chrome drops `Page.navigate`'s when the render process changes. */
+export const DROPPED: Record<string, unknown> = {};
 
 /** One browser on the other end of a transport: answers by method, emits events on demand. */
 export function fakeWire(answer: Answer = () => undefined) {
@@ -24,9 +29,11 @@ export function fakeWire(answer: Answer = () => undefined) {
     send(text) {
       const frame = JSON.parse(text) as Call & { id: number };
       calls.push({ method: frame.method, params: frame.params, sessionId: frame.sessionId });
-      queueMicrotask(() =>
-        handlers?.message(JSON.stringify({ id: frame.id, result: answer(frame) ?? {} })),
-      );
+      queueMicrotask(async () => {
+        const given = answer(frame);
+        const result = (given instanceof Promise ? await given : given) ?? {};
+        if (result !== DROPPED) handlers?.message(JSON.stringify({ id: frame.id, result }));
+      });
     },
     close: () => undefined,
     listen(next) {

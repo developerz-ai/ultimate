@@ -478,8 +478,17 @@
  * (`row-error.ts`). `cli/src/runtime-queue-release.ts`: split off its file.
  * Raised 1121 to 1122, measured 1122 (#2196): `action/src/idempotency-preflight.ts`,
  * reached through `invoke.ts`, selects which read-only `beforeEffects` refusals release a key.
+ * raised 1122 → 1146, measured 1146 (2026-12-31, the 33.5.0 sweep, metafile diff against main): jobs ×10, a
+ * batch of jobs waited for (`job-batch.ts`, `job-tally.ts`, `job-tally-pg.ts`, `errors-batch.ts`,
+ * `steps-draft.ts`, `steps-poll.ts`, `job-behind.ts`), what a retry drops (`requeue-steps.ts`,
+ * `driver-memory-requeue.ts`) and a failed attempt settled (`execute-failed.ts`). entity ×3: several measures
+ * per group (`aggregate-by.ts`, `pg-aggregate-by.ts`, `memory-aggregate-by.ts`). db ×6: an index a foreign key uses (`index-under-key.ts`, `key-swap.ts`), a pool
+ * after a failover (`pool-failover.ts`), whose fault a refused statement is (`statement-fix.ts`), an effect
+ * whose savepoint rolled back (`transaction-effects.ts`), a quiet `LISTEN` told from a dead one
+ * (`listen-proof.ts`). notify ×2: one tenant's key (`tenant-key.ts`), a purge in parts (`purge-batches.ts`).
+ * policy ×2: `signed-in.ts`, a scope with no value (`scope-closed.ts`). And `money/src/amount-refusal.ts`.
  */
-export const MIGRATE_CEILING = 1122;
+export const MIGRATE_CEILING = 1146;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

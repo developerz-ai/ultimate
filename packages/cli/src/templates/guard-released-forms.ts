@@ -85,6 +85,10 @@ export const RELEASED_GUARD_FORMS: Readonly<
     ['3hlkrki374cu4', 'warning'],
     ['x38xxb30kouk', 'warning'],
   ],
+  'hardcoded-secret': [
+    ['2yy35rfw2v4h7', 'warning'],
+    ['5rpys9lhn9md', 'warning'],
+  ],
   'image-dimensions': [
     ['1cfzth883qzt5', 'error'],
     ['1upoweaclyd8', 'error'],
@@ -392,6 +396,7 @@ export const RELEASED_GUARD_TEST_FORMS: Readonly<Record<string, readonly string[
   'fixture-in-image': ['1m1nc3yl674ip', '1r3kgbdpwsv1h'],
   'focus-visible': ['12c0rk3ljkx6q'],
   'frozen-clock-limit': ['2vahr8k2rvqvd', '3sji0vvyg420e', '3tluxnezpyd5q'],
+  'hardcoded-secret': ['1ipjwr77et99i'],
   'image-dimensions': ['3p4hkambgpb4j'],
   'image-excluded-import': ['2rripldpauffi'],
   'internal-href': ['2go8ckszr40zh', '30yj6m7mukl4i', '3e5gr6ix8bxsa'],

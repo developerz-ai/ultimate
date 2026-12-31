@@ -74,17 +74,31 @@ test.each([765432, '765432'])('a scalar rewritten to REDACTED lists replay paths
   });
 });
 
-test('rendered dates use their field paths and list replay masks', () => {
+test('rendered dates and bytes use their field paths and list replay masks', () => {
   redactValues([
     {
-      pattern: /^2041-02-03T04:05:06\.000Z$/g,
+      pattern: /^(?:2041-02-03T04:05:06\.000Z|\[41 bytes\])$/g,
       replace: REDACTED,
-      when: (_text, path) => path.length === 1 && path[0] === 'capturedDate',
+      when: (_text, path) => path.length === 1 && String(path[0]).startsWith('captured'),
     },
   ]);
   const date = new Date('2041-02-03T04:05:06Z');
-  expect(captureValue({ capturedDate: date, keptDate: date })).toEqual({
-    value: { capturedDate: REDACTED, keptDate: date.toISOString() },
-    masked: ['capturedDate'],
+  const capturedBytes = new Uint8Array(41);
+  expect(captureValue({ capturedDate: date, keptDate: date, capturedBytes })).toEqual({
+    value: { capturedDate: REDACTED, keptDate: date.toISOString(), capturedBytes: REDACTED },
+    masked: ['capturedDate', 'capturedBytes'],
+  });
+});
+
+test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes', () => {
+  const captured = captureValue({
+    big: 9_007_199_254_740_993n,
+    at: new Date(Number.NaN),
+    body: new Uint8Array(1_000_000),
+  });
+  expect(JSON.parse(JSON.stringify(captured.value))).toEqual({
+    big: '9007199254740993',
+    at: 'an invalid Date',
+    body: '[1000000 bytes]',
   });
 });

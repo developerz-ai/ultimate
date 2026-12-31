@@ -10,19 +10,32 @@ import { frameDocument } from './cdp-a11y-frame';
 import type { CdpArmInit, CdpWatchInit } from './cdp-arm';
 import { arm, armBrowser } from './cdp-arm';
 import { completeSession } from './cdp-complete';
+import type { DialogAnswerer } from './cdp-dialogs';
+import { dialogAnswerer } from './cdp-dialogs';
+import type { DownloadCatcher } from './cdp-download';
 import { downloadCatcher } from './cdp-download';
-import type { CdpBrowserLike, CdpFrameLike, CdpPageLike } from './cdp-port';
+import { nextPopup } from './cdp-popups';
+import type {
+  CdpBrowserLike,
+  CdpFrameLike,
+  CdpPageLike,
+  CompleteCdpBrowser,
+  CompleteCdpPage,
+} from './cdp-port';
 import {
   clearExpression,
   focusExpression,
   parseSnapshots,
   snapshotExpression,
 } from './cdp-snapshot';
+import { type TabBook, tabBook } from './cdp-tab-book';
 import { type ColorScheme, colorSchemeFeatures } from './color-scheme';
+import { ownSite } from './dialogs';
+import { documentReplaced, saysDocumentReplaced } from './document-replaced';
 import { browserUnreachable, pageCrashed } from './error-throws';
 import { parseKeyChord } from './key-chord';
 import { printOptionsOf } from './pdf-print';
-import type { ConsoleLine, NetworkEntry, PageError } from './rings';
+import type { ConsoleLine, NetworkEntry, NetworkRing, PageError } from './rings';
 import { boundedRing } from './rings';
 import type { SessionSnapshot } from './session-state';
 import type {
@@ -35,6 +48,7 @@ import type {
   ScrapeDownloadFile,
   ScrapeTarget,
 } from './target';
+import { untilStopped } from './until-stopped';
 
 export const CDP_DRIVER = 'puppeteer';
 
@@ -97,6 +111,13 @@ const escapedLiteral = (text: string): string =>
   text.replaceAll('<', '\\u003c').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
 
 /**
+ * Whether a page has no `localStorage`: Chrome's own error page, `about:blank`, a `data:` page, a
+ * document its site sandboxed. Merely naming it THROWS there, and a throw out of the page reads
+ * here as a browser that went away. Caught in the page, so a browser that is gone still fails.
+ */
+const NO_STORAGE = '(() => { try { return localStorage === null; } catch { return true; } })()';
+
+/**
  * `ringCapacity` was declared here, exported, read three lines into `cdpTarget` — and passed by
  * NOBODY: `driver-cdp.ts` constructs without it and no `BrowserOptions` or `ScrapeDefinition`
  * field reaches it, so an app could not set it at any distance. Deleted rather than threaded, the
@@ -105,16 +126,17 @@ const escapedLiteral = (text: string): string =>
  * `driver-parity.test.ts` exists to refuse. `DEFAULT_RING_CAPACITY` is the one bound.
  */
 /**
- * The verbs that start a download in a browser: a click, a key, a navigation. Each one marks the
- * download catcher, so `download()` answers the file THIS trigger produced. A read never marks,
- * nor does `evaluate` — a `document.title` read between a click and its `download()` would
- * otherwise drop the click's file.
+ * The verbs that start a download or open a tab: a click, a key, a navigation. Each one marks the
+ * tab book, so `download()` and `popup()` answer what THIS trigger produced. A read never marks, nor does `evaluate` — a `document.title` read between a click and
+ * its `download()` would otherwise drop the click's file.
  */
 const TRIGGER_VERBS: ReadonlySet<string> = new Set(['click', 'press', 'goto']);
 
 export interface CdpTargetInit extends CdpArmInit {
   /** Told of every top-level document any tab loads: `CdpWatchInit.onDocument`. */
   readonly onDocument?: CdpWatchInit['onDocument'];
+  /** The exit's own user and password: `CdpWatchInit.proxyAuth`. */
+  readonly proxyAuth?: CdpWatchInit['proxyAuth'];
   /**
    * Any launcher's page and browser — checked here, before anything is armed, for every verb the
    * target forwards to (`cdp-complete.ts`): a missing one is `X_SCRAPE_LAUNCHER_INCOMPLETE` now,
@@ -133,21 +155,42 @@ export interface CdpTargetInit extends CdpArmInit {
   readonly maxDownloadBytes?: number | undefined;
 }
 
+type CompleteInit = Omit<CdpTargetInit, 'page' | 'browser'> & {
+  readonly page: CompleteCdpPage;
+  readonly browser: CompleteCdpBrowser;
+};
+
+/** What every tab of one session shares: the browser is one, and so is what it did. */
+interface SharedByTabs {
+  readonly network: NetworkRing;
+  readonly downloads: DownloadCatcher;
+  readonly dialogs: DialogAnswerer;
+  readonly tabs: TabBook;
+}
+
 export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
   // First, before a listener or an interception is armed on a page that cannot serve the target.
-  const complete = completeSession(CDP_DRIVER, given.browser, given.page);
-  const init = { ...given, ...complete };
-  const console_ = boundedRing<ConsoleLine>();
+  const init = { ...given, ...completeSession(CDP_DRIVER, given.browser, given.page) };
   const network = boundedRing<NetworkEntry>();
+  const dialogs = dialogAnswerer(init.clock, CDP_DRIVER);
+  await dialogs.arm(init.page);
+  const { page, clock } = init;
+  const tabs = tabBook(page);
+  const downloads = downloadCatcher({ page, clock, tabs, maxBytes: init.maxDownloadBytes });
+  const target = await tabTarget(init, { network, downloads, dialogs, tabs });
+  const watch = { answer: dialogs.answer, tabs };
+  await downloads.arm(await armBrowser(init, network, downloads.capture, watch));
+  return target;
+}
+
+/** One tab: the page the session opened, or one a site opened from it (`popup()`). */
+async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<ScrapeTarget> {
+  const { network, downloads, dialogs, tabs } = shared;
+  const console_ = boundedRing<ConsoleLine>();
   const pageErrors = boundedRing<PageError>();
   const crashed: { value: string | undefined } = { value: undefined };
   await arm(init, { network, console: console_, pageErrors, crashed });
-  const downloads = downloadCatcher({
-    page: init.page,
-    clock: init.clock,
-    maxBytes: init.maxDownloadBytes,
-  });
-  await downloads.arm(await armBrowser(init, network, downloads.capture));
+  const site = ownSite(() => init.page.url());
   let pendingStorage: SessionSnapshot | undefined;
 
   const originOf = (url: string): string => {
@@ -166,7 +209,8 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
    * The origin has to MATCH: applying it to whatever page loaded first would write the site's
    * bearer token — `session-state.ts` says this is where most sites keep it — into a different
    * site's storage. A session whose origin is never visited simply keeps its storage, which is
-   * the same answer a browser gives.
+   * the same answer a browser gives. So does one whose origin answered with a sandboxed document:
+   * that page has no storage, and the next one may.
    */
   const applyPendingStorage = async (): Promise<void> => {
     const pending = pendingStorage;
@@ -177,19 +221,26 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
     // prototype and files no key, so a token stored under that legal name was never restored.
     // The pairs are the site's text, escaped before they become source code.
     const pairs = escapedLiteral(JSON.stringify(Object.entries(pending.storage)));
-    await init.page.evaluate(
-      `(() => { for (const [key, value] of ${pairs}) localStorage.setItem(key, value); })()`,
+    const written = await init.page.evaluate(
+      `(() => { if (${NO_STORAGE}) return false; for (const [key, value] of ${pairs}) localStorage.setItem(key, value); return true; })()`,
     );
+    if (written === false) pendingStorage = pending;
   };
 
   const live = (): void => {
     if (crashed.value !== undefined) throw pageCrashed(init.page.url());
   };
 
-  const guard = async <T>(what: string, run: () => Promise<T>): Promise<T> => {
+  const guard = async <T>(what: string, run: () => Promise<T>, inFrame = false): Promise<T> => {
     live();
     // Before the act, so a download it starts is stamped after this mark (`cdp-download.ts`).
-    if (TRIGGER_VERBS.has(what)) downloads.mark();
+    if (TRIGGER_VERBS.has(what)) {
+      tabs.mark(init.page);
+      downloads.mark(init.page);
+    }
+    // A tab the site opened is in front from then on, and Chrome delivers no click to the one
+    // behind it: the next `click()` on the opener hung until the watchdog ended the run.
+    await tabs.toFront(init.page);
     try {
       return await run();
     } catch (thrown) {
@@ -197,50 +248,56 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
       if (ended !== undefined) throw ended;
       live();
       if (isStructuralRefusal(thrown)) throw thrown;
+      // Between two documents nobody answers, and the browser is fine: `page-over-target.ts` asks
+      // a read again on this, and a caller of `evaluate()` is told what happened.
+      if (saysDocumentReplaced(thrown, inFrame)) {
+        throw documentReplaced(`${CDP_DRIVER} ${what}`, init.page.url(), thrown);
+      }
       throw browserUnreachable(`${CDP_DRIVER} ${what}`, thrown);
     }
   };
+  const frameGuard = <T>(what: string, run: () => Promise<T>): Promise<T> => guard(what, run, true);
 
   // The parent's, with every verb that addresses a DOCUMENT re-pointed at the frame's — the
   // spread is why each of those must be listed, or it silently acts on the parent.
   const frameTarget = (frame: CdpFrameLike, parent: ScrapeTarget): ScrapeTarget => ({
     ...parent,
     url: () => frame.url(),
-    content: () => guard('content', () => frame.content()),
+    content: () => frameGuard('content', () => frame.content()),
     query: (selector, options) =>
-      guard('query', async () =>
+      frameGuard('query', async () =>
         parseSnapshots(await frame.evaluate(snapshotExpression(selector, options))),
       ),
-    click: (selector) => guard('click', () => frame.click(selector)),
-    type: (selector, text) => guard('type', () => frame.type(selector, text)),
+    click: (selector) => frameGuard('click', () => frame.click(selector)),
+    type: (selector, text) => frameGuard('type', () => frame.type(selector, text)),
     // Listed even though `type` above already covers the pair a `fill` performs: `clear` is the
     // one verb with no port method, so it is the one an author of a new frame verb forgets. It was
     // forgotten — the spread handed the frame the PAGE's closure, so `frame.fill()` emptied the
     // parent document's same-named field and merely APPENDED to the frame's, which is how an
     // iframe'd login submits `oldUserNEWUSER` and passes its own offline test doing it.
     clear: (selector) =>
-      guard('clear', async () => {
+      frameGuard('clear', async () => {
         await frame.evaluate(clearExpression(selector));
       }),
     select: (selector, values) =>
-      guard('select', async () => {
+      frameGuard('select', async () => {
         await frame.select(selector, ...values);
       }),
-    evaluate: (expression) => guard('evaluate', () => frame.evaluate(expression)),
+    evaluate: (expression) => frameGuard('evaluate', () => frame.evaluate(expression)),
     // The PAGE's, listed rather than inherited so the next reader sees it was decided: a browser
     // has one keyboard, and the focused element — set with the frame's own `focus` below — is what
     // routes the chord into the frame's document.
     press: (chord) => parent.press(chord),
     frames: () => Promise.resolve([]),
     focus: (selector) =>
-      guard('focus', async () => {
+      frameGuard('focus', async () => {
         await frame.evaluate(focusExpression(selector));
       }),
     // The FRAME's document, through the page's own session: `Accessibility.getPartialAXTree` is
     // addressed by node, and `cdp-a11y-frame.ts` finds the frame's document node to scope the
     // query to. Twins — same name, same URL — are told apart by their place in the library's list.
     accessibility: (selector, max) =>
-      guard('accessibility', async () => {
+      frameGuard('accessibility', async () => {
         const twins = init.page
           .frames()
           .filter((other) => other.name() === frame.name() && other.url() === frame.url());
@@ -261,12 +318,23 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
     // Shared with every frame target below, through the spread: an exception is the PAGE's, and a
     // per-frame ring would hide a throw from an iframe behind whichever handle the caller held.
     pageErrors,
+    dialogs: dialogs.ring,
+    answerDialogs(answers): void {
+      site.chosen();
+      dialogs.choose(answers, site.now);
+    },
     url: () => init.page.url(),
     goto: (url: string, options: GotoOptions) =>
-      guard('goto', async () => {
-        await init.page.goto(url, { timeout: options.timeoutMs });
-        await applyPendingStorage();
-      }),
+      untilStopped(
+        () =>
+          guard('goto', () =>
+            site.going(async () => {
+              await init.page.goto(url, { timeout: options.timeoutMs });
+              await applyPendingStorage();
+            }),
+          ),
+        options.signal,
+      ),
     content: () => guard('content', () => init.page.content()),
     query: (selector, options) =>
       guard('query', async () =>
@@ -350,7 +418,17 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
     // `async`, so a crashed page REJECTS rather than throwing past a caller's `.catch()`.
     download: async (options): Promise<ScrapeDownloadFile> => {
       live();
-      return await downloads.next(options.timeoutMs, init.page.url());
+      return await downloads.next(init.page, options.timeoutMs, init.page.url(), options.signal);
+    },
+    // The wait OUTSIDE `guard()`, for `download`'s reason. The tab gets this session's rules, rings
+    // and answers, and is checked for every verb like the first one.
+    popup: async (options): Promise<ScrapeTarget> => {
+      live();
+      const opened = await nextPopup(tabs, init.page, init.clock, options);
+      return await guard('popup', async () => {
+        const { page } = completeSession(CDP_DRIVER, init.browser, opened);
+        return await tabTarget({ ...init, page }, shared);
+      });
     },
     frames: () =>
       guard('frames', () =>
@@ -366,16 +444,12 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
       ),
     session: () =>
       guard('session', async () => {
+        // `null` from a page that has no storage. The cookies and the client are the BROWSER's, so
+        // the HTTP leg is served whatever page is open.
         const storage = await init.page.evaluate(
-          '(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))))()',
+          `${NO_STORAGE} ? null : JSON.stringify(Object.fromEntries(Object.entries(localStorage)))`,
         );
         const agent = await init.page.evaluate('navigator.userAgent');
-        let origin = '';
-        try {
-          origin = new URL(init.page.url()).origin;
-        } catch {
-          origin = '';
-        }
         const jar = parse(cookieSchema, await init.browser.cookies());
         return {
           cookies: jar,
@@ -384,7 +458,8 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
           // `constructor`, and the schema refuses that name outright — see `browser-record.ts`.
           storage: browserRecord(JSON.parse(typeof storage === 'string' ? storage : '{}')),
           userAgent: typeof agent === 'string' ? agent : '',
-          origin,
+          // The origin whose storage this is, so none where there was none to read.
+          origin: storage === null ? '' : originOf(init.page.url()),
         };
       }),
     restore: (session: SessionSnapshot) =>

@@ -153,6 +153,13 @@ export const dropIndex = (name: string): string => `drop index ${identifier(name
 export const dropIndexConcurrently = (name: string): string =>
   `drop index concurrently if exists ${identifier(name).text};`;
 
+/** The same inside a transaction, for a swap that has to be one (`index-under-key.ts`). */
+export const dropIndexIfExists = (name: string): string =>
+  `drop index if exists ${identifier(name).text};`;
+
+export const renameIndex = (from: string, to: string): string =>
+  `alter index ${identifier(from).text} rename to ${identifier(to).text};`;
+
 /**
  * Whether Postgres could be backing this RECORDED index with a UNIQUE constraint rather than
  * holding it as an index of its own — which decides the only question `dropIndex` cannot answer.

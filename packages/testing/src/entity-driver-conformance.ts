@@ -8,6 +8,7 @@ import { isUltimateError } from '@ultimat3/core';
 import type { Driver, EntityCore } from '@ultimat3/entity';
 import { getEntity, registerEntity } from '@ultimat3/entity';
 import type { DriverCapability } from '@ultimat3/entity/adapter';
+import { holdTo } from './conformance-rule';
 import { ENTITY_DRIVER_CHECKS } from './entity-conformance-checks';
 import { CONFORMANCE_ENTRIES, probe, probes } from './entity-conformance-entities';
 import type { SharedExamples } from './shared-examples';
@@ -64,6 +65,11 @@ export interface EntityDriverCheck {
   readonly entities: readonly EntityCore[];
   /** Capabilities the check exercises. Undeclared by the subject: the refusal is the check. */
   readonly needs?: readonly DriverCapability[];
+  /**
+   * A rule a minor added: a driver an app wrote and proved before it is told, not failed, until the
+   * next major. `entity-driver-new-rules.test.ts` refuses a new check without it.
+   */
+  readonly addedInMinor?: true | undefined;
   run(run: EntityDriverRun): Promise<void>;
 }
 
@@ -119,16 +125,24 @@ export const runEntityDriverCheck = async (
 
 /** Generous: a SQL subject re-creates its tables per check, and one check writes 40,000 rows. */
 const CHECK_TIMEOUT_MS = 60_000;
+const SUITE = {
+  name: 'entityDriverConformance',
+  examples: 'an entity driver',
+  subject: 'entity driver',
+};
 
 export const entityDriverConformance: SharedExamples<
   EntityDriverSubject | Promise<EntityDriverSubject>
-> = sharedExamples('an entity driver', (subject) => {
+> = sharedExamples(SUITE.examples, (subject) => {
   for (const check of ENTITY_DRIVER_CHECKS) {
     test(
       check.name,
-      async () => {
-        await runEntityDriverCheck(check, await subject());
-      },
+      () =>
+        holdTo(
+          SUITE,
+          { ...check, run: (built: EntityDriverSubject) => runEntityDriverCheck(check, built) },
+          subject,
+        ),
       CHECK_TIMEOUT_MS,
     );
   }

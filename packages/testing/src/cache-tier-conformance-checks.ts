@@ -5,10 +5,13 @@
 import { expect } from 'bun:test';
 import type { CacheTier } from '@ultimat3/cache';
 import { tag } from '@ultimat3/cache';
-import { isUltimateError } from '@ultimat3/core';
+import { ctxOf, isUltimateError, runWithContext } from '@ultimat3/core';
+import { withPassingTime } from './conformance-elapse';
 
 export interface CacheTierCheck {
   readonly name: string;
+  /** A rule a minor added: a tier that breaks it is warned until the next major. */
+  readonly addedInMinor?: true | undefined;
   run(tier: CacheTier): Promise<void>;
 }
 
@@ -115,6 +118,31 @@ export const CACHE_TIER_CHECKS: readonly CacheTierCheck[] = [
       expect((await tier.invalidateTags([])).keys).toEqual([]);
       await tier.invalidateTags([tag(scopeOf().entity)]);
       expect(await survivors()).toEqual([one, two, feed]);
+    },
+  },
+  {
+    // Read from a request of its own: the memo holds an entry for its request, whatever the ttl.
+    // A tier that reads the process's clock takes `systemClock`, which this check moves.
+    name: 'an entry is a hit until its ttl has passed, and a miss after it',
+    addedInMinor: true,
+    async run(tier) {
+      const [short, long] = [scopeOf().key('short'), scopeOf().key('long')];
+      const held = (key: string): Promise<boolean> =>
+        runWithContext(ctxOf(), async () => (await tier.get(key)) !== undefined);
+      await withPassingTime(async ({ skip, pass }) => {
+        await tier.set(short, 'v', { ttlMs: 500 });
+        await tier.set(long, 'v', { ttlMs: 600_000 });
+        // From this request, where the memo holds it too: a tier that never took it is told here.
+        expect((await tier.get(short))?.value).toBe('v');
+        expect((await tier.get(long))?.value).toBe('v');
+        const onThisClock = await pass(500, async () => !(await held(short)));
+        expect(await held(short)).toBe(false);
+        expect((await tier.get(long))?.value).toBe('v');
+        // Nobody waits ten minutes for a server's: there the short one speaks for it.
+        if (!onThisClock) return;
+        skip(600_000);
+        expect(await held(long)).toBe(false);
+      });
     },
   },
   {

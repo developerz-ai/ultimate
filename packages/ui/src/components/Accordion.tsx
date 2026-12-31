@@ -6,6 +6,8 @@ import type { JSX } from '@solidjs/web';
 import { useId } from '../a11y';
 import { cx } from '../cx';
 import { iconChevronDown } from '../icons/glyphs/chevron-down';
+import { registeredSolidRuntime } from '../theme/runtime-slot';
+import type { Accessor } from '../theme/solid-adapter';
 import styles from './Accordion.module.scss';
 import type { AccordionSection } from './accordion-view';
 import { accordionOpenIds } from './accordion-view';
@@ -13,6 +15,8 @@ import type { HeadingLevel } from './heading-level';
 import { headingTag } from './heading-level';
 import { headingNode } from './heading-node';
 import { Icon } from './Icon';
+import { rowsOf } from './kept-rows';
+import { thunk } from './thunk';
 
 export interface AccordionItem extends AccordionSection {
   /** Already-translated section title. */
@@ -39,31 +43,35 @@ export interface AccordionProps {
 
 export function Accordion(props: AccordionProps): JSX.Element {
   const base = useId('accordion');
-  const open = accordionOpenIds(props.items, props.exclusive === true);
+  const rt = registeredSolidRuntime();
+  // Read once per change: an inline list builds every panel again each time it is asked for.
+  const items = rt === null ? () => props.items : rt.createMemo(() => props.items);
+  const open = accordionOpenIds(items(), props.exclusive === true);
   // Resolved once, so an off-scale level throws `X_UI_INVALID_VALUE` here as it always did.
   const heading = props.level === undefined ? undefined : headingTag(props.level);
 
-  return (
-    <div class={cx(styles['accordion'], props.class)}>
-      {props.items.map((item) => (
-        <details
-          id={`${base}-${item.id}`}
-          class={styles['section']}
-          name={props.exclusive === true ? base : undefined}
-          open={open.has(item.id)}
-          onToggle={(event) => props.onToggle?.(item.id, event.currentTarget.open)}
-        >
-          <summary class={styles['summary']}>
-            <Icon glyph={iconChevronDown} class={styles['marker']} size="sm" />
-            {heading === undefined ? (
-              <span class={styles['title']}>{item.title}</span>
-            ) : (
-              headingNode(heading, { class: styles['title'] }, () => item.title)
-            )}
-          </summary>
-          <div class={styles['panel']}>{item.panel}</div>
-        </details>
-      ))}
-    </div>
+  // A section keeps its node while it is listed: drawn again by a live title it shut on its reader,
+  // and `open` is what the FIRST paint says, the browser's and the reader's from then on.
+  const section = (item: Accessor<AccordionItem>, id: string): JSX.Element => (
+    <details
+      id={`${base}-${id}`}
+      class={styles['section']}
+      name={props.exclusive === true ? base : undefined}
+      open={open.has(id)}
+      onToggle={(event) => props.onToggle?.(id, event.currentTarget.open)}
+    >
+      <summary class={styles['summary']}>
+        <Icon glyph={iconChevronDown} class={styles['marker']} size="sm" />
+        {heading === undefined ? (
+          <span class={styles['title']}>{item().title}</span>
+        ) : (
+          headingNode(heading, { class: styles['title'] }, () => item().title)
+        )}
+      </summary>
+      <div class={styles['panel']}>{item().panel}</div>
+    </details>
   );
+  const sections = rowsOf(rt, (item: AccordionItem) => item.id, section);
+
+  return <div class={cx(styles['accordion'], props.class)}>{thunk(() => sections(items()))}</div>;
 }

@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { type Clock, isUltimateError, type UltimateError } from '@ultimat3/core';
 import { CacheTooLargeError } from './errors';
 import { estimateBytes, LruCache } from './lru';
+import type { CacheTag } from './tags';
 import { tag } from './tags';
 
 /** Manual clock: TTL tests must not depend on wall time. */
@@ -53,6 +54,59 @@ describe('LruCache byte budget', () => {
     expect(() => cache.set('big', filler(500))).toThrow(CacheTooLargeError);
     // The failed write must not corrupt accounting.
     expect(cache.stats().bytes).toBe(0);
+  });
+
+  // A million `null`s, "no such row", were 64 MiB by their text and over a gigabyte of process.
+  test('entries too small to weigh anything are bounded by what holding them costs', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    const fill = (tagsOf: (i: number) => readonly CacheTag[]): number => {
+      cache.clear();
+      for (let i = 0; i < 20_000; i += 1) cache.set(`k${i}`, null, { tags: tagsOf(i) });
+      return cache.stats().entries;
+    };
+    expect(fill(() => [tag('post')])).toBeLessThan(2_000);
+    // A row tag's bucket is a set of its own, so it costs more than one every entry shares.
+    expect(fill((i) => [tag('post', `${i}`)])).toBeLessThan(1_000);
+    expect(cache.get('k19999')).toBeDefined();
+    expect(cache.get('k0')).toBeUndefined();
+  });
+
+  test('an entry whose tags alone are over the allowance is refused, and nothing is evicted for it', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    cache.set('older', 1);
+    cache.set('list', 'before');
+    const rows = Array.from({ length: 2_000 }, (_, id) => tag('post', String(id)));
+    const refused = () => cache.set('list', 'after', { tags: rows });
+    expect(refused).toThrow('carries 2000 tags');
+    expect(cache.keys()).toEqual(['list', 'older']);
+    expect(cache.get('list')?.value).toBe('before');
+    // The allowance is the budget's, so a larger one takes it.
+    const larger = new LruCache({ maxBytes: 4 * 1024 * 1024, defaultTtlMs: 3_600_000 });
+    larger.set('list', 'after', { tags: rows });
+    expect(larger.get('list')?.value).toBe('after');
+  });
+
+  test('a deleted or replaced entry gives its bookkeeping back', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    for (let i = 0; i < 20_000; i += 1) {
+      cache.set('same', i, { tags: [tag('post', `${i}`)] });
+      cache.set(`gone${i}`, i);
+      cache.del(`gone${i}`);
+    }
+    expect(cache.stats().evictions).toBe(0);
+    expect(cache.stats().entries).toBe(1);
+  });
+
+  test('a tag list its caller goes on adding to takes out what it put in, and no more', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    const tags: CacheTag[] = [tag('post')];
+    cache.set('growing', 1, { tags });
+    tags.push(...Array.from({ length: 2_000 }, (_, id) => tag('user', String(id))));
+    expect(cache.get('growing')?.tags).toEqual([tag('post')]);
+    cache.del('growing');
+    // Taken off twice over, the allowance would hold twice as many.
+    for (let i = 0; i < 20_000; i += 1) cache.set(`k${i}`, null);
+    expect(cache.stats().entries).toBeLessThan(2_500);
   });
 
   test('entries expire on the injected clock, not wall time', () => {

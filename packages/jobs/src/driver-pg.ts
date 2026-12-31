@@ -22,10 +22,10 @@ import type {
   QueueDemand,
   QueueStats,
 } from './driver';
-import { DEFAULT_QUEUE, REQUEUEABLE_STATES } from './driver';
+import { DEFAULT_QUEUE } from './driver';
 import { pgClaim } from './driver-pg-claim-sql';
 import { SQL_QUEUE_DEMAND } from './driver-pg-demand-sql';
-import { pgEnqueueMany } from './driver-pg-enqueue-many';
+import { pgEnqueueMany, pgHolderIds } from './driver-pg-enqueue-many';
 import { SQL_ENQUEUE_AFTER, SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
 import { pgOperator } from './driver-pg-operator';
 import type { BackfillRow, JobRow, StepRow } from './driver-pg-rows';
@@ -69,9 +69,12 @@ import { DriverUnavailableError, JobDuplicateError, LeaseLostError } from './err
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
 import type { JobIntrospection } from './introspection';
 import { COUNTER_BUCKET_MS } from './introspection';
+import { pgBehind } from './job-behind';
 import { pgTenantJobs } from './job-status-pg';
+import { pgTally } from './job-tally-pg';
 import type { HeldLease, LeaseStore } from './leases';
 import { noQueueFix } from './no-queue';
+import { assertRequeueable } from './requeue-steps';
 import type { StepStore } from './steps';
 
 /** How often `enqueue` sends its insert before it calls a refusal an index fault, not a race. */
@@ -245,10 +248,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       // The one answer both drivers give an id nobody queued — it was `X_DRIVER_UNAVAILABLE`
       // here, from a driver that was answering perfectly well.
       if (current === undefined) throw new JobNotFoundError({ jobId, driver: 'pg' });
-      // Both refusals BEFORE anything is deleted or updated — a refused requeue changes nothing.
-      if (!REQUEUEABLE_STATES.has(current.state)) {
-        throw new JobNotRequeueableError({ jobId, state: current.state });
-      }
+      // Every refusal BEFORE anything is deleted or updated — a refused requeue changes nothing.
+      assertRequeueable(current, requeueOptions?.fromStep);
       const refuseTaken = async (): Promise<void> => {
         const params = [current.name, current.tenantId ?? null, current.idempotencyKey, jobId];
         const [holder] = await exec().query<{ id: string }>(SQL_JOB_LIVE_HOLDER, params);
@@ -257,13 +258,11 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       await refuseTaken();
       // ONE statement moves the row and drops its steps: nothing is deleted for a requeue that
       // did not land.
-      const rows = await exec().query<JobRow>(SQL_JOB_REQUEUE, [
-        jobId,
-        requeueOptions?.fromStep ?? null,
-      ]);
-      const row = rows[0];
+      const params = [jobId, requeueOptions?.fromStep ?? null, current.claim ?? 0];
+      const [row] = await exec().query<JobRow>(SQL_JOB_REQUEUE, params);
       if (row === undefined) {
-        // Read as finished and free a moment ago: an enqueue took the key, or another requeue the row.
+        // Read as finished and free a moment ago: an enqueue took the key, or another caller the row.
+        // Not asked again: that caller's retry may have run to its end by now, and this would be one more.
         await refuseTaken();
         throw new JobNotRequeueableError({ jobId, state: 'live' });
       }
@@ -294,6 +293,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     startStranded: (names, limit) => startStrandedPg(exec(), names, limit),
     introspect,
     tenantJobs: pgTenantJobs(exec),
+    tally: (ids) => pgTally(exec(), ids),
+    behind: (name, ids) => pgBehind(exec(), name, ids),
     async wake(queue) {
       await exec().query(SQL_WAKE, [JOBS_WAKE_CHANNEL, queue ?? '']);
     },
@@ -390,9 +391,10 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
     // One statement for the batch (`driver-pg-enqueue-many.ts`); `enqueue` for a row whose holder
     // settled between that statement and the read behind it.
     enqueueMany: (requests) => pgEnqueueMany(exec, clock, requests, (one) => driver.enqueue(one)),
+    holderIds: (requests) => pgHolderIds(exec(), requests),
 
     // Which statement, and its three kinds of answer row — `driver-pg-claim-sql.ts`.
-    claim: (claimOptions) => pgClaim(exec, clock, claimOptions),
+    claim: (claimOptions) => pgClaim(exec, clock, claimOptions, driver.steps.list),
 
     // `ack` and `nack`: each answers whether it landed, and one that ends a run starts the edit
     // recorded behind it in the same write (`driver-pg-settle.ts`).

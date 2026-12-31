@@ -33,6 +33,7 @@ describe('usage and stop reason', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
     expect(parseUsage(undefined).inputTokens).toBe(0);
   });
@@ -94,7 +95,13 @@ describe('MessageStream', () => {
       // refusal details would be a parse bug this assertion is the only thing positioned to see.
       stopDetails: undefined,
       // The closing usage must not erase the cache counters the opening one carried.
-      usage: { inputTokens: 100, outputTokens: 25, cacheReadTokens: 40, cacheWriteTokens: 0 },
+      usage: {
+        inputTokens: 100,
+        outputTokens: 25,
+        cacheReadTokens: 40,
+        cacheWriteTokens: 0,
+        unreported: ['cacheWriteTokens'],
+      },
     });
   });
 
@@ -110,9 +117,9 @@ describe('MessageStream', () => {
     expect(message.state().text).toBe('');
   });
 
-  test('a tool call is emitted whole, once its argument fragments close', () => {
+  test('a tool call is read whole, and no frame hands it over', () => {
     const message = new MessageStream();
-    const chunks = drive(message, [
+    const closed = drive(message, [
       {
         type: 'content_block_start',
         index: 1,
@@ -132,24 +139,26 @@ describe('MessageStream', () => {
     ]);
 
     const call = { id: 'toolu_1', name: 'publishPost', input: { postId: 'p1' } };
-    // Nothing is emitted mid-fragment: half of `{"postId":` is not arguments, it is a substring.
-    expect(chunks).toEqual([{ type: 'tool-call', call }]);
+    // Half of `{"postId":` is not arguments, it is a substring; and whether the turn stands is
+    // the provider's to say, once it has read all of it (`lastChunks`).
+    expect(closed).toEqual([]);
     expect(message.state().toolCalls).toEqual([call]);
+    const stop = { type: 'message_delta', delta: { stop_reason: 'tool_use' } };
+    expect(drive(message, [stop, { type: 'message_stop' }])).toEqual([]);
   });
 
   test('a tool with no arguments streams no fragments, which is {} and not a fault', () => {
     const message = new MessageStream();
-    const chunks = drive(message, [
+    drive(message, [
       {
         type: 'content_block_start',
         index: 0,
         content_block: { type: 'tool_use', id: 'toolu_2', name: 'ping' },
       },
       { type: 'content_block_stop', index: 0 },
+      { type: 'message_stop' },
     ]);
-    expect(chunks).toEqual([
-      { type: 'tool-call', call: { id: 'toolu_2', name: 'ping', input: {} } },
-    ]);
+    expect(message.state().toolCalls).toEqual([{ id: 'toolu_2', name: 'ping', input: {} }]);
   });
 
   test('ping and future event types yield nothing instead of failing', () => {

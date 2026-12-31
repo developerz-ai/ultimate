@@ -77,6 +77,9 @@ unitTest('the clock moves only when the test moves it', ({ clock }) => {
 | `test-types.ts` | the six test types and their helpers — four of them take the fixture bag, as `test` does |
 | `auth-request.ts` | `authRequest()` — the two arguments an app's authenticator is handed, built for real |
 | `island-state-mount.ts` | `describeIslandState()` / `mountIslandState()` — one declared island state, mounted, with the setup and teardown a mount owes |
+| `mock-answer.ts` | how a mocked call ends: an abort refuses it, a redirect it would have followed is warned about |
+| `conformance-rule.ts` · `conformance-elapse.ts` | a rule a minor added, softened on an app's driver; time passing on the process's clock and on a server's |
+| `failure-of.ts` · `until.ts` | `failureOf(call)`: what it was refused with, red when it answered. `until(check)`: wait for a condition, bounded, in place of a counted number of ticks ([wiki](https://github.com/developerz-ai/ultimate/wiki/Testing#what-a-call-was-refused-with-and-waiting-for-a-condition)) |
 | `matchers.ts` | `toBeUltimateError` `toDenyPolicy` `toEmitSteps` `toMatchOpenApi` `toBeWithinBudget` `toRejectInput` `toAcceptInput` `toEqualRow` `toBeVisible` |
 | `test-proof.ts` | `isStrictProof`, `TEST_PROOF_ENV` — whether a green test that proved nothing [is red or only says so](#a-warning-on-a-green-test) |
 | `test-warning.ts` | `testWarningsIn` — [the line a green test may print](#a-warning-on-a-green-test); `network-owner.ts` says whose a mock was |
@@ -621,7 +624,11 @@ describe('my disk', () => behavesLike(storageDriverConformance, () => memoryStor
 ```
 
 Each suite also exports its checks (`<PORT>_CHECKS`), so a test can run one against a subject that
-is meant to FAIL it. The subject is called once per test.
+is meant to FAIL it. The subject is called once per test. A rule a minor adds is
+[a warning](#a-warning-on-a-green-test) on your driver until the next major. `As of 33.5` that is the
+entity driver's `none` hop, `aggregateBy` and `countDistinct` (a driver that refuses the first two by
+name passes), a transport's `ttl` per member and a cache tier's expiry. The last two move the process's clock: hand the subject `systemClock`, not a
+`frozenClock()` of its own.
 
 | Interface (package) | Suite, as you call it |
 |---|---|
@@ -641,7 +648,7 @@ is meant to FAIL it. The subject is called once per test.
 | `IdentityProvider` (auth) | `behavesLike(identityProviderConformance, () => ({ provider, callbackUrl, clock, answer, tamper }))` — the harness plays the IdP: `answer(redirect)` is a consenting user's callback params, `tamper(params)` alters their proof. Not an `ADAPTER_PORTS` row: an app holds several providers at once |
 | `ImageTransformDriver` (seo) | `behavesLike(imageTransformDriverConformance, () => ({ driver, src }))` — `src` reads as `IMAGE_CONFORMANCE_SOURCE` (64×32 PNG) |
 | `IsrStore` (render) | `behavesLike(isrStoreConformance, () => store)` — the tag-fence check runs only when `store.tagFence` exists |
-| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` — a rule added since the last major is [a warning](#a-warning-on-a-green-test) until the next |
+| `JobDriver` (jobs) | `behavesLike(jobDriverConformance, () => driver)` |
 | `LeaseStore` (jobs) | `behavesLike(leaseStoreConformance, () => ({ store, elapse }))` — every grant needs a `fence` greater than every earlier one, takeovers included (`withLock`'s token) |
 | `MailDriver` (mail) | `behavesLike(mailDriverConformance, () => driver)` |
 | `McpConfirmationStore` (mcp) | `behavesLike(mcpConfirmationStoreConformance, () => store)` |
@@ -762,6 +769,7 @@ expect(requestLog().map((call) => call.headers['authorization'])).toEqual([BEARE
 | `requestLog()` | `{ method, url, headers, body }[]`, in call order, refused calls included, unredacted, process-local. Header names are lowercase; `body` is UTF-8 text or `null`. `resetNetwork` clears it, `captureNetwork` carries it |
 | A body is read from a clone | so a handler and the real call still get theirs. A `ReadableStream` on its way to a real server is never read and logs `null`: reading it would take its backpressure away |
 | Never ahead of the answer | a stream body or a `Request`'s own is captured beside the call, so a mock answering 413 at once is not held to the stream's end: it is in the entry once it ends, `null` until then |
+| An aborted call | ends as the real one does, `As of 33.5`: refused with its signal's reason, before it is sent (it takes no answer from a list) or while the handler has not answered, so a deadline over a vendor that hangs is a mock that never answers: `mockFetch(url, () => new Promise(() => {}))` (`mock-answer.test.ts` asks a real server the same) |
 | A socket dial | logs `method: 'WEBSOCKET'` or `'CONNECT'`, empty `headers`, `body: null` |
 | A pinned dial | an address-literal URL carrying a `host` header also matches a route on that name: `mockFetch('https://vendor.test/a', …)` answers `https://203.0.113.9/a` with `host: vendor.test`. The log keeps the URL dialled |
 
@@ -925,7 +933,8 @@ empty `users` are `X_INVARIANT`.
 
 `As of 31.3`. `fakeSamlIdentityProvider({ audience, users, clock? })` is the SAML twin: metadata
 for `samlIdentityProvider`, and a signed answer to the AuthnRequest an SP's redirect carries — no
-socket, no browser. `audience` is the SP's `spEntityId`; a user is `{ nameId, email?, name? }`.
+socket, no browser. `audience` is the SP's `spEntityId`; a user is `{ nameId, email?, name?,
+sessionNotOnOrAfter? }`, the last being when the IdP says its session for them ends.
 
 ```ts
 import { memoryTotpReplayGuard, parseSamlMetadata, samlIdentityProvider } from '@ultimat3/auth';
@@ -1566,6 +1575,7 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 |---|---|
 | a mock an earlier test or test file left answered, or an `allowHost` one made let a dial out | run alone, that call is `X_TEST_NETWORK_SEALED`: the test passes on its neighbour |
 | `requestLog()` answered calls an earlier test file made | the assertion can pass on requests this file never sent |
+| a mock answered a `301`, `302`, `303`, `307` or `308` with a `location` to a call that did not ask for `redirect: 'manual'` | the real `fetch` follows it, or refuses it under `redirect: 'error'`: the code read an answer production never hands it. `As of 33.5` |
 | an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
 | the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only. Said in production's log too |
 | the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
@@ -1574,7 +1584,7 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 | `defineEval` passed without a case its baseline records | a case that is not run cannot regress |
 | `evalTest` had no cases, or a threshold or a score that is no number † | nothing was judged: no score is below `NaN` |
 | `toEmitSteps` took one step name twice, or a reserved one † | a worker refuses that run, and the job dead-letters |
-| `jobDriverConformance`: a driver of your own breaks a rule added since the last major † | the driver was proved before the rule existed |
+| a conformance suite: a driver, store or adapter of your own breaks a rule the suite gained since the last major † | it was proved before the rule existed |
 
 † `ULTIMATE_TEST_PROOF=strict` makes it the failure itself, in `bun test`, `x test` and `x verify`, and so
 too a run that ended before its summary (`X_TEST_FAILED`: a `process.exit(0)` in a test, and the files

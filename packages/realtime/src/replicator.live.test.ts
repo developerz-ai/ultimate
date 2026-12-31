@@ -1,13 +1,14 @@
 // A replicator restart against a real Postgres slot, read by a sync node's gap detector (and the
 // handover the node reads beside it): a stop and a start of one replicator, and a NEW process after
 // a clean stop — a deploy — both chain, so no subscriber is re-snapshotted; a crash costs one, and
-// so does a run that comes back after another process confirmed the slot past it.
+// so does a run that comes back after another process confirmed the slot past it, and a deploy that
+// adds a table: the run before it passed over what was written there.
 // Skips unless TEST_REPLICATION_URL names a server with `wal_level = logical`.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { entity, entityForTable, text } from '@ultimat3/entity';
 import { type AdvisoryLock, memoryAdvisoryLock } from './advisory-lock';
-import { postgresChangeFeed } from './changefeed';
+import { parseLsn, postgresChangeFeed } from './changefeed';
 import { InProcessTransport, type Transport } from './fanout';
 import { PgConnection } from './pg-connection';
 import { bunPgStream, parsePgUrl } from './pg-socket';
@@ -18,11 +19,14 @@ import type { Scheduler } from './thundering-herd';
 
 const url = Bun.env['TEST_REPLICATION_URL'] ?? '';
 const TABLE = 'x_live_chain_posts';
+/** A table only the new build of a deploy knows. */
+const ADDED = 'x_live_chain_notes';
 const SLOT = 'x_live_chain_slot';
 const PUBLICATION = 'x_live_chain_pub';
 
-if (entityForTable(TABLE) === undefined) {
-  entity(TABLE, { columns: { id: text().primaryKey(), orgId: text() } });
+for (const table of [TABLE, ADDED]) {
+  if (entityForTable(table) !== undefined) continue;
+  entity(table, { columns: { id: text().primaryKey(), orgId: text() } });
 }
 
 /** The preload freezes the clock, so waiting is counted in polls rather than in elapsed time. */
@@ -94,18 +98,24 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
   let changes = 0;
   let invalidations = 0;
   let next = 0;
+  /** The rows the node read, in the order they came, each with its position. */
+  const heard: { readonly id: string; readonly lsn: string }[] = [];
 
-  const feed = () =>
+  const feed = ({ entities = [TABLE], statusIntervalMs = 100 } = {}) =>
     postgresChangeFeed({
       url,
       slot: SLOT,
       publication: PUBLICATION,
-      entities: [TABLE],
-      statusIntervalMs: 100,
+      entities,
+      statusIntervalMs,
     });
   // One lock per process: a new process takes a grant the last one let go of, or never held.
   const lock = () => memoryAdvisoryLock(`x:replicator:live-chain-${crypto.randomUUID()}`);
-  /** Until the slot is confirmed through everything written so far — a commit, then its keepalive. */
+  /**
+   * Until the slot is confirmed through everything written so far — a commit, then its keepalive. Only
+   * behind a row that was READ: the test server commits asynchronously, so a write it has acknowledged
+   * is not in `pg_current_wal_lsn()` before it is flushed, and nothing is decoded before that.
+   */
   const confirmedThroughNow = async (): Promise<void> => {
     const [row] = await sql.query('SELECT pg_current_wal_lsn()::text');
     const target = row?.[0] ?? '';
@@ -117,11 +127,20 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
       await Bun.sleep(50);
     }
   };
-  const write = async (): Promise<void> => {
+  /** Until the node read THIS row: a run may first be sent again what the one before it had read. */
+  const write = async (): Promise<string> => {
     next += 1;
-    const seen = changes;
-    await sql.query(`INSERT INTO ${TABLE} (id, org_id) VALUES ('c${next}', 'org-1')`);
-    await waitFor(() => changes > seen);
+    const id = `c${next}`;
+    await sql.query(`INSERT INTO ${TABLE} (id, org_id) VALUES ('${id}', 'org-1')`);
+    await waitFor(() => heard.at(-1)?.id === id);
+    return id;
+  };
+  /** Whether the slot is past the last row the node read, so that Postgres sends that one no more. */
+  const slotIsPastWhatWasRead = async (): Promise<boolean> => {
+    const [row] = await sql.query(
+      `SELECT confirmed_flush_lsn::text FROM pg_replication_slots WHERE slot_name = '${SLOT}'`,
+    );
+    return parseLsn(row?.[0] ?? '') > (heard.at(-1)?.lsn ?? '').slice(0, 16);
   };
 
   beforeAll(async () => {
@@ -130,7 +149,7 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
     await sql.query(
       `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${SLOT}'`,
     );
-    await sql.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await sql.query(`DROP TABLE IF EXISTS ${TABLE}, ${ADDED}`);
     await sql.query(`CREATE TABLE ${TABLE} (id text PRIMARY KEY, org_id text NOT NULL)`);
     await sql.query(`CREATE PUBLICATION ${PUBLICATION} FOR TABLE ${TABLE}`);
     await transport.subscribe(`${CHANGE_SUBJECT_PREFIX}.>`, (payload) => {
@@ -142,6 +161,7 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
       const envelope = parseEnvelope(payload);
       if (envelope === null) return;
       changes += 1;
+      heard.push({ id: String(envelope.change.after?.['id']), lsn: envelope.change.lsn });
       if (gaps.observe(envelope)) invalidations += 1;
     });
   });
@@ -158,7 +178,7 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
     await sql.query(
       `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${SLOT}'`,
     );
-    await sql.query(`DROP TABLE IF EXISTS ${TABLE}`);
+    await sql.query(`DROP TABLE IF EXISTS ${TABLE}, ${ADDED}`);
     await sql.close();
   });
 
@@ -190,24 +210,62 @@ describe.skipIf(!ready)('live · a replicator restart and the sync node that rea
     expect(invalidations - before).toBe(0);
   }, 60_000);
 
-  test('a crash after the slot confirmed past what the node read: exactly one', async () => {
+  // New `sync` nodes roll first, so a page reads the added table while the old replicator still runs.
+  // That one passes over what is written there, and confirms the slot past it.
+  test('a deploy that adds a table: exactly one, and what is written there next is heard', async () => {
     const before = invalidations;
-    const doomed = feed();
-    const old = changeFeedReplicator({ feed: doomed, transport, lock: lock() });
+    const old = changeFeedReplicator({ feed: feed(), transport, lock: lock() });
     expect(await old.start()).toBe(true);
     await write();
-    // Through the write itself: any earlier movement of the slot (a fresh one confirms its start
-    // on the first status update) would leave the change to be replayed, and nothing to detect.
-    await confirmedThroughNow();
-    // Killed: the socket drops, nothing is confirmed or said on the way out.
-    doomed.abandon();
-    const next = changeFeedReplicator({ feed: feed(), transport, lock: lock() });
-    expect(await next.start()).toBe(true);
+    await sql.query(`CREATE TABLE ${ADDED} (id text PRIMARY KEY, org_id text NOT NULL)`);
+    await sql.query(`INSERT INTO ${ADDED} (id, org_id) VALUES ('passed-over', 'org-1')`);
     await write();
+    await old.stop();
+    const deployed = feed({ entities: [TABLE, ADDED] });
+    const deployment = changeFeedReplicator({ feed: deployed, transport, lock: lock() });
+    expect(await deployment.start()).toBe(true);
+    await sql.query(`INSERT INTO ${ADDED} (id, org_id) VALUES ('carried', 'org-1')`);
+    await waitFor(() => heard.at(-1)?.id === 'carried');
     await write();
-    await next.stop();
+    await deployment.stop();
+    expect(heard.map(({ id }) => id)).toContain('carried');
+    expect(heard.map(({ id }) => id)).not.toContain('passed-over');
     expect(invalidations - before).toBe(1);
   }, 60_000);
+
+  // The second: a run that stopped between a row and its commit is confirmed below that row, and the
+  // next one is sent it again.
+  test.each(['nothing', 'its last row'])(
+    'a crash after the slot confirmed past what the node read, with %s of the run before it sent again: exactly one',
+    async (again) => {
+      if (again === 'its last row') {
+        const unconfirmed = feed({ statusIntervalMs: 60_000 });
+        const earlier = changeFeedReplicator({ feed: unconfirmed, transport, lock: lock() });
+        expect(await earlier.start()).toBe(true);
+        await write();
+        unconfirmed.abandon();
+        gaps = new SeqGapDetector();
+      }
+      const before = invalidations;
+      const doomed = feed();
+      const old = changeFeedReplicator({ feed: doomed, transport, lock: lock() });
+      expect(await old.start()).toBe(true);
+      await write();
+      // Through the write itself: any earlier movement of the slot (a fresh one confirms its start
+      // on the first status update) would leave the change to be replayed, and nothing to detect.
+      await confirmedThroughNow();
+      expect(await slotIsPastWhatWasRead()).toBe(true);
+      // Killed: the socket drops, nothing is confirmed or said on the way out.
+      doomed.abandon();
+      const next = changeFeedReplicator({ feed: feed(), transport, lock: lock() });
+      expect(await next.start()).toBe(true);
+      await write();
+      await write();
+      await next.stop();
+      expect(invalidations - before).toBe(1);
+    },
+    60_000,
+  );
 
   test('a run that lost its lock, after its successor confirmed past what the node read: one', async () => {
     const bus = new InProcessTransport();

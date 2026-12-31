@@ -2,10 +2,15 @@
 // actually fire, and a pull-request step whose refusal names what it needs and what that costs. Reads
 // the REAL workflow — each assertion is one a quiet edit to it would break with nothing red.
 
-import { describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { REPO_SCAN_TIMEOUT_MS, repoRoot } from '../lib/run';
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { tempTrees } from '../../packages/testing/src/temp-tree';
+import { CLAIMS, CLAIMS_FILE } from '../lib/bench-claims-table';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot, run } from '../lib/run';
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
+
+const trees = tempTrees();
+afterAll(() => trees.dispose());
 
 interface Step {
   readonly id?: string;
@@ -21,11 +26,13 @@ interface Job {
   readonly needs?: string;
   readonly if?: string;
   readonly permissions?: Readonly<Record<string, string>>;
+  readonly outputs?: Readonly<Record<string, string>>;
   readonly steps?: readonly Step[];
 }
 
 interface Workflow {
   readonly on?: Readonly<Record<string, unknown>>;
+  readonly env?: Readonly<Record<string, string>>;
   readonly jobs?: Readonly<Record<string, Job>>;
 }
 
@@ -84,6 +91,61 @@ describe('unit · a new measurement supersedes the last one', () => {
   });
 });
 
+describe('unit · the pull request carries the pages that state its figures', () => {
+  const published = (workflow.env?.['PUBLISHED'] ?? '').trim().split('\n');
+  const measured = steps.flatMap((step) => [...(step.run ?? '').matchAll(/--out (\S+)/g)]);
+
+  // A page left off the list keeps last week's figure, and the pull request is red as opened (#2155).
+  test('the files are the results it measures and every page a claim of theirs is on', () => {
+    const results = measured.map(([, file]) => file ?? '');
+    const pages = CLAIMS.filter((claim) => results.includes(claim.file)).map(
+      (claim) => claim.doc ?? CLAIMS_FILE,
+    );
+    expect(results).toHaveLength(3);
+    expect([...published].sort()).toEqual([...new Set([...results, ...pages])].sort());
+  });
+
+  test('the pages are written once everything is measured, and before the upload', () => {
+    const write = steps.findIndex((step) => step.run?.includes('scripts/bench-claims.ts --write'));
+    const last = steps.findLastIndex((step) => step.run?.includes('--out '));
+    expect(write).toBeGreaterThanOrEqual(0);
+    expect(write).toBeGreaterThan(last);
+    expect(write).toBeLessThan(steps.length - 1);
+  });
+});
+
+// A load run whose server never answers writes no file. Last week's was still on the disk, and went
+// into the pull request beside this week's first hour.
+describe('unit · figures of two weeks are never published together', () => {
+  const published = workflow.env?.['PUBLISHED'] ?? '';
+  const results = published.split('\n').filter((file) => file.endsWith('.json'));
+  /** Whether the step's shell went well over the results, one not written, and which are left. */
+  const shell = async (step: Step | undefined, unwritten = '') => {
+    const cwd = await trees.make('bench-measured-');
+    for (const file of results.filter((one) => one !== unwritten))
+      await Bun.write(`${cwd}/${file}`, 'last week');
+    const env = { PATH: process.env['PATH'] ?? '', PUBLISHED: published };
+    const script = (step?.run ?? 'exit 9').replace(/^.*first-hour\.ts.*$/m, '');
+    const { ok } = await run(['bash', '-e', '-o', 'pipefail', '-c', script], { cwd, env });
+    const left = await Promise.all(results.map((file) => Bun.file(`${cwd}/${file}`).exists()));
+    return { ok, left: results.filter((_file, at) => left[at]) };
+  };
+
+  test('the committed results are gone before anything is measured', async () => {
+    const first = steps.find((step) => step.run?.includes('scripts/bench/first-hour.ts'));
+    expect(results).toHaveLength(3);
+    expect(await shell(first)).toEqual({ ok: true, left: [] });
+  });
+
+  test('with one of the three not written, the pages and the upload do not run', async () => {
+    const measured = steps.find((step) => step.id === 'measured');
+    expect((await shell(measured)).ok).toBe(true);
+    for (const file of results) expect((await shell(measured, file)).ok, file).toBe(false);
+    const last = steps.findLastIndex((step) => step.run?.includes('--out '));
+    expect(steps.indexOf(measured as Step)).toBe(last + 1);
+  });
+});
+
 describe('unit · a refused pull request names what it needs and what that costs', () => {
   test('gh pr create is guarded, and its failure prints the exact fix and fails the run', () => {
     expect(pr?.if).toBeUndefined();
@@ -118,8 +180,8 @@ describe('unit · a first hour measures a release the registry already serves', 
     expect(firstHour?.run).toContain('--version "$VERSION"');
   });
 
-  // The figures cross jobs as one artifact: uploaded by a red first hour too, and by nothing when
-  // the registry wait was red, so `publish` finds no file, no diff, and opens nothing.
+  // The figures cross jobs as one artifact, uploaded by a red first hour too. Behind a red registry
+  // wait, or when the upload itself fails, the artifact in the run is an earlier attempt's.
   test('the results reach the publishing job, red first hour or not', () => {
     const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     const download = publish?.steps?.find((step) =>
@@ -128,24 +190,28 @@ describe('unit · a first hour measures a release the registry already serves', 
     expect(steps.indexOf(upload as Step)).toBe(steps.length - 1);
     expect(upload?.with).toMatchObject({
       name: 'bench-results',
-      path: 'scripts/bench/results/*.json',
+      path: `\${{ env.PUBLISHED }}`,
       overwrite: true,
     });
+    // Never the checkout: what the published packages left in it would run beside a writing token.
     expect(download?.with).toEqual({
-      pattern: 'bench-results',
-      path: 'scripts/bench/results',
-      'merge-multiple': true,
+      name: 'bench-results',
+      path: `\${{ runner.temp }}/bench-results`,
     });
     expect(publish?.needs).toBe('bench');
-    expect(publish?.if).toBe(`\${{ always() }}`);
-    expect(prShell).toMatch(/^if git diff --quiet -- scripts\/bench\/results; then exit 0; fi/);
+    expect(workflow.jobs?.['bench']?.outputs).toEqual({
+      uploaded: `\${{ steps.${upload?.id}.outcome }}`,
+    });
+    expect(publish?.if).toBe(`\${{ always() && needs.bench.outputs.uploaded == 'success' }}`);
   });
 
   test('no always() step runs past a red wait, on a results file this job did not write', () => {
     const always = steps.filter((step) => step.if?.includes('always()'));
     expect(always.length).toBeGreaterThan(0);
+    const whole = steps.findIndex((step) => step.id === 'measured');
     for (const step of always) {
-      expect(step.if).toBe(`\${{ always() && steps.registry.outcome == 'success' }}`);
+      const after = steps.indexOf(step) > whole ? 'measured' : 'registry';
+      expect(step.if).toBe(`\${{ always() && steps.${after}.outcome == 'success' }}`);
     }
   });
 });

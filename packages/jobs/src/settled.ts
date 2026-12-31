@@ -7,8 +7,8 @@
 //
 // AT LEAST ONCE per settlement across a crash (J11): the settle — or the claim's burial — records
 // the debt in its own write (`SettleBy.owesSettle`, `ClaimOptions.settleOwed`), the hook's return
-// clears it, and the scheduler leader re-drives a debt a dead worker left (`settle-redrive.ts`,
-// `redriven: true`) — a completion too: its explicit projection can ride the debt as JSON text
+// clears it, and the scheduler leader re-drives a debt a dead worker left, or a hook that threw on
+// every try (`settle-redrive.ts`, `redriven: true`) — a completion too: its explicit projection can ride the debt as JSON text
 // (`settle-result.ts`). Write the hook to be repeated.
 
 import type { Actor, Ctx } from '@ultimat3/core';
@@ -125,12 +125,15 @@ function unstartedRun(options: AnnounceOptions): NonNullable<AnnounceOptions['ru
  */
 export async function announceSettled(options: AnnounceOptions): Promise<void> {
   if (!options.handle.declaresOnSettled) return;
-  await tell(options);
   const owed = options.owed;
-  if (owed?.debt === undefined) return;
-  // A hook that used every try is paid too: the debt is for a crash, and a hook that keeps
-  // throwing is `X_JOB_ON_SETTLED_FAILED`'s, re-driven forever otherwise. A clear that fails
-  // leaves it owed, and the leader runs the hook once more: at least once, never at most.
+  // Its tries are back to back, so a database gone for a second failed them all. The debt then stays
+  // owed, and the leader tells the hook once more after its grace. That telling is the last.
+  const mayRetell = owed?.debt !== undefined && options.settlement.redriven !== true;
+  const threw = await tell(options, mayRetell);
+  if (owed?.debt === undefined || (threw && mayRetell)) return;
+  // The leader's own failed telling is paid too: a hook that keeps throwing is
+  // `X_JOB_ON_SETTLED_FAILED`'s, re-driven forever otherwise. A clear that fails leaves it owed, and
+  // the leader runs the hook once more: at least once, never at most.
   await owed.debt.clear(options.claimed.id, owed.claim).catch((error: unknown) => {
     logger.warn('jobs.on-settled.unpaid', {
       job: options.handle.name,
@@ -140,7 +143,12 @@ export async function announceSettled(options: AnnounceOptions): Promise<void> {
   });
 }
 
-async function tell(options: AnnounceOptions): Promise<void> {
+/**
+ * Whether the hook THREW on every try, each of them over: what the leader may tell again. Not one that
+ * outlasted its ceiling. It was told to stop and may not have: it goes on, its work gets done, and a
+ * second telling would run beside it.
+ */
+async function tell(options: AnnounceOptions, mayRetell: boolean): Promise<boolean> {
   const { handle, claimed, settlement } = options;
   const run = options.run ?? unstartedRun(options);
   if (
@@ -152,7 +160,7 @@ async function tell(options: AnnounceOptions): Promise<void> {
       job: handle.name,
       jobId: claimed.id,
     });
-    return;
+    return false;
   }
   const identity = { attempt: claimed.attempt, jobId: claimed.id, runId: claimed.runId };
   const timeoutMs = handle.onSettledTimeoutMs;
@@ -172,6 +180,7 @@ async function tell(options: AnnounceOptions): Promise<void> {
     );
 
   let last: unknown;
+  let outlasted = false;
   let tries = 0;
   const everyTry = async (): Promise<boolean> => {
     while (tries < ON_SETTLED_ATTEMPTS && !ceiling.signal.aborted) {
@@ -198,10 +207,12 @@ async function tell(options: AnnounceOptions): Promise<void> {
           fix: `job({ name: '${handle.name}', onSettledTimeout: '5m' })   # raises the hook's ceiling; or pass ctx.signal to what the hook waits on`,
         }),
     );
-    if (landed) return;
+    if (landed) return false;
   } catch (error) {
     last = error;
+    outlasted = true;
   }
+  const again = mayRetell && !outlasted;
   const failure = new JobOnSettledFailedError({
     job: handle.name,
     jobId: claimed.id,
@@ -213,13 +224,16 @@ async function tell(options: AnnounceOptions): Promise<void> {
     job: handle.name,
     jobId: claimed.id,
     outcome: settlement.outcome,
+    again,
     code: failure.code,
     cause: failure.cause,
     fix: failure.fix,
   });
   reportError(failure, {
     source: 'job',
-    severity: 'error',
+    // A telling still to come may land, as a retry does: only the last is an error.
+    severity: again ? 'warning' : 'error',
     scope: { operation: handle.name, extra: { jobId: claimed.id, runId: claimed.runId } },
   });
+  return !outlasted;
 }

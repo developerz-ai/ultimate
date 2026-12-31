@@ -380,7 +380,10 @@ describe('a statement nobody answers', () => {
     await hung;
     await settled();
 
-    expect(pools[1]?.channels).toEqual(['x_jobs_wake']);
+    // The client's own channel goes over with it.
+    const own = pools[0]?.channels[1] ?? '';
+    expect(own).toStartWith('x_alive_');
+    expect(pools[1]?.channels).toEqual(['x_jobs_wake', own]);
   });
 
   test('close() retires nothing afterwards: a statement outliving it only rejects', async () => {

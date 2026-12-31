@@ -10,7 +10,7 @@
 // with no map between them and nothing asserting they agreed, which is the same axiom-1 defect the
 // two `PwaConfig`s were. An app writes them once, in the one config file.
 import type { PwaColors } from '@ultimat3/core';
-import { escapeHtml } from '@ultimat3/core';
+import { escapeHtml, isSameOriginPath } from '@ultimat3/core';
 import type { CapabilityFlags, ResolvedCapabilities } from './capabilities';
 import { hasCapability, resolveCapabilities } from './capabilities';
 import { PwaManifestInvalidError } from './errors';
@@ -208,6 +208,17 @@ function shortNameFrom(name: string): string {
   return Array.from(name).slice(0, SHORT_NAME_MAX_CODE_POINTS).join('');
 }
 
+const PROBE_ORIGIN = 'http://x.invalid';
+
+/** As a browser compares them: both resolved, and of the scope the pathname alone. Never a path with an address. */
+function withinScope(startUrl: string, scope: string): boolean {
+  if (isSameOriginPath(startUrl) !== isSameOriginPath(scope)) return false;
+  const opens = URL.parse(startUrl, PROBE_ORIGIN);
+  const within = URL.parse(scope, PROBE_ORIGIN);
+  if (opens === null || within === null || opens.origin !== within.origin) return false;
+  return opens.pathname.startsWith(within.pathname);
+}
+
 function assertValid(config: WebManifestInput): void {
   if (config.name.trim() === '') {
     throw new PwaManifestInvalidError(
@@ -217,11 +228,11 @@ function assertValid(config: WebManifestInput): void {
   }
   const scope = config.scope ?? '/';
   const startUrl = config.startUrl ?? scope;
-  if (!startUrl.startsWith(scope)) {
+  if (!withinScope(startUrl, scope)) {
     throw new PwaManifestInvalidError(
       `pwa.startUrl ${JSON.stringify(startUrl)} is outside pwa.scope ${JSON.stringify(scope)}, ` +
         'so the installed app would open out of scope',
-      `generateWebManifest({ ...config, startUrl: '${scope}' })   // a start URL under the scope ${scope}`,
+      `pwa: { startUrl: '${scope}' }   // in app.config.ts — a path under pwa.scope, or a wider pwa.scope`,
     );
   }
   for (const scheme of ['light', 'dark'] as const) {

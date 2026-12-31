@@ -39,10 +39,11 @@ export interface MemoryQueueState {
   /** The LIVE row holding this record's `(name, tenant, key)`, other than itself. */
   liveHolder(record: JobRecord): JobRecord | undefined;
   /**
-   * Make a finished row `ready` again, its claim released and its old run's `onSettled` debt and
-   * expiry forgotten — the driver's own requeue write, `SQL_JOB_REQUEUE`'s `set` list.
+   * Make a finished row `ready` again, its claim released, its old run's `onSettled` debt and expiry
+   * forgotten and the steps it may not replay dropped — the driver's own requeue write, what
+   * `SQL_JOB_REQUEUE` does. `false` when a live row holds its key, or it is finished no more.
    */
-  requeue(id: string): void;
+  requeue(record: JobRecord): Promise<boolean>;
 }
 
 export type MemoryOperatorMembers = Omit<
@@ -203,11 +204,7 @@ export function memoryOperator(state: MemoryQueueState): MemoryOperator {
       const candidates = new Set([...oldest.values()].map((record) => record.id));
       const result = await bulk(
         filter,
-        (record) => {
-          if (!free(record)) return false;
-          state.requeue(record.id);
-          return true;
-        },
+        (record) => state.requeue(record),
         (record) => candidates.has(record.id),
       );
       // The pg driver's `SQL_WAKE`, in-process: an operator's repair starts now.

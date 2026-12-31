@@ -29,10 +29,11 @@ import { compactor } from './agent-compact';
 import type { CompactPlan } from './agent-compact-def';
 import { screenCompact } from './agent-compact-def';
 import type { AgentAction, TranscriptBinding } from './agent-continue';
-import { continued, screenTranscript, sealTranscript, withTranscript } from './agent-continue';
+import { sealTranscript, withTranscript } from './agent-continue';
 import { factsOf, limitsOf, SUBJECT, screenBounds } from './agent-declared';
 import type { AgentDef } from './agent-def';
-import { AgentTranscriptInvalidError } from './agent-errors';
+import { mayPark, resumedMessages, screenResume } from './agent-deferred';
+import { AgentParkedError } from './agent-errors';
 import { registerAgentFact } from './agent-facts';
 import { runDeadline, toolLoopGuard } from './agent-guards';
 import { screenModels } from './agent-models';
@@ -49,7 +50,7 @@ import type { ToolRun } from './agent-tools';
 import { DEFAULT_TOOL_CONCURRENCY, toolTurn } from './agent-tools';
 import { assistantTurn, repairTurn } from './agent-transcript';
 import { assertAnswerable, observeTurn } from './agent-turn';
-import { pricedOn, runTotal } from './agent-usage';
+import { pricedOn, runTotal, spentIn } from './agent-usage';
 import { budgetKeysFor, currentBudget, withBudget } from './budget';
 import { AgentMaxTurnsError, AgentToolUnexposedError, LlmOutputInvalidError } from './errors';
 import { answerAttributes } from './llm-answer';
@@ -57,7 +58,7 @@ import { reportedCall } from './llm-instrument';
 import { declaredFallbacks } from './model-fallback';
 import type { PromptVars } from './prompt';
 import { promptCacheHint } from './prompt-cache';
-import type { AiMessage, GenerateRequest } from './provider';
+import type { AiMessage, GenerateRequest, GenerateResult } from './provider';
 import { estimateCost } from './provider';
 import { screenProviderOptions } from './provider-options';
 import { assertNoSecrets } from './redaction';
@@ -67,6 +68,7 @@ import { runMeter } from './run-meter';
 import { aiGateway, aiRedactor, installedGateway } from './runtime';
 import type { Sampling } from './sampling';
 import { ignoredSamplingAttribute, screenSampling } from './sampling';
+import type { LlmToolCall } from './tools';
 import { isOfferedTool, toolLabel } from './tools';
 
 export type { AgentCompaction, AgentCompactOption, AgentCompactRule } from './agent-compact-def';
@@ -184,9 +186,6 @@ async function run<
   const session = claimAgentSession(fixed.owner);
   const { adapted, model, bounds } = picked;
   const resume = session?.resume;
-  if (resume !== undefined && resume.user.trim() === '') {
-    throw new AgentTranscriptInvalidError({ agent: name, reason: 'the user turn is empty' });
-  }
   // What a handle is bound to, read off the declaration and the request — never off the handle:
   // the run's own model and the tools THIS run is offered.
   const binding: TranscriptBinding = {
@@ -195,7 +194,8 @@ async function run<
     tools: [...adapted.tools.map((tool) => tool.name), RESPOND],
     org: args.ctx.actor.orgId ?? null,
   };
-  const prior = resume === undefined ? undefined : screenTranscript(binding, resume.transcript);
+  const resumed = resume === undefined ? undefined : screenResume(binding, resume);
+  const prior = resumed?.prior;
   const limits = limitsOf(picked.budget, prior?.usage);
   const costPerRun = picked.budget?.costPerRun;
   // Armed before anything is loaded: `vars()` is part of the run a deadline bounds.
@@ -203,13 +203,14 @@ async function run<
   const redact = aiRedactor();
   // A continuation does not render the prompt again: the transcript holds what was sent, and
   // `vars()` — the load — is not run a second time. Its own turn is the caller's text.
-  let rawPrompt = resume?.user;
+  let rawPrompt = resume === undefined ? undefined : (resume.user ?? '');
   if (rawPrompt === undefined) {
     const vars = await deadline.guard(Promise.resolve(def.vars(args)));
     assertNoSecrets(name, vars);
     rawPrompt = prompt.render(vars);
   }
-  const rendered = redact(rawPrompt);
+  // No text is nothing to redact: a redactor that answers one for `''` would invent a user turn.
+  const rendered = rawPrompt === '' ? '' : redact(rawPrompt);
   const extra =
     def.system === undefined ? {} : await deadline.guard(Promise.resolve(def.system(args)));
   const rawSystem = systemOf(prompt.system, extra, (text) => text);
@@ -269,7 +270,7 @@ async function run<
     // serving the model would mark it. Before every turn, and before a compaction's summary call.
     const assertCost = (next: GenerateRequest): void => {
       if (costPerRun === undefined) return;
-      const spent = runTotal(model, prior?.usage, meter.total(), meter.below()).costExact;
+      const spent = runTotal(model, prior, meter.total(), meter.below()).costExact;
       const marked = gateway.marksPromptCache?.(next.model ?? model) === true;
       assertRunCost(costPerRun, spent, estimateCost(next, marked));
     };
@@ -313,15 +314,28 @@ async function run<
     };
     // Seals and hands over a handle between turns — `undefined`, and free, without the hook.
     const checkpoint = checkpointer(def.onCheckpoint?.bind(def), args, binding, span);
-    const landed = (turn: number, messages: readonly AiMessage[], model: string) =>
+    const landed = (
+      turn: number,
+      messages: readonly AiMessage[],
+      added: number,
+      answered: GenerateResult,
+      pending: readonly LlmToolCall[] = [],
+    ) =>
       checkpoint?.({
         turn,
         messages,
-        run: runTotal(model, prior?.usage, meter.total(), meter.below()),
+        added,
+        pending,
+        // As `onTurn`'s total is: a turn a fallback answered must not re-price the rest at its rate.
+        run: runTotal(pricedOn(answered), prior, meter.total(), meter.below()),
         compacted: compacting?.count() ?? prior?.compacted ?? 0,
       });
     // Where a failure would resume from: the request in flight, and the turns answered so far.
-    const at = { messages: [] as readonly AiMessage[], turns: prior?.turns ?? 0 };
+    const at = {
+      messages: [] as readonly AiMessage[],
+      turns: prior?.turns ?? 0,
+      pending: [] as readonly string[],
+    };
     const loop = async (): Promise<InferOutput<TOutput>> => {
       // The actor is read ONCE, from the context the request established, and is the only
       // identity any tool runs as. Nothing below reads an actor out of `result` — a model cannot
@@ -339,12 +353,19 @@ async function run<
         chars,
         redact,
         repeated,
+        parks: (turn, open, pending) => {
+          const spent = spentIn(model, runTotal(model, prior, meter.total(), meter.below()));
+          const state = { messages: open, turns: turn, ...spent, ...compacted(), pending };
+          return mayPark(binding, state);
+        },
         interrupted: (partial) => {
           at.messages = partial;
         },
       };
       let messages: readonly AiMessage[] =
-        prior === undefined ? [{ role: 'user', content: rendered }] : continued(prior, rendered);
+        resumed === undefined
+          ? [{ role: 'user', content: rendered }]
+          : resumedMessages(resumed, rendered, chars, redact);
       let calls = 0;
       let issues: string | undefined;
       // The issues of the answer the turn in flight is repairing — `onTurn`'s `repairOf`.
@@ -388,32 +409,40 @@ async function run<
           cost: result.cost,
           ...(result.costExact === undefined ? {} : { costExact: result.costExact }),
           ...(rejected === undefined ? {} : { repairOf: rejected }),
-          run: runTotal(pricedOn(result), prior?.usage, meter.total(), meter.below()),
+          run: runTotal(pricedOn(result), prior, meter.total(), meter.below()),
         });
         if (result.text !== '') emit({ type: 'text', turn, text: result.text });
         // Before a tool runs and before the answer is read (`X_LLM_REFUSED`, `X_LLM_TRUNCATED`).
         assertAnswerable(result, name, base);
 
         if (requested.length > 0) {
-          messages = await toolTurn(tools, turn, result, requested, answers, messages);
+          const before = messages.length;
+          const done = await toolTurn(tools, turn, result, requested, answers, messages);
+          messages = done.messages;
           // Before anything else can throw (`onCheckpoint`): a failed run's handle holds these results.
           at.messages = messages;
+          at.pending = done.pending.map((call) => call.id);
           calls += requested.length;
           rejected = undefined;
-          await landed(turn, messages, result.model);
-          continue;
+          await landed(turn, messages, messages.length - before, result, done.pending);
+          if (done.pending.length === 0) continue;
+          throw new AgentParkedError({
+            agent: name,
+            pending: done.pending,
+            kept: session !== undefined,
+          });
         }
 
         const parsed = await validateAsync(def.output, respond.read(result));
         if (parsed.issues === undefined) {
           // Kept only for `.run()` / `.continue()`: a plain call leaves nothing behind.
           if (session !== undefined) {
-            const usage = runTotal(pricedOn(result), prior?.usage, meter.total(), meter.below());
+            const usage = runTotal(pricedOn(result), prior, meter.total(), meter.below());
             session.finished = {
               transcript: sealTranscript(binding, {
                 messages: [...messages, assistantTurn(result)],
                 turns: turn,
-                usage: usage.usage,
+                ...spentIn(model, usage),
                 ...compacted(),
               }),
               turns: turn,
@@ -429,7 +458,7 @@ async function run<
         issues = rejected.join('; ');
         messages = [...messages, assistantTurn(result), repairTurn(answers, issues)];
         at.messages = messages;
-        await landed(turn, messages, result.model);
+        await landed(turn, messages, 2, result);
       }
 
       at.messages = messages;
@@ -456,8 +485,9 @@ async function run<
           // billed. Without it a retry resumes from the OLD handle, which never heard of that spend
           // — six truncated continuations billed six times against a ceiling that saw none of them.
           if (session !== undefined && at.messages.length > 0) {
-            const { usage } = runTotal(model, prior?.usage, meter.billed());
-            withTranscript(failed, sealTranscript(binding, { ...at, usage, ...compacted() }));
+            const spent = runTotal(model, prior, meter.total(), meter.below());
+            const state = { ...at, ...spentIn(model, spent), ...compacted() };
+            withTranscript(failed, sealTranscript(binding, state));
           }
           throw failed;
         })

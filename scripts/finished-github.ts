@@ -10,8 +10,12 @@ import { green, parsedOutput, RERUN, red, unverdicted } from './finished-rule';
 import { COMPAT_COMMAND, compatReader, judgeCompat } from './lib/health-compat';
 import type { Finding } from './lib/log';
 
-/** How far back a shape's job is looked for: a push that skipped scaffold-smoke is no evidence. */
-export const SHAPE_RUN_DEPTH = 10;
+/**
+ * How far back a shape's job is looked for: a push that skipped scaffold-smoke is no evidence.
+ * A push reuses the scaffold rows its pull request sampled, always the same three, so on main those run
+ * on a release commit alone: the depth is more pushes than two releases lie apart, not a day's worth.
+ */
+export const SHAPE_RUN_DEPTH = 40;
 /** Four weekly hunts of four rounds: sixteen shuffled orders per suite (`flake-hunt.yml`). */
 export const FLAKE_WEEKS = 4;
 /** A week plus a late runner's slack: an older newest run means the schedule stopped. */
@@ -94,11 +98,8 @@ export async function shapesRow(
     if (jobs === undefined) return unverdicted('every-shape-gates', SHAPES_COMMAND, `run ${id}`);
     for (const shape of shapes) {
       const job = jobs.find((one) => one.name === shapeJob(shape));
-      if (
-        verdicts.has(shape) ||
-        job === undefined ||
-        ['skipped', 'cancelled', ''].includes(job.conclusion)
-      ) {
+      // A cancelled one counts: no push supersedes a run on main, so it met its time limit.
+      if (verdicts.has(shape) || job === undefined || ['skipped', ''].includes(job.conclusion)) {
         continue;
       }
       verdicts.set(shape, { conclusion: job.conclusion, url: String(run['url']) });

@@ -91,8 +91,8 @@ describe.skipIf(chrome === undefined && !required)('x shot’s browser, in a rea
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
-    await session?.close();
     server?.stop(true);
+    await session?.close();
   }, E2E_BROWSER_OPEN_MS);
 
   const page = () => {

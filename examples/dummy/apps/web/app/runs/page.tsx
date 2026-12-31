@@ -53,11 +53,12 @@ export const config = defineRoute({
   offline: 'runtime',
   hydrate: 'idle',
   // What each earlier raise bought is in this file's `git log`.
-  // measured: 310,407 B (2026-12-27; x build --target static; main built the same way: 309,383) — why:
-  // the page boot +1,024 B: rows that share an id are told apart by their record key, in a live window
-  // and in the place a page comes back with, and `core`'s actor says which facts it knows by name
-  // alone. Raised 303kb → 303.5kb.
-  budget: { js: '303.5kb' },
+  // measured: 310,980 B (2026-12-30; x build --target static) — why: the client router +592 B: a
+  // stylesheet or a script that does not answer ends a navigation in a full load, where it held it open
+  // for good. Raised 303.5kb → 303.8kb.
+  // measured: 311,104 B (2026-12-31, the same way) — why: the client router +124 B: the scripts of a
+  // page that was left no longer run in the next one. Raised 303.8kb → 303.9kb.
+  budget: { js: '303.9kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),

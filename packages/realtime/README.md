@@ -491,6 +491,28 @@ again. One that fails as the actor moves to another org ends the live query, ref
 error: the window it was on is the old org's (`live-tenancy.test.ts`). A raised session
 refusal is the exception: it IS a revocation, and closes the socket with `1008` like `null` does.
 
+**How soon a new rule reaches a socket that is open.** An HTTP request asks your authenticator every
+time. A socket asks at its next re-decision: once its grant is over (five minutes under
+`configureAuthenticator`, or your `credentialTtlMs`), at the first pass after that. A pass starts every
+30 s, unless the one before still runs: it asks socket by socket, so over many of them, or with a slow
+authenticator, it takes longer than that. `mfa.requiredFor` of
+`@ultimat3/auth` is such a rule: somebody it starts to name keeps what their open sockets may read until
+then. And a rule that **throws** fails every HTTP request but closes no socket: the socket goes on as the
+actor it was, asked again at each pass, **for as long as the rule throws**. The node reports each failure as
+`sync.reauthenticate`.
+
+`reauthFailureLimitMs` ends that (`As of 33.5`, opt-in): an app declares it beside its authenticator,
+`configureAuthenticator(resolve, { reauthFailureLimitMs })`, and the boot hands it to `syncNode`. A socket whose `refresh` has only
+raised or gone silent for longer than that is closed `1013 X_SOCKET_AUTH_UNAVAILABLE`:
+
+| | |
+|---|---|
+| counted from | the last time `refresh` (or the upgrade) answered **for that socket**. One answer starts it over. That answer is a whole credential lifetime old before it is asked for again, so set it above that: 15 minutes beside the five. `configureAuthenticator` refuses one that is not |
+| the page | is told to dial again after a delay of its own, spread over `drainSpreadMs` (30 s) as a drain's are. It is **not** signed out: its session, reads and queued writes stay, and it is let in once the authenticator answers |
+| a "no" (`null`, a session refusal) | closes with `1008` at once, as ever |
+| an authenticator that never answers | holds the limit up for nobody: sockets whose turn never came are closed too, unless others were answered meanwhile |
+| the log | one `sync.reauthenticate gave up` line an outage, with how many sockets it closed, once the last has gone or somebody is answered |
+
 **Without `authenticate` this node is single-tenant.** Every actor is `null`, so
 `hub.guard('org.*.feed', ({ actor }) => actor?.orgId === …)` denies everyone and the only guard that
 lets anything through is one that reads no actor at all.
@@ -558,6 +580,7 @@ wire.
 | outbound bytes buffered on one socket | 1 MiB | `syncNode({ maxBufferedBytes })` | the frame is dropped and `send` answers `false` |
 | dropped frames before that socket is closed | 32 | `syncNode({ maxDroppedFrames })` | close `1013` (`overloaded`), reason `backpressure` |
 | time one socket may route no frame | 120s | `syncNode({ idleTimeoutMs })` | close `4001` (`idle`), reason `idle timeout` |
+| time a socket outlives a `refresh()` that has no answer | none | `syncNode({ reauthFailureLimitMs })` | closed `1013`, the page dials again after a delay of its own |
 | time one grant's `refresh()` may hold the re-auth pass | 10s (10 000 ms) | `syncNode({ grantRefreshDeadlineMs })` | reported and skipped: the grant stays expired and is asked again next pass |
 | time a renewed socket's channels and live queries may go without one being re-decided | the same 10s | the same option | reported, and that socket is closed `1008`: it dials again and every seat is decided afresh |
 | retained patch bytes per node | 64 MiB | `new RingChangeBuffer({ maxBytes, maxBytesPerQuery })` | eviction, then a re-snapshot on resume |
@@ -654,7 +677,7 @@ beside an `.env` naming `:3000` still connects, and passes `admitReachedOrigin: 
 the origin the node was reached on beside the list (a Codespace, a tunnel: `x dev` binds loopback,
 so a `Host` reaches it only through a forward its own user set up); a container adds nothing, and a wrong `APP_URL`
 there refuses. The refusal's cause names the origin that asked and every origin the node admits;
-its fix is the `export APP_URL=…` that admits the asker.
+its fix is an `export APP_URL=…` for your own origin, never with the one that asked: any page can ask.
 
 **The node's `/healthz` and `/readyz` tell the detail to a listed peer only**
 (`syncNode({ healthDetailPeers })`, default the box itself). A request carrying `Forwarded`,
@@ -807,7 +830,11 @@ made it — a key already queued collapses as always, and nothing queued is ever
   read up to `from` (changes, or a handover) takes the new run as a continuation: a stop + start,
   or a new replicator process after a clean stop, re-snapshots nobody. A crash (no handover) whose
   slot was confirmed past what the node read, a lost tail, a new slot, a resync, a feed that does
-  not implement `position`/`onResume`, and every older replicator or node still gap — either roll
+  not implement `position`/`onResume`, and every older replicator or node still gap. So does a
+  deploy that adds or drops a table (`carriesOf`, 33.5): the old replicator passed over what was
+  written to a table it did not know and confirmed the slot past it, so a run says which tables it
+  carries and chains only on one that carried the same. A `ChangeFeed` of your own says it with
+  `tables`; one that does not is taken to carry them all — either roll
   order is safe; sync nodes first is what lets the replicator's own roll chain. Durable replay (JetStream) is a separate decision — retention,
   storage and replay window — and is deliberately not this mechanism.
 - **A bulk write re-reads only the windows over its entity.** `updateAll`/`deleteAll` name a

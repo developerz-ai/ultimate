@@ -30,6 +30,21 @@ describe('NavList and BottomNav mark one current link', () => {
     expect(byTag(nodes, 'nav')).toHaveLength(0);
   });
 
+  test('NavList: an inline list, new objects each time it is read, still has its current link', () => {
+    // What a compiled island hands over: `items={[…]}` with an icon in it is a getter.
+    const nodes = renderNodes(NavList, {
+      get items() {
+        return [
+          { label: 'Home', href: '/' },
+          { label: 'Work', collapsible: true, items: [{ label: 'Runs', href: '/runs' }] },
+        ];
+      },
+      currentHref: '/runs/7',
+    });
+    expect(current(nodes)).toEqual(['/runs']);
+    expect(one(byTag(nodes, 'details'), 'the group').props['open']).toBe(true);
+  });
+
   test('BottomNav: a <nav> of links, one current; a sixth item is X_UI_INVALID_VALUE', () => {
     const item = (href: string) => ({ label: href, href, icon: null });
     const nodes = renderNodes(BottomNav, {

@@ -8,6 +8,13 @@ import { abandonment, asyncContext } from '@ultimat3/core';
 import type { TxState } from './transaction';
 import { txClosed } from './transaction-errors';
 
+/**
+ * How the ROOT transaction ended, shared by every nested scope. An effect registered by a straggler
+ * — a promise chain `fn` forgot to await, still inside the store after the scope closed — runs at
+ * once after a COMMIT and is dropped after a ROLLBACK, rather than waiting on a list nobody reads.
+ */
+export type TxOutcome = { value: 'open' | 'ending' | 'committed' | 'rolled-back' | 'unknown' };
+
 /** `completeTransaction()`'s mark on a root. */
 export type TxMark = { readonly value: boolean };
 

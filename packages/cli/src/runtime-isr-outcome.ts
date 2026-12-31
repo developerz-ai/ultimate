@@ -7,7 +7,13 @@ import { withPrimaryReads } from '@ultimat3/db';
 import type { RedirectIntent, RequestContext, RouteParams } from '@ultimat3/http';
 import { asCtx, requestAddress, takeRedirect, withAnonymousRequest } from '@ultimat3/http';
 import type { RenderResult, RouteData, RouteEntry } from '@ultimat3/render';
-import { describePages, routeDataFor, routeNoStoreOf, routeStatusOf } from '@ultimat3/render';
+import {
+  describePages,
+  routeDataFor,
+  routeKeepsStoredOf,
+  routeNoStoreOf,
+  routeStatusOf,
+} from '@ultimat3/render';
 import type { IsrController, IsrEntry } from '@ultimat3/render/server';
 import { isrKey, isrRequestUrl, isrRouteFor } from '@ultimat3/render/server';
 
@@ -166,6 +172,7 @@ export async function isrOutcome(arrived: IsrRequest): Promise<IsrOutcome> {
           html: await request.document(loaded, data),
           status: routeStatusOf(loaded),
           noStore: routeNoStoreOf(loaded),
+          keepStored: routeKeepsStoredOf(loaded),
         };
       }
       // Set by THIS request's producer only. On a stale page it runs behind the answer, and when it

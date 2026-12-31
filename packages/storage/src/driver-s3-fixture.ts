@@ -4,7 +4,13 @@
 // fake — two fakes drifting apart would be two providers, agreeing only by construction.
 
 import type { S3ClientLike, S3FileLike, S3ListResultLike, S3StatLike } from './driver-s3-client';
-import { copyObjectAnswer, headAnswer, partCopyBytes, xmlError } from './driver-s3-copy-fixture';
+import {
+  copyObjectAnswer,
+  headAnswer,
+  partCopyBytes,
+  recordedHeaders,
+  xmlError,
+} from './driver-s3-copy-fixture';
 import type { S3FetchLike } from './driver-s3-signed';
 import { isStorageError, objectNotFound } from './errors';
 
@@ -326,7 +332,8 @@ export class FakeS3Client implements S3ClientLike {
     const range = headers['range'];
     if (range !== undefined) return this.rangedGet(key, range);
     if (entry === undefined) return xmlError('NoSuchKey', 'The specified key does not exist.', 404);
-    return new Response(entry.bytes.slice(), { headers: { etag: fakeEtagOf(entry) } });
+    // What a HEAD says of it: S3 answers both with the same headers.
+    return new Response(entry.bytes.slice(), { headers: headAnswer(this, key, {}).headers });
   }
 
   /**
@@ -359,6 +366,7 @@ export class FakeS3Client implements S3ClientLike {
     return new Response(body, {
       status: 206,
       headers: {
+        ...recordedHeaders(this, key),
         'content-range': `bytes ${start}-${end}/${size}`,
         'content-type': entry.type ?? 'application/octet-stream',
         etag: fakeEtagOf(entry),
@@ -428,10 +436,13 @@ export class FakeS3Client implements S3ClientLike {
         store.delete(key);
       },
       stream() {
-        const entry = store.get(key);
-        const bytes = entry?.bytes ?? new Uint8Array();
+        // Bun's raises the provider's refusal from the first read, an absent key's too (1.5.0, live).
+        const refusal = client.failReadWith ?? client.failBodyWith;
+        const bytes = store.get(key)?.bytes;
         return new ReadableStream<Uint8Array>({
           start(controller) {
+            if (refusal !== undefined) return controller.error(refusal);
+            if (bytes === undefined) return controller.error(objectNotFound(FAKE_DISK, key));
             controller.enqueue(bytes);
             controller.close();
           },

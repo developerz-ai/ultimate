@@ -22,7 +22,11 @@ import { assertJitterFraction, assertTtl, nowMs } from './tiers';
 import { decodeCacheValue, encodeCacheValue } from './value-codec';
 
 export interface LruOptions {
-  /** Byte budget for the whole tier. Default 64 MiB. */
+  /**
+   * Byte budget for the whole tier, default 64 MiB: for the keys and values, and as much again, 1 MiB
+   * at least, for the bookkeeping of holding them, which is most of what a cache of very small entries
+   * costs.
+   */
   readonly maxBytes?: number;
   /** Applied when a `set` omits `ttlMs`. Default 60s — stale-by-default is safer here. */
   readonly defaultTtlMs?: number;
@@ -94,12 +98,35 @@ function deindex(from: Map<string, Set<string>>, bucket: string, key: string): v
 
 export interface LruStats {
   readonly entries: number;
+  /** Keys and encoded values. What the entries cost beside them is bounded too, and not told here. */
   readonly bytes: number;
   readonly maxBytes: number;
   readonly hits: number;
   readonly misses: number;
   readonly evictions: number;
 }
+
+/**
+ * What one entry costs the heap beside its key and text: its node, its `Map` slots and its place in
+ * the tag indexes. Measured on Bun 1.5 (`As of 2026-12`): a million `null`s of ten bytes each were 64
+ * MiB by their text, 611 MiB of process with a collection tag and 1,078 MiB with a row tag, whose
+ * bucket is a `Set` of its own. A cache of "no such row" is exactly that shape.
+ */
+const ENTRY_OVERHEAD = 480;
+const COLLECTION_TAG_OVERHEAD = 100;
+const ROW_TAG_OVERHEAD = 600;
+
+const overheadOf = (tags: readonly CacheTag[]): number =>
+  tags.reduce(
+    (sum, owned) => sum + (owned.id === undefined ? COLLECTION_TAG_OVERHEAD : ROW_TAG_OVERHEAD),
+    ENTRY_OVERHEAD,
+  );
+
+/**
+ * The least overhead a budget allows, however small: a tier given a few hundred bytes says how much
+ * TEXT it may hold, and a thousand entries' bookkeeping is no memory worth evicting for.
+ */
+const MIN_OVERHEAD_BYTES = 1024 * 1024;
 
 /** 64 MiB. Named because the constructor now screens it, and a screen needs something to pass. */
 const DEFAULT_LRU_MAX_BYTES = 64 * 1024 * 1024;
@@ -115,6 +142,7 @@ export class LruCache {
   private head: LruNode | undefined;
   private tail: LruNode | undefined;
   private bytes = 0;
+  private overhead = 0;
   private hits = 0;
   private misses = 0;
   private evictions = 0;
@@ -165,6 +193,14 @@ export class LruCache {
     if (bytes > this.maxBytes) {
       throw new CacheTooLargeError({ key, bytes, maxBytes: this.maxBytes, tier: 'lru' });
     }
+    // Its tags alone may not fit: let in, it would push out every other entry and then itself.
+    // A copy: a list its caller goes on adding to would take out more than was put in.
+    const tags = [...(options.tags ?? [])];
+    const overhead = overheadOf(tags);
+    if (overhead > this.maxOverhead()) {
+      const over = { bytes: overhead, maxBytes: this.maxOverhead(), tags: tags.length };
+      throw new CacheTooLargeError({ key, tier: 'lru', ...over });
+    }
 
     // Validate BEFORE evicting the entry being replaced: a rejected write must leave the cache
     // exactly as it found it, or `X_CACHE_TTL_INVALID` also silently drops a live, valid value.
@@ -177,20 +213,21 @@ export class LruCache {
       text,
       bytes,
       expiresAt: nowMs(this.clock) + ttl,
-      tags: options.tags ?? [],
+      tags,
       prev: undefined,
       next: undefined,
     };
 
     this.map.set(key, node);
     this.bytes += bytes;
+    this.overhead += overhead;
     this.pushFront(node);
     for (const owned of node.tags) {
       index(this.tagIndex, serializeTag(owned), key);
       index(this.entityIndex, owned.entity, key);
     }
 
-    while (this.bytes > this.maxBytes && this.tail !== undefined) {
+    while (this.overBudget() && this.tail !== undefined) {
       this.unlink(this.tail);
       this.evictions += 1;
     }
@@ -237,6 +274,7 @@ export class LruCache {
     this.head = undefined;
     this.tail = undefined;
     this.bytes = 0;
+    this.overhead = 0;
     // Stats describe THIS cache's lifetime, not the process's — a cleared cache is a fresh one,
     // so `stats()` after `clear()` must not still show hits/evictions from what is now gone.
     this.hits = 0;
@@ -253,6 +291,16 @@ export class LruCache {
       misses: this.misses,
       evictions: this.evictions,
     };
+  }
+
+  /** What the bookkeeping may cost: as much as the text, and 1 MiB where `maxBytes` is under it. */
+  private maxOverhead(): number {
+    return Math.max(this.maxBytes, MIN_OVERHEAD_BYTES);
+  }
+
+  /** The text over `maxBytes`, or the bookkeeping over its own allowance. */
+  private overBudget(): boolean {
+    return this.bytes > this.maxBytes || this.overhead > this.maxOverhead();
   }
 
   private pushFront(node: LruNode): void {
@@ -282,6 +330,7 @@ export class LruCache {
     this.detach(node);
     this.map.delete(node.key);
     this.bytes -= node.bytes;
+    this.overhead -= overheadOf(node.tags);
     for (const owned of node.tags) {
       deindex(this.tagIndex, serializeTag(owned), node.key);
       deindex(this.entityIndex, owned.entity, node.key);

@@ -18,17 +18,19 @@ import type {
   CreateUserInput,
   PasskeyStore,
   SessionPatch,
+  SessionSwap,
   SessionWithUser,
   StoredMfaSecret,
   UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
-import { clientNow } from './after-commit';
+import { clientNow, endsInOneWrite, onceCommitted } from './after-commit';
 import { postgresApiKeyStore } from './api-key-postgres';
 import {
   type Row,
   SESSION_WITH_USER_COLUMNS,
+  STANDS,
   sessionWithUserOf,
   text,
   toAccount,
@@ -40,6 +42,17 @@ import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { onPrimary } from './primary-client';
+import {
+  type Ending,
+  endingSessions,
+  leftBehind,
+  mfaSecretsStored,
+  patched,
+  swapMfaSecret,
+  swapPasswordHash,
+  takeRecoveryCode,
+} from './second-factor-postgres';
+import { endSession } from './session-events';
 import { defaultAuthTimeFrom } from './store-clock';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 import { canonicalUuid } from './uuid-spelling';
@@ -88,6 +101,10 @@ export class PostgresAuthAdapter implements AuthAdapter {
   constructor(client?: DbClient, clock: Clock = systemClock) {
     this.#client = client;
     this.#clock = clock;
+    endsInOneWrite(this, PostgresAuthAdapter.prototype, async (id, patch, keep) => {
+      const row = await this.#endSessions('updateUser', id, { patch, keep });
+      return row && { user: toUser(row), sessionsRevoked: Number(row['sessions_ended']) };
+    });
   }
 
   get #routed(): DbClient {
@@ -175,27 +192,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
     const row = await this.#writeUser(
       'updateUser',
       sql`
-      update x_users set
-        password_hash = case when ${patch.passwordHash !== undefined}
-          then ${patch.passwordHash ?? null} else password_hash end,
-        email_verified_at = case when ${patch.emailVerifiedAt !== undefined}
-          then ${patch.emailVerifiedAt ?? null} else email_verified_at end,
-        mfa_secret = case when ${patch.mfaSecret !== undefined}
-          then ${patch.mfaSecret ?? null} else mfa_secret end,
-        recovery_code_hashes = case when ${patch.recoveryCodeHashes !== undefined}
-          then ${[...(patch.recoveryCodeHashes ?? [])]} else recovery_code_hashes end,
-        disabled_at = case when ${patch.disabledAt !== undefined}
-          then ${patch.disabledAt ?? null} else disabled_at end,
-        roles = case when ${patch.roles !== undefined}
-          then ${[...(patch.roles ?? [])]} else roles end,
-        permissions = case when ${patch.permissions !== undefined}
-          then ${[...(patch.permissions ?? [])]} else permissions end,
-        scopes = case when ${patch.scopes !== undefined}
-          then ${[...(patch.scopes ?? [])]} else scopes end,
-        org_id = case when ${patch.orgId !== undefined}
-          then ${patch.orgId ?? null} else org_id end,
-        external_id = case when ${patch.externalId !== undefined}
-          then ${patch.externalId ?? null} else external_id end
+      update x_users set ${patched(patch)}
       where id = ${id}
         and (${from === undefined} or org_id is not distinct from ${from?.orgId ?? null}::uuid)
       returning *`,
@@ -203,49 +200,42 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toUser(row);
   }
 
+  async #endSessions(operation: string, userId: string, ending: Ending): Promise<Row | null> {
+    const row = await this.#writeUser(operation, endingSessions(userId, ending));
+    if (row !== null) {
+      await onceCommitted(this.#routed, userId, async () => {
+        const left = await this.#db.query<Row>(leftBehind(userId));
+        for (const one of left) await endSession(this, { id: text(one, 'id'), userId });
+      });
+    }
+    return row;
+  }
+
   async listUsersWithMfaSecret(): Promise<readonly StoredMfaSecret[]> {
-    const rows = await this.#db.query<Row>(
-      sql`select id, mfa_secret from x_users where mfa_secret is not null order by id`,
-    );
-    return rows.map((row) => ({ userId: text(row, 'id'), mfaSecret: text(row, 'mfa_secret') }));
+    return await mfaSecretsStored(this.#db);
   }
 
   async replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(sql`
-      update x_users set mfa_secret = ${next}
-       where id = ${userId} and mfa_secret = ${expected}
-      returning id`);
-    return row !== null;
+    return await swapMfaSecret(this.#db, userId, expected, next);
   }
 
-  /**
-   * One conditional UPDATE: the row is locked, and the `where` is re-checked against the version
-   * a concurrent redemption just committed, so the second of two finds the hash already gone.
-   */
+  async replaceSecondFactor(
+    userId: string,
+    expected: string | null,
+    { mfaSecret, recoveryCodeHashes }: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
+  ): Promise<AuthUser | null> {
+    const ending = { patch: { mfaSecret, recoveryCodeHashes }, factor: { expected, goesOn } };
+    const row = await this.#endSessions('replaceSecondFactor', userId, ending);
+    return row === null ? null : toUser(row);
+  }
+
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(sql`
-      update x_users
-         set recovery_code_hashes = array_remove(recovery_code_hashes, ${codeHash})
-       where id = ${userId} and ${codeHash} = any(recovery_code_hashes)
-      returning id`);
-    return row !== null;
+    return await takeRecoveryCode(this.#db, userId, codeHash);
   }
 
-  /**
-   * A row somebody else's transaction holds is left alone: the hash there still opens the account, and
-   * a wait here keeps a connection for a write the next sign-in can make as well.
-   */
   async replacePasswordHash(userId: string, expected: string, next: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(sql`
-      with free as (
-        select id from x_users
-         where id = ${userId} and password_hash = ${expected}
-           for no key update skip locked
-      )
-      update x_users set password_hash = ${next} from free
-       where x_users.id = free.id and x_users.password_hash = ${expected}
-      returning x_users.id`);
-    return row !== null;
+    return await swapPasswordHash(this.#db, userId, expected, next);
   }
 
   /**
@@ -294,7 +284,9 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async getSession(id: string): Promise<AuthSession | null> {
-    const row = await this.#db.one<Row>(sql`select * from x_sessions where id = ${id}`);
+    const row = await this.#db.one<Row>(
+      sql`select * from x_sessions s where s.id = ${id} and ${STANDS}`,
+    );
     return row === null ? null : toSession(row);
   }
 
@@ -310,10 +302,11 @@ export class PostgresAuthAdapter implements AuthAdapter {
         : sql`${createdAt}`;
     const row = await this.#db.one<Row>(sql`
       insert into x_sessions (id, user_id, token_hash, created_at, absolute_expires_at,
-                              last_seen_at, ip, user_agent, mfa_satisfied)
+                              last_seen_at, ip, user_agent, mfa_satisfied, user_epoch)
       values (${session.id}, ${session.userId}, ${session.tokenHash}, ${born},
               ${session.absoluteExpiresAt}, ${session.lastSeenAt}, ${session.ip},
-              ${session.userAgent}, ${session.mfaSatisfied})
+              ${session.userAgent}, ${session.mfaSatisfied},
+              (select session_epoch from x_users where id = ${session.userId}))
       returning *`);
     return row === null ? session : toSession(row);
   }
@@ -333,8 +326,12 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return row === null ? null : toSession(row);
   }
 
+  /** `false` for one that was over already: a rotation claims its session here, and must not renew that. */
   async deleteSession(id: string): Promise<boolean> {
-    return (await this.#db.execute(sql`delete from x_sessions where id = ${id}`)) > 0;
+    const row = await this.#db.one<Row>(
+      sql`delete from x_sessions s where s.id = ${id} returning ${STANDS} as stood`,
+    );
+    return row?.['stood'] === true;
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
@@ -385,7 +382,8 @@ export class PostgresAuthAdapter implements AuthAdapter {
 
   async listSessions(userId: string): Promise<readonly AuthSession[]> {
     const rows = await this.#db.query<Row>(
-      sql`select * from x_sessions where user_id = ${userId} order by last_seen_at desc`,
+      sql`select * from x_sessions s where s.user_id = ${userId} and ${STANDS}
+           order by s.last_seen_at desc`,
     );
     return rows.map(toSession);
   }

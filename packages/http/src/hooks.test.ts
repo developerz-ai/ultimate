@@ -13,6 +13,7 @@ import {
   configureAuthenticator,
   configuredAuthenticator,
   configuredCredentialTtlMs,
+  configuredReauthFailureLimitMs,
   MAX_CREDENTIAL_TTL_MS,
   resetAuthenticator,
 } from './hooks';
@@ -216,6 +217,63 @@ describe('configureAuthenticator', () => {
       configureAuthenticator(() => null, { credentialTtlMs: 30 * 24 * 60 * 60_000 }),
     ).toThrow(/X_INVARIANT[\s\S]*credentialTtlMs/);
     expect(configuredCredentialTtlMs()).toBe(MAX_CREDENTIAL_TTL_MS);
+  });
+
+  test('how long a connection outlives a failing authenticator is declared, replaced and reset with it', () => {
+    expect(configuredReauthFailureLimitMs()).toBeUndefined();
+    const kept = () => null;
+    configureAuthenticator(kept, { reauthFailureLimitMs: 900_000 });
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      expect(() => configureAuthenticator(() => null, { reauthFailureLimitMs: bad })).toThrow(
+        /reauthFailureLimitMs/,
+      );
+    }
+    expect(configuredAuthenticator()).toBe(kept);
+    expect(configuredReauthFailureLimitMs()).toBe(900_000);
+    configureAuthenticator(() => null);
+    expect(configuredReauthFailureLimitMs()).toBeUndefined();
+    configureAuthenticator(kept, { reauthFailureLimitMs: 900_000 });
+    resetAuthenticator();
+    expect(configuredReauthFailureLimitMs()).toBeUndefined();
+  });
+
+  // It counts from the last answer, which is a whole lifetime old when the next is asked for: at or
+  // under that, the first failure closes every socket.
+  test.each([
+    [undefined, MAX_CREDENTIAL_TTL_MS],
+    [undefined, 60_000],
+    [60_000, 60_000],
+    [60_000, 1],
+  ])(
+    'a limit no longer than the credential lives is refused (%p, %p)',
+    (credentialTtlMs, limit) => {
+      const kept = () => null;
+      configureAuthenticator(kept, { reauthFailureLimitMs: 900_000 });
+      const declared = { reauthFailureLimitMs: limit, ...(credentialTtlMs && { credentialTtlMs }) };
+      const lives = credentialTtlMs ?? MAX_CREDENTIAL_TTL_MS;
+      const refused = ((): unknown => {
+        try {
+          configureAuthenticator(() => null, declared);
+        } catch (error) {
+          return error;
+        }
+        return expect.unreachable('a limit that short was taken');
+      })();
+      expect(refused).toMatchObject({ code: 'X_INVARIANT' });
+      const { cause, fix } = refused as { readonly cause: string; readonly fix: string };
+      expect(cause).toContain(String(limit));
+      expect(fix).toContain(`credentialTtlMs: ${lives}`);
+      expect(fix).toContain(`reauthFailureLimitMs: ${3 * lives}`);
+      expect(configuredAuthenticator()).toBe(kept);
+      expect(configuredReauthFailureLimitMs()).toBe(900_000);
+    },
+  );
+
+  test('a limit above it is taken, the shorter lifetime counted', () => {
+    configureAuthenticator(() => null, { credentialTtlMs: 60_000, reauthFailureLimitMs: 60_001 });
+    expect(configuredReauthFailureLimitMs()).toBe(60_001);
+    configureAuthenticator(() => null, { reauthFailureLimitMs: MAX_CREDENTIAL_TTL_MS + 1 });
+    expect(configuredReauthFailureLimitMs()).toBe(MAX_CREDENTIAL_TTL_MS + 1);
   });
 
   test('reset forgets the lifetime with the function', () => {

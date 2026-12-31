@@ -5,11 +5,15 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
+import type { AuthContext, ScrapeAuth } from './auth';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { CdpBrowserLike, CdpPageLike, CompleteCdpBrowser, CompleteCdpPage } from './cdp-port';
 import { cdpTarget } from './cdp-target';
 import { htmlTarget } from './html-target';
+import type { ScrapePage } from './page';
 import type { PageRecording } from './recording';
+import type { RecoveryAttempt, RecoveryHook } from './recover';
+import type { ScrapeDefinition, ScrapeRunArgs } from './scrape';
 import type { ScrapeTarget } from './target';
 
 const URL_A = 'https://shop.test/search';
@@ -18,6 +22,7 @@ const HTML_A = `<html><body>
   <select id="sort"><option value="new">Newest</option></select>
   <button id="go" aria-label="Run search">Go</button>
   <button id="export" type="button">Export</button>
+  <button id="print" type="button">Print</button>
   <iframe name="login" src="/login"></iframe>
 </body></html>`;
 const FRAME_HTML = '<input id="user" name="user">';
@@ -28,24 +33,33 @@ const recording: PageRecording = {
   evaluate: { '1 + 1': '2' },
   frames: { login: FRAME_HTML },
   downloads: { '#export': 'orders.csv:a,b' },
+  popups: { '#print': '/print' },
 };
+const PRINT = { url: 'https://shop.test/print', html: '<h1>Print</h1>' };
 
 interface Subject {
   readonly name: string;
   readonly target: ScrapeTarget;
   /** Makes the browser produce a file, the way the driver's own trigger would. */
   readonly trigger: () => Promise<void>;
+  /** Makes the page open a tab. */
+  readonly openTab: () => Promise<void>;
 }
 
 const html = (): Subject => {
   const target = htmlTarget({
     driver: 'fake',
-    lookup: (url) => Promise.resolve(url === URL_A ? recording : undefined),
+    lookup: (url) => Promise.resolve([recording, PRINT].find((page) => page.url === url)),
     rules: { allowHosts: ['shop.test'] },
     clock: frozenClock(),
     source: 'port-complete',
   });
-  return { name: 'fake', target, trigger: () => target.click('#export') };
+  return {
+    name: 'fake',
+    target,
+    trigger: () => target.click('#export'),
+    openTab: () => target.click('#print'),
+  };
 };
 
 const cdp = async (): Promise<Subject> => {
@@ -78,6 +92,7 @@ const cdp = async (): Promise<Subject> => {
         contentType: 'text/csv',
         disposition: 'attachment; filename="orders.csv"',
       }),
+    openTab: async () => browser.emitPage('popup', await fakeCdpBrowser(PRINT).newPage()),
   };
 };
 
@@ -141,6 +156,16 @@ const PAGE_CALLS: PageCalls = {
     await subject.trigger();
     const file = await t.download({ timeoutMs: 1_000 });
     expect([file.filename, new TextDecoder().decode(file.bytes)]).toEqual(['orders.csv', 'a,b']);
+  },
+  dialogs: (t) => expect(t.dialogs?.entries()).toEqual([]),
+  answerDialogs: (t) => {
+    if (t.answerDialogs === undefined) expect.unreachable('no answerDialogs()');
+    t.answerDialogs({ confirm: 'accept', prompt: 'dismiss', beforeunload: 'accept' });
+  },
+  popup: async (t, subject) => {
+    await subject.openTab();
+    const tab = await t.popup?.({ timeoutMs: 1_000 });
+    expect([tab?.url(), (await tab?.query('h1'))?.[0]?.text]).toEqual([PRINT.url, 'Print']);
   },
   session: (t) => t.session(),
   restore: async (t) => t.restore(await t.session()),
@@ -214,5 +239,31 @@ describe('unit · the launcher port: optional for an app, complete for the built
       true satisfies IsRequired<CompleteCdpBrowser, 'setCookie'>,
     ];
     expect(checks.length).toBe(11);
+  });
+});
+
+/** A page of an app's own, written against 33.4. */
+type OwnPage = Omit<ScrapePage, 'popup' | 'answerDialogs' | 'dialogs' | 'dialogsDropped'>;
+type Fits<From, To> = From extends To ? true : false;
+
+describe('unit · what a callback takes: an app`s own page fits, and the run`s has every verb', () => {
+  test('the named types are those of 33.4, and each callback is handed more', () => {
+    const checks: readonly boolean[] = [
+      true satisfies Fits<OwnPage, ScrapeRunArgs<unknown>['page']>,
+      true satisfies Fits<OwnPage, AuthContext<unknown>['page']>,
+      true satisfies Fits<OwnPage, RecoveryAttempt['page']>,
+      true satisfies Fits<
+        (args: ScrapeRunArgs<unknown>) => Promise<readonly unknown[]>,
+        ScrapeDefinition<unknown, unknown>['run']
+      >,
+      true satisfies Fits<(attempt: RecoveryAttempt) => boolean, RecoveryHook>,
+      true satisfies IsRequired<
+        Parameters<ScrapeDefinition<unknown, unknown>['run']>[0]['page'],
+        'popup'
+      >,
+      true satisfies IsRequired<Parameters<RecoveryHook>[0]['page'], 'dialogs'>,
+      true satisfies IsRequired<Parameters<ScrapeAuth<unknown>['login']>[0]['page'], 'popup'>,
+    ];
+    expect(checks.length).toBe(8);
   });
 });

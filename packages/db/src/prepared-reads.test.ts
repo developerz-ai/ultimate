@@ -56,10 +56,15 @@ function fakePool(answer: Answer = () => undefined) {
   return { seen, open };
 }
 
-const readsOn = (open: () => BunSqlDriver, connections = 1): PreparedReads =>
+const readsOn = (
+  open: () => BunSqlDriver,
+  connections = 1,
+  onStandby?: (leave: () => boolean) => void,
+): PreparedReads =>
   preparedReads({
     connections,
     open,
+    onStandby,
     demand: trackPool(connections),
     profile: poolProfileFor('web'),
     deadlineMs: 0,
@@ -76,6 +81,92 @@ async function warm(reads: PreparedReads, fragment: SqlFragment, connections = 1
 
 const read = sql`select id from plans where owner = ${`a'b\\c;d"e`}`;
 
+describe('the pool beside it met a demoted primary', () => {
+  test('the next read opens new connections, and the old ones may finish first', async () => {
+    const { seen, open } = fakePool();
+    const reads = readsOn(open);
+    await warm(reads, read);
+    await reads.readFramed<unknown>(SETTINGS, read, inThree);
+    reads.moveOff();
+    expect(seen.closed).toBe(1);
+    // Its statements were prepared on the connections that went, so it warms up again.
+    await warm(reads, read);
+    expect(await reads.readFramed<unknown>(SETTINGS, read, inThree)).toEqual(ROWS);
+    expect(seen.opened).toBe(2);
+  });
+
+  test('a read answered by a standby says so once, however many follow; a primary never does', async () => {
+    let standby = false;
+    const { open } = fakePool((text) =>
+      text.includes('pg_is_in_recovery()') ? [{ standby }] : undefined,
+    );
+    let told = 0;
+    const reads = readsOn(open, 1, () => {
+      told += 1;
+    });
+    await warm(reads, read);
+    const answered = () => reads.readFramed<unknown>(SETTINGS, read, inThree);
+    expect(await answered()).toEqual(ROWS);
+    expect(told).toBe(0);
+    standby = true;
+    for (let turn = 0; turn < 5; turn += 1) expect(await answered()).toEqual(ROWS);
+    expect(told).toBe(1);
+  });
+
+  test('an answer that comes late leaves the connections it was asked about, and no newer ones', async () => {
+    const { seen, open } = fakePool((text) =>
+      text.includes('pg_is_in_recovery()') ? [{ standby: true }] : undefined,
+    );
+    const late: (() => boolean)[] = [];
+    const reads = readsOn(open, 1, (leave) => late.push(leave));
+    const answered = async () => {
+      await warm(reads, read);
+      await reads.readFramed<unknown>(SETTINGS, read, inThree);
+    };
+    await answered();
+    const [leave] = late;
+    if (leave === undefined) expect.unreachable('the standby was not told of');
+    // The pool beside it moved them first, and the next reads opened new ones.
+    reads.moveOff();
+    await answered();
+    expect([leave(), seen.opened, seen.closed]).toEqual([false, 2, 1]);
+
+    const early: (() => boolean)[] = [];
+    const others = readsOn(open, 1, (go) => early.push(go));
+    await warm(others, read);
+    await others.readFramed<unknown>(SETTINGS, read, inThree);
+    expect([early[0]?.(), early[0]?.(), seen.closed]).toEqual([true, false, 2]);
+  });
+
+  test('close waits for the reads still under way on connections it moved off', async () => {
+    const drained = Promise.withResolvers<void>();
+    const { seen, open } = fakePool();
+    const reads = readsOn(() => {
+      const pool = open();
+      const closed = pool.close.bind(pool);
+      return { ...pool, close: (options) => closed(options).then(() => drained.promise) };
+    });
+    await warm(reads, read);
+    await reads.readFramed<unknown>(SETTINGS, read, inThree);
+    reads.moveOff();
+    // No read opened others since, so there is no pool in force to wait for.
+    let closed = false;
+    const closing = reads.close().then(() => {
+      closed = true;
+    });
+    await Bun.sleep(0);
+    expect([closed, seen.opened, seen.closed]).toEqual([false, 1, 1]);
+    drained.resolve();
+    await closing;
+  });
+
+  test('one that opened nothing has nothing to close', () => {
+    const { seen, open } = fakePool();
+    readsOn(open).moveOff();
+    expect([seen.opened, seen.closed]).toEqual([0, 0]);
+  });
+});
+
 describe('what is sent', () => {
   test('the transaction, its settings and the read go together, every value bound', async () => {
     const { seen, open } = fakePool();
@@ -85,7 +176,7 @@ describe('what is sent', () => {
     expect(await reads.readFramed<unknown>(SETTINGS, read, inThree)).toEqual(ROWS);
     expect(seen.sent).toEqual([
       'BEGIN READ ONLY',
-      'select set_config($1, $2, true), set_config($3, $4, true)',
+      'select set_config($1, $2, true), set_config($3, $4, true), pg_is_in_recovery() as standby',
       'select id from plans where owner = $1',
       'COMMIT',
     ]);

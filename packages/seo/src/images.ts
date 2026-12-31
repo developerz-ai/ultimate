@@ -215,13 +215,24 @@ function largestOf(widths: readonly number[]): number | undefined {
   return widths.length === 0 ? undefined : Math.max(...widths);
 }
 
+/**
+ * A URL as one `srcset` candidate. The list is cut at whitespace, and a comma at either end of a URL
+ * is the list's own, so a file named `my photo.jpg` was a candidate no browser could read. Written
+ * the way the browser sends them; `src`, which holds one URL, needs neither. Around it a browser
+ * drops whitespace, so here it goes as well.
+ */
+const candidateUrl = (url: string): string =>
+  url.trim().replace(/\s/g, encodeURIComponent).replace(/^,|,$/g, '%2C');
+
 export function srcsetFor(
   input: ImageInput,
   widths: readonly number[],
   format: string | undefined,
   urlFor: NonNullable<ResponsiveImageOptions['urlFor']>,
 ): string {
-  return widths.map((width) => `${urlFor(input.src, width, format)} ${width}w`).join(', ');
+  return widths
+    .map((width) => `${candidateUrl(urlFor(input.src, width, format))} ${width}w`)
+    .join(', ');
 }
 
 /** The declared MIME type, else the conventional `image/<format>`. Own keys only. */

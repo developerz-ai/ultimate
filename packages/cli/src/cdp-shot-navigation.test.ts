@@ -1,0 +1,156 @@
+// When `goto` is done, over the fake wire `cdp-shot-driver.test.ts` uses: at the load of the page it
+// asked for. The same wait in a real Chrome is `e2e/cdp-shot-navigation.e2e.test.ts`.
+import { describe, expect, spyOn, test } from 'bun:test';
+import { type Answer, attach, DROPPED, evaluating, opened } from './cdp-shot-wire-fixture';
+
+const HOME = 'http://localhost:3000';
+
+/** A page whose document always reads `complete`, as the one being left does. */
+const leaving = (navigate: Answer, timeoutMs = 1_000) =>
+  opened(
+    (call) =>
+      call.method === 'Page.navigate'
+        ? navigate(call)
+        : evaluating((e) => (e === 'location.href' ? `${HOME}/in` : 'complete'))(call),
+    { timeoutMs },
+  );
+
+type Wire = Awaited<ReturnType<typeof leaving>>['wire'];
+const started = (wire: Wire, path: string, loaderId: string) =>
+  wire.emit('Page.frameStartedNavigating', {
+    url: `${HOME}${path}`,
+    loaderId,
+    navigationType: 'differentDocument',
+  });
+const committed = (wire: Wire, loaderId: string, parentId?: string) =>
+  wire.emit('Page.frameNavigated', { frame: { loaderId, ...(parentId ? { parentId } : {}) } });
+const load = (wire: Wire) => wire.emit('Page.loadEventFired', {});
+
+/** Whether `going` is over once every promise behind it has had its turn. */
+const over = async (going: Promise<unknown>): Promise<boolean> => {
+  const open = Symbol('open');
+  await Bun.sleep(0);
+  return (await Promise.race([going, Bun.sleep(0).then(() => open)])) !== open;
+};
+
+describe('unit · navigation', () => {
+  test('goto waits for the load of its document and reads back where the page landed', async () => {
+    const { page, wire } = await leaving(() => ({ loaderId: 'L1' }));
+    const going = page.goto(HOME);
+    await Bun.sleep(0);
+    committed(wire, 'L1');
+    expect(await over(going)).toBe(false);
+    load(wire);
+    await going;
+    expect(page.url()).toBe(`${HOME}/in`);
+  });
+
+  test.each([
+    ['named by the reply', () => ({ loaderId: 'L2' })],
+    ['named by its start, the reply dropped', () => DROPPED],
+  ])('a load of the page being left is not its load: %s', async (_name, reply) => {
+    const { page, wire } = await leaving(reply);
+    const going = page.goto(`${HOME}/next`);
+    // A click of the page being left commits and loads after the send, before `/next` starts.
+    started(wire, '/old', 'L1');
+    committed(wire, 'L1');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    started(wire, '/next', 'L2');
+    load(wire);
+    // Neither is a frame of it.
+    committed(wire, 'L2', 'main');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    committed(wire, 'L2');
+    load(wire);
+    expect(await over(going)).toBe(true);
+  });
+
+  test.each([
+    ['of the page itself, after it was named', ['L2', 'L3']],
+    ['of the page being left, before it', ['L3', 'L2']],
+  ])('a frame that loads the same address is not the page: %s', async (_name, starts) => {
+    const { page, wire } = await leaving(() => DROPPED);
+    const going = page.goto(`${HOME}/next`);
+    for (const loaderId of starts) started(wire, '/next', loaderId);
+    committed(wire, 'L3', 'main');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    committed(wire, 'L2');
+    load(wire);
+    expect(await over(going)).toBe(true);
+  });
+
+  // No start said whose it was: a redirect by the browser itself starts under another address.
+  test('a page that was there before the reply named it is done at the reply', async () => {
+    const reply = Promise.withResolvers<Record<string, unknown>>();
+    const { page, wire } = await leaving(() => reply.promise);
+    const going = page.goto(`${HOME}/next`);
+    await Bun.sleep(0);
+    committed(wire, 'L2');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    reply.resolve({ loaderId: 'L2' });
+    expect(await over(going)).toBe(true);
+  });
+
+  test('a page that moves on while it loads is done at the load of the one it moved to', async () => {
+    const { page, wire } = await leaving(() => ({ loaderId: 'L2' }));
+    const going = page.goto(`${HOME}/next`);
+    started(wire, '/next', 'L2');
+    committed(wire, 'L2');
+    started(wire, '/after', 'L3');
+    committed(wire, 'L3');
+    load(wire);
+    expect(await over(going)).toBe(true);
+  });
+
+  test('a move within the document is done at the reply: no load comes', async () => {
+    const { page, wire } = await leaving(() => ({ frameId: 'main' }));
+    // Nor is one waited for: its timer would be left running to the end of the wait.
+    const waits = spyOn(wire.connection, 'once');
+    expect(await over(page.goto(`${HOME}/in#end`))).toBe(true);
+    expect(waits).not.toHaveBeenCalled();
+  });
+
+  test('a page that never came is a timeout, however complete the one still there is', async () => {
+    const { page, wire } = await leaving(() => ({ loaderId: 'L2' }), 20);
+    const going = page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    started(wire, '/next', 'L2');
+    load(wire);
+    expect(await going).toBeUltimateError('X_CDP_TIMEOUT');
+  });
+
+  test('a page nothing names is a timeout: the complete document may be the one left', async () => {
+    const { page, wire } = await leaving(() => DROPPED, 20);
+    const going = page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    await Bun.sleep(0);
+    committed(wire, 'L1');
+    load(wire);
+    expect(await going).toBeUltimateError('X_CDP_TIMEOUT');
+  });
+
+  test('a browser that goes away while the page loads is said at once, as itself', async () => {
+    const { page, wire } = await leaving(() => ({ loaderId: 'L2' }), 60_000);
+    const going = page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    expect(await over(going)).toBe(false);
+    wire.connection.close();
+    expect(await going).toBeUltimateError('X_CDP_CALL_FAILED');
+  });
+
+  test('a page still loading when the wait is over is a timeout', async () => {
+    const { page } = await opened(evaluating(() => 'interactive'));
+    const error = await page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    expect(error).toBeUltimateError('X_CDP_TIMEOUT');
+  });
+
+  test('an errorText on the navigate reply is a refusal naming the url', async () => {
+    const { page } = await opened((call) =>
+      call.method === 'Page.navigate' ? { errorText: 'net::ERR_CONNECTION_REFUSED' } : attach(call),
+    );
+    const error = await page.goto('http://localhost:1/').catch((e: unknown) => e);
+    expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
+    expect((error as { cause: string }).cause).toContain('ERR_CONNECTION_REFUSED');
+  });
+});

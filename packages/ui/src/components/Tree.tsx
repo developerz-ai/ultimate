@@ -6,8 +6,11 @@ import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import { TREE_ITEM_SELECTOR } from '../roving';
 import { useUi } from '../theme/context';
+import type { Accessor } from '../theme/solid-adapter';
 import { solid } from '../theme/solid-adapter';
+import { keptRows } from './kept-rows';
 import styles from './Tree.module.scss';
+import { thunk } from './thunk';
 import { type TreeItemState, TreeLinkNode, TreeSelectNode } from './tree-node';
 import {
   flattenTree,
@@ -18,6 +21,7 @@ import {
   visibleTreeIds,
   withLoadedChildren,
 } from './tree-view';
+import { typedWord } from './typed-word';
 
 interface TreeBaseProps {
   nodes: readonly TreeNode[];
@@ -122,11 +126,13 @@ export function Tree(props: TreeProps): JSX.Element {
     if (states().get(id)?.branch === true) setNodeOpen(id, !open().has(id));
   };
 
+  const typing = typedWord();
   const onKeyDown = (event: KeyboardEvent): void => {
     const item = (event.target as Element | null)?.closest?.('[role="treeitem"]');
     const current = item instanceof HTMLElement ? item.dataset['treeId'] : undefined;
     if (current === undefined) return;
-    if (event.key === 'Enter' || event.key === ' ') {
+    // A space inside a word being typed is that word's: `my f` on the way to "My files".
+    if (event.key === 'Enter' || (event.key === ' ' && typing.at(event) === '')) {
       event.preventDefault();
       activate(current);
       return;
@@ -139,23 +145,41 @@ export function Tree(props: TreeProps): JSX.Element {
       return;
     }
     if (event.key.length === 1 && !MODIFIED(event)) {
-      const found = treeTypeahead(flat(), open(), current, event.key, ui.locale);
+      if (event.key === ' ') event.preventDefault();
+      const found = treeTypeahead(flat(), open(), current, typing.add(event), ui.locale);
       if (found !== undefined) focusNode(found);
     }
   };
+
+  // A node keeps its item while it is listed: children that arrived, or a list read again, drew
+  // every item anew, and the one the reader was on took the focus with it.
+  const idOf = (node: TreeNode): string => node.id;
+  const linkNodes = keptRows(rt, idOf, (node: Accessor<TreeNode>) => (
+    <TreeLinkNode
+      node={node()}
+      hrefFor={props.hrefFor as (node: TreeNode) => string}
+      selected={props.selected}
+      open={initialOpen()}
+    />
+  ));
+  const selectNodes = keptRows(rt, idOf, (node: Accessor<TreeNode>) => (
+    <TreeSelectNode
+      node={node()}
+      state={(id) => states().get(id)}
+      isOpen={(id) => open().has(id)}
+      isLoading={(id) => loading().has(id)}
+      isStop={(id) => stop() === id}
+      selected={props.selected}
+      childrenOf={(each) => each.children ?? []}
+      onActivate={activate}
+    />
+  ));
 
   return (
     <div class={cx(styles['tree'], props.class)}>
       {props.hrefFor !== undefined ? (
         <ul class={styles['root']} aria-label={props.label}>
-          {nodes().map((node) => (
-            <TreeLinkNode
-              node={node}
-              hrefFor={props.hrefFor as (node: TreeNode) => string}
-              selected={props.selected}
-              open={initialOpen()}
-            />
-          ))}
+          {thunk(() => linkNodes(nodes()))}
         </ul>
       ) : (
         <ul
@@ -168,18 +192,7 @@ export function Tree(props: TreeProps): JSX.Element {
             root = el;
           }}
         >
-          {nodes().map((node) => (
-            <TreeSelectNode
-              node={node}
-              state={(id) => states().get(id)}
-              isOpen={(id) => open().has(id)}
-              isLoading={(id) => loading().has(id)}
-              isStop={(id) => stop() === id}
-              selected={props.selected}
-              childrenOf={(each) => each.children ?? []}
-              onActivate={activate}
-            />
-          ))}
+          {thunk(() => selectNodes(nodes()))}
         </ul>
       )}
     </div>

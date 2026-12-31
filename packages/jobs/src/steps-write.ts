@@ -50,6 +50,8 @@ interface ExecuteHow<T> {
   readonly owes?: string | undefined;
   /** The body succeeded. Told before its record is written: an undo is owed from here. */
   readonly ran?: ((output: StepOutput<T>) => void) | undefined;
+  /** What its failure keeps on the record for the next attempt (`steps-draft.ts`). */
+  readonly keeps?: (() => unknown) | undefined;
 }
 
 export interface StepWrites {
@@ -276,6 +278,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       if (!outer.aborted && open(by)) {
         // Deliberately NOT through `put`: the caller has to see the original error, never one
         // raised by the bookkeeping. The hydrated view is updated by hand for the same reason.
+        const output = how.keeps?.();
         const failure: StepRecord = {
           runId,
           name,
@@ -283,6 +286,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
           startedAt,
           attempts,
           error: renderThrowable(error),
+          ...(output === undefined ? {} : { output }),
           ...mark,
         };
         try {

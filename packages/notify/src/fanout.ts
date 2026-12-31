@@ -53,7 +53,8 @@ export async function runFanout<Params>(
     at: new Date(open.at),
   };
   const tally: Tally = { delivered: 0, suppressed: 0, skipped: 0, replayed: 0, digested: 0 };
-  const walk: Walk<Params> = { plan, event, audience, ctx, runId, step, tally };
+  const tenant = plan.tenantFor(input.params);
+  const walk: Walk<Params> = { plan, event, audience, tenant, ctx, runId, step, tally };
 
   const agenda: Turn[] = plan.deliveries.map((delivery) => ({
     at: open.at + delivery.waitMs,
@@ -190,6 +191,7 @@ async function deliverBulk<Params>(
         // package can represent.
         recipient: null,
         channel: channel.name,
+        tenant: walk.tenant,
       },
       notifier: walk.plan.name,
       channel: channel.name,
@@ -231,13 +233,18 @@ async function deliverChunk<Params>(
               key: event.key,
               recipient: recipient.id,
               channel: channel.name,
+              tenant: walk.tenant,
             },
             notifier: walk.plan.name,
             channel: channel.name,
             recipients: 1,
             ctx,
             send: (stop) =>
-              channel.deliver({ ctx, recipient, event, batch: [event], signal: stop }),
+              channel.deliver({
+                ...{ ctx, recipient, event, batch: [event], signal: stop },
+                dedupeKey:
+                  walk.tenant === undefined ? event.key : JSON.stringify([event.key, walk.tenant]),
+              }),
           },
           abort,
         );

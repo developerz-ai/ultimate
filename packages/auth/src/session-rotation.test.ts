@@ -133,6 +133,14 @@ describe.each(ADAPTERS)('rotateSession on the %s adapter', (_name, make) => {
     );
   });
 
+  // The browser drops the first post's answer, and its cookie, when the second one starts.
+  test("known gap: a renewed session's old cookie is refused at once, so a form posted twice signs out", async () => {
+    const { runtime } = await setup();
+    const posted = await createSession(runtime, { userId: ALICE });
+    await rotateSession(runtime, await verifySession(runtime, posted.token));
+    expect(await codeOf(verifySession(runtime, posted.token))).toBe('X_UNAUTHENTICATED');
+  });
+
   test('a rotated session is still "created before" the instant it was first minted after', async () => {
     const { adapter, clock, auth, runtime } = await setup();
     const first = await createSession(runtime, { userId: ALICE });

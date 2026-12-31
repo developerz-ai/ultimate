@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { secret } from '@ultimat3/core';
 import { fakePage } from './driver-fake';
+import { clamped, MAX_PAGE_ERROR_CHARS } from './rings';
 import {
   blankPasswordFields,
   MIN_REDACTABLE_LENGTH,
   redactSecrets,
   SECRET_PLACEHOLDER,
+  safeConsole,
   safeHtml,
+  safeNetwork,
   secretBag,
 } from './secrets';
 
@@ -73,6 +76,62 @@ describe('unit · redaction is BY VALUE, not by key name', () => {
   test('the longest secret goes first, so one containing another leaves no tail', () => {
     const secrets = bag({ SHORT: 'abcd', LONG: 'abcd-efgh' });
     expect(redactSecrets('abcd-efgh', secrets)).toBe('[redacted]');
+  });
+
+  test('a ring entry cut through a secret keeps no part of it, in any spelling of it', () => {
+    const value = 'p/ß w0rd-long-enough';
+    const secrets = secretBag(['PASSWORD'], () => value);
+    const encoded = encodeURIComponent(value);
+    for (const spelling of [value, encoded, encoded.toLowerCase()]) {
+      for (let kept = 1; kept < spelling.length; kept += 1) {
+        const url = clamped(`${'x'.repeat(MAX_PAGE_ERROR_CHARS - 1 - kept)}${spelling} and on`);
+        const [entry] = safeNetwork(
+          [{ method: 'GET', url, resourceType: 'document', at: 1 }],
+          secrets,
+        );
+        const whole = `${'x'.repeat(MAX_PAGE_ERROR_CHARS - 1 - kept)}[redacted]…`;
+        expect(entry?.url === whole, `${spelling} cut after ${String(kept)}`).toBe(true);
+      }
+    }
+    // A text that is not cut, and one cut elsewhere, end as they did.
+    const line = (text: string) => safeConsole([{ level: 'log', text, at: 1 }], secrets)[0]?.text;
+    expect(line('ends in p')).toBe('ends in p');
+    const elsewhere = clamped('y'.repeat(MAX_PAGE_ERROR_CHARS + 1));
+    expect(line(elsewhere)).toBe(elsewhere);
+  });
+
+  test.each([
+    ['one inside the longer one', ['abcd', 'abcdEFGH'], 'abcdEF'],
+    ['one at the end of which the other begins', ['wxyzab', 'abQQQQ'], 'wxyzab'],
+    ['the longer one, cut in its second half', ['cdEF', 'abcdEFGH'], 'abcdEFG'],
+  ])('a ring entry cut through two secrets keeps no part of either: %s', (_what, values, left) => {
+    const secrets = bag(Object.fromEntries(values.map((value, index) => [`S${index}`, value])));
+    const pad = '-'.repeat(MAX_PAGE_ERROR_CHARS - 1 - left.length);
+    const [line] = safeConsole([{ level: 'log', text: `${pad}${left}…`, at: 1 }], secrets);
+    expect(line?.text.slice(pad.length)).toBe('[redacted]…');
+  });
+
+  test('a page that writes the mark of a cut itself hides nothing behind it, nor in it', () => {
+    const secrets = bag({ PIN: '1234' });
+    expect(redactSecrets('failed... (1234 more characters)', secrets)).toBe(
+      'failed... ([redacted] more characters)',
+    );
+    const text = `${'-'.repeat(MAX_PAGE_ERROR_CHARS - 6)}1234 …`;
+    expect(redactSecrets(text, secrets)).toBe(text.replace('1234', '[redacted]'));
+  });
+
+  test('a value that is little more than escapes is found in either case of them', () => {
+    const secrets = bag({ KEY: '%2F%20' });
+    for (const text of ['k=%2F%20&', 'k=%2f%20&']) {
+      expect(redactSecrets(text, secrets)).toBe('k=[redacted]&');
+    }
+  });
+
+  test('secrets that overlap leave neither tail, those side by side are two', () => {
+    const secrets = bag({ A: 'abcdef', B: 'defghi', C: 'aaaa' });
+    expect(redactSecrets('<abcdefghi> <defghiabcdef> <aaaaaa>', secrets)).toBe(
+      '<[redacted]> <[redacted][redacted]> <[redacted]>',
+    );
   });
 
   test('a password field is blanked structurally, whatever the value was', () => {

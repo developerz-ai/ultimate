@@ -77,6 +77,10 @@ export interface McpDoor {
  */
 export type McpVisibility = readonly McpRole[] | ((caller: McpCaller) => boolean);
 
+/**
+ * One block of a tool's answer. `resource` POINTS at something and holds none of it: the wire
+ * carries it as MCP's `resource_link` (`wireContent`), never as an embedded `resource`.
+ */
 export type ContentBlock =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'resource'; readonly uri: string; readonly mimeType?: string };

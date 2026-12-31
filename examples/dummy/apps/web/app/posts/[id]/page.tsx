@@ -132,7 +132,10 @@ export const config = defineRoute({
   // measured: 240,746 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
   // what it is, and takes no other page for its answer, so an offline service worker, an older one
   // too, leaves the page on screen. Raised 235kb → 235.5kb.
-  budget: { js: '235.5kb', params: { id: seedId('post:tenancy') } },
+  // measured: 241,236 B (2026-12-31, the same way) — why: +490 B, the client router's: a stylesheet or a
+  // script that does not answer ends a navigation in a full load, where it held it open for good, and
+  // the scripts of a page that was left no longer run in the next one. Raised 235.5kb → 235.6kb.
+  budget: { js: '235.6kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather

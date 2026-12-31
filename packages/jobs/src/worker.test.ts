@@ -215,7 +215,11 @@ describe('the worker counts what it finished', () => {
 
   const reporter = memoryErrorReporter();
 
-  const runOne = async (options: { attempts: number; fail: boolean }): Promise<void> => {
+  const runOne = async (options: {
+    attempts: number;
+    fail: boolean;
+    cancelled?: boolean;
+  }): Promise<void> => {
     resetJobs();
     const handle = job<{ n: number }>({
       tenant: 'none',
@@ -223,9 +227,9 @@ describe('the worker counts what it finished', () => {
       input: passthrough<{ n: number }>(),
       idempotencyKey: ({ n }) => `counted:${n}`,
       retry: { attempts: options.attempts, jitter: 'none' },
-      run: () => {
+      run: async ({ jobId }) => {
+        if (options.cancelled === true) await driver.introspect?.cancel?.(jobId);
         if (options.fail) throw new TypeError('the dependency is down');
-        return Promise.resolve();
       },
     });
     const driver = memoryJobDriver();
@@ -280,5 +284,12 @@ describe('the worker counts what it finished', () => {
     expect(outcomeOf('default', 'dead')).toBe(1);
     expect((reporter.events[0] as ErrorReport).severity).toBe('error');
     expect((reporter.events[0] as ErrorReport).scope.extra?.['retry']).toBe(false);
+  });
+
+  test('a job cancelled as it ran is no dead letter, though its body threw', async () => {
+    await runOne({ attempts: 1, fail: true, cancelled: true });
+
+    expect(outcomeOf('default', 'dead')).toBeUndefined();
+    expect(reporter.events).toEqual([]);
   });
 });

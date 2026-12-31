@@ -4,7 +4,6 @@
 
 // why: Bun ships no path API; `join` builds the host-separator paths to the app's deploy files.
 import { join } from 'node:path';
-import { errorDocsUrl } from '@ultimat3/core';
 import { loadEnvSchema } from './app-env';
 import { requireAppRoot } from './app-root';
 import {
@@ -26,6 +25,7 @@ import { composeEnvPreflight, lastLine, roleLastLogLine } from './cmd-deploy-pre
 import { deploySpec } from './cmd-deploy-spec';
 import { runStartFirst, startFirstUp } from './cmd-deploy-start-first';
 import type { CliCommand, CommandContext } from './command';
+import { cleanupNote, stepFailed } from './deploy-step-failed';
 import { BadFlagError, UnknownCommandError } from './errors';
 import { msg } from './messages';
 import type { CommandResult, JsonValue } from './output';
@@ -328,19 +328,6 @@ export async function readDeployRequest(
 }
 
 /**
- * What a failed start-first roll could not undo. The unhealthy replicas it created are stopped and
- * removed; when that cleanup fails too, the containers it names are still running beside the old
- * ones, and saying nothing would leave an operator rerunning a deploy over them unaware.
- */
-const cleanupNote = (outcome: {
-  readonly ok: false;
-  readonly cleanup?: { readonly code: number; readonly command: readonly string[] } | undefined;
-}): string =>
-  outcome.cleanup === undefined
-    ? ''
-    : `; its cleanup \`${outcome.cleanup.command.map(quoteArg).join(' ')}\` exited ${outcome.cleanup.code}, so the containers it names are still running — stop and remove them before rerunning`;
-
-/**
  * One step, as the line an operator would type: the env (compose's `IMAGE=…`, what makes `--image`
  * true there) first. The plan, the terminal and a refusal's `fix:` all render through here.
  */
@@ -478,12 +465,14 @@ export const deployCommand: CliCommand = {
           command: 'deploy',
           summary: msg('cli.deploy.plan', { images: 1, roles: step.role }),
           findings: [
-            {
-              code: 'X_DEPLOY_FAILED',
-              cause: `role "${step.role}" step exited ${outcome.code}${output === '' ? '' : `: ${output}`}${cleanupNote(outcome)}`,
-              fix: `${stepLine(plan.env, outcome.command)}   # run it directly to see the full output`,
-              docs: errorDocsUrl('X_DEPLOY_FAILED'),
-            },
+            stepFailed({
+              role: step.role,
+              code: outcome.code,
+              output,
+              note: cleanupNote(outcome),
+              image: plan.image,
+              line: stepLine(plan.env, outcome.command),
+            }),
           ],
           data: { ...planJson, ...rollout },
         };

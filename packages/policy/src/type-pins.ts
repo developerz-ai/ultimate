@@ -4,7 +4,7 @@
 // error in the `typecheck` step.
 
 import type { InputPolicyArgs } from './can-input';
-import type { ActorPolicyArgs, ActorPredicate } from './policy';
+import type { ActorPolicyArgs, ActorPredicate, PolicyKind } from './policy';
 import type { Actor } from './roles';
 
 /** Fails to compile when `T` is anything but `true`. The whole mechanism. */
@@ -24,6 +24,11 @@ export type _ActorArgsActorIsNeverNull = Assert<Equals<ActorPolicyArgs['actor'],
 /** The predicate's one parameter is that shape, so destructuring `input` is a type error too. */
 export type _ActorPredicateTakesActorArgs = Assert<
   Equals<Parameters<ActorPredicate>, [args: ActorPolicyArgs]>
+>;
+
+/** An app may handle every kind by name, in a `Record<PolicyKind, …>`: one more is a major's break. */
+export type _PolicyKindGainsNoMember = Assert<
+  Equals<PolicyKind, 'permission' | 'allow' | 'deny' | 'and' | 'or' | 'not'>
 >;
 
 /** An input predicate is given no `row`: no row can change its answer. */

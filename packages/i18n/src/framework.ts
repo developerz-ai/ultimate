@@ -13,7 +13,8 @@ import { registerBaseCatalog } from './context';
 import type { Locale } from './locales';
 
 /**
- * `errors.*`, `auth.*`, `pagination.*`, `admin.*`, `validation.*`, `common.*`, `time.*`, `ui.*`.
+ * `errors.*`, `auth.*`, `pagination.*`, `admin.*`, `validation.*`, `money.*`, `common.*`, `time.*`,
+ * `ui.*`.
  *
  * `ui.*` is `@ultimat3/ui`'s `UI_KEYS` — the strings the design system needs and cannot receive as
  * a prop. They live here rather than in that package because a catalog is one flat file per locale

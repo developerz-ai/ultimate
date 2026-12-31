@@ -32,7 +32,7 @@ import { yieldHistoryMissing } from './error-throws';
 import type { YieldExpectation, YieldHistory } from './expect';
 import { maxDropFraction } from './expect';
 import type { ScrapeHttp } from './http';
-import type { ScrapePage } from './page';
+import type { RunPage, ScrapePage } from './page';
 import type { RecoveryHook } from './recover';
 import type { ResourceType } from './rings';
 import type { RobotsPolicy } from './robots';
@@ -130,7 +130,8 @@ export interface ScrapeDefinition<I, Row> {
     | ((input: I, ctx: Ctx) => string | undefined | Promise<string | undefined>)
     | undefined;
   readonly retry?: RetryPolicy | undefined;
-  /** Overrides for `scrape.failed` only. `X_ABORTED` stays `info`; others default to `error`. */
+  /** Overrides for `scrape.failed` only, by code; the default is `error`. A run that was stopped, not
+   * failed, is `info` whatever is written here. */
   readonly failureLogLevels?:
     | Readonly<Partial<Record<string, Exclude<LogLevel, 'silent'>>>>
     | undefined;
@@ -149,7 +150,7 @@ export interface ScrapeDefinition<I, Row> {
    * `installClock`, `@ultimat3/core/adapter`) replaced it.
    */
   readonly clock?: SleepClock | undefined;
-  run(args: ScrapeRunArgs<I>): Promise<readonly unknown[]>;
+  run(args: ScrapeRunArgs<I> & RunPage): Promise<readonly unknown[]>;
   /**
    * The job's own `onSettled`, with what a scrape adds: a `completed` run hands over its
    * `ScrapeReport` — rows, artifacts and `usage` — and a run that ended any other way carries the

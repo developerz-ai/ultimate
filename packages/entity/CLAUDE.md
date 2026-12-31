@@ -43,8 +43,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **The Postgres driver is proved against a real Postgres** (`pg-driver.live.test.ts`, skipped without
   `TEST_DATABASE_URL`). A new operator, kind or write path is not done until it round-trips.
 - **A repository call rejects, never throws synchronously** (`tableFor`'s writes are `async`).
-- **`defaultDriver()`** is the process default; `Driver.reset?()` is optional (memory only), resets
-  repositories in place. Test seam only.
+- **`defaultDriver()`** is the process default; `Driver.reset?()` (memory only) is a test seam.
 - **`testDriver()` (`test-driver.ts`) follows `@ultimat3/db`'s `dbClientInstalled()` on every call.**
   A plain object of forwarders, never a `Proxy`; a side change inside `transactor().run` rejects
   `X_TEST_DRIVER_CLIENT_CHANGED`. Full rule: `docs/history/entity.md`.
@@ -88,8 +87,9 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   never a float; `null` for an empty set; refusals `X_AGGREGATE_UNSUPPORTED`,
   `X_AGGREGATE_MIXED_CURRENCY`. Full rule: `docs/history/entity.md`. **`approximateCount()` is `reltuples`**; a filtered chain, a tenant-scoped or a soft-deleting entity is
   `X_APPROXIMATE_COUNT_FILTERED`; `null` for an unanalysed table.
+- **`aggregateBy`**: rules in `aggregate-by.ts`; `Repo`-optional.
 - **`series`, views**: `time-bucket.ts` (zone rules, measured), `view-repo.ts` (read-only).
-- **A predicate TREE rides in `plan.where` as one `Predicate`** whose op is no `Operator` (`'or' | 'and' | 'via'`, `predicate-node.ts`; `andWhereNode` the one door): every seam passes it along, an unaware executor refuses it. **A `via` is scoped through its TARGET's `scopedPlan` in `readPlan`** (`via-scope.ts`, marked; an unmarked hop is refused by both drivers); memory resolves it to an `in` (`memory-via.ts`). `TREE_CHECKS` in the suite.
+- **A predicate TREE rides in `plan.where` as one `Predicate`** whose op is no `Operator` (`'or' | 'and' | 'via' | 'none'`, `predicate-node.ts`; `andWhereNode` the one door): every seam passes it along, an unaware executor refuses it. **A `via` is scoped through its TARGET's `scopedPlan` in `readPlan`** (`via-scope.ts`, marked; an unmarked hop is refused by both drivers); memory resolves it to an `in` (`memory-via.ts`). `TREE_CHECKS` in the suite. **`none` is its own op, never a flag on `via`**; no bulk write takes one (`noneInWrite`).
 - **`json()` / `arrayOf()` are filterable** (`containment.ts`); no jsonpath operator. †
 - **A GIN index is declarable** (`using: 'gin'`); never unique or ordered. †
 
@@ -118,7 +118,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **`invariants` is ONE callback** and `InvariantColumns<C>` a mapped type; the Proxy in
   `invariantColumns()` stays for JS callers. **`Invariant<T>.holds` is a method** (variance).
 - **Nothing is interpolated into SQL** (`pg-sql.ts`): `raw()` only for `asc|desc` and the `default`
-  cell. The seek operator is chosen in TypeScript.
+  cell. 
 - **Money is three columns**: `<p>_minor bigint`, `<p>_currency char(3)`, `<p>_scale integer null`; a NULL scale decodes to an ABSENT key, never `0`. Full rule: `docs/history/entity.md`.
 - **A `jsonb` value is bound `::text::jsonb`** (load-bearing); an array is written as a quoted `{…}`
   literal, read by its DECLARATION (`pg-array-decode.ts`); `column-matrix-fixture.ts` is every kind
@@ -240,12 +240,8 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **Tests restore the registry with a FILE-scope `afterAll(() => { clearRegistry(); })`** — matched on
   exact text by `live-registry-cleanup.test.ts`; never inside a skippable suite's teardown.
 
-## Files
-
-Each file's header states its job; `ls packages/entity/src` is the map.
-
 ## Commands
 
 `bun test ./packages/entity/` · `bun run --filter @ultimat3/entity typecheck`
 
-Why each rule: [`docs/history/entity.md`](../../docs/history/entity.md).
+Why: [`docs/history/entity.md`](../../docs/history/entity.md).

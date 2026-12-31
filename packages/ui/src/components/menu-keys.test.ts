@@ -4,7 +4,8 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeElement, type InstalledDom, installFakeDom } from '../fake-dom-fixture';
-import { menuKeys, TYPEAHEAD_MS, typeaheadIndex } from './menu-keys';
+import { menuKeys, typeaheadIndex } from './menu-keys';
+import { TYPEAHEAD_MS } from './typed-word';
 
 const LABELS = ['Edit', 'Duplicate', 'Éxport', 'Delete', 'Save as…'];
 

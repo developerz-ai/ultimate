@@ -13,11 +13,12 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
  * Applied by the boot (`@ultimat3/cli`'s `FRAMEWORK_SCHEMA`), never by an app migration — the rule
  * every framework table follows. The log appends and reads; only the opt-in retention target deletes.
  *
- * **Read indexes.** `(entity, entity_id, at desc, id desc)` is the detail page's history card: one
+ * **Four read indexes.** `(entity, entity_id, at desc, id desc)` is the detail page's history card: one
  * row's trail, newest first, a keyset seek with no sort. `(at desc, id desc)` is the audit screen,
  * and `(actor_id, at desc, id desc)` that screen filtered by who acted: without it, somebody who
- * rarely acts would be found by scanning the trail. `org_id` has none; it is a filter over
- * the second index's order, and an index is a write cost paid on every audited request.
+ * rarely acts would be found by scanning the trail. `(org_id, at desc, id desc)` is it for an
+ * operator with an org, whose every page is filtered by it: over the second index a page of a small
+ * org read the whole trail to be full. Each is a write cost paid on every audited request.
  *
  * **`diff` is what the admin already redacted.** A sealed column and a `sensitive` field reach it
  * as `[redacted]` (`crud-input.ts`'s `rowDiff`), so no plaintext is ever a value in this table.
@@ -51,6 +52,8 @@ create index if not exists x_admin_audit_at_idx on x_admin_audit (at desc, id de
 create index if not exists x_admin_audit_actor_idx
   on x_admin_audit (actor_id, at desc, id desc);
 
-alter table x_admin_audit add column if not exists actor_class text;
+create index if not exists x_admin_audit_org_idx
+  on x_admin_audit (org_id, at desc, id desc);
 
+alter table x_admin_audit add column if not exists actor_class text;
 `;

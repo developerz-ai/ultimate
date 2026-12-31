@@ -9,6 +9,7 @@ import { promptTokens, roomOf } from './agent-compact';
 import { AgentContextExhaustedError } from './agent-errors';
 import type { ModelId } from './models';
 import type { AiMessage, GenerateRequest, GenerateResult } from './provider';
+import { resendOnSchemaMiss } from './schema-miss';
 
 const OVERFLOW = 'X_AI_CONTEXT_OVERFLOW';
 
@@ -59,7 +60,7 @@ export async function sendTurn(
   };
   const observed = async (sent: readonly AiMessage[]): Promise<SentTurn> => {
     const request: GenerateRequest = { ...base, messages: sent };
-    const result = await input.send(request);
+    const result = await resendOnSchemaMiss(() => input.send(request));
     compacting?.observe(result.usage, request);
     return { result, messages: sent };
   };

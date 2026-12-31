@@ -267,7 +267,8 @@ Ends **this checkout's** `x dev` and returns only once the next `x dev` there ca
 
 | Case | What happens | `--json` `data` |
 |---|---|---|
-| a live `x dev` holds `.x/dev.lock` | SIGTERM to its supervisor (the process that restarts it on a save), then wait until both are gone and the lock is clear | `{ stopped: true, pid, port, waitedMs, drained: true }` |
+| a live `x dev` holds `.x/dev.lock` | SIGTERM to its supervisor (the process that restarts it on a save), then wait until both are gone and the lock is clear. The supervisor takes the lock before it starts the server, so one still loading is stopped too (`As of 2026-12`). Asked before that, while the command itself still loads, `x stop` finds no lock and answers that none runs | `{ stopped: true, pid, port, waitedMs, drained: true }` |
+| the `x dev` runs in a container over this folder (`As of 2026-12`) | nothing is signalled: a pid means nothing outside its own host | `X_DEV_STOP_DENIED`, exit 1, its fix `docker exec … bunx x stop` in that container |
 | an `x dev` that restarts itself, still boots, or waits for the save that repairs a broken one | the same: the supervisor holds the lock meanwhile (`As of 2026-12`) | the same |
 | a copy of the project (`cp -r`) whose lock was copied along | nothing is signalled: the lock says where it was written | `{ stopped: false }` |
 | Windows | `kill` is TerminateProcess, so no drain runs; `x stop` clears the lock itself | `{ …, drained: false }` |
@@ -279,9 +280,9 @@ Ends **this checkout's** `x dev` and returns only once the next `x dev` there ca
 |---|---|---|---|
 | `--timeout` | duration (`30s`, `2m`, `PT1M`) | core's default drain deadline (25 s) + the 5 s release floor + 5 s | how long to wait for the drain. An app that configured a longer drain passes it here: `x stop` loads no app |
 
-**The lock is the only authority.** No `--all`, no port lookup, no process-name match: on a box shared by several agents, `pkill` ends someone else's server and `x stop` never does. Dev services an app runs beside `x dev` (its own compose file) are the app's to stop. `X_DEV_ALREADY_RUNNING`'s `fix:` is this command.
+**The lock is the only authority.** No `--all`, no port lookup, no process-name match: on a box shared by several agents, `pkill` ends someone else's server and `x stop` never does. Dev services an app runs beside `x dev` (its own compose file) are the app's to stop; the test stack `x verify` started is `x clean --services`'s. `X_DEV_ALREADY_RUNNING`'s `fix:` is this command.
 
-Errors: `X_DEV_STOP_TIMEOUT`, `X_CLI_BAD_FLAG` (a `--timeout` that is not a positive duration).
+Errors: `X_DEV_STOP_TIMEOUT`, `X_DEV_STOP_DENIED` (another user's `x dev`, or one in a container), `X_CLI_BAD_FLAG` (a `--timeout` that is not a positive duration).
 
 ## x g
 

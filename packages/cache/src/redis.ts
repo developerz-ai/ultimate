@@ -24,10 +24,22 @@ import {
 } from './redis-buckets';
 import type { DeadlinedRedis } from './redis-deadline';
 import { DEFAULT_REDIS_COMMAND_TIMEOUT_MS, withinDeadline } from './redis-deadline';
-import { bumpGenerations, sampleGenerations } from './redis-fence';
+import type { Generations } from './redis-fence';
+import {
+  builtUnder,
+  bumpGenerations,
+  keepGenerations,
+  openGenerations,
+  readGenerations,
+  sampledBy,
+  sampleGenerations,
+  since,
+  watchedBy,
+} from './redis-fence';
 import type { CacheTag } from './tags';
 import { parseTag, serializeTag } from './tags';
 import { assertFiniteCapacity, assertFiniteDurationMs } from './tier-bounds';
+import type { TierFence } from './tier-fence';
 import type {
   CacheEntry,
   CacheSetOptions,
@@ -130,6 +142,12 @@ const currentBuild = (): string => {
 interface StoredEntry {
   readonly v: unknown;
   readonly t: readonly string[];
+  /**
+   * The generations it was built under (`Generations`), by key: `t` does not say which, since
+   * `parseTag` reads `shop:post` as a row of `shop`. A release before 33.5 wrote none, and reads past it;
+   * its entries are misses here where they carry a tag.
+   */
+  readonly g?: Readonly<Record<string, string | null>>;
 }
 
 /**
@@ -138,13 +156,27 @@ interface StoredEntry {
  * outside this tier), `-2` is no key at all, which for a value the `GET` returned means it expired
  * BETWEEN the two commands. A driver may hand either back as a string, so the parse is `Number`.
  */
-type Lease = { readonly kind: 'reaped' } | { readonly kind: 'none' } | { readonly ms: number };
+type Expiry = 'reaped' | { readonly expiresAt?: number };
 
-function leaseFrom(reply: unknown): Lease {
+/** `now` is when the reply came: what is waited for after it is time off the lease. */
+function expiryFrom(reply: unknown, now: number): Expiry {
   const pttl = Number(reply);
-  if (!Number.isFinite(pttl)) return { kind: 'none' };
-  if (pttl === -2) return { kind: 'reaped' };
-  return pttl > 0 ? { ms: pttl } : { kind: 'none' };
+  if (pttl === -2) return 'reaped';
+  return Number.isFinite(pttl) && pttl > 0 ? { expiresAt: now + pttl } : {};
+}
+
+/** What a value key holds, or `undefined` for a poisoned one: a miss, never a 500. Redis reaps it. */
+function storedEntry(raw: string, key: string) {
+  try {
+    // `decodeCacheValue`, not `JSON.parse`: the LRU decodes with the same codec, so a `Date`
+    // promoted out of here is a `Date` there too. Plain JSON written before the codec reads as-is.
+    const { v, t, g } = decodeCacheValue(raw) as StoredEntry;
+    const built: Generations = new Map(Object.entries(g ?? {}));
+    return { value: v, tags: t.map(parseTag), built };
+  } catch {
+    logger.warn('cache.redis.corrupt-entry', { key });
+    return undefined;
+  }
 }
 
 /**
@@ -237,34 +269,29 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
      * `PTTL` rather than an `expiresAt` written into the payload: the server owns the clock, so
      * this survives skew between the node that wrote and the node that reads, and no stored
      * shape changes under a running deployment. Issued alongside the `GET` rather than after
-     * it — Bun pipelines the pair, so the expiry costs no extra round trip.
+     * it — Bun pipelines them, so the expiry costs no extra round trip, and nor do the generations of
+     * the tags the reader declares. Those are a guess at the entry's own, which alone decide whether
+     * it `stands` (`since`): what the guess missed is asked once the entry is read.
      */
-    async get<T>(key: string): Promise<CacheEntry<T> | undefined> {
+    async get<T>(key: string, tags: readonly CacheTag[] = []): Promise<CacheEntry<T> | undefined> {
       const stored = valueKey(key);
-      const [raw, pttl] = await Promise.all([
+      const [raw, expiry, asked] = await Promise.all([
         conn().get(stored),
-        conn().send('PTTL', [stored]) as Promise<unknown>,
+        conn()
+          .send('PTTL', [stored])
+          .then((reply) => expiryFrom(reply, nowMs(clock))),
+        readGenerations(conn(), watchedBy(ns, tags)),
       ]);
       if (raw === null) return undefined;
-      const lease = leaseFrom(pttl);
       // Expired between the two commands. Reported as a hit it would be a hit with no `expiresAt`,
       // which the stack promotes into the LRU on the CALLER's ttl — a row one millisecond from
       // death handed a fresh five minutes, one tier closer to the request.
-      if ('kind' in lease && lease.kind === 'reaped') return undefined;
-      try {
-        // `decodeCacheValue`, not `JSON.parse`: the LRU decodes with the same codec, so a `Date`
-        // promoted out of here is a `Date` there too. Plain JSON written before the codec reads as-is.
-        const parsed = decodeCacheValue(raw) as StoredEntry;
-        return {
-          value: parsed.v as T,
-          tags: parsed.t.map(parseTag),
-          ...('ms' in lease ? { expiresAt: nowMs(clock) + lease.ms } : {}),
-        };
-      } catch {
-        // A poisoned value is a miss, never a 500. Redis TTL will reap it.
-        logger.warn('cache.redis.corrupt-entry', { key });
-        return undefined;
-      }
+      if (expiry === 'reaped') return undefined;
+      const entry = storedEntry(raw, key);
+      if (entry === undefined) return undefined;
+      if (entry.built.size === 0 && entry.tags.length > 0) return undefined;
+      if ((await since(conn(), entry.built, asked)) !== 'stands') return undefined;
+      return { value: entry.value as T, tags: entry.tags, ...expiry };
     },
 
     /**
@@ -279,11 +306,27 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
      * value key, so a membership gone by the time the `SET` lands means this write was busted
      * while it was in the air — and the value goes with it, because a row nothing can reach by
      * tag is one no later bust can clear either.
+     *
+     * The entry keeps the generations its `fence` sampled before the load, so a reader can tell that
+     * a bust came after (`get`); one that could not sample leaves it a miss. Only with no fence is the
+     * value the caller's word as of now.
      */
-    async set<T>(key: string, value: T, setOptions?: CacheSetOptions): Promise<void> {
+    async set<T>(
+      key: string,
+      value: T,
+      setOptions?: CacheSetOptions,
+      fence?: TierFence,
+    ): Promise<void> {
       const tags = setOptions?.tags ?? [];
       const ttlMs = assertTtl(key, setOptions?.ttlMs ?? defaultTtlMs, 'redis', jitter);
-      const payload: StoredEntry = { v: value, t: tags.map(serializeTag) };
+      const watched = watchedBy(ns, tags);
+      const sampled =
+        fence === undefined ? await openGenerations(conn(), watched) : sampledBy(fence);
+      const payload: StoredEntry = {
+        v: value,
+        t: tags.map(serializeTag),
+        ...(watched.length === 0 ? {} : { g: Object.fromEntries(builtUnder(sampled, watched)) }),
+      };
       // Before any bucket is joined: an unencodable or oversized value is refused with nothing
       // left behind.
       const text = encodeCacheValue(payload, { key, tier: 'redis' });
@@ -292,7 +335,10 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
       // Deduped: two tags of one entity share the entity index, and joining it twice is a round
       // trip that changes nothing.
       const buckets = [...new Set(tags.flatMap(writeBucketsFor))];
-      await joinBuckets(conn(), buckets, stored, nowMs(clock), ttlMs);
+      await Promise.all([
+        joinBuckets(conn(), buckets, stored, nowMs(clock), ttlMs),
+        keepGenerations(conn(), watched, ttlMs),
+      ]);
       // `PX`, not `EX`: the value's lease is spent in the milliseconds it was validated and
       // jittered in. A whole-second `EX` honoured a 1,001ms lease as 2s — rounding toward
       // staleness, and a disagreement with the LRU tier about when the same entry dies.
@@ -306,7 +352,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
     },
 
     /** The fleet-wide half of the fill fence: generations other replicas' busts move. */
-    fence: (scope: FenceScope) => sampleGenerations(conn(), ns, clock, scope),
+    fence: (scope: FenceScope) => sampleGenerations(conn(), ns, scope),
 
     /** The namespace a bust sweeps, every build's copy with it. */
     scope: ns,

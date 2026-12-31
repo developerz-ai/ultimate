@@ -6,6 +6,7 @@
  */
 
 import { disposeIslands } from './island-dispose';
+import { NAVIGATION_TIMEOUT_MS } from './navigation-deadline';
 import { NAVIGATION_PERSIST_ATTRIBUTE } from './navigation-rules';
 
 const STYLESHEET = 'link[rel~="stylesheet"]';
@@ -51,6 +52,29 @@ export function missingStylesheets(doc: Document, next: Document): readonly stri
     .filter((href) => !loaded.has(href));
 }
 
+/** Whether `el` loaded, once `place` put it in the document. Settles never where its connection stalled. */
+const loads = (el: HTMLLinkElement | HTMLScriptElement, place: () => void): Promise<boolean> =>
+  new Promise((done) => {
+    el.onload = () => done(true);
+    el.onerror = () => done(false);
+    place();
+  });
+
+/**
+ * `arrival`, or `'stalled'` once `waitMs` passed. The browser bounds neither a sheet nor a script: the
+ * navigation stayed in flight behind one, and every later `refresh()` yielded to that.
+ */
+function inTime(
+  arrival: Promise<boolean> | undefined,
+  waitMs: number,
+): Promise<boolean | 'stalled' | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<'stalled'>((done) => {
+    timer = setTimeout(() => done('stalled'), waitMs);
+  });
+  return Promise.race([arrival, stalled]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Resolves once every sheet loaded OR failed — a missing sheet must not hang the navigation — to
  * whether ALL of them loaded. A failed one leaves the head (a later navigation asks for it again
@@ -61,23 +85,21 @@ export async function loadStylesheets(
   doc: Document,
   hrefs: readonly string[],
   owned: WeakSet<Element>,
+  waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<boolean> {
   const loaded = await Promise.all(
-    hrefs.map(
-      (href) =>
-        new Promise<boolean>((done) => {
-          const link = doc.createElement('link');
-          link.rel = 'stylesheet';
-          link.href = href;
-          link.onload = () => done(true);
-          link.onerror = () => {
-            link.remove();
-            done(false);
-          };
-          doc.head.append(link);
-          owned.add(link);
-        }),
-    ),
+    hrefs.map(async (href) => {
+      const link = doc.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      const place = (): void => {
+        doc.head.append(link);
+        owned.add(link);
+      };
+      const arrived = (await inTime(loads(link, place), waitMs)) === true;
+      if (!arrived) link.remove();
+      return arrived;
+    }),
   );
   return loaded.every(Boolean);
 }
@@ -98,41 +120,68 @@ export function persistedPairs(
   return pairs;
 }
 
+/** `inert` again, as an element that runs: one parsed by `DOMParser` never does, wherever it is put. */
+function runnable(inert: HTMLScriptElement): HTMLScriptElement {
+  const fresh = inert.ownerDocument.createElement('script');
+  for (const attr of inert.attributes) fresh.setAttribute(attr.name, attr.value);
+  // `nonce` is hidden from the attribute once parsed; the property still carries it.
+  if (inert.nonce) fresh.nonce = inert.nonce;
+  fresh.textContent = inert.textContent;
+  return fresh;
+}
+
 /**
- * Re-creates executable scripts so they run: a script parsed by `DOMParser` is inert wherever it
- * is inserted. A `src` this tab already ran is left alone (the page boot runs once per tab, as it
- * does once per load); an inline one runs again — the hydration runtime, which skips every island
- * it already visited. In document order, each `src` awaited, so a deferred boot still runs before
- * the island modules that follow it. `place` puts the fresh copy where it belongs: in place of the
- * inert one in a body, appended to the head. A `src` is recorded only once it is IN the document.
+ * What became of each script placed, by URL: a page counts one as run from the moment it is placed.
+ * One that stalled is not asked for again, but waited on: a browser joins the request to that one.
+ */
+const arrivals = new Map<string, Promise<boolean>>();
+
+/**
+ * Re-creates executable scripts so they run. A `src` this tab already ran is left alone (the page
+ * boot runs once per tab, as it does once per load); an inline one runs again — the hydration
+ * runtime, which skips every island it already visited. In document order, each `src` awaited, so a
+ * deferred boot still runs before the island modules that follow it. `place` puts the fresh copy
+ * where it belongs: in place of the inert one in a body, appended to the head. A `src` is recorded
+ * only once it is IN the document.
+ *
+ * Stops once the page they are of is not `onScreen`: placed in the next one's head, they would run there,
+ * and in a body that is gone they would count as run and never have. A newer visit that is only on its
+ * way takes nothing from this page, for it may stay (a `204`, a download).
+ *
+ * Rejects when one has not answered by `NAVIGATION_TIMEOUT_MS`: what follows reads what it sets up, so nothing does,
+ * and the caller recovers the page. One that FAILED is passed over, as a browser does. An `async` one
+ * was never promised an order and holds nothing up (an analytics tag behind a firewall reloads nobody).
  */
 export async function runScripts(
   scripts: readonly HTMLScriptElement[],
   ran: Set<string>,
-  place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void,
+  onScreen: () => boolean,
+  place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void = (fresh, inert) =>
+    inert.replaceWith(fresh),
 ): Promise<void> {
   for (const inert of scripts) {
+    if (!onScreen()) return;
     if (!executes(inert)) continue;
-    const doc = inert.ownerDocument;
     const src = inert.getAttribute('src');
-    const url = src === null ? null : new URL(src, doc.baseURI).href;
-    if (url !== null && ran.has(url)) continue;
-    const fresh = doc.createElement('script');
-    for (const attr of inert.attributes) fresh.setAttribute(attr.name, attr.value);
-    // `nonce` is hidden from the attribute once parsed; the property still carries it.
-    if (inert.nonce) fresh.nonce = inert.nonce;
-    fresh.textContent = inert.textContent;
-    if (url === null) {
-      place(fresh, inert);
+    if (src === null) {
+      place(runnable(inert), inert);
       continue;
     }
-    fresh.async = false;
-    await new Promise<void>((done) => {
-      fresh.onload = () => done();
-      fresh.onerror = () => done();
-      place(fresh, inert);
-      ran.add(url);
-    });
+    const url = new URL(src, inert.ownerDocument.baseURI).href;
+    const ordered = !inert.hasAttribute('async');
+    if (!ran.has(url)) {
+      const fresh = runnable(inert);
+      // `false` puts it in the browser's queue of ordered scripts, where a stalled one holds the rest.
+      fresh.async = !ordered;
+      const put = (): void => {
+        place(fresh, inert);
+        ran.add(url);
+      };
+      arrivals.set(url, loads(fresh, put));
+    }
+    if (ordered && (await inTime(arrivals.get(url), NAVIGATION_TIMEOUT_MS)) === 'stalled') {
+      throw new DOMException(`${url} did not answer`, 'TimeoutError');
+    }
   }
 }
 

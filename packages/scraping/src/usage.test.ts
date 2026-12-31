@@ -282,7 +282,7 @@ describe('unit · what each number counts', () => {
       promptsAnswered: 0,
     });
     expect(lines.find((line) => line['msg'] === 'scrape.step.failed')).toMatchObject({
-      level: 'warn',
+      level: 'debug',
       code: 'X_ABORTED',
       step: 'body',
     });

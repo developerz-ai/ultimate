@@ -3,18 +3,19 @@
 // ends in the same session `login()` mints. Plain functions over `Auth`; the app wraps each in its
 // own action (tier 2 cannot construct one), exactly as it wraps `login` and `completeMfa`.
 
-import type { PasskeyCredential } from './adapter';
+import type { AuthUser, PasskeyCredential } from './adapter';
 import type { Auth, LoginResult } from './auth';
 import { base64Url } from './base64url';
 import { PASSKEY_ALGORITHMS } from './cose-key';
+import { mfaEnrolmentOwed, owesFactor, refuseHeldActor } from './mfa-enrolment';
 import { acceptAssertion } from './passkey-assertion';
 import { issuePasskeyChallenge, redeemPasskeyChallenge } from './passkey-challenge';
 import { passkeyPolicyOf } from './passkey-config';
 import { refusePasskey } from './passkey-errors';
 import { readEnvelope, verifyAttestation } from './passkey-verify';
 import type { PasskeyCreationOptions, PasskeyRequestOptions } from './passkey-wire';
-import { resolveActor } from './policy-bridge';
-import { createSession, sessionCookie } from './session';
+import { sessionCookie } from './session';
+import { openSignIn } from './sign-in-session';
 
 export interface PasskeyLogin {
   /** For a signed-in user adding a passkey: hand the result to `newPasskey` in the browser. */
@@ -34,12 +35,20 @@ export interface PasskeyLogin {
   }): Promise<LoginResult>;
 }
 
+/** The account a passkey is registered onto. One that owes an authenticator gets no passkey before it. */
+async function registrant(auth: Auth, userId: string): Promise<AuthUser> {
+  refuseHeldActor();
+  const user = await auth.adapter.findUserById(userId);
+  if (user === null || user.disabledAt !== null) throw refusePasskey('register', 'user');
+  if (await owesFactor(auth.mfa, user)) throw mfaEnrolmentOwed();
+  return user;
+}
+
 export function passkeyLogin(auth: Auth): PasskeyLogin {
   const policy = passkeyPolicyOf(auth, 'passkeyLogin');
   return {
     async registerOptions({ userId }) {
-      const user = await auth.adapter.findUserById(userId);
-      if (user === null || user.disabledAt !== null) throw refusePasskey('register', 'user');
+      const user = await registrant(auth, userId);
       const { challenge } = await issuePasskeyChallenge(auth, 'register', {
         userId,
         ttlMs: policy.challengeTtlMs,
@@ -71,6 +80,8 @@ export function passkeyLogin(auth: Auth): PasskeyLogin {
     },
 
     async register({ userId, response }) {
+      // Again: the options may be from before the rule named them.
+      await registrant(auth, userId);
       const envelope = readEnvelope(policy, response, 'webauthn.create');
       if (!envelope.ok) throw refusePasskey('register', envelope.check);
       const issued = await redeemPasskeyChallenge(auth, 'register', envelope.value.challenge);
@@ -110,14 +121,14 @@ export function passkeyLogin(auth: Auth): PasskeyLogin {
       if (user === null || user.disabledAt !== null) throw refusePasskey('login', 'user');
       // A user-verified passkey is two factors in one gesture (possession + the device's PIN or
       // biometric), so the session is MFA-satisfied even where a TOTP secret is enrolled.
-      const issued = await createSession(auth.sessions, {
-        userId: user.id,
-        ip: ip ?? null,
+      const { issued, actor } = await openSignIn(auth, user, {
+        ip,
         userAgent,
-        mfaSatisfied: true,
+        passwordHashes: [user.passwordHash],
+        twoFactors: true,
       });
       return {
-        actor: resolveActor({ kind: 'user', user, session: issued.session }),
+        actor,
         session: issued.session,
         token: issued.token,
         cookie: sessionCookie(issued.token, auth.sessions.policy),

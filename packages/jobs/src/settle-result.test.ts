@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { logger } from '@ultimat3/core';
-import { t } from '@ultimat3/schema';
+import { type StandardSchemaV1, t } from '@ultimat3/schema';
 import { decodeSettleResult, encodeSettleResult } from './settle-result';
 
 afterEach(() => mock.restore());
@@ -44,5 +44,27 @@ describe('encodeSettleResult / decodeSettleResult', () => {
     const error = spyOn(logger, 'error').mockImplementation(() => undefined);
     expect(decodeSettleResult('notify', replay.schema, '{not json')).toBeUndefined();
     expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  test('a schema that normalizes its input cannot rewrite the stored bytes', () => {
+    const schema: StandardSchemaV1 = {
+      '~standard': {
+        version: 1,
+        vendor: 'ultimate-test',
+        validate: (input) => {
+          const row = input as { state?: string };
+          if (row.state !== 'draft') return { issues: [{ message: 'expected draft' }] };
+          row.state = 'queued';
+          return { value: row };
+        },
+      },
+    };
+    const stored = encodeSettleResult(
+      'notifyOrg',
+      { schema, project: () => ({ state: 'draft' }) },
+      null,
+    );
+    expect(stored).toBe('{"state":"draft"}');
+    expect(decodeSettleResult('notifyOrg', schema, stored)).toEqual({ state: 'queued' });
   });
 });

@@ -133,6 +133,8 @@ export const build = async (
     asked.push(argv.join(' '));
     if (argv[0] !== 'docker') return gitButFor(unanswered)(argv, options);
     const done = { command: argv, stdout: '', stderr: '', durationMs: 1 };
+    // The client answers for its version with no daemon, and copies nothing.
+    if (!argv.includes('build')) return { ...done, code: 0, ok: true };
     if (daemon === 'down') return { ...done, code: 1, ok: false };
     await copied(from, image);
     return { ...done, code: 0, ok: true };

@@ -10,5 +10,6 @@ create table "x_sessions" (
   "ip" text,
   "user_agent" text,
   "mfa_satisfied" boolean default false not null,
+  "user_epoch" integer,
   constraint "x_sessions_pkey" PRIMARY KEY (id)
 );

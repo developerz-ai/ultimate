@@ -21,7 +21,7 @@ import { routeEntries, setAssetResolver } from '@ultimat3/render';
 // here is six hops through `error-contract` → `fix-command` → the command registry, which is an
 // accident one refactor away from compiling every app's `.tsx` to `React.createElement`. The named
 // import is a value import, so the side effect holds without the bare line it replaced.
-import { setStylesheetRoot, siteAssetTable } from '@ultimat3/render/server';
+import { clearDeclaredIslands, setStylesheetRoot, siteAssetTable } from '@ultimat3/render/server';
 import { asyncModules } from './app-load-async';
 import { importInOrder } from './app-load-batch';
 import { isFirstPass, registeredAny, registerModule } from './app-load-register';
@@ -359,6 +359,7 @@ async function scanSerial(
     try {
       module = (await import(absolute)) as Record<string, unknown>;
     } catch (error) {
+      clearDeclaredIslands();
       result.findings.push(await importFinding(error, file));
       continue;
     }

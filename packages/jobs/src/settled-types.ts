@@ -29,8 +29,8 @@ export interface JobCompletedLive<I, R> extends JobCompletedBase<I> {
 
 /**
  * Told again by the scheduler leader (`reason: 'lost'`): the worker whose ack landed died before
- * its hook returned. The result is the job's explicit JSON projection, or `undefined` if
- * nothing was stored with the debt.
+ * its hook returned, or the hook threw on every one of its tries. The result is the job's explicit
+ * JSON projection, or `undefined` if nothing was stored with the debt.
  */
 export interface JobCompletedRedriven<I, Replay = never> extends JobCompletedBase<I> {
   readonly result: Replay | undefined;
@@ -58,7 +58,7 @@ export interface JobFailed<I> extends JobSettledBase {
   readonly error: string;
   /** Its `X_*` code, when what was thrown carried one. Never invented for a throw that had none. */
   readonly code: string | undefined;
-  /** `true` when the scheduler leader re-drives a hook a dead worker owed (`reason: 'lost'`). */
+  /** `true` when the scheduler leader re-drives a hook still owed (`reason: 'lost'`). */
   readonly redriven?: true;
   readonly reason?: 'lost';
 }

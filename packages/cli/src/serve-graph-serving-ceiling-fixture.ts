@@ -470,5 +470,13 @@
  * a read asks its rule with (`read-context.ts`) and whether the actor's facts held still under it
  * (`actor-moved.ts`).
  * Raised 1768 to 1769, measured 1769 (#2196): the action preflight module on `MIGRATE_CEILING`.
+ * raised 1769 → 1805, measured 1805 (2026-12-31, the 33.5.0 sweep, metafile diff against main): the
+ * twenty-four on `MIGRATE_CEILING`, and twelve. auth ×6, a sign-in read again after its session and an
+ * authenticator that is required, added or replaced (`sign-in-session.ts`, `mfa-enrolment.ts`,
+ * `totp-enrolment.ts`, `second-factor.ts`, `second-factor-postgres.ts`, `totp-enrolment-refusals.ts`).
+ * realtime ×2: a socket whose re-auth has no answer (`sync-reauth-limit.ts`), an origin refused aloud
+ * (`sync-origin-log.ts`). query ×2: a live text range (`live-range.ts`), which reads `live-collation.ts`, there
+ * before and loaded by no role. `render/src/route-worker.ts`: a route's `workerStrategy`.
+ * `cli/src/app-load-nearest-file.ts`: the file an import that resolves nowhere meant.
  */
-export const SERVING_ROLE_CEILING = 1769;
+export const SERVING_ROLE_CEILING = 1805;

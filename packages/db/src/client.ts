@@ -21,13 +21,14 @@ import { type CopyInClient, copyOn } from './copy-in';
 import { defaultClient } from './default-client';
 import { DbError, dbUnavailable, drainTimeout, driverError } from './errors';
 import type { DbSubscription, ListeningClient } from './listen';
+import { failoverWatch, isExpectedStandby, isReadOnlyRefusal } from './pool-failover';
 import { freeSlot, type GatedPool, poolGate, takeSlot } from './pool-gate';
 import { trackPool } from './pool-gauge';
-import { poolListeners } from './pool-listeners';
+import { isIdleClose, poolListeners } from './pool-listeners';
 import { noteAnswered, pinBound, pinDeadlineMs } from './pool-pins';
 import { assertPoolProfile, type PoolProfile, poolProfileFor } from './pool-profile';
 import { reserveWithin } from './pool-reserve';
-import { closeRetiredPool, drainReplacedPool } from './pool-retire';
+import { closeRetiredPool, drainClosingPool, drainReplacedPool } from './pool-retire';
 import { poolSweep, UNANSWERED_GRACE_MS } from './pool-sweep';
 import { type PoolerMode, poolerFromEnv, poolerSessionRequired, poolerWaitFor } from './pooler';
 import {
@@ -149,7 +150,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   let framed: PreparedReads | undefined;
   /** The pools `grow` replaced, until each is closed: `true` when its work finished first. */
   const replaced = new Set<Promise<boolean>>();
-  const listeners = poolListeners(() => connect().pool, options.schedule);
+  const listeners = poolListeners(() => connect().pool, options.schedule, run);
   // Every statement past it is rejected and its pool retired: pooled, or on a pin against the bound
   // in force on that connection (`pool-pins.ts`). `0` (`migrate`, `replicator`): none.
   // Behind a pooler the server's bound starts only once a backend is assigned.
@@ -162,12 +163,24 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
           onMiss: retire,
           schedule: options.schedule,
         });
+  const track = (live: LivePool, text: string, sending: Promise<unknown>): Promise<unknown> =>
+    sweep === undefined ? sending : sweep.track(live, text, sending);
+  const failover = failoverWatch<LivePool>({
+    track,
+    mayMove: (live) => driver === live && !isExpectedStandby(client),
+    moveOff,
+  });
 
   function connect(): LivePool {
     if (driver !== undefined) return driver;
     const max = profile.max - kept;
+    // A pool this client let go of closes too, and that is no loss to anybody.
+    const onclose = (error: unknown): void => {
+      if (driver?.pool === pool && !isIdleClose(error)) listeners.lost();
+    };
+    const pool = open({ ...bunSqlPoolOptions({ ...profile, max }), onclose });
     driver = {
-      pool: open(bunSqlPoolOptions({ ...profile, max })),
+      pool,
       demand: trackPool(max),
       gate: poolGate(max, options.schedule),
     };
@@ -197,6 +210,32 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     listeners.move();
   }
 
+  /** The pool in force is on a standby: the address may lead to the new primary by now (`pool-failover.ts`). */
+  function moveOff(): void {
+    logger.warn('db.pool.moved_off_standby', { role });
+    replacePool();
+    framed?.moveOff();
+  }
+
+  /**
+   * A framed read met a standby, which refuses no read. They follow this pool where IT meets a
+   * primary: an app that reads a standby on purpose has none to meet, and dials nothing again.
+   * `leave` is of the connections that met the standby, so an answer that comes late moves no other.
+   */
+  async function readsOnStandby(leave: () => boolean): Promise<void> {
+    if (isExpectedStandby(client)) return;
+    const live = await takeSlot(connect, profile.acquireTimeoutMs, undefined);
+    const moved = await failover.meetsPrimary(live, live.pool);
+    freeSlot(live);
+    if (moved && leave()) logger.warn('db.prepared_reads_moved', { role });
+  }
+
+  /** Gives a pooled statement's slot back, after the question its refusal raised if it raised one. */
+  function settle(live: LivePool, error?: unknown): void {
+    if (error === undefined || !isReadOnlyRefusal(error)) freeSlot(live);
+    else void failover.ask(live, live.pool, 'pooled').then(() => freeSlot(live));
+  }
+
   /** A statement went unanswered on `missed`. Its stragglers miss too, and retire nothing newer. */
   function retire(missed: LivePool, excerpt: string, waitedMs: number): void {
     if (driver !== missed) return;
@@ -214,14 +253,16 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     const live = slot instanceof Promise ? await slot : slot;
     // Pooled only: a pin's statement belongs to a transaction, and cancelling it is not ours to do.
     const watch = watchAbort(fragment.text);
+    let refused: unknown;
     try {
       const sending = runOn(watch === undefined ? live.pool : watch.on(live.pool), fragment);
-      return await (sweep === undefined ? sending : sweep.track(live, fragment.text, sending));
+      return await track(live, fragment.text, sending);
     } catch (error) {
+      refused = error;
       throw watch === undefined ? error : watch.failure(error);
     } finally {
       watch?.end();
-      freeSlot(live);
+      settle(live, refused);
     }
   }
 
@@ -233,11 +274,15 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     const slot = takeSlot(connect, profile.acquireTimeoutMs, target.text);
     const live = slot instanceof Promise ? await slot : slot;
     // No `watchAbort`: a copy is a write, and a write is never cancelled by a hang-up.
+    let refused: unknown;
     try {
       const sending = copyOn(live.pool, target, rows);
-      return await (sweep === undefined ? sending : sweep.track(live, target.text, sending));
+      return (await track(live, target.text, sending)) as number;
+    } catch (error) {
+      refused = error;
+      throw error;
     } finally {
-      freeSlot(live);
+      settle(live, refused);
     }
   }
 
@@ -265,6 +310,8 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
         deadlineMs:
           profile.statementTimeoutMs === 0 ? 0 : profile.statementTimeoutMs + beyondBoundMs,
         schedule: options.schedule,
+        // No slot in time is no answer: the reads ask again.
+        onStandby: (leave) => void readsOnStandby(leave).catch(() => undefined),
       });
       replacePool();
       return true;
@@ -335,6 +382,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
           return answer;
         } catch (error) {
           if (error instanceof DbError && error.code === 'X_DB_UNAVAILABLE') pin.dead = true;
+          if (isReadOnlyRefusal(error)) pin.refusedWrite = true;
           throw error;
         }
       };
@@ -344,9 +392,15 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       const release = (): void => {
         if (!held) return;
         held = false;
-        freeSlot(live);
-        // Total by construction — `releaseReserved` owns the reason (`bun-sql.ts`).
-        releaseReserved(reserved);
+        const giveBack = (): void => {
+          freeSlot(live);
+          // Total by construction — `releaseReserved` owns the reason (`bun-sql.ts`).
+          releaseReserved(reserved);
+        };
+        // Asked on this very connection, which only now has no refused transaction open.
+        if (pin.refusedWrite && !pin.dead) {
+          void failover.ask(live, reserved, 'pinned').then(giveBack);
+        } else giveBack();
       };
       return {
         query: async <T>(fragment: SqlFragment) => rowsOf<T>(await on(fragment)),
@@ -382,56 +436,13 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       const earlier = Promise.all(replaced);
       const reads = framed?.close();
       try {
-        if (closing !== undefined) await drainCurrent(closing);
+        if (closing !== undefined) await drainClosingPool(closing, profile.drainTimeoutMs, role);
       } finally {
         await Promise.all([earlier, reads]);
       }
       if ((await earlier).includes(false)) throw drainTimeout(profile.drainTimeoutMs, role);
     },
   };
-
-  async function drainCurrent(closing: LivePool): Promise<void> {
-    // A queued statement must not outlive this and open a pool in a process shutting down.
-    closing.gate.refuseWaiting(
-      dbUnavailable('the pool closed while this statement waited for a slot'),
-    );
-    // Only THIS pool's counter leaves the totals; its in-flight work settles against it.
-    closing.demand.close();
-    const { pool } = closing;
-    // BOUNDED, `As of 2026-08-27`, and through the driver's OWN option rather than a race here.
-    // This was a bare `await pool.close()`, and `Bun.SQL`'s `end()` waits on an outstanding
-    // reserved connection without ever giving up — measured three runs per case on Bun 1.3.14
-    // AND 1.4.0, no database outage involved (#394). So a role whose database went away
-    // mid-shutdown never finished shutting down, and the operator's only signal was a container
-    // that burned its whole termination grace period before SIGKILL.
-    //
-    // `BunSqlDriver.close` has declared `{ timeout }` since this port was written and NOTHING
-    // ever passed it — the capability was in the seam, unused, exactly like `setOfflineMode` on
-    // the CDP port. Measured with a reserve outstanding: `close({ timeout: 1 })` returns in
-    // ~1002ms on 1.3.14, 1.4.0 and 1.4.1-canary alike, where a bare `close()` never returns.
-    //
-    // **The unit is SECONDS**, not milliseconds. `timeout: 5000` would be an eighty-three minute
-    // shutdown budget, which is the same hang with extra steps.
-    if (profile.drainTimeoutMs === 0) {
-      // `migrate` and `replicator`, for `acquireTimeoutMs`' reason: a run-once role cutting off
-      // its own session mid-statement is worse than a slow exit.
-      await pool.close();
-      return;
-    }
-    // `performance.now()`, never `Date.now()`, and the reason is this repo rather than NTP: the
-    // framework preload freezes `Date` for every test in the tree (`installDeterminism`), so a
-    // duration subtracted from `Date.now()` is 0 in all of them — the branch below could not
-    // fire, and the test asserting it would have been one that cannot fail.
-    const started = performance.now();
-    await pool.close({ timeout: profile.drainTimeoutMs / 1000 });
-    // The driver RESOLVES when it gives up — it does not reject — so the elapsed time is the only
-    // thing that separates "drained" from "abandoned". Reporting it is the point: a drain that
-    // silently gave up looks exactly like a clean one, and the work still in flight is lost with
-    // no line anywhere saying so. The pool is gone either way, which is why this is terminal.
-    if (performance.now() - started >= profile.drainTimeoutMs) {
-      throw drainTimeout(profile.drainTimeoutMs, role);
-    }
-  }
 
   return client;
 }

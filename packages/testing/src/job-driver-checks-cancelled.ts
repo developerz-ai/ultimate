@@ -29,7 +29,7 @@ const POLICIES: readonly Partial<EnqueueRequest>[] = [
 ];
 
 /** One compensating job on a queue of its own, charged once and back in the queue to be retried. */
-async function charged(driver: JobDriver, maxAttempts = 9) {
+export async function charged(driver: JobDriver, maxAttempts = 9) {
   minted += 1;
   const tag = `${process.pid.toString(36)}-x${minted.toString(36)}`;
   const at = { queue: `conformance-${tag}`, name: `conformance.job-${tag}`, tenantId: `t-${tag}` };
@@ -96,7 +96,7 @@ async function charged(driver: JobDriver, maxAttempts = 9) {
 const by = (row: ClaimedJob) => ({ workerId: WORKER, claim: row.claim });
 
 /** Neither surface that cancels: nothing here to hold the driver to. */
-const cannotCancel = (driver: JobDriver): boolean =>
+export const cannotCancel = (driver: JobDriver): boolean =>
   driver.introspect?.cancel === undefined && driver.tenantJobs === undefined;
 
 /** `row` is `sent`, on its first attempt, under the ids it was answered with. */

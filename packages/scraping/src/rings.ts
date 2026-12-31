@@ -51,7 +51,15 @@ export const MAX_PAGE_ERROR_CHARS = 4_000;
 
 /** One entry's text, held to `MAX_PAGE_ERROR_CHARS` — every ring entry a page controls goes through it. */
 export const clamped = (text: string): string =>
-  text.length <= MAX_PAGE_ERROR_CHARS ? text : `${text.slice(0, MAX_PAGE_ERROR_CHARS - 1)}…`;
+  text.length <= MAX_PAGE_ERROR_CHARS ? text : `${text.slice(0, MAX_PAGE_ERROR_CHARS - 1)}${CUT}`;
+
+const CUT = '…';
+
+/** Where `clamped()` cut a text, or core an error's cause: what follows is lost, not absent. */
+export const cutAt = (text: string): number | undefined =>
+  text.length === MAX_PAGE_ERROR_CHARS && text.endsWith(CUT)
+    ? text.length - CUT.length
+    : /\.{3} \(\d+ more characters\)$/.exec(text)?.index;
 
 /**
  * The ONE way a `PageError` is built. A driver that assembled the object literal itself would be

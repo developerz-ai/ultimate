@@ -275,7 +275,7 @@ interface DrainedConsumer {
 
 const ITEMS = [1, 2, 3, 4, 5, 6];
 const BATCH = 2;
-const DEADLINE_MS = 300;
+const DEADLINE_MS = 2_000;
 
 /**
  * A consumer started on a real worker, drained while its SECOND turn's fetch is in flight. That

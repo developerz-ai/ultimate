@@ -33,27 +33,35 @@ import {
   LIVE_STATES,
   nackState,
   nackUnstarted,
-  REQUEUEABLE_STATES,
   STATS_STATES,
 } from './driver';
 import { memoryEnqueue } from './driver-memory-enqueue';
 import { memoryOperator } from './driver-memory-operator';
+import { memoryRequeue } from './driver-memory-requeue';
 import { memorySettleDebt } from './driver-memory-settle';
 import { signalEnqueued } from './enqueue-signal';
 import { LeaseLostError } from './errors';
 import { JobNotFoundError, JobNotRequeueableError, requeueKeyTaken } from './errors-requeue';
-import { UNWINDING_STEP } from './errors-saga';
 import type { JobIntrospection } from './introspection';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { memoryTenantJobs } from './job-status-memory';
+import { memoryTally } from './job-tally';
 import type { LeaseStore } from './leases';
 import { memoryLeaseStore } from './leases';
+import { assertRequeueable } from './requeue-steps';
 import { isFinalAttempt } from './retry';
 import type { StepStore } from './steps';
 import { memoryStepStore } from './steps-memory';
 
 export interface MemoryJobDriverOptions {
   readonly clock?: Clock;
+  /**
+   * A store of your own has no transaction with the rows. `x jobs retry` drops a run's steps there one by
+   * one, the newest first, and moves the job last: when a delete fails, or an enqueue takes the key
+   * meanwhile, it is refused with the job still ended and the steps dropped so far to run again.
+   * The same retry goes on from there; where the step it named is gone and `unwinding` is not,
+   * `--from-step unwinding` does.
+   */
   readonly steps?: StepStore;
   /** Injectable for the same reason `steps` is: two drivers in one test sharing one ledger. */
   readonly backfills?: BackfillLedger;
@@ -142,22 +150,27 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     if (patch.state !== undefined && !LIVE_STATES.has(patch.state)) enqueuing.forget(id);
   };
 
-  /** `SQL_JOB_REQUEUE`'s write: due now, attempts over, the old run's debt and expiry forgotten. */
-  const requeueRow = (id: string): void => {
-    settle(id, { state: 'ready', attempt: 0, runAt: nowMs(clock) });
-    enqueuing.forget(id);
-    settleDebt.forget(id);
+  const liveHolder = (record: JobRecord): JobRecord | undefined => {
+    const holder = liveByKey(record.name, record.idempotencyKey, record.tenantId);
+    return holder === undefined || holder.id === record.id ? undefined : holder;
   };
+
+  const requeue = memoryRequeue({
+    ...{ jobs, steps, liveHolder, settle, resumed: enqueuing.resumed },
+    takesTime: options.steps !== undefined,
+    now: () => nowMs(clock),
+    forget(id) {
+      enqueuing.forget(id);
+      settleDebt.forget(id);
+    },
+  });
 
   const operator = memoryOperator({
     jobs,
     steps,
     clock,
-    requeue: requeueRow,
-    liveHolder: (record) => {
-      const holder = liveByKey(record.name, record.idempotencyKey, record.tenantId);
-      return holder === undefined || holder.id === record.id ? undefined : holder;
-    },
+    requeue,
+    liveHolder,
   });
 
   /** The row, when this worker still holds it `running` — the fence both settles share. */
@@ -168,6 +181,17 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       record.claim === by.claim
       ? record
       : undefined;
+  };
+
+  /** The refusals `SQL_JOB_REQUEUE` and `SQL_JOB_LIVE_HOLDER` give, before anything moves. */
+  const requeueable = (jobId: string, fromStep?: string): JobRecord => {
+    const record = jobs.get(jobId);
+    // The one answer both drivers give an id nobody queued — it was `X_INVARIANT` here.
+    if (record === undefined) throw new JobNotFoundError({ jobId, driver: 'memory' });
+    assertRequeueable(record, fromStep);
+    const holder = liveHolder(record);
+    if (holder !== undefined) throw requeueKeyTaken({ ...record, holderId: holder.id });
+    return record;
   };
 
   const introspect: JobIntrospection = {
@@ -183,37 +207,14 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       return rows;
     },
     async requeue(jobId, requeueOptions) {
-      const record = jobs.get(jobId);
-      // The one answer both drivers give an id nobody queued — it was `X_INVARIANT` here.
-      if (record === undefined) throw new JobNotFoundError({ jobId, driver: 'memory' });
-      // The two refusals `SQL_JOB_REQUEUE` and `SQL_JOB_LIVE_HOLDER` give, before anything moves.
-      if (!REQUEUEABLE_STATES.has(record.state)) {
-        throw new JobNotRequeueableError({ jobId, state: record.state });
+      const record = requeueable(jobId, requeueOptions?.fromStep);
+      if (!(await requeue(record, requeueOptions?.fromStep))) {
+        // Taken in between: the look says by whom, or another retry is at it — as the pg driver's.
+        requeueable(jobId);
+        throw new JobNotRequeueableError({ jobId, state: 'live' });
       }
-      const holder = liveByKey(record.name, record.idempotencyKey, record.tenantId);
-      if (holder !== undefined && holder.id !== jobId) {
-        throw requeueKeyTaken({ ...record, holderId: holder.id });
-      }
-      if (requeueOptions?.fromStep !== undefined) {
-        // The target step and every step that started AFTER it — `SQL_JOB_REQUEUE`, whose header
-        // says why a tie is kept. Earlier steps stay memoized; a later one replaying the old run's
-        // result is what this prevents.
-        const all = await steps.list(record.runId);
-        const target = all.find((step) => step.name === requeueOptions.fromStep);
-        if (target !== undefined) {
-          for (const step of all) {
-            if (step === target || step.startedAt > target.startedAt) {
-              await steps.del(record.runId, step.name);
-              if (step.name === UNWINDING_STEP) enqueuing.resumed(jobId);
-            }
-          }
-        }
-      }
-      // Releases the claim — `SQL_JOB_REQUEUE` writes `claimed_by = null` too.
-      requeueRow(jobId);
       signalEnqueued(record.queue);
-      const next = jobs.get(jobId);
-      return next ?? record;
+      return jobs.get(jobId) ?? record;
     },
     // LIVE rows only, mirroring `SQL_CANCEL`: a finished one is how the job ended, and stays that. A
     // run that owes an undo is turned round first (`cancel-memory.ts`), and every branch of it is a
@@ -243,6 +244,8 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     settleDebt,
     introspect,
     tenantJobs: memoryTenantJobs(introspect),
+    tally: (ids) => Promise.resolve(memoryTally((id) => jobs.get(id), ids)),
+    behind: (name, ids) => Promise.resolve(enqueuing.behind(name, ids)),
     wake(queue) {
       signalEnqueued(queue);
       return Promise.resolve();
@@ -252,6 +255,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     enqueue: enqueuing.enqueue,
     backlog: enqueuing.backlog,
     holds: (name, key, tenantId) => Promise.resolve(liveByKey(name, key, tenantId) !== undefined),
+    holderIds: (requests) => Promise.resolve(requests.map((one) => enqueuing.holderId(one))),
 
     // A loop of this driver's own `enqueue`, which IS its semantics: in order, so a second request
     // under a key the first just took is `deduped`, as one `SQL_ENQUEUE_MANY` statement answers.

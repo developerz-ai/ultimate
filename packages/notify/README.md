@@ -98,6 +98,16 @@ in an hour are one row, and the digest holds the first. Nothing warns: a repeat 
 and only you know whether the second enqueue was one. The check to make: a digest whose `group` names
 everything its `key` names holds one event at most.
 
+**Two orgs may answer one `key`** (`week:52`), when `tenant` names the org: each org's delivery and
+inbox row is its own. A digest window is the person's, across their orgs: name the org in `group`
+for one each. Each event goes to the address its own run had (`recipient.to`), so a window with two
+addresses in it is two deliveries, and the preference store is asked about each event with that address. A channel is told whose an event of a digest is: `tenantOf(event)`, beside `batch`.
+One that hands a provider an idempotency key builds it on `dedupeKey`: the same on every attempt and
+no other org's, where a digest's `event` is the newest its gates left, and may be another on the
+retry. An app-written `DeliveryLedger` gets the org as `claim.tenant` and an `InboxStore` as
+`write.tenant`; one that ignores it takes the second org's for a replay. Under `tenant: 'none'`
+there is no org to tell apart: put it in the `key`.
+
 The payload nests `params` rather than spreading it, so an app whose notification is *about*
 recipients cannot collide with the framework's own key.
 
@@ -174,6 +184,9 @@ not read yet, so when it disappears is your decision, not the framework's — wh
 lives in **your** config and why there are two of them: read notices gone in a month with unread
 ones kept forever is the shape most apps want, and it is only expressible if the two windows are
 separate.
+
+Deliveries and the inbox go 5,000 rows a statement, at most 200 statements a pass: a window set on a
+table that has grown for years is caught up with over some hours.
 
 ```ts
 // app.config.ts
@@ -356,7 +369,7 @@ export const runtime = { smsTransport: twilioSms({ from: '+15550100000' }) };
 | default | `memorySmsTransport()` in development/test; anywhere else the first send is `X_NOTIFY_SMS_TRANSPORT_MISSING` (terminal) — a heap that swallows a login code is not a default |
 | the text is a catalog key | `message` answers `{ key, params }`, rendered in `recipient.locale` (else the app's fallback) by `translatorFor` — never text |
 | E.164 or refused | `assertSmsNumber` before render or send: a local spelling is `X_NOTIFY_SMS_NUMBER_INVALID` (terminal), the number never in the cause. Every transport calls it too (the suite checks). No number is skipped and logged `notify.address_missing`, as mail |
-| one key per delivery | `smsIdempotencyKey(notifier, key, channel, recipient)` — the same on every attempt, no number in it |
+| one key per delivery | `smsIdempotencyKey(notifier, dedupeKey, channel, recipient)`, no number in it: the same on every attempt, whatever is muted in between. `dedupeKey` is the event's key and org, or the digest's window. 33.4 names a text by its event's key alone, so during a deploy from it one whose answer was lost, tried again by a pod of the other release, goes out twice (never under `tenant: 'none'`, a digest aside: that key is the same in both) |
 
 
 ## The inbox
@@ -390,7 +403,10 @@ FAILED asks again on its retry, and somebody who opted out in between gets nothi
 
 A digest asks twice: preferences and gates when the event joins the window, checkpointed
 (`digest-allowed:<channel>:chunk-<n>`), and both again when the window closes, the gates once per
-event held in it. The window of somebody who opted out meanwhile is emptied and never sent.
+event held in it and so the preferences, each with that `event` and the `ctx` of its own org,
+whichever run sends. `ctx.actor` is the worker's in every run, never whoever caused the event: put
+their id in the `params`. The window of somebody who opted out meanwhile is emptied and
+never sent.
 
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a
 channel that fails for good (its last attempt, or a terminal refusal) while a window is still open
@@ -407,7 +423,7 @@ A job body runs before its checkpoint lands. Two layers stop a double send: the 
 `(notifier, key, channel, coalesce(recipient, ''))` — taken before the send, settled after. A claim
 that already reads `sent` answers `false`. `memoryDeliveryLedger` keys and settles exactly as the
 Postgres ledger does — a null and an empty recipient are one row, and a `settle` with no claim
-records nothing (`deliveryLedgerConformance` in `@ultimat3/testing/conformance` runs one suite
+records nothing; another org's row (`claim.tenant`) is no replay (`deliveryLedgerConformance` in `@ultimat3/testing/conformance` runs one suite
 against both).
 
 A bulk channel claims **one** row for the whole audience, with a null recipient: half a bulk POST is

@@ -32,6 +32,7 @@ const PROJECT: { readonly [Key in keyof Required<RouteDefinition>]: Project } = 
   navigation: (config) => json(config.navigation),
   modalReserve: (config) => config.modalReserve,
   post: (config) => config.post,
+  workerStrategy: (config) => config.workerStrategy,
   prerender: (config) => (config.prerender === undefined ? undefined : true),
   revalidate: (config, route) =>
     config.revalidate === undefined

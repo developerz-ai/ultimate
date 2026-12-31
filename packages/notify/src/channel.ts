@@ -8,6 +8,12 @@
 import type { Ctx } from '@ultimat3/core';
 import type { NotifyEvent, Recipient } from './notification';
 
+/** The org `event` is of, for a channel that files or names something by it. */
+export const eventTenant = <Params>(
+  { ctx, tenantOf }: Pick<DeliveryArgs<Params>, 'ctx' | 'tenantOf'>,
+  event: NotifyEvent<Params>,
+): string | undefined => (tenantOf === undefined ? ctx.actor?.orgId : tenantOf(event));
+
 /** What every `deliver` gets, whichever arity. */
 interface DeliveryCommon<Params> {
   readonly ctx: Ctx;
@@ -26,6 +32,17 @@ interface DeliveryCommon<Params> {
 
 export interface DeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {
   readonly recipient: Recipient;
+  /**
+   * The org an event of `batch` is of. Handed over with a digest, whose window is the person's and may
+   * hold events of two of their orgs; absent, every event is of the run's own, `ctx.actor.orgId`.
+   */
+  tenantOf?(event: NotifyEvent<Params>): string | undefined;
+  /**
+   * What a provider that dedupes is to know this delivery by, beside the channel and the recipient: the
+   * same on every attempt, and no other org's. Not `event.key` for a digest: `event` is the newest left
+   * after the gates, which a retry asks again. The fan-out always hands it over.
+   */
+  readonly dedupeKey?: string | undefined;
 }
 
 export interface BulkDeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {

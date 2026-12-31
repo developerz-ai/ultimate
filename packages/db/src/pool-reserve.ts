@@ -3,14 +3,26 @@
 // which now asks for a pin rather than owning what "waited too long" means.
 
 import { type BunSqlDriver, type BunSqlReserved, releaseReserved } from './bun-sql';
-import { poolAcquireTimeout } from './errors';
+import { DbError } from './errors';
 import type { PoolProfile } from './pool-profile';
 
 /**
- * `pool.reserve()` under a deadline. Without one an exhausted pool does not fail, it **queues** —
- * so a slow endpoint filling all 20 slots turns every later request, `/readyz`'s `select 1`
- * included, into a wait with no end and no error, and the pod is killed for being unready rather
- * than answering 503 for the requests it cannot serve.
+ * The pool had a slot and the driver opened no connection for it: the server or the path to it
+ * accepts nothing. The code stays, since the caller's answer is the same one, but "every one of the
+ * pool's 20 is in use" sent an operator to raise a number that opens more of the same.
+ */
+export const poolConnectTimeout = (waitedMs: number): DbError =>
+  new DbError({
+    code: 'X_DB_POOL_EXHAUSTED',
+    cause: `the pool had room, but the database accepted no connection within ${waitedMs}ms`,
+    fix: `psql "$DATABASE_URL" -c "select 1"   # waits as this did: the server or the path to it is down, and a larger DATABASE_POOL_MAX does not help; answers: the server was slow to accept, run it again`,
+    meta: { waitedMs },
+  });
+
+/**
+ * `pool.reserve()` under a deadline. The caller already holds a slot (`pool-gate.ts` refuses a full
+ * pool), so what this waits for is a connection being opened: a server that is gone, with nothing
+ * on the path to say so, answers a dial never.
  *
  * The losing reservation is released, never dropped: the pool hands out a connection whenever one
  * frees, deadline or no deadline, and a pin nobody holds is a connection nobody gets back. That is
@@ -36,7 +48,7 @@ export async function reserveWithin(
         timer = setTimeout(
           () => {
             expired = true;
-            reject(poolAcquireTimeout(budget, profile.max));
+            reject(poolConnectTimeout(budget));
           },
           Math.max(1, leftMs),
         );

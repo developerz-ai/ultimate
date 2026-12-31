@@ -60,7 +60,7 @@ describe('an adapter that has what a race needs says nothing', () => {
 
 describe('an adapter written before them', () => {
   test('is named once, with each missing member and what it leaves open', () => {
-    const adapter = without('replacePasswordHash', 'removeFromOrg');
+    const adapter = without('replacePasswordHash', 'replaceSecondFactor', 'removeFromOrg');
     for (let time = 0; time < 3; time += 1) defineAuth({ adapter });
     expect(lines).toHaveLength(1);
     const [line] = lines;
@@ -68,9 +68,9 @@ describe('an adapter written before them', () => {
       level: 'warn',
       code: 'X_NOT_IMPLEMENTED',
       adapter: 'memory',
-      missing: ['replacePasswordHash', 'removeFromOrg'],
+      missing: ['replacePasswordHash', 'replaceSecondFactor', 'removeFromOrg'],
     });
-    for (const says of ['old password', 'api keys']) {
+    for (const says of ['old password', 'confirmTotpEnrolment is refused', 'api keys']) {
       expect(String(line?.['msg'])).toContain(says);
     }
     expect(String(line?.['fix'])).toContain('updateUser');

@@ -159,7 +159,11 @@ export function islandNeverDrained(spec: IslandSpec): boolean {
   return declaredIslands.includes(spec);
 }
 
-/** Test seam: the list is process-global because the module cache it mirrors is too. */
+/**
+ * For a loader, once a module failed to load: one that threw between its `island()` and its
+ * `defineRoute` left declarations nobody claims, and the next page would. And the test seam: the
+ * list is process-global because the module cache it mirrors is too.
+ */
 export function clearDeclaredIslands(): void {
   declaredIslands.length = 0;
 }

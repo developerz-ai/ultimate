@@ -49,6 +49,7 @@ await withTransaction(async (tx) => {
 | `transactionLive()` | `As of 2026-12`: the open transaction's own mark, `undefined` outside one. `value` turns `false` when the root ends, however it ends: a COMMIT whose answer was lost runs neither `onCommit` nor `onRollback`, and this still tells |
 | `sqlState()` / `isRetryableState()` / `SQLSTATE` | `As of 2026-08`: the SQLSTATE a driver error carries, and the closed table from it to a code. `Bun.SQL` puts it on `errno`; PGlite puts it on `code`; **one** reader answers for both |
 | `migrate()` / `rollback()` / `readLedger()` | the `x_migrations` ledger. `rollback({ steps })` reverses the most recently **applied** migrations (`applied_at`, then id, both descending), `As of 2026-11-19` — not the highest ids: a branch merged late applies an older id after a newer one, and is the first undone. `rollback({ confirm })` is called once, under the migrate lock and before the first `down`, with the exact `LedgerRow`s about to be reversed: throw (or return a promise that rejects — it is awaited) to refuse, and nothing is reversed. `x db rollback [--steps n]` is the command over it. On the embedded development database (`development`, no `DATABASE_URL`) `X_MIGRATION_CONFLICT` and `X_MIGRATION_ROLLBACK_DESTRUCTIVE` lead their fix with `x stop --json && x db reset` (rows lost; `x db seed` refills) in place of `psql "$DATABASE_URL"` and `x deploy --image`, which have nothing to dial there; restoring the file (`git status`, `git log` for an edit) stays in the line |
+| `withMigrationLock(client, waitMs, fn)` | `As of 2026-12-30`: `fn` on one pinned session that holds the migrator's advisory lock and that no `statement_timeout` bounds, `X_MIGRATE_CONCURRENT` once `waitMs` is past. For DDL no transaction may hold, which the framework's own schema step builds large indexes with. Not through a transaction pooler |
 | `ledgerAheadOfBuild()` / `ROLLBACK_ALLOW_DESTRUCTIVE_ENV` | `As of 31.30`: the ledger split when it is exactly a rollback onto a newer build's schema (every unknown row newer than the newest shipped, nothing pending), else `undefined` and `auditLedger` refuses it; a destructive row ahead throws `X_MIGRATION_ROLLBACK_DESTRUCTIVE` unless named in the variable. `migrate()`'s own first step, exported so `x db status` judges a ledger as `x db migrate` will |
 | `statementsOf()` | `As of 2026-08`: a SQL script → the statements a driver sends one at a time. One send is one statement, so `migrate()` splits with this — a `;` inside a literal, an identifier, a dollar-quoted body or a comment is data |
 | `withReplicaReads()` | `As of 2026-08-24`: the scope inside which a plain read may be served by a replica — until it writes, after which every read in it is the primary's. No scope open, nothing routes |
@@ -300,6 +301,7 @@ entity('runs', {
 | declared | `IndexDescriptionLike.concurrently` — `true` or absent. HOW the index is built, never WHAT it is: not in its name, not in the snapshot, and switching it on or off for an existing index generates nothing |
 | emitted | `create index concurrently if not exists "runs_status_idx" on "runs" ("status");`, down `drop index concurrently if exists "runs_status_idx";` |
 | removed index | **always** `drop index concurrently if exists`, whether or not it was built concurrently — down rebuilds it concurrently from the recorded definition. A total unique btree (a shape a UNIQUE constraint may back, where `drop index concurrently` is `2BP01`) is first unhooked by `alter table … drop constraint if exists` in the same step, right before its drop — never in an earlier transaction, whose rollback could not restore it |
+| unique index that foreign keys use, replaced by one over the same columns | the keys go with it (`key-swap.ts`, `index-under-key.ts`): the replacement is built first (`<name>_next` when the name stays), one `do` block takes the keys off, drops the old index and puts them back `not valid`, then each is validated. Not where the primary key is over those columns, whose own index carries them, and not on a partitioned table |
 | moved definition | a `concurrently: true` index whose columns, predicate, order or method moved is dropped and rebuilt, both concurrently — between the two the table has neither (name the new shape differently to build it beside the old one) |
 | where it does not apply | an index on a table the same migration creates (empty, invisible until COMMIT), and one over a column a retype or a rebuild already holds ACCESS EXCLUSIVE for: both stay in the transaction |
 | the files | no concurrent work: ONE transactional migration, as before. Concurrent work only: ONE migration marked `-- transaction: false`. Both: TWO — `<id>.sql` (the transaction) and `<id>_concurrently.sql` (outside it), sorting in that order, each with its own snapshot and hash. Expand → contract: inside the step every build precedes every drop and constraint unhook, so a renamed key's replacement exists before the old key goes |
@@ -735,7 +737,9 @@ server still sees at most `max`.
 statement), because queueing turns exhaustion into a hang: `/readyz`'s `select 1` joins the same
 queue, the kubelet kills the pod, and the replacement inherits the same saturated database. 0 waits,
 which is what a run-once role wants. `max` is one count in front of `Bun.SQL`, FIFO: a statement holds
-a slot until it settles, a pin until it is released, and a statement on a pin takes none.
+a slot until it settles, a pin until it is released, and a statement on a pin takes none. A `reserve()`
+that has its slot and gets no connection in that time says so (the database accepted none), and not
+that the pool is full: a larger `DATABASE_POOL_MAX` opens more of the same.
 
 **A statement nobody answers replaces the pool** (`As of 2026-11-02`). `statement_timeout` is the
 server's, so it cannot fire when the server or the path is gone, and the kernel's retransmit window is
@@ -754,6 +758,25 @@ attempt: a write that landed runs again, at least once, as every job. `reserve()
 timer per pool while statements are in flight, and a set insert and delete per statement: measured
 2026-11-02 on Postgres, 20,000 sends a side, `max: 4`, p50 216-268 µs against 227-258 µs before, inside
 the noise.
+
+**A pool on a demoted primary moves by itself** (`As of 2026-12-30`, `pool-failover.ts`). After a
+failover the old node comes back as a standby on the same address. It answers every read, `/readyz`
+included, and refuses every write (`25006`), and a pool that dialled it in between kept it until a
+restart. A refused write now asks that server `pg_is_in_recovery()`, behind the caller's back; a
+standby's pool is replaced as `grow` replaces one, its work finishing on the old connections
+(`db.pool.moved_off_standby`, at warn), the framed reads' part with it. At most once per 5 s, so an
+address that still leads to the old node costs one new pool per 5 s and no storm. The refused write
+itself is the caller's to repeat. A write refused by a read-only transaction or role moves nothing,
+and neither does one on the replica of `replicatedClient()`. Meanwhile connections add up: a replaced
+pool keeps its own until its work is done, `drainTimeoutMs` at most, so a worker may hold 4 × `max`
+(15 s) and any other role 2 × `max` (5 s). Two things no refused write tells of:
+
+| | |
+|---|---|
+| framed reads (`keepForFramedReads()`) | they only read, so nothing refuses them. The settings statement each one sends asks `pg_is_in_recovery()` too (no message more, no cost to measure), and where the POOL meets a primary they move to it (`db.prepared_reads_moved`, at warn), asked at most every 5 s. An app that reads a standby on purpose has no primary to meet and dials nothing again |
+| a `LISTEN` | the driver re-dials a lost session once, then repeats `LISTEN` on that connection for good, and a standby refuses it (`cannot execute LISTEN during recovery`). The client holds one more channel of its own on that connection and, after a connection was lost, sends itself a notification through the pool: a quiet session that hears it stays, one that does not within 10 s is dialled again, each attempt a new connection, 1 s doubling to 30 s apart |
+
+A process whose POOL only ever reads is still not told, and reads old rows until it writes once.
 
 **`lockTimeoutMs` bounds a *wait*, never the work.** `alter table … add column` takes `ACCESS
 EXCLUSIVE`; a long `SELECT` holding `ACCESS SHARE` makes it queue, and Postgres' lock queue is FIFO,

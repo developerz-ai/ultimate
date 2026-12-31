@@ -18,6 +18,13 @@ import { isSecret, REDACTED } from './secret';
 /** What a `Date` this file cannot render says instead — the line survives, the value is named. */
 export const INVALID_DATE = 'an invalid Date';
 
+/**
+ * What bytes say instead of themselves. Walked as a record, a typed array is one KEY per byte: a
+ * 1 MB upload in a log field, or a `bytes()` column in a failure bundle, held the event loop for
+ * five seconds and wrote ten times its size.
+ */
+export const describeBytes = (value: ArrayBufferView): string => `[${value.byteLength} bytes]`;
+
 /** A caller's field record. Declared here, re-exported by `logger.ts`, so neither imports a cycle. */
 export interface LogFields {
   readonly [key: string]: unknown;
@@ -237,7 +244,12 @@ function serialiseValue(value: unknown, depth: number, path: RedactionPath): unk
 
 function serialise(value: unknown, depth: number, path: RedactionPath): unknown {
   // `JSON.stringify` raises a `TypeError` on a bigint, so the whole line died for one field.
-  if (typeof value === 'bigint') return renderCauseValue(value);
+  if (typeof value === 'bigint') {
+    // Matched as its digits: the `n` it is written with would hide it from a pattern ending in `$`.
+    const digits = String(value);
+    const kept = redactedValue(digits, path);
+    return kept === digits ? renderCauseValue(value) : kept;
+  }
   if (typeof value === 'string' || typeof value === 'number') return redactedScalar(value, path);
   if (value === null || typeof value !== 'object') return value;
   // Before every other branch: a `Secret` is redacted by VALUE, so it stays redacted under a key
@@ -249,8 +261,9 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
     return redactedValue(Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString(), path);
   }
   if (isUltimateError(value)) {
-    // Walk the projection once: revisiting `meta` would see already rewritten values and masks.
-    return serialiseRecord({ ...value.toJSON() }, depth, path);
+    // `meta` as it was given: `toJSON()` has already written a bigint in it with its `n`, and a record
+    // JSON cannot write as one sentence, where no pattern and no key is found any more.
+    return serialiseRecord({ ...value.toJSON(), meta: value.meta }, depth, path);
   }
   if (value instanceof Error) {
     return {
@@ -258,6 +271,7 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
       message: redactedValue(value.message, appendRedactionPath(path, 'message')),
     };
   }
+  if (ArrayBuffer.isView(value)) return redactedValue(describeBytes(value), path);
   if (depth >= 6) return '[depth-limit]';
   if (Array.isArray(value)) {
     return value.map((item, index) =>

@@ -49,6 +49,7 @@ import type {
   IsrController,
   IsrControllerOptions,
   IsrFence,
+  IsrRendered,
   IsrRenderFn,
 } from './render-isr-types';
 import { contentHash } from './render-static';
@@ -64,8 +65,12 @@ import type { RenderResult } from './route';
  */
 export const DEFAULT_ISR_REGENERATE_DEADLINE_MS = 30_000;
 
-/** A 5xx is the app's "the read failed, ask again" — an answer about a moment, never a document. */
-const isServerError = (status: number): boolean => status >= 500;
+/**
+ * The app's "the read failed, ask again": a 5xx, or `noStore(data, { keepStored: true })`. An answer about
+ * a moment, never the document: not stored, and nothing against the copy the store holds.
+ */
+const isFailure = ({ status, noStore, keepStored }: IsrRendered): boolean =>
+  status >= 500 || (noStore === true && keepStored === true);
 
 const PROCESS_FENCE: IsrFence = { sample: sampleFence, mark: markInvalidated };
 
@@ -195,18 +200,18 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
           status: finiteStatus('IsrRenderFn', rendered.status),
         };
         const current = latest.get(path) === run;
-        const unstorable =
-          descriptor === undefined || isServerError(rendered.status) || rendered.noStore === true;
+        const failure = isFailure(rendered);
+        const unstorable = descriptor === undefined || failure || rendered.noStore === true;
         // Kept only when nothing invalidated the page while it rendered — in this process (the
         // fence) or in any other (the store's) — and no newer run started. Refused, never
         // published stale-flagged: the next request re-renders from rows that include the write.
         const outcome =
           !unstorable && fence.isValid() && current ? await keep(entry, fence, write) : 'refused';
-        if (isServerError(rendered.status)) {
+        if (failure) {
           // Never stored, and never over a good copy: one upstream blip stored for the TTL plus a
           // stale serve was minutes of 503 for a read that recovered in a second. The copy the
           // store holds stays (still stale, so the next request tries again); a miss has none, and
-          // answers this 5xx to its own request only.
+          // answers this one, private.
           logger.warn('isr.render.unstored', { path, status: String(rendered.status) });
         } else if (descriptor === undefined) {
           tellUnowned(path);
@@ -221,6 +226,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
         const valid = fence.isValid();
         return {
           entry,
+          failed: failure,
           cacheable: outcome === 'kept' && valid,
           fenced: !unstorable && (outcome === 'refused' || !valid),
         };
@@ -267,7 +273,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
   /**
    * A generation FOR one request. A request that joined a render someone else started may have
    * arrived after the bust that fenced it, so it does not take that page: it renders once more,
-   * and by then the fenced flight has settled, so this one began after the bust. A 5xx is
+   * and by then the fenced flight has settled, so this one began after the bust. A failure is
    * remembered for the cooldown, so the requests right behind it are not each a failing render.
    */
   async function generateFor(path: string, render: IsrRenderFn): Promise<Generation> {
@@ -278,7 +284,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
     const joined = await generate(path, render, lead, waitingVisitor());
     const again = !led && joined.fenced;
     const made = again ? await generate(path, render, undefined, waitingVisitor()) : joined;
-    if (isServerError(made.entry.status ?? 200)) failed.remember(path, made);
+    if (made.failed) failed.remember(path, made);
     return made;
   }
 
@@ -292,7 +298,7 @@ export function isrController(options: IsrControllerOptions = {}): IsrController
     if (giveBack === undefined) return false;
     generate(path, render, undefined, NOBODY)
       .then((made) => {
-        if (isServerError(made.entry.status ?? 200)) failed.remember(path, made);
+        if (made.failed) failed.remember(path, made);
       })
       .catch((error: unknown) => {
         // `renderThrowable`, never `.message`/`String()`: this `.catch` is the last frame under a

@@ -289,7 +289,8 @@ describe('a consumer under a drain', () => {
         },
       });
       const enqueued = await handle.enqueue({ key: 'acct-1' });
-      configureLifecycle({ deadlineMs: 300 });
+      // A fifth of it is what the body has to unwind in: 60 ms of 300 was less than a busy machine's pause.
+      configureLifecycle({ deadlineMs: 2_000 });
       const worker = jobWorker({
         driver,
         workerId: 'w-drain',

@@ -82,6 +82,8 @@ const WRITTEN_INTO_APPS = /^packages\/cli\/src\/(?:templates|codemods|kit)\//;
 const NOT_PASTED: ReadonlySet<string> = new Set([
   // The one place that knows the spelling.
   'packages/cli/src/output-findings.ts x',
+  // Run by `docker exec` in the container that holds the lock, where the app's own install linked it.
+  'packages/cli/src/dev-lock-presence.ts x',
   // Raised in an app's own test process: what loaded it is the install that links `x`.
   'packages/entity/src/memory-unique.ts x',
   'packages/testing/src/e2e-named-file.ts x',

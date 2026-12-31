@@ -244,6 +244,16 @@ describe('an unrecognised body under a type that has a signature', () => {
     expect(fix).toContain('image/png');
   });
 
+  test('a zip is not a PDF: the documents a zip may be are the ones that are zips', () => {
+    // An archive or a macro workbook under `application/pdf` passed a policy that took PDFs alone.
+    const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const policy = uploadPolicy({ allowedContentTypes: ['application/pdf'] });
+    const upload = { key: 'a/b.pdf', declaredContentType: 'application/pdf', bytes: zip };
+    expect(codeOf(() => validateUpload(upload, policy))).toBe('X_STORAGE_TYPE_REJECTED');
+    expect(contentTypeMatches('application/pdf', 'application/pdf')).toBe(true);
+    expect(contentTypeMatches('application/epub+zip', 'application/zip')).toBe(true);
+  });
+
   test('a zip container type is covered too — every OOXML document is a zip', () => {
     const code = codeOf(() =>
       validateUpload(

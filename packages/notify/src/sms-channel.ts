@@ -35,8 +35,8 @@ export interface SmsChannelOptions<Params> {
 }
 
 /**
- * The key a provider dedupes on: the same for every attempt of one (notification, channel,
- * recipient) — the delivery ledger's own key — and holding no number.
+ * The key a provider dedupes on: the same for every attempt of one (delivery, channel, recipient), and
+ * holding no number. `smsChannel` passes its delivery's `dedupeKey` as `eventKey`.
  */
 export const smsIdempotencyKey = (
   notifier: string,
@@ -65,7 +65,12 @@ export function smsChannel<Params = unknown>(
     await (options.transport ?? smsTransport()).send({
       to,
       body,
-      idempotencyKey: smsIdempotencyKey(event.notifier, event.key, name, recipient.id),
+      idempotencyKey: smsIdempotencyKey(
+        event.notifier,
+        args.dedupeKey ?? event.key,
+        name,
+        recipient.id,
+      ),
       signal,
     });
   });

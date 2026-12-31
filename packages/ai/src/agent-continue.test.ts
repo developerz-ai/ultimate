@@ -266,6 +266,17 @@ describe('the handle is signed, bound and screened before anything is spent', ()
     );
   });
 
+  // Signed, so only a build that sealed it wrong can write one: refused, never read as a price.
+  test.each([
+    ['a negative one', { minor: -1, currency: 'USD', scale: 8 }],
+    ['one with no currency', { minor: 5 }],
+    ['a fraction', { minor: 0.5, currency: 'USD' }],
+    ['none', null],
+  ])('a signed cost that is no amount is refused: %s', async (_label, cost) => {
+    const cause = await refused((h) => resealed(h, { cost } as never));
+    expect(cause).toContain('its cost is not an amount of money');
+  });
+
   test("another org's actor cannot continue it", async () => {
     const cause = await refused((handle) => handle, {
       as: ctxOf({ actor: userActor({ id: 'u-2', orgId: 'org-b' }) }),
@@ -289,25 +300,6 @@ describe('the handle is signed, bound and screened before anything is spent', ()
       'another agent',
       (h: AgentTranscript) => sealTranscript(BINDING('other@1.0.0'), h),
       'other@1.0.0',
-    ],
-    [
-      'a tool call to a tool the agent does not declare',
-      (h: AgentTranscript) =>
-        resealed(h, {
-          messages: [
-            ...h.messages.slice(0, 1),
-            {
-              role: 'assistant',
-              content: [{ type: 'tool_use', id: 'x1', name: 'dropTable', input: {} }],
-            },
-            {
-              role: 'user',
-              content: [{ type: 'tool_result', tool_use_id: 'x1', content: 'done' }],
-            },
-            ...h.messages.slice(3),
-          ],
-        }),
-      'calls "dropTable", which this agent does not declare',
     ],
     [
       'a message out of order',

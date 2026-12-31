@@ -66,6 +66,7 @@ Generated per entity. The **only** place SQL lives.
 | `updateMany(rows)` | optional; a different patch per id, one `update … from (select …)` per bind-count chunk ([`pg-update-many-sql.ts`](../../packages/entity/src/pg-update-many-sql.ts)). Absent on a hand-written `Repo`, the typed handle sends one `updateWhere` per row |
 | `count(args)` | the same plan as `findMany`, without the page |
 | `countBy(column, args)` | the grouped count — one entry per distinct value of `column`, over exactly the rows `count(args)` counts, in one `group by` statement where a `count()` per row was N. What both drivers must agree on lives in [`count-by.ts`](../../packages/entity/src/count-by.ts) |
+| `aggregateBy(spec, args)` | optional; several measures per group in one `group by`, with an optional time bucket. Past 1000 groups it is refused. A hand-written `Repo` without it answers `X_AGGREGATE_UNSUPPORTED`. What both drivers must agree on lives in [`aggregate-by.ts`](../../packages/entity/src/aggregate-by.ts) |
 | `Transactor.run(fn)` | joins the ambient transaction if one exists, opens one otherwise |
 | custom | added in the feature's `repo.ts`, returning schema-parsed rows |
 

@@ -4,9 +4,9 @@
 // promise that: a write between the two, or an A → B → A overwrite of one length, slips past both.
 
 import { renderThrowable } from '@ultimat3/core';
-import type { StorageObject, StorageRead } from './driver';
-import { DEFAULT_CONTENT_TYPE } from './driver';
+import type { StorageRead } from './driver';
 import { type S3Refusal, type S3WireOptions, sendSigned } from './driver-s3-signed';
+import { answeredRange, discardBody, objectOf } from './driver-s3-stream';
 import { rangeTooLarge, rangeUnsatisfiable } from './errors-range';
 import type { ByteRange } from './range';
 
@@ -20,17 +20,6 @@ export interface S3RangeDeps {
   readonly sizeOf: (key: string) => Promise<number>;
   /** A response the read cannot use: no `Content-Range`, or one that is not the window asked. */
   readonly unreadable: (key: string, why: string) => never;
-}
-
-const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
-
-/** An answer refused before its body is read: the body is dropped, never left on the socket. */
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {
-    // A body that cannot be cancelled is already done: the refusal is the answer either way.
-  }
 }
 
 /**
@@ -57,13 +46,13 @@ export async function readS3Range(
     throw rangeUnsatisfiable(deps.driver, key, range, await deps.sizeOf(key));
   }
   const { response } = result;
-  const window = CONTENT_RANGE.exec(response.headers.get('content-range') ?? '');
-  if (response.status !== 206 || window === null) {
+  const answered = answeredRange(response);
+  // Clamped to the object's size below, so an answer that does not say it is no answer here.
+  if (answered?.size === undefined) {
     await discardBody(response);
     return deps.unreadable(key, `the ranged GET answered ${response.status} with no byte range`);
   }
-  const served: ByteRange = [Number(window[1]), Number(window[2])];
-  const size = Number(window[3]);
+  const { window: served, size } = answered;
   if (served[0] !== first || served[1] > capped) {
     await discardBody(response);
     return deps.unreadable(
@@ -90,17 +79,4 @@ export async function readS3Range(
     );
   }
   return { object: objectOf(key, size, response.headers), bytes, range: served };
-}
-
-/** The WHOLE object, as the same response describes it — never a second request's view. */
-function objectOf(key: string, size: number, headers: Headers): StorageObject {
-  const modified = new Date(headers.get('last-modified') ?? '');
-  return {
-    key,
-    size,
-    contentType: headers.get('content-type') ?? DEFAULT_CONTENT_TYPE,
-    etag: headers.get('etag') ?? '',
-    // Omitted when the provider sent none, never epoch 0 — `StorageListEntry.lastModified`.
-    ...(Number.isFinite(modified.getTime()) ? { lastModified: modified } : {}),
-  };
 }

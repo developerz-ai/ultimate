@@ -30,12 +30,10 @@ The tables (`x_users`, `x_sessions`, `x_accounts`, `x_verifications`, `x_api_key
 passkeys' `x_passkeys`, `x_passkey_challenges`, `x_passkey_evidence`) are created by every boot; an
 app writes no migration for them. A column or an index a release adds arrives the same way, in the
 migrate step (`ROLE=migrate`, `x db migrate`), and `x upgrade` writes it into a committed schema
-dump. An index is built in one transaction, so writes to that table wait for the build: about 0.1 s
-at 100,000 rows and 0.7 to 1.4 s at a million (`As of 2026-12`). On a larger table build it by hand first,
-under the same name, with `create index concurrently`; the migrate step then finds it and builds
-nothing. A concurrent build that fails leaves an INVALID index: the next migrate step drops it, builds
-it again and logs `ultimate framework index rebuilt`, as it does for an index somebody dropped or
-renamed.
+dump. On a table of 8 MB or more an index is built `concurrently`, so writes go on; on a smaller one they
+wait some milliseconds (`As of 2026-12`). A concurrent build that was cut off leaves an INVALID index: the
+next migrate step drops it, builds it again and logs `ultimate framework index rebuilt`, as it does for an
+index somebody dropped or renamed.
 
 **Signing in by handle** (`As of 2026-10`): an app whose users are `@ada` names the lookup once —
 `defineAuth({ adapter, handles: async (handle) => (await db.users.where({ handle }).one())?.id ?? null })`
@@ -64,7 +62,7 @@ without it is read one `findUserById` per distinct id, the same answer.
 | one statement per request | `authenticate` reads the session and its user in one join on `postgresAuthAdapter` (was two; `As of 2026-11`, `authenticate-statements.test.ts`), through the adapter's optional `getSessionWithUser(id)` → `{ session, user \| null } \| null`. An adapter without it gets `getSession` then `findUserById`, the same answer; `authAdapterConformance` holds one that has it to exactly that answer. A slid idle window adds its one write |
 | the cookie | `__Host-x_session`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, `Max-Age` |
 | behind a read replica | who somebody is and what they may do is read on the primary (`As of 2026-12`): sign-in, sessions, second factors, passkeys, API keys and the OAuth server, wherever they are asked. So a reset or a revocation counts at once, however far behind the replica is. `findUsersByIds`, the names on a page, is the one read left to the replica |
-| brute force | per-IP, per-account and per-org buckets (`X_ACCOUNT_LOCKED`); every login failure is one indistinguishable `X_UNAUTHENTICATED`. `rateLimit: { scope: 'shared' }` makes the count one for the fleet, timed by the database's clock and no pod's (`As of 2026-12`): one an hour ahead locked an account for 75 minutes instead of 15. The org bucket (`orgMaxAttempts`, default 100 per window) can be exhausted by someone who knows about 20 of an org's addresses, locking its password sign-in — kept by decision ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md#known-gaps)) |
+| brute force | per-IP, per-account and per-org buckets (`X_ACCOUNT_LOCKED`); a login none of them refuses fails as one indistinguishable `X_UNAUTHENTICATED`, whatever was wrong with it. `rateLimit: { scope: 'shared' }` makes the count one for the fleet, timed by the database's clock and no pod's (`As of 2026-12`): one an hour ahead locked an account for 75 minutes instead of 15. The org bucket (`orgMaxAttempts`, default 100 per window) can be exhausted by someone who knows about 20 of an org's addresses, locking its password sign-in; while it is locked, `X_ACCOUNT_LOCKED` in place of `X_UNAUTHENTICATED` also tells them which other addresses are its members — kept by decision ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md#known-gaps)) |
 
 **Signing out** is `logout(auth, token)` for the row plus `signOutHeaders()` on the response: it
 expires the session cookie and sends `Clear-Site-Data: "cache", "storage"`
@@ -85,8 +83,8 @@ whoever added one keeps it until you end it.
 
 | | After `updatePrivileges(auth, userId, { passwordHash })` |
 |---|---|
-| sessions, whichever way they were opened | ended. A sign-in by passkey, link or provider that was still running stands, as its own credential does |
-| a sign-in with the old password that was still running | refused, and it stores nothing: neither a session nor its hash. One with the same password as before the change goes on |
+| sessions, whichever way they were opened | ended, one stored at that very moment or in a transaction of yours still open too. A sign-in by passkey, link or provider that had stored none yet stands, as its own credential does |
+| a sign-in with the old password that was still running | refused, and it stores nothing: neither a session nor its hash. One with the same password as before the change goes on, where it had stored no session yet |
 | a second-factor step already open | ended, whichever way it was opened: the person signs in again. Rarely with no reset too, when another sign-in stored a stronger hash of the same password in between |
 | the second factor itself, and its recovery codes | kept, and asked for at the next sign-in |
 | passkeys | kept: `auth.adapter.deletePasskey(userId, id)` ends one |
@@ -94,50 +92,101 @@ whoever added one keeps it until you end it.
 | grants to OAuth clients (an MCP client, a partner) | kept: `oauth.revoke({ subject: userId })` on your [authorization server](#authorization-server) ends them all |
 | linked providers, Google or an SSO issuer | kept, and there is no function: `delete from x_accounts where user_id = '<id>'` |
 
-For an account somebody else got into, end those too, after the reset:
+For an account somebody else got into, a reset is not enough: [close it first](#giving-an-account-back), then end
+every one of these.
+
+**The new password and the end of the sessions before it are one write** (`As of 2026-12`): in a transaction of
+yours or in none, at any isolation level. A process that dies there leaves the old password with its sessions, or
+the new one with none but the session it was changed in, where you passed that one. Nobody waits for anybody: the
+account counts such changes, a session carries the count it was stored at, and one from before the last change
+opens nothing. So whoever you tell that the reset is done signs
+in with the new password and stays signed in, on any of your servers. `disableUser` is the same write, so
+`enableUser` brings no session back. Three things are left:
+
+- Servers of a release before 33.5 neither count nor ask. A session one of them stores has no count, which new
+  servers read as 0: while both run, somebody whose password changed on a new server and who then signs in on an old
+  one signs in once more. An old server itself lets in what it always did.
+- An `AuthAdapter` of your own, one that wraps ours included, writes the password, then ends the sessions, as before
+  33.5 ([which ones](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#adapter-seam)). A
+  process that dies in between leaves them, and so does a transaction your code opened by hand (`BEGIN`, another
+  library's), for a sign-in it overlaps. `revokeUserSessions(auth, userId, reason)` ends them. When the database
+  does not answer, the look after the commit is tried four times and then logged as
+  `auth.session.check_after_commit_failed`, with that call as its `fix`.
+- One without `replacePasswordHash` can store the old password again when a sign-in with it upgrades an older hash
+  during the reset. The `web` role says so at boot, once.
+
+### Giving an account back
+
+**The framework closes the account. Whose it is, your app decides** (`As of 2026-12`). No call here proves who
+somebody is: a mailed link says who reads that inbox today, and whoever got in may have changed the address first.
+
+| What you have | What it does, and does not |
+|---|---|
+| `disableUser(auth, id, reason)` | first of all: ends every session and revokes the person's API keys. Nobody signs in to the account until it is enabled. Grants to OAuth clients go on: `oauth.revoke({ subject: id })` |
+| the calls in [the table above](#what-a-password-reset-ends-and-what-it-leaves) | end each credential a reset keeps, while the account is closed. A request already under way as you closed it may still store a passkey, a key or a provider link after that: look again before you open it |
+| `auth.adapter.updateUser(id, { passwordHash: null, mfaSecret: null, recoveryCodeHashes: [] })` | takes the password and the authenticator off. Once it is open the person sets a password by reset |
+| `enableUser(auth, id)` | opens it, and brings back no session and no key. It does not ask who disabled the account, nor why: an admin who closes it while you wait for proof is overruled by it. Keep the `user.disabledAt` your own `disableUser` answered, and open the account only while its row still has that one |
+
+### Asking for a reset, without saying who has an account
+
+**The request looks nobody up.** It counts the address, hands it to a job and answers one thing, whoever
+asked. A lookup in the request answers sooner for an address nobody has, and a mail sent there says so
+louder. Uncounted, one form is a way to fill a stranger's inbox.
 
 ```ts
-import { type Auth, type AuthorizationServer, revokeApiKey } from '@ultimat3/auth';
+import { type Auth, type MailSender, normaliseEmail, passwordReset } from '@ultimat3/auth';
+import { isUltimateError } from '@ultimat3/core';
 
-export async function endOtherWaysIn(auth: Auth, userId: string, oauth?: AuthorizationServer) {
-  for (const { id } of await auth.adapter.listPasskeys(userId)) {
-    await auth.adapter.deletePasskey(userId, id);
+/** Behind the public form. `later` is your job's enqueue; the answer is the same in every case. */
+export async function askForReset(
+  auth: Auth,
+  typed: string,
+  later: (email: string) => Promise<unknown>,
+): Promise<void> {
+  const email = normaliseEmail(typed);
+  try {
+    await auth.limiter.reserve(`reset:${email}`); // per address, before anything knows it exists
+  } catch (error) {
+    if (!isUltimateError(error) || error.code !== 'X_ACCOUNT_LOCKED') throw error;
+    return; // asked often enough: the last link that was mailed still works
   }
-  for (const key of await auth.adapter.listApiKeys(userId)) {
-    if (key.userId === userId) await revokeApiKey(auth.adapter, key.id);
-  }
-  await oauth?.revoke({ subject: userId });
+  await later(email);
+}
+
+/** The job. A new link ends the one before it, so only the newest mail works. */
+export async function mailReset(
+  auth: Auth,
+  mail: MailSender,
+  email: string,
+  link: (token: string) => string, // your app's own reset page
+): Promise<void> {
+  const user = await auth.adapter.findUserByEmail(email);
+  if (user === null || user.disabledAt !== null) return;
+  const runtime = { store: auth.adapter, clock: auth.clock, mail };
+  await passwordReset.issue(runtime, { identifier: user.email, locale: 'en', link });
 }
 ```
 
-**Neither side waits for the other** (`As of 2026-12`). A sign-in reads the account once more after its
-session is stored; a reset, and `disableUser`, end the sessions they find once the change is committed. In
-a `withTransaction` that is after the outermost commit, and a sign-in in the same transaction with the new
-password stands. The old session can still be used for a moment after that commit: milliseconds, or as long
-as one password check takes where the sign-in was the one inside the transaction. Three things are left:
-
-- A process that dies in the moment between the commit and the sweep leaves a session opened with the
-  old password while the reset was being made. A commit whose answer was lost (`X_DB_COMMIT_UNKNOWN`) is
-  the same case. Reset the password again, or call `revokeUserSessions(auth, userId, reason)`. When the
-  database does not answer, the check is tried four times and then logged as
-  `auth.session.check_after_commit_failed`, with that call as its `fix`.
-- A transaction your code opened by hand (`BEGIN`, another library's) is not seen. Around a reset there,
-  call `revokeUserSessions` after it has committed.
-- An `AuthAdapter` of your own without `replacePasswordHash` can store the old password again when a
-  sign-in with it upgrades an older hash during the reset. The `web` role says so at boot, once.
+The count is `rateLimit`'s own (5 in 15 minutes by default), under a key no sign-in reads, so it locks
+nobody out. The same shape fits a sign-in link and a confirmation mailed again.
 
 **What a sign-in owns ends with it**, `As of 2026-12`. A cookie sign-in's actor carries
 `sessionId` (auth sets it on no api key's, agent's or service's actor; a constructor keeps one a
 caller passes). `onSessionEvent(listener)` hears every session this package ends or re-ids, BEFORE
 the delete — a throw on an end event fails the revocation and leaves the session, so a retry ends
-both — and answers its release. A rotation announces after minting the new session and before
+both — and answers its release. With `postgresAuthAdapter()` and `memoryAuthAdapter()` a password change, a
+disable and an added authenticator end the sessions in their own write and say so right after it: a throw fails the
+first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
+that very moment is announced after the commit, as `ended`. In a transaction of yours a listener is told before
+the COMMIT, as ever: what it writes with `db()` is undone by a rollback, what it does elsewhere is not.
+A rotation announces after minting the new session and before
 deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
 without session ids or credentials, and the rotation still succeeds, returning the replacement and
 deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
-`revokeUserSessions`, `disableUser`, a password change, a member removed; `null` keeps none),
+`revokeUserSessions`, `disableUser`, a password change, an authenticator added, a member removed; `null` keeps none),
 `rotated` `{ userId, from, to }` (`rotateSession`), `ended-for-org` `{ orgId, userIds }`
 (`revokeOrgSessions`, every member read just before the delete; a member who joined meanwhile is
 named after it in an `ended-for-user`) and `ended-before` `{ before }`
@@ -261,60 +310,10 @@ on the account, its owner signs in with it and confirms the address. With none, 
    delete from x_users where id = '<id>';
    ```
 
-4. **The row must stay:** closes every way into it, has the address proven, then reopens it. Setting
-   `emailVerifiedAt` alone would leave a passkey, API key, session, password or linked provider of
-   whoever registered it working.
-
-   ```ts
-   import {
-     type Auth,
-     disableUser,
-     emailVerification,
-     type VerificationRuntime,
-   } from '@ultimat3/auth';
-
-   /**
-    * Deletes the sessions and revokes the API keys (`disableUser`; reopening brings back neither),
-    * then deletes the passkeys, then mails the address its link.
-    */
-   export async function closeAndProve(
-     auth: Auth,
-     mail: VerificationRuntime['mail'],
-     id: string,
-     link: (token: string) => string, // your app's own email-verify page
-   ) {
-     const { user } = await disableUser(auth, id, 'recovering an unverified account');
-     for (const passkey of await auth.adapter.listPasskeys(id)) {
-       await auth.adapter.deletePasskey(id, passkey.id);
-     }
-     const runtime = { store: auth.adapter, clock: auth.clock, mail };
-     await emailVerification.issue(runtime, { identifier: user.email, locale: 'en', link });
-   }
-
-   /** Only once that link was consumed (`emailVerification.consume`), and the links below are gone. */
-   export async function reopen(auth: Auth, id: string) {
-     await auth.adapter.updateUser(id, {
-       emailVerifiedAt: auth.clock.now(),
-       passwordHash: null, // whoever registered it may have set one: the person sets their own by reset
-       mfaSecret: null,
-       recoveryCodeHashes: [],
-       disabledAt: null,
-     });
-   }
-   ```
-
-   Between the two calls, while nobody can sign in, delete every provider link: whoever registered
-   the account may have connected a provider of their own.
-
-   ```sql
-   delete from x_accounts where user_id = '<id>';
-   ```
-
-   An app with an [authorization server](#authorization-server) ends the account's grants there too:
-   `await oauth.revoke({ subject: '<id>' })`. A refresh token outlives the closing otherwise.
-
-   Never for an account an admin disabled: `reopen` would undo that. The next provider sign-in then
-   links under the rules above.
+4. **The row must stay:** [closes the account](#giving-an-account-back), ends what whoever registered it left there,
+   and once the address is proven sets `emailVerifiedAt` and opens it, if nobody else has closed it since. That
+   stamp alone would leave a passkey, API key, session, password or linked provider of theirs working. The next
+   provider sign-in then links under the rules above.
 
 ### An account an issuer made
 
@@ -350,8 +349,8 @@ the person at it, a row with `also_linked` first:
 - **Not their account:** delete it, API keys first (step 3 above). The address is free.
 - **Theirs, and the issuer must not open it:** state the issuer's `emailDomains` first, the domains
   it does own, or stop wiring it. Without them it links to the reopened account again, as to any
-  account of the org it signs people in to. Then close, prove and reopen (step 4 above), every link
-  deleted: the issuer's sessions, passkeys and API keys outlive its own link.
+  account of the org it signs people in to. Then [give the account back](#giving-an-account-back), every
+  link deleted: the issuer's sessions, passkeys and API keys outlive its own link.
 
 ### One OIDC issuer — `oidcLogin`
 
@@ -469,7 +468,7 @@ same option. The write half is exported too — `mfaChallengeOf`, `mfaChallengeC
 
 Mount each leg with its `meta` verbatim — `{ method: leg.method, path: leg.path, handler: (request) => leg.handle(request.raw), meta: leg.meta }`. The ACS (POST) declares `csrf: 'cookieless'` and `authenticate: () => null`: the IdP answers with an auto-submitted cross-site form, which the csrf stage refuses on any other route (`403 X_CSRF_BLOCKED`). CSRF is held there by the protocol instead — the answer must carry this browser's RelayState, checked against the HMAC-sealed state cookie, and its assertion must answer this request's ID.
 
-**SAML scope.** SP-initiated only: an AuthnRequest over HTTP-Redirect with RelayState, the response over HTTP-POST. Signed assertions are required; encrypted assertions, SHA-1 and RSA under 2,048 bits are refused; `trustEmail` is required, because SAML has no `email_verified`, and `trustEmail: true` requires `emailDomains` — an IdP's admin can assert any address, so only an address in a listed domain (exact; list each subdomain) is verified, and one outside it can neither link to an existing account nor create one (`trustEmail: true` with no domains is a type error and `X_CONFIG_INVALID` at construction); clock skew is ±60 s (`skewMs`). **Limit:** the end an IdP sets for its session (`SessionNotOnOrAfter`) does not end yours (`As of 2026-12`): the person stays signed in for `session.absoluteTtlMs`, 30 days by default, disabled at the IdP or not. It reaches your grant seam as `identity.expiresAt`. To hold everybody to a bound, set `session: { absoluteTtlMs }`; to end one person's sessions, call `revokeUserSessions` or `disableUser` when you learn they left. `parseSamlMetadata(xml)` → `{ entityId, ssoUrl, certificates }`, refused as `X_SAML_METADATA_INVALID` with no HTTP-Redirect SSO, no signing certificate, or an RSA key under 2,048 bits. Verification is in-package, no dependency ([build vs wrap](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/18-build-vs-wrap.md)). Every refusal is `X_SAML_RESPONSE_INVALID` with `meta.check`:
+**SAML scope.** SP-initiated only: an AuthnRequest over HTTP-Redirect with RelayState, the response over HTTP-POST. Signed assertions are required; encrypted assertions, SHA-1 and RSA under 2,048 bits are refused; `trustEmail` is required, because SAML has no `email_verified`, and `trustEmail: true` requires `emailDomains` — an IdP's admin can assert any address, so only an address in a listed domain (exact; list each subdomain) is verified, and one outside it can neither link to an existing account nor create one (`trustEmail: true` with no domains is a type error and `X_CONFIG_INVALID` at construction); clock skew is ±60 s (`skewMs`). **Limit:** the end an IdP sets for its session (`SessionNotOnOrAfter`) does not end yours (`As of 2026-12`): the person stays signed in for `session.absoluteTtlMs`, 30 days by default, disabled at the IdP or not. It reaches your grant seam as `identity.expiresAt`. **`samlIdentityProvider({ honourSessionEnd: true })` makes it end yours** (`As of 2026-12`, default off): the session stops at that instant when it is sooner than `absoluteTtlMs`, second factor or not, and the person signs in again; an assertion whose instant is already past is refused (`expired`), and one that names none changes nothing. Many IdPs send 8 to 24 hours, so expect a sign-in a day. To hold everybody to a bound, set `session: { absoluteTtlMs }`; to end one person's sessions, call `revokeUserSessions` or `disableUser` when you learn they left. `parseSamlMetadata(xml)` → `{ entityId, ssoUrl, certificates }`, refused as `X_SAML_METADATA_INVALID` with no HTTP-Redirect SSO, no signing certificate, or an RSA key under 2,048 bits. Verification is in-package, no dependency ([build vs wrap](https://github.com/developerz-ai/ultimate/blob/main/docs/idea/18-build-vs-wrap.md)). Every refusal is `X_SAML_RESPONSE_INVALID` with `meta.check`:
 
 | Check | `meta.check` |
 |---|---|
@@ -487,7 +486,7 @@ Mount each leg with its `meta` verbatim — `{ method: leg.method, path: leg.pat
 | Destination / Recipient is not the ACS URL | `destination` / `recipient` |
 | InResponseTo is not our AuthnRequest's ID | `in-response-to` |
 | Audience is not `spEntityId` | `audience` |
-| NotBefore / NotOnOrAfter | `not-before` / `expired` |
+| NotBefore / NotOnOrAfter; with `honourSessionEnd`, SessionNotOnOrAfter | `not-before` / `expired` |
 | a transient or empty NameID | `subject` |
 | RelayState is not the browser's | `relay-state` |
 | an assertion already consumed (`auth.totpReplay`, shared) | `replay` |
@@ -548,7 +547,8 @@ const approved = await verifyPasskeyEvidence(evidence, { rpId: 'example.com', or
 
 | Capability | Calls |
 |---|---|
-| TOTP + recovery codes | `enrolTotp`, `saveTotpSecret`, `generateRecoveryCodes`. `enrolTotp`'s `uri` renders as a live `<a href>`: `otpauth:` is kept in `href` (only there) by the attribute writer, the one-tap setup on a phone. The secret is **sealed at rest** under the app's master key and a plaintext one is refused, never read (`X_MFA_SECRET_UNSEALED`; `x auth seal-mfa` seals rows from before); a recovery code is consumed in one statement, so it works once. A password proven with a factor outstanding is `X_MFA_REQUIRED`, whose `meta.challenge` is a sealed five-minute credential; `completeMfa(auth, challenge, code)` finishes the sign-in, meters the guess against the same lockout buckets a password guess spends, and refuses a spent code on every replica (`x_totp_steps`, installed by the boot) |
+| TOTP + recovery codes | `enrolTotp`, then `confirmTotpEnrolment(auth, { actor, secret, code })` with the first code (`As of 2026-12`): it stores the secret with new recovery codes, answers the rotated session's cookie and ends every other session of the account; `null` is a wrong code. To **replace** an authenticator it also takes `currentCode`, a code of the one in use or one recovery code where the phone is lost. To add the **first** one on a sign-in older than 15 minutes it takes `currentPassword`. Without them it is `X_MFA_REQUIRED`, and `meta.field` names the one to ask for (`null`: have them sign in again). Of two calls at once the first to write counts, and the other is refused the same way. The page that shows the QR code hands its `secret` on to the call, [sealed for that session](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#mfa--totp-and-recovery-codes): a new one never matches the phone. `saveTotpSecret` is the bare write, for an import: other sessions stand with full power, unless a rule names somebody who had no authenticator yet, so on a page use `confirmTotpEnrolment`. `enrolTotp`'s `uri` renders as a live `<a href>`: `otpauth:` is kept in `href` (only there) by the attribute writer, the one-tap setup on a phone. The secret is **sealed at rest** under the app's master key and a plaintext one is refused, never read (`X_MFA_SECRET_UNSEALED`; `x auth seal-mfa` seals rows from before); a recovery code is consumed in one statement, so it works once. A password proven with a factor outstanding is `X_MFA_REQUIRED`, whose `meta.challenge` is a sealed five-minute credential; `completeMfa(auth, challenge, code)` finishes the sign-in, meters the guess against the same lockout buckets a password guess spends, and refuses a spent code on every replica (`x_totp_steps`, installed by the boot) |
+| who must have an authenticator (`As of 2026-12`) | `defineAuth({ mfa: { requiredFor: (user) => … } })`: your rule, such as an org's own switch or `() => true`. Somebody it names who has none is signed in with **no role, permission or scope** until they enrol, and can add no passkey, API key or OAuth grant meanwhile (`X_FORBIDDEN`). `owesMfaEnrolment(actor)` is `true` for them, so your signed-in pages can send them to the enrolment page, whose action takes [`signedIn()`](Policies-And-Authz#signedin). What it does and does not protect: [Requiring an authenticator](#requiring-an-authenticator-what-it-protects-and-what-it-does-not) |
 | email verification, password reset, any other mailed credential | `defineVerificationPurpose({ name, template, ttlMs, identifier? })` → `{ issue, consume }` (`As of 2026-11`); `emailVerification` and `passwordReset` are its two built-in instances, and `issueVerification` / `consumeVerification` take any declared name. A token is consumed only when its hash matches, so a wrong guess cannot burn the victim's live link, and one purpose's token never consumes another's. A name declared twice or with no template is `X_VERIFICATION_PURPOSE_INVALID` at boot; an undeclared one at the call is `X_VERIFICATION_PURPOSE_UNKNOWN` (400). `VerificationPurpose` is `string`: a `switch` over it needs a default arm. The mail is sent through an injected `MailSender` ([Mail](Mail)). `defineVerificationPurpose({ recipient: 'explicit' })` (`As of 2026-11`) is for a purpose whose identifier is a store key, not an address (the member invite): its `issue` requires a `to`, mailed as given, never normalised. On any other purpose, `passwordReset` and every sign-in purpose included, a `to` is `X_CONFIG_INVALID` before any row is written |
 | sign-in by mailed link | `signInWithLink(auth, { purpose, identifier, token, signUp? })` (`As of 2026-11`): consumes a link issued under a purpose declared `signIn: true` (`defineVerificationPurpose`) and answers what `login()` answers. TOTP enrolled: `X_MFA_REQUIRED` with the sealed challenge and no session, finished by `completeMfa`. The link is spent first, so it is good for one attempt; a wrong token leaves it live. No account: refused, or created verified and passwordless when the call declares `signUp`. A disabled account, and one that never verified its address, are refused. Recovery requires an app-owned flow that proves the inbox, clears all credentials while disabled and atomically checks ownership before reopening, coordinated with every administrative disable. `updateUser` and `enableUser` do not supply that check. `'email-verify'`, `'password-reset'` and any declared purpose not marked `signIn: true` are not sign-in purposes (`X_CONFIG_INVALID`). A purpose keyed by more than the address (`identifier` writes the link's id beside the address, so a second link never ends a live one) declares `addressOf(key)`, the address inside the key: the inbox the link is mailed to and the account it signs in, one function for both, so a link proves the inbox it reached. Not with `recipient: 'explicit'` (`X_VERIFICATION_PURPOSE_INVALID`); an `addressOf` that answers no address is `X_CONFIG_INVALID`. A purpose with its own `identifier` and no `addressOf` stays refused; an undeclared name is `X_VERIFICATION_PURPOSE_UNKNOWN` |
 | API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, and so does an owner who is in another org than the key (`As of 2026-12`, [below](#an-api-key-ends-with-its-owners-membership)), a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
@@ -560,6 +560,57 @@ asked for, whether or not an account exists. It is deleted a day after the link 
 ([`auth.verificationRetentionMs`](Configuration#auth)). Opening an old link reads the same before and after: `X_UNAUTHENTICATED`, one
 answer for unknown, used, expired and replaced. One row stays: that somebody joined through a member invite, because
 `flow.revoke` removes only who has it. It goes once a revoke took it, or with `authSubjectTarget`'s erasure.
+
+### Requiring an authenticator: what it protects, and what it does not
+
+`mfa.requiredFor`, `As of 2026-12`. Once the owner has enrolled with `confirmTotpEnrolment`, somebody who
+knows only the password has nothing left: every other session ends in the same write as the authenticator is
+stored, those opened before you switched the rule on included, a sign-in still under way is asked for a code,
+and nobody held back could add a passkey, an API key or a
+grant to come back with. Nor can they put their own phone in its place: that takes a code of the one in use.
+
+**A session alone adds no first authenticator**, or a lifted cookie would add the thief's phone and lock the
+owner out. It takes a sign-in within the last 15 minutes, so somebody held back goes straight from signing in
+to adding one, or else the password, as `currentPassword`. Somebody who has no password signs in again. A
+session given a new id is as old as its sign-in.
+
+Until then the password is all the account has. So this is not covered:
+
+| Not covered | What to do |
+|---|---|
+| **The first to enrol wins.** Somebody with the password who enrols before the owner has the account. The owner is signed out, or told so if both were at it, and asked for a code they never set up | mail a link and enrol from there, so it takes the inbox too; mail the owner when an authenticator is added. It happened: [give the account back](#giving-an-account-back) |
+| passkeys, API keys, grants and linked providers made **before** they enrolled, by a session the rule did not hold back | show them on the enrolment page and let the owner remove what they do not know |
+| sessions of people who **already** had an authenticator when you switched the rule on | end older ones once, with `revokeSessionsCreatedBefore` or `revokeOrgSessions` |
+| actions of your own that write a credential, a role or an email address | give them a `can()`, or refuse `owesMfaEnrolment(actor)` |
+| a page of your own that turns the authenticator off or makes new recovery codes: a session older than the authenticator may press it | have them sign in again first, and go on only in the session `completeMfa` answers |
+
+**A lost phone:** one recovery code stands in for the old phone's code (`currentCode`). Somebody signed out
+needs two, one to sign in and one to replace the phone, so say that where you show the codes. With none
+left, check who they are yourself and [give the account back](#giving-an-account-back).
+
+A request hears of the switch at once. A live socket hears of it when it next re-checks its credential:
+within five and a half minutes, the five a credential is good for (`credentialTtlMs`, shorter with
+`configureAuthenticator(resolve, { credentialTtlMs })`) and up to 30 seconds until the next pass that looks.
+
+That is for a rule that answers. While yours throws, a request fails, but an open socket keeps the roles it
+had and asks again, with no end to it unless you set `reauthFailureLimitMs` there too
+([Realtime](Realtime#channels-are-declared)).
+
+**The moment the authenticator is stored leaves nothing open.** It is [a reset's one
+write](#what-a-password-reset-ends-and-what-it-leaves), in a transaction of yours or in none. A sign-in in that
+same moment is let in, because the account has no authenticator yet, and is over as the write commits. A process
+that dies there leaves the account as it was, or the authenticator and the one session that showed it. Whoever signs
+in with the new authenticator stays signed in. An adapter pinned to a pool, `postgresAuthAdapter(client)`, is no
+part of your transaction, here as anywhere: the authenticator stays if that one rolls back.
+
+A listener of yours (`onSessionEvent`) that fails is told again, four times in all. Then **the call still answers
+that it worked**, with `auth.session.check_after_commit_failed` in the log. Alert on that line. Its `fix`,
+`revokeUserSessions(auth, userId, reason)`, tells the listener once more, and signs the person out.
+
+An `AuthAdapter` of your own needs `replaceSecondFactor` for `confirmTotpEnrolment`, and for `saveTotpSecret` where
+your rule names somebody who has no authenticator yet: without it the call is `X_CONFIG_INVALID`, and the `web`
+role says so at boot, once. The call is refused the same way for a subclass of ours that ends its sessions elsewhere
+and inherits that member.
 
 ### An API key ends with its owner's membership
 

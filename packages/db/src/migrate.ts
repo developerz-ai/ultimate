@@ -13,6 +13,7 @@ import {
 } from '@ultimat3/core';
 import { baseClient, type DbClient, type DbConnection, isReservable } from './client';
 import { expectedQueryLoop } from './expected-loop';
+import { withoutTimeouts } from './local-settings';
 import { embeddedDev, embeddedResetFix } from './migrate-dev-fix';
 import { MIGRATION_LOCK_RETRIES } from './migrate-lock-retry';
 import { destructiveBit, ledgerAheadOfBuild } from './migrate-rollback';
@@ -153,7 +154,7 @@ async function acquireLock(session: DbClient, waitMs: number): Promise<void> {
           sql`select pg_try_advisory_lock(${MIGRATION_LOCK_KEY}) as locked`,
         );
         if (row?.locked === true) return;
-        // `waitMs` is screened at both call sites: `NaN - elapsed` is `NaN`, `NaN <= 0` is false
+        // `waitMs` is screened at every call site: `NaN - elapsed` is `NaN`, `NaN <= 0` is false
         // and `Bun.sleep(Math.min(POLL, NaN))` does not sleep — so an unbounded wait is not what a
         // non-finite one produced, a tight spin re-taking `pg_try_advisory_lock` was.
         const remaining = waitMs - (performance.now() - started);
@@ -192,6 +193,19 @@ async function withAdvisoryLock<T>(
       .catch(() => undefined);
   }
 }
+
+/**
+ * `fn` on one session that holds the migration lock from before it to after it, and that no timeout of
+ * the role's bounds: for the DDL no transaction may hold.
+ */
+export const withMigrationLock = async <T>(
+  client: DbClient,
+  waitMs: number,
+  fn: (session: DbClient) => Promise<T>,
+): Promise<T> =>
+  withAdvisoryLock(client, true, finiteCount('withMigrationLock', 'waitMs', waitMs, 0), (session) =>
+    withoutTimeouts(session, () => fn(session)),
+  );
 
 /**
  * `migrate` role's profile whatever role is running, because the statement is a migration whatever

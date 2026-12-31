@@ -192,7 +192,7 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `no-queue.ts` | the fix for no queue: never a memory one |
 | `tenant.ts` | what tenant a run acts under: `JobTenant`, the declaration's backstop, the actor `executeJob` installs |
 | `backfill.ts` | `backfill()` over `job()`: the declaration, its checksum and its input |
-| `backfill-*.ts` | one pass + cursor checkpoints, cross-tenant scope, the ledger, the registry, the gate, pending, rate, the `inspectBackfills` projection, `X_BACKFILL_*` † |
+| `backfill-*.ts` | one pass + cursor checkpoints, cross-tenant scope, ledger, registry, gate, pending, rate, `inspectBackfills`, `X_BACKFILL_*` † |
 | `cron-job.ts` | `cronJob()` — a job + its `.schedule` task from one declaration |
 | `consumer.ts` / `consumer-loop.ts` / `consumer-types.ts` | `consumer()` — a job + `.supervisor` task; one run's turns; the shapes |
 | `consumer-registry.ts` / `-guard.ts` / `-errors.ts` | the `origin` stamp + `registeredConsumers`; the self-enqueue refusal; `X_CONSUMER_*` |
@@ -221,32 +221,26 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `driver-pg.ts` | default driver, and `postgresLeader` |
 | `driver-pg-ddl.ts` | `SQL_JOBS_TABLE` (the ONE install), `JOBS_TABLE_STORAGE` (fillfactor 80), the hot tables' autovacuum as `tableStorage()` in `JOBS_STORAGE` |
 | `driver-pg-rows.ts` | a Postgres row → a wire record: `JobRow`/`StepRow`/`BackfillRow` and their mappings |
-| `driver-memory.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
+| `driver-memory.ts` / `-requeue.ts` / `claim-exhausted.ts` | `x dev` / tests; a buried row's log line and `onSettled` (`burialTeller`) |
 | `retry.ts` / `retry-default.ts` | the dead-letter decision; the app's default, resolved when `handle.retry` is READ |
 | `retry-classification.ts` | what the thrown error says, and the stop reason |
 | `retry-jitter.ts` | `retry.jitter` refused at `job()` unless a `JitterMode` |
 | `execute-unwind.ts` / `-leave.ts` / `-ctx.ts` | a saga failed for good; the wait before a hand-back; caller ctx |
-| `execute-report.ts` | a failed attempt's visibility: dead letter to the tracker, retry to `jobs_retried_total` |
-| `execute.ts` (+`-result.ts`) / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its deadline: cancel, then fail |
-| `heartbeat.ts` / `job-lease.ts` | one claimed job's lease: the renewal interval and the loss it reports; `args.lease`, the body's view of it |
-| `renewal-timer.ts` | the renewal interval and its `stopped()` latch |
-| `worker.ts` | `worker` role, claim round, drain |
+| `execute.ts` / `-result.ts` / `-failed.ts` / `-report.ts` / `run-deadline.ts` | `executeJob`: one claimed job run and settled; its failure settled, then told (a cancelled one is none); its deadline |
+| `heartbeat.ts` / `job-lease.ts` / `renewal-timer.ts` | one claimed job's lease: renewal and the loss it reports; `args.lease`; the interval and its `stopped()` latch |
+| `worker.ts` / `worker-types.ts` / `drain-wait.ts` | `worker` role, claim round, drain; its contract; the drain's wait |
 | `worker-drain-cutoff.ts` / `-held.ts` / `-tally.ts` | drain cut-off · held claims · counters |
 | `worker-admit.ts` | may this claimed job start: the limiter, the fleet slot, and the shed / refusal |
 | `worker-registry.ts` | one worker's registry row: announce, renew (narrow unless held ids or drain moved), forget |
-| `worker-types.ts` | the worker's contract: `WorkerOptions`, `WorkerStats`, `Worker` |
-| `drain-wait.ts` | the drain's wait, shared by both roles |
-| `worker-run.ts` | one claimed job: heartbeat, slot renewal, run signal, consumer span, `job.perform` |
+| `worker-run.ts` / `run-signal.ts` | one claimed job: heartbeat, slot renewal, consumer span, `job.perform`; the signal it is cancelled by |
 | `job-instrument.ts` | the producer span + `job.enqueue` per handle enqueue; both spans' attributes |
-| `run-signal.ts` | the signal ONE run is cancelled by |
 | `worker-fleet-slots.ts` | an in-flight job's fleet slot: take, renew, hand back; the boot refusal |
 | `worker-process-cap.ts` / `worker-claim-sweep.ts` | `maxInFlight`'s count; the pass's asks, rotated |
 | `purge.ts` | `purge()` — a factory over `job()`: the retention sweep and its target seam |
 | `task.ts` | the `task()` primitive + registry + the handle's surface + `registerTask` |
 | `scheduler.ts` | `scheduler` role: the dispatch round, catch-up, leader election, the drain |
 | `scheduler-known.ts` / `scheduler-dispatch.ts` | what the leader remembers of each watermark (an idle round reads nothing); one occurrence fired |
-| `limits.ts` / `limiter*.ts` | per-process caps; `limiter()`: a named fleet budget |
-| `events.ts` / `-cursor.ts` | memory bus; the wait cursor, both buses |
+| `limits.ts` / `limiter*.ts` / `events.ts` / `-cursor.ts` | per-process caps; `limiter()`: a fleet budget; memory bus; wait cursor |
 | `inspect.ts` | `--json` introspection; `operatorInput`'s redaction |
 | `inspect-operator.ts` | the verbs `x jobs` binds: remove, promote, pause, resume, resolve-step |
 | `inspect-unsupported.ts` | `requireIntrospection`: every verb's guard, `X_JOB_INTROSPECTION_UNSUPPORTED` (redis ships no `introspect`) |
@@ -261,15 +255,15 @@ Long form: `docs/history/jobs.md`, "Moved 2026-10-01 — factories".
 | `idle-backoff.ts` / `enqueue-signal.ts` | the wait both polling loops share, and the rest (`restAfter`); the two wake signals and `wakeIsLive` |
 | `queue-wake.ts` / `driver-pg-wake-sql.ts` | the `LISTEN` session, its proof and re-proof; which statement notifies |
 | `worker-loop.ts` | the claim loop's timer: wake, `again`, the kicks, its heartbeat stamps |
-| `loop-heartbeat.ts` | a long-running loop's heartbeat (`loopHeartbeat`, `staleLoops`): the bound the cli's `/healthz` on `METRICS_PORT` answers 503 past |
-| `errors-operator.ts` / `errors-requeue.ts` | the operator verbs' refusals; `requeue`'s |
-| `errors-tenant.ts` | `JobTenantMismatchError` |
-| `errors-steps.ts` / `errors-saga.ts` / `step-resolve.ts` | step, saga + `once` refusals; `resolveStep` |
+| `loop-heartbeat.ts` | a loop's heartbeat (`loopHeartbeat`, `staleLoops`): the bound the cli's `/healthz` on `METRICS_PORT` answers 503 past |
+| `errors-operator.ts` / `errors-requeue.ts` / `requeue-steps.ts` | the operator verbs' refusals; `requeue`'s; which steps it drops, every driver: an undone one always |
+| `errors-tenant.ts` / `-steps.ts` / `-saga.ts` / `step-resolve.ts` | tenant, step, saga + `once` refusals; `resolveStep` |
 | `worker-queue-demand.ts` | the `queue_demand` gauge: `driver.demand()`, skipped on no work, 0 at the drain |
 | `driver-pg-*-sql.ts` | one file per statement family: jobs rows (`JOB_ROW_COLUMNS`), operator, settle (`SQL_ACK`/`SQL_NACK`), outbox, demand (`SQL_QUEUE_DEMAND`) † |
 | `driver-pg-claim-sql.ts` | `SQL_CLAIM` and why it seeks, `SQL_CLAIM_IDLE`, `pgClaim` (its answer rows); a takeover's steps: `worker-takeover.ts` |
 | `error-codes.ts` / `errors.ts` | codes, titles, their registration (`new-error-code` writes here) / the classes |
 | `job-enqueue-many.ts` / `enqueue-record.ts` / `driver-pg-enqueue-many.ts` | `enqueueMany`, `MAX_ENQUEUE_BATCH`, `ENQUEUE_CHUNK`; one enqueue's row, every path; `SQL_ENQUEUE_MANY` + resolve |
+| `job-batch.ts` / `job-tally*.ts` / `job-behind.ts` / `steps-draft.ts` / `-poll.ts` / `errors-batch.ts` | `jobBatch()`: its list on record before a send; `JobDriver.tally`; its parked wait |
 | `import.ts` / `import-pass.ts` | `importRows()`: the declaration; one pass, its byte-offset checkpoints, the error report |
 | `import-format.ts` / `-source.ts` / `-errors.ts` | record boundaries on bytes; the `ImportSource` seam; the `X_IMPORT_*` classes |
 | `driver-redis-refusal.ts` | `typedRefusals`: a send refused for want of a connection → `X_DRIVER_UNAVAILABLE` |

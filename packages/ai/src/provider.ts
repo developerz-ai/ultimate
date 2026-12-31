@@ -117,7 +117,16 @@ export interface TokenUsage {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  /**
+   * The cache counters the provider did NOT state: their `0` above is "not reported", never "no
+   * hit". Absent when it stated both. On a sum — a run, a bill — a counter any part of it left out
+   * is named, so the total is at least what it says.
+   */
+  readonly unreported?: readonly CacheCounter[];
 }
+
+/** The two counters a provider may leave out of its usage (`TokenUsage.unreported`). */
+export type CacheCounter = 'cacheReadTokens' | 'cacheWriteTokens';
 
 /**
  * Why generation stopped. `refusal` is a successful HTTP response whose content may be

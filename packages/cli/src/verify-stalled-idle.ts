@@ -3,7 +3,7 @@
 // reported `X_VERIFY_STEP_STALLED` with its last line. A hung suite never holds the whole deadline.
 
 import { errorDocsUrl, renderCauseValue } from '@ultimat3/core';
-import { realPerformanceNow } from '@ultimat3/testing';
+import { elapsedClockMs } from './elapsed-clock';
 import { heavyWaitClock } from './heavy';
 import type { Finding } from './output';
 import type { StepActivity, StepGuard } from './verify-deadline';
@@ -64,7 +64,7 @@ export async function raceIdle<T>(
   let done = options.signal?.aborted === true;
   const stalled = new Promise<IdleStall>((resolve) => {
     // real-clock: silence is measured on the clock a test that pins performance.now cannot freeze.
-    let busyAt = realPerformanceNow();
+    let busyAt = elapsedClockMs();
     let sampledAt = busyAt;
     let lastWaited = waited();
     let before: ReadonlyMap<number, CpuEntry> = new Map();
@@ -76,7 +76,7 @@ export async function raceIdle<T>(
       busyAt = Math.max(busyAt, activity.lastAt);
     };
     const check = async (): Promise<void> => {
-      const now = realPerformanceNow();
+      const now = elapsedClockMs();
       const activity = guard.activity();
       observe(now, activity);
       const table = await readCpu().catch(() => undefined);
@@ -89,7 +89,7 @@ export async function raceIdle<T>(
       if (done) return;
       // The read is awaited: a line printed, a child started or settled, or a turn queued while it
       // ran is newer than the snapshot above, and a stall is judged on what is true now.
-      observe(realPerformanceNow(), guard.activity());
+      observe(elapsedClockMs(), guard.activity());
       if (cpu !== undefined && now - busyAt >= idleMs) {
         resolve({ idleMs, quietMs: Math.round(now - busyAt) });
         return;

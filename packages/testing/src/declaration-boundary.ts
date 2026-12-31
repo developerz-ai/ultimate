@@ -9,6 +9,7 @@ import type {
   configureAuthenticator,
   configuredAuthenticator,
   configuredCredentialTtlMs,
+  configuredReauthFailureLimitMs,
   resetAuthenticator,
 } from '@ultimat3/http';
 import type { Channel } from '@ultimat3/realtime';
@@ -65,12 +66,14 @@ interface HooksModule {
   readonly configureAuthenticator: typeof configureAuthenticator;
   readonly configuredAuthenticator: typeof configuredAuthenticator;
   readonly configuredCredentialTtlMs: typeof configuredCredentialTtlMs;
+  readonly configuredReauthFailureLimitMs: typeof configuredReauthFailureLimitMs;
   readonly resetAuthenticator: typeof resetAuthenticator;
 }
 
 interface AuthenticatorSlot {
   readonly authenticate: ReturnType<typeof configuredAuthenticator>;
   readonly ttl: number | undefined;
+  readonly limit: number | undefined;
 }
 
 /** `@ultimat3/mcp`'s shapes, restated: `testing` neither depends on nor type-imports the package. */
@@ -196,14 +199,18 @@ export const DECLARATION_TABLES: readonly DeclarationTable[] = [
         : {
             authenticate: module.configuredAuthenticator(),
             ttl: module.configuredCredentialTtlMs(),
+            limit: module.configuredReauthFailureLimitMs(),
           };
     },
     restore: (snapshot) => {
       const module = hooksModule();
       if (module === undefined) return;
-      const { authenticate, ttl } = snapshot as AuthenticatorSlot;
+      const { authenticate, ttl, limit } = snapshot as AuthenticatorSlot;
       if (authenticate === undefined) return module.resetAuthenticator();
-      const options: AuthenticatorOptions = ttl === undefined ? {} : { credentialTtlMs: ttl };
+      const options: AuthenticatorOptions = {
+        ...(ttl === undefined ? {} : { credentialTtlMs: ttl }),
+        ...(limit === undefined ? {} : { reauthFailureLimitMs: limit }),
+      };
       module.configureAuthenticator(authenticate, options);
     },
   },

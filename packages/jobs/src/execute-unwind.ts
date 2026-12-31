@@ -20,6 +20,7 @@ import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from '.
 import { drainedBy } from './execute-ctx';
 import type { JobExecution, JobOutcome } from './execute-result';
 import type { AnyJobHandle } from './job';
+import { NEVER_UNDONE } from './requeue-steps';
 import { backoffDelayMs, isFinalUnwindAttempt } from './retry';
 import type { JobStopReason } from './retry-classification';
 import { failureForRow, rateLimitDeferralMs } from './retry-classification';
@@ -126,7 +127,7 @@ export async function endUndeclared(
         runId: claimed.runId,
         name: `${COMPENSATE_PREFIX}${step}`,
         status: 'completed',
-        output: { undone: false, reason: 'the job no longer declares compensates' },
+        output: NEVER_UNDONE,
         startedAt: at,
         completedAt: at,
         attempts: 1,
@@ -155,6 +156,20 @@ export async function unwindAndSettle(
   const keep = policy.deadLetter ?? true;
   const settledAs = keep ? 'dead-lettered' : 'dropped';
   const { signal, stopped } = options;
+  const report = (thrown: unknown): void =>
+    reportError(thrown, {
+      source: 'job',
+      severity: 'error',
+      scope: { operation: handle.name, extra: { jobId: claimed.id, runId: claimed.runId } },
+    });
+  /**
+   * By the attempt that holds what was thrown, however far its undo came: a later one has the text of
+   * it and no more. Not before `unwinding` is on record: until then the run may yet go forward.
+   */
+  const reportFailure = (): void => {
+    const mark = unwindMark(runner.known()?.find((step) => step.name === UNWINDING_STEP));
+    if (failure !== undefined && mark !== undefined) report(failure.thrown);
+  };
   let original: string;
   try {
     options.stopBody();
@@ -178,6 +193,7 @@ export async function unwindAndSettle(
         await driver.nack(claimed.id, { ...by(), delayMs: 0, countsAsAttempt: false }),
         'interrupted',
       );
+      reportFailure();
       return finish('interrupted', { error: message });
     }
     // "Not yet", as it is on the way forward: counted, a refund a full budget turned away three
@@ -189,6 +205,7 @@ export async function unwindAndSettle(
         await driver.nack(claimed.id, { ...by(), delayMs: deferMs, countsAsAttempt: false }),
         'retried',
       );
+      reportFailure();
       return finish('retried', {
         error: message,
         ...codeOf(raised),
@@ -213,6 +230,7 @@ export async function unwindAndSettle(
         attempt: claimed.attempt,
         error: message,
       });
+      reportFailure();
       return finish('retried', {
         error: message,
         resumeAt: nowMs(options.clock) + delayMs,
@@ -233,11 +251,9 @@ export async function unwindAndSettle(
       settledAs,
     );
     logger.warn('jobs.unwind.failed', { job: handle.name, jobId: claimed.id, error: message });
-    reportError(thrown, {
-      source: 'job',
-      severity: 'error',
-      scope: { operation: handle.name, extra: { jobId: claimed.id, runId: claimed.runId } },
-    });
+    // Not where another worker has the run and is about to find the same: it tells. Past the last
+    // attempt none does, for the claim that finds this lease lapsed buries the row.
+    if (settled || isFinalUnwindAttempt(policy, claimed.attempt)) report(thrown);
     if (settled) await announce(settledAs, recorded, settledCode(thrown));
     return finish(settledAs, { error: message, ...codeOf(thrown), stopReason: 'terminal' });
   }
@@ -272,13 +288,7 @@ export async function unwindAndSettle(
     attempt: claimed.attempt,
     error: original,
   });
-  if (failure !== undefined) {
-    reportError(failure.thrown, {
-      source: 'job',
-      severity: 'error',
-      scope: { operation: handle.name, extra: { jobId: claimed.id, runId: claimed.runId } },
-    });
-  }
+  reportFailure();
   if (settled) await announce(settledAs, original, settledCode(failure?.thrown));
   return finish(settledAs, {
     error: original,

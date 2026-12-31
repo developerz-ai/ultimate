@@ -58,8 +58,8 @@ describe.skipIf(chrome === undefined && !required)('x shot’s allow list, on a 
   );
 
   afterAll(async () => {
-    await session?.close();
     server?.stop(true);
+    await session?.close();
   }, E2E_BROWSER_OPEN_MS);
 
   test(

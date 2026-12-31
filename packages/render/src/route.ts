@@ -40,6 +40,8 @@ import {
   type RouteNavigationDeclaration,
 } from './route-navigation';
 import { isErrorStatus, routeStatusOf } from './route-status';
+import type { WorkerStrategy } from './route-worker';
+import { assertWorkerStrategy } from './route-worker';
 
 /**
  * What a page that declares an island hydrates as when it says nothing. The most conservative of
@@ -299,6 +301,12 @@ export interface RouteDefinition<TData = RouteData> {
   readonly navigation?: RouteNavigationDeclaration;
   /** Loading frame height for a modal route, in rem. */
   readonly modalReserve?: ModalReserve;
+  /**
+   * Answer this page from the copy the service worker keeps, before the network: see
+   * `WorkerStrategy`. Omitted, the copy is for a visitor with no network and nobody else. Refused on
+   * a page rendered for one visitor, and beside `offline: 'network-only'`.
+   */
+  readonly workerStrategy?: WorkerStrategy;
 }
 
 /**
@@ -433,9 +441,11 @@ export function defineRoute<TData = RouteData>(
     ...(def.post === undefined ? {} : { post: def.post }),
     ...(def.navigation === undefined ? {} : { navigation: def.navigation }),
     ...(Object.hasOwn(def, 'modalReserve') ? { modalReserve: def.modalReserve } : {}),
+    ...(def.workerStrategy === undefined ? {} : { workerStrategy: def.workerStrategy }),
   };
 
   assertModeShape(config);
+  assertWorkerStrategy(config);
   return Object.freeze(config);
 }
 

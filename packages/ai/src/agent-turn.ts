@@ -36,6 +36,10 @@ export async function observeTurn<
     // stable prefix is really stable.
     'ultimate.llm.cache.read_tokens': event.usage.cacheReadTokens,
     'ultimate.llm.cache.write_tokens': event.usage.cacheWriteTokens,
+    // Which of the two is a 0 nobody stated: "not reported" and "no hit" call for different fixes.
+    ...(event.usage.unreported === undefined
+      ? {}
+      : { 'ultimate.llm.cache.unreported': event.usage.unreported.join(',') }),
   });
   await def.onTurn?.(event);
 }
@@ -51,7 +55,12 @@ export function assertAnswerable(
   // effect the model did not ask for, and validating them accepts an empty answer for any `output`
   // of optional keys. Refused before a tool runs and before the answer is read.
   if (isTruncated(result.stopReason)) {
-    throw new LlmTruncatedError({ prompt: name, maxTokens: request.maxTokens, subject: SUBJECT });
+    throw new LlmTruncatedError({
+      prompt: name,
+      maxTokens: request.maxTokens,
+      subject: SUBJECT,
+      reason: result.stopReason,
+    });
   }
   if (result.stopReason !== 'refusal') return;
   throw new LlmRefusedError({

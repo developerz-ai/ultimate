@@ -30,6 +30,8 @@ import type { RouteComponent } from './route-component';
 import { routePathFromFile } from './route-path';
 import type { CompiledPattern } from './route-pattern';
 import { compilePattern } from './route-pattern';
+import type { WorkerStrategy } from './route-worker';
+import { isPersonal } from './route-worker';
 import type { RouteSurface, Surface } from './surfaces';
 
 export { decodeSegment } from './decode-segment'; // split out at the line ceiling
@@ -54,6 +56,11 @@ export interface RouteDescriptor {
   readonly surface: Surface;
   readonly mode: RenderMode;
   readonly offline: OfflineStrategy;
+  /**
+   * `workerStrategy`: the page is answered from the worker's copy before the network. Absent on a
+   * route that declares none, which the worker answers from the network first.
+   */
+  readonly workerStrategy?: WorkerStrategy;
   readonly hydrate: HydrateStrategy;
   readonly revalidateTags: readonly string[];
   readonly revalidateTtl: string | number | null;
@@ -368,6 +375,7 @@ const descriptorOf = (
   surface,
   mode: config.render,
   offline: config.offline,
+  ...(config.workerStrategy === undefined ? {} : { workerStrategy: config.workerStrategy }),
   hydrate: config.hydrate,
   revalidateTags: routeTagKeys(config.revalidate?.tags),
   revalidateTtl: config.revalidate?.ttl ?? null,
@@ -385,11 +393,3 @@ const descriptorOf = (
   ...(config.budget.params === undefined ? {} : { budgetParams: config.budget.params }),
   ...(config.budget.query === undefined ? {} : { budgetQuery: config.budget.query }),
 });
-
-/** See `RouteDescriptor.personal`. */
-function isPersonal(config: RouteConfig): boolean {
-  if (config.policy !== undefined || config.render === 'stream') return true;
-  const cache = config.cache;
-  if (cache === undefined) return false;
-  return cache === 'no-store' || cache.mode === 'no-store' || cache.mode === 'private';
-}

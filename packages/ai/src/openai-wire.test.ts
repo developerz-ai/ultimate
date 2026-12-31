@@ -66,16 +66,13 @@ const TOOL_STREAM: readonly SseFrame[] = [
 ];
 
 describe('a fragmented tool call', () => {
-  test('reassembles into exactly one call, emitted whole and only at the finish', () => {
+  test('reassembles into exactly one call, read whole and only at the finish', () => {
     const { chunks, stream } = drive(TOOL_STREAM);
-    const calls = chunks.filter((chunk) => chunk.type === 'tool-call');
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toEqual({
-      type: 'tool-call',
-      call: { id: 'call_1', name: 'lookupOrder', input: { orderId: 'a-7' } },
-    });
-    expect(stream.state().toolCalls).toHaveLength(1);
+    // Handing it over is the provider's (`lastChunks`), once it has read the whole turn.
+    expect(chunks).toEqual([]);
+    expect(stream.state().toolCalls).toEqual([
+      { id: 'call_1', name: 'lookupOrder', input: { orderId: 'a-7' } },
+    ]);
   });
 
   test('emits nothing at all while the arguments are still partial', () => {
@@ -87,7 +84,7 @@ describe('a fragmented tool call', () => {
   });
 
   test('keeps two parallel calls apart by their index, however they interleave', () => {
-    const { chunks } = drive([
+    const { stream } = drive([
       frame({
         choices: [
           {
@@ -116,9 +113,9 @@ describe('a fragmented tool call', () => {
       DONE,
     ]);
 
-    expect(chunks.filter((chunk) => chunk.type === 'tool-call')).toEqual([
-      { type: 'tool-call', call: { id: 'call_a', name: 'first', input: { a: 1 } } },
-      { type: 'tool-call', call: { id: 'call_b', name: 'second', input: { b: 2 } } },
+    expect(stream.state().toolCalls).toEqual([
+      { id: 'call_a', name: 'first', input: { a: 1 } },
+      { id: 'call_b', name: 'second', input: { b: 2 } },
     ]);
   });
 
@@ -151,6 +148,7 @@ describe('usage', () => {
       outputTokens: 25,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
   });
 
@@ -171,6 +169,7 @@ describe('usage', () => {
       outputTokens: 10,
       cacheReadTokens: 800,
       cacheWriteTokens: 0,
+      unreported: ['cacheWriteTokens'],
     });
   });
 
@@ -193,7 +192,20 @@ describe('usage', () => {
       }),
     ).toEqual({ inputTokens: 50, outputTokens: 40, cacheReadTokens: 6_000, cacheWriteTokens: 450 });
     // No details object, a null one, a details object with neither counter, non-numbers.
-    const bare = { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const bare = {
+      inputTokens: 100,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
+    } as const;
+    // No total to hold them to: clamped to 0, a hit the endpoint reported read as a stated miss.
+    expect(
+      parseOpenAiUsage({
+        completion_tokens: 5,
+        prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 7 },
+      }),
+    ).toEqual({ inputTokens: 0, outputTokens: 5, cacheReadTokens: 80, cacheWriteTokens: 7 });
     expect(parseOpenAiUsage({ prompt_tokens: 100, completion_tokens: 5 })).toEqual(bare);
     for (const details of [null, {}, 'x', { cached_tokens: null, cache_write_tokens: '9' }]) {
       expect(
@@ -267,6 +279,7 @@ describe('a finish reason is looked up, never indexed', () => {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      unreported: ['cacheReadTokens', 'cacheWriteTokens'],
     });
     // A negative CACHED count is the same fault by a different route: it is subtracted out of the
     // input count, so an unclamped one inflates the tokens billed at the full input rate.

@@ -172,7 +172,8 @@ export interface JobDefinition<I, R = unknown, Replay = never> {
    * re-drive receives the stored `settleReplay` projection or `undefined` when absent or
    * rejected by JSON validation. Narrow on `redriven` to read it. In one process it gets
    * `ON_SETTLED_ATTEMPTS` tries; if all throw, the failure is logged and reported
-   * (`X_JOB_ON_SETTLED_FAILED`), the debt is paid, and the row is untouched.
+   * (`X_JOB_ON_SETTLED_FAILED`), and the leader calls it once more the same way; then the debt is
+   * paid. The row is untouched.
    */
   onSettled?(settled: JobSettled<I, R, Replay>): Promise<void>;
 }

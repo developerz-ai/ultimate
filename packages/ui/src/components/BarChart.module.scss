@@ -64,6 +64,14 @@
   fill: var(--series);
 }
 
+// Segments of one bar touch: an edge in the page's own colour parts two that a reader cannot tell
+// apart by hue.
+.bar[data-stacked] {
+  stroke: t.role('surface');
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
 // Below zero, a hatch-free cue that does not lean on colour: the bar's edge is dashed.
 .bar[data-sign='negative'] {
   stroke: t.role('fg-strong');

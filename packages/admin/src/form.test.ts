@@ -193,6 +193,26 @@ describe('validation issues land on the field they name', () => {
     expect(summary).toContain('too long');
   });
 
+  test('the summary names each field by its label, as the form does, never by its column', async () => {
+    const html = await render({
+      issues: [...ISSUES, { path: 'body.minor', message: 'not whole' }],
+    });
+    expect(html).toContain('<a href="#x-admin-field-title">Title (probe)</a>: too short');
+    // A path into the value is the field's: its box is the one to go to, and to mark.
+    expect(html).toContain('<a href="#x-admin-field-body">Body (probe)</a>: not whole');
+    expect(fieldBlock(html, 'body')).toContain('not whole');
+  });
+
+  test('an issue no box of the form answers for has no link, and still names its column', async () => {
+    const said = async (path: string) => render({ issues: [{ path, message: 'haunted' }] });
+    // About the whole row, or the row having changed under the form: there is no column to name.
+    for (const path of ['', '_version']) expect(await said(path)).toContain('<li>haunted</li>');
+    // A column the form does not draw: its name is all that says which one was refused.
+    const ghost = await said('ghost');
+    expect(ghost).toContain('<li>ghost: haunted</li>');
+    expect(ghost).not.toContain('href="#x-admin-field-ghost"');
+  });
+
   test('a field’s own issues are joined onto it, and no other field’s are', async () => {
     const html = await render({ issues: ISSUES });
     expect(fieldBlock(html, 'title')).toContain('too short no emoji');

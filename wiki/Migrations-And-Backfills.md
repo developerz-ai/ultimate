@@ -183,6 +183,23 @@ without `concurrently` on a table it did not create, or `set not null` with no v
 `check (… is not null)` before it, is refused by `x verify`'s drift step: `X_MIGRATION_LOCK_HEAVY`.
 A deliberate one carries `-- lock-heavy: true`.
 
+### A unique index that foreign keys use
+
+Postgres ties a foreign key to the one unique index it was added over, and refuses to drop that index
+(`2BP01`). So where another unique index over the same columns takes its place, `x db gen` writes the
+keys' move into the same step, `As of 2026-12`:
+
+| Statement | Stops |
+|---|---|
+| `create unique index concurrently if not exists …`: the new shape, beside the old one. Under the old name it is built as `<name>_next`, or `<name>_next2` where that name is taken | nothing |
+| one `do` block: the keys that stand on the old index off it, the index dropped (and `<name>_next` renamed), the same keys back `not valid` | reads and writes of those tables for a moment, under `lock_timeout`. It scans no row |
+| one more: `alter table … validate constraint …` for each key to those columns. One you left `not valid` over rows that break it stays that way | no read and no write |
+
+The block is one transaction, so both rules hold for every write there is. It asks the server which keys
+stand on the index, so a key keeps the name the database has for it, whatever the declaration would call it. The step can run again from
+its first line, and `down` does the same the other way. An index that nothing replaces is still refused:
+the foreign key would have nothing to point at. Not written for a partitioned table.
+
 ## Partitioned tables
 
 Rule: declare it on the entity — `partitionBy: { column, interval, ahead?, retain? }` — and
@@ -206,7 +223,7 @@ export const events = entity('events', {
 | What `x db gen` writes | `create table … partition by range ("at")`, the function `ultimate_maintain_partitions` and the block that grants it, and a call creating the current partition plus `ahead` more AT APPLY TIME. The function alone, again, when a release changed it or `ahead`, `retain` or the set of partitioned entities did. It serves the tables of the schema it is in, so partitioned tables in two schemas are not supported: a migration that would write a second function stops with `X_MIGRATION_PARTITION_CHANGE`, and a partition attached from another schema is never retired |
 | Names | `<table>_pYYYYMMDD` (the lower bound, UTC); `week` is ISO, Monday first |
 | Creating ahead, dropping old | `partitions()` from `@ultimat3/jobs`, daily ([Jobs](Jobs-And-Workflows#partition-maintenance--partitions)), runs `@ultimat3/db`'s `maintainPartitions`: creation under a 5 s `lock_timeout` (`X_DB_LOCK_TIMEOUT`, retried), then `retain.after` retires whole partitions whose upper bound it passed by `detach … concurrently`, then `drop`: run by the table's owner, that puts no ACCESS EXCLUSIVE queue on the parent. Idempotent; only `_pYYYYMMDD` children are retired. Row security is every child's, whatever its name: on a table under a policy each one is closed to a statement that names it. Under `database.rowSecurity` the worker owns nothing: the function creates and drops for it, by the server's clock, on a table the worker's role may insert into. It drops one partition per transaction, under a short ACCESS EXCLUSIVE lock on the table. A partition another role owns, which the function may not alter, fails the run once the due ones are made: `X_DB_ROW_SECURITY_DRIFT`, whose `fix:` is the `alter table … owner to` |
-| A row past every partition | refused by Postgres (`23514`). No default partition, by decision: one forbids `detach … concurrently`, and creating the month it caught moves rows under ACCESS EXCLUSIVE. Size `ahead × interval` to at least the scheduler outage you tolerate |
+| A row past every partition | refused by Postgres (`23514`). No default partition, by decision: one forbids `detach … concurrently`, and creating the month it caught moves rows under ACCESS EXCLUSIVE. Size `ahead × interval` to at least the scheduler outage you tolerate. A table made by hand may have one: detach it before the entity declares `partitionBy`, or retention never runs, and no partition is made over rows it holds |
 | Moving older rows in | enqueue `partitions()` once with `{ from: '<the oldest row’s ISO instant>' }` — it creates every partition back to it and retires nothing — then `backfill()`. Under `database.rowSecurity` the function refuses `from` to the worker's role, and the job's error is the call to make as the migrator |
 | Adopting on an existing plain table | refused at migrate time, `X_MIGRATION_PARTITION_CHANGE` (Postgres cannot partition in place: a new entity plus a `backfill()`); changing the interval or removing `partitionBy` is refused by `x db gen`, same code. A table the hand recipe already partitioned adopts cleanly |
 

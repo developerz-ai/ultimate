@@ -1,8 +1,8 @@
 // `x deploy verify` against a real socket: `Bun.serve` on loopback answers real headers, and time
 // moves only when the command sleeps. The queue half is `cmd-deploy-verify-queues.test.ts`.
 
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { BUILD_ID_HEADER } from '@ultimat3/core';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { BUILD_ID_HEADER, logger } from '@ultimat3/core';
 import { buildManifest } from '@ultimat3/manifest';
 import { allowHost } from '@ultimat3/testing';
 import { runDeployVerify } from './cmd-deploy-verify';
@@ -178,10 +178,24 @@ describe('x deploy verify · the build and its window', () => {
     // Port 1: nobody listens there. A port let go a moment ago is anybody's to take.
     const url = 'http://127.0.0.1:1';
     allowHost(new URL(url).host);
+    const warned = spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const deps = frozen();
+    const saidByWait: number[] = [];
     const result = await runDeployVerify(
       contextFor(['--url', url, '--build', BUILD, ...FAST], appRoot()),
-      frozen(),
+      {
+        ...deps,
+        sleep: (ms) => {
+          saidByWait.push(warned.mock.calls.length);
+          return deps.sleep(ms);
+        },
+      },
     );
+    const said = warned.mock.calls.map(([line, fields]) => [line, fields?.['origin']]);
+    warned.mockRestore();
+    // Once, and before the first wait: not when `--timeout` has passed.
+    expect(said).toEqual([['x deploy verify got no answer and goes on asking', url]]);
+    expect(saidByWait).toEqual([1, 1, 1, 1, 1, 1]);
     expect(codes(result)).toEqual(['X_DEPLOY_BUILD_MISMATCH']);
     expect(result.data).toMatchObject({ samples: { byStatus: { unreachable: 7 } } });
     expect(typeof result.findings?.[0]?.meta?.['lastFailure']).toBe('string');

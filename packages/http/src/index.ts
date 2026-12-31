@@ -56,6 +56,8 @@ export type { Deadline } from './deadline';
 export { resolveTimeoutMs, startDeadline } from './deadline';
 export type { ErrorFacts, ProblemDocument } from './error-facts';
 export { factsOf, problemTypeFor, renderErrorLines, retryAfterOf, toProblem } from './error-facts';
+/** One rule for what a refusal is to an operator, and the mark an app puts on one it means. */
+export { errorLogLevel, routineRefusal } from './error-log-level';
 export { ERROR_STATUS } from './error-map';
 export type { ErrorPageInput } from './error-page';
 export { ERROR_PAGE_LINKS, renderErrorPage } from './error-page';
@@ -95,6 +97,7 @@ export {
   configureAuthenticator,
   configuredAuthenticator,
   configuredCredentialTtlMs,
+  configuredReauthFailureLimitMs,
   MAX_CREDENTIAL_TTL_MS,
   resetAuthenticator,
 } from './hooks';

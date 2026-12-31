@@ -62,7 +62,10 @@ export const config = defineRoute({
   // measured: 43,662 B (2026-12-27, the same way) — why: the client router +137 B: a refresh says
   // what it is, and takes no other page for its answer, so an offline service worker, an older one
   // too, leaves the page on screen. Raised 42.5kb → 43kb.
-  budget: { js: '43kb' },
+  // measured: 44,109 B (2026-12-31, the same way) — why: +447 B, the client router's: a stylesheet or a
+  // script that does not answer ends a navigation in a full load, where it held it open for good, and
+  // the scripts of a page that was left no longer run in the next one. Raised 43kb → 43.1kb.
+  budget: { js: '43.1kb' },
   /**
    * The org the draft is written in, and what the last submission left: `createPost` declares
    * `native`, so a refused draft lands back HERE (`refusal: () => '/posts/new'`) and this read —

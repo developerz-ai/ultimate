@@ -10,21 +10,27 @@ import { awaitActionable } from './actionability';
 import { assertCaptureFraming } from './capture-clip';
 import { deadline } from './clock';
 import type { ColorScheme } from './color-scheme';
+import type { DialogAnswers } from './dialogs';
+import { resolveDialogAnswers } from './dialogs';
+import { isDocumentReplaced, reread } from './document-replaced';
 import { hostBlocked, secretExposed, selectorMissing } from './error-throws';
+import { targetIncomplete } from './error-throws-tabs';
 import type {
   AccessibilityOptions,
   CaptureRequest,
   DownloadRequest,
   ElementValue,
+  PopupRequest,
   ScrapeFrame,
   ScrapePage,
+  ScrapeTab,
   WaitOptions,
 } from './page';
 import { DEFAULT_ACCESSIBILITY_MAX } from './page';
 import { type PdfRequest, pdfLayoutOf } from './pdf-request';
 import type { RobotsGate } from './robots';
 import type { ScrapeSecrets } from './secrets';
-import { safeConsole, safeHtml, safeNetwork, safePageErrors } from './secrets';
+import { safeConsole, safeDialogs, safeHtml, safeNetwork, safePageErrors } from './secrets';
 import type {
   AxNode,
   CaptureOptions,
@@ -56,7 +62,10 @@ export interface PageContext {
   readonly usage?: UsageMeter | undefined;
 }
 
-/** Mutable, shared by the page and every frame under it: a taint is a property of the SESSION. */
+/**
+ * Mutable, shared by the page, every frame under it and every tab it opened: a taint is a property
+ * of the SESSION. The site carries what was typed into one tab to the next.
+ */
 interface PageState {
   tainted: boolean;
 }
@@ -71,7 +80,23 @@ const watched = (resolve: Resolve, ctx: PageContext): Resolve => {
   };
 };
 
-const plainText = (text: string | Secret): string => (isSecret(text) ? revealSecret(text) : text);
+const rereadOf = (ctx: PageContext) => ({
+  clock: ctx.clock,
+  timeoutMs: ctx.defaultTimeoutMs,
+  signal: ctx.signal,
+});
+
+/**
+ * What the site is told, by a field or a prompt. A `Secret` taints the session, and joins what is
+ * redacted: one the run made itself is in no `secrets:` row, and a site shows back what it was told.
+ */
+const told = (text: string | Secret, ctx: PageContext, state: PageState): string => {
+  if (!isSecret(text)) return text;
+  const value = revealSecret(text);
+  state.tainted = true;
+  ctx.secrets?.conceal(value);
+  return value;
+};
 
 const toValue = (snapshot: ElementSnapshot): ElementValue => ({
   tag: snapshot.tag,
@@ -80,13 +105,22 @@ const toValue = (snapshot: ElementSnapshot): ElementValue => ({
   attrs: snapshot.attrs,
 });
 
+/**
+ * One look of a wait. A page between two documents has no element YET, so it is `undefined`: the
+ * poll goes on inside its own budget, on whatever document comes next.
+ */
 async function first(
   resolve: Resolve,
   selector: string,
   options?: QueryOptions,
 ): Promise<ElementSnapshot | undefined> {
   const target = await resolve();
-  return (await target.query(selector, options))[0];
+  try {
+    return (await target.query(selector, options))[0];
+  } catch (thrown) {
+    if (isDocumentReplaced(thrown)) return undefined;
+    throw thrown;
+  }
 }
 
 function frameOver(
@@ -99,6 +133,9 @@ function frameOver(
   let lastUrl = seed;
   const timeoutFor = (options: WaitOptions | undefined): number =>
     options?.timeout ?? ctx.defaultTimeoutMs;
+  /** A read, asked again of the document that replaced the one it was sent to. Never an act. */
+  const read = <T>(ask: (target: ScrapeTarget) => Promise<T>): Promise<T> =>
+    reread(rereadOf(ctx), async () => ask(await resolve()));
 
   const wait = async (
     selector: string,
@@ -131,15 +168,14 @@ function frameOver(
     },
     async type(selector, text, options): Promise<void> {
       await wait(selector, options, 'actionable');
-      if (isSecret(text)) state.tainted = true;
-      await (await resolve()).type(selector, plainText(text));
+      const plain = told(text, ctx, state);
+      await (await resolve()).type(selector, plain);
     },
     async fill(selector, text, options): Promise<void> {
       await wait(selector, options, 'actionable');
       const target = await resolve();
       await target.clear(selector);
-      if (isSecret(text)) state.tainted = true;
-      await target.type(selector, plainText(text));
+      await target.type(selector, told(text, ctx, state));
     },
     async select(selector, values, options): Promise<void> {
       await wait(selector, options, 'actionable');
@@ -166,30 +202,29 @@ function frameOver(
         options?.max ?? DEFAULT_ACCESSIBILITY_MAX,
         1,
       );
-      return await (await resolve()).accessibility(selector, max);
+      return await read((target) => target.accessibility(selector, max));
     },
     // Resolved through `resolve()` like every other verb, which is what makes a FRAME's `query`
     // read the frame's document: `resolve` is `resolveChild` there, and both drivers override
     // `query` on the frame target. A forward that reached for a captured page target instead
     // would be the same defect `clear` had.
     async query(selector): Promise<readonly ElementSnapshot[]> {
-      return await (await resolve()).query(selector);
+      return await read((target) => target.query(selector));
     },
     async values(selector): Promise<readonly ElementValue[]> {
       // `resolve()` and not `this.query(…)`: a caller who destructures — `const { values } = page`
       // — loses `this`, and a projection of the read above must not depend on how it was reached.
-      return (await (await resolve()).query(selector)).map(toValue);
+      return (await read((target) => target.query(selector))).map(toValue);
     },
     async text(selector): Promise<string> {
-      const target = await resolve();
-      if (selector === undefined) return (await target.query(ROOT_SELECTOR))[0]?.text ?? '';
-      return (await target.query(selector))[0]?.text ?? '';
+      const found = await read((target) => target.query(selector ?? ROOT_SELECTOR));
+      return found[0]?.text ?? '';
     },
     async html(): Promise<string> {
-      return safeHtml(await (await resolve()).content(), ctx.secrets);
+      return safeHtml(await read((target) => target.content()), ctx.secrets);
     },
     async count(selector): Promise<number> {
-      return (await (await resolve()).query(selector)).length;
+      return (await read((target) => target.query(selector))).length;
     },
     async evaluate(expression): Promise<unknown> {
       return (await resolve()).evaluate(expression);
@@ -230,8 +265,52 @@ async function guardNavigation(url: string, ctx: PageContext): Promise<void> {
   await ctx.robots?.assertAllowed(url);
 }
 
-export function pageOverTarget(target: ScrapeTarget, ctx: PageContext): ScrapePage {
-  const state: PageState = { tainted: false };
+export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required<ScrapePage> =>
+  pageOver(target, ctx, { tainted: false });
+
+/** A page that may be added to. A frozen one as a copy, where a method of its class is still its own. */
+const open = (page: ScrapePage): ScrapePage => {
+  if (Object.isExtensible(page)) return page;
+  return new Proxy(
+    { ...page },
+    {
+      get(copy, key) {
+        if (Object.hasOwn(copy, key)) return Reflect.get(copy, key);
+        const held: unknown = Reflect.get(page, key);
+        return typeof held === 'function' ? held.bind(page) : held;
+      },
+    },
+  );
+};
+
+/**
+ * A driver's page as a run is handed it. One written for 33.4 lacks the verbs `ScrapePage` leaves
+ * optional: it is given a refusal for each that acts, and lists no dialog.
+ */
+export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> =>
+  Object.assign(open(page), {
+    popup: page.popup ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
+    answerDialogs:
+      page.answerDialogs ??
+      (() => {
+        throw targetIncomplete(driver, 'answerDialogs');
+      }),
+    dialogs: page.dialogs ?? (() => []),
+    dialogsDropped: page.dialogsDropped ?? (() => 0),
+  });
+
+/** `close()` answers the same promise twice and swallows its failure: a tab that is gone is closed. */
+function tabOver(target: ScrapeTarget, ctx: PageContext, state: PageState): ScrapeTab {
+  let closing: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    ctx.onActivity?.();
+    closing ??= target.close().catch(() => undefined);
+    return closing;
+  };
+  return { ...pageOver(target, ctx, state), close, [Symbol.asyncDispose]: close };
+}
+
+function pageOver(target: ScrapeTarget, ctx: PageContext, state: PageState): Required<ScrapePage> {
   const frame = frameOver(() => Promise.resolve(target), ctx, state, target.url());
   // The page-level verbs hold their target rather than resolving it, so they skip `watched()` —
   // and a minutes-long capture or cookie read then looked like a dead browser to the watchdog.
@@ -285,8 +364,30 @@ export function pageOverTarget(target: ScrapeTarget, ctx: PageContext): ScrapePa
     // party implements, and a driver that THROWS from its promise-typed `download()` would escape
     // past this page's caller `.catch()` if the forward were a bare arrow.
     async download(options?: DownloadRequest): Promise<ScrapeDownloadFile> {
-      return await reported().download({ timeoutMs: options?.timeout ?? ctx.defaultTimeoutMs });
+      return await reported().download({
+        timeoutMs: options?.timeout ?? ctx.defaultTimeoutMs,
+        signal: ctx.signal,
+      });
     },
+    async popup(options?: PopupRequest): Promise<ScrapeTab> {
+      const from = reported();
+      if (from.popup === undefined) throw targetIncomplete(from.driver, 'popup');
+      const opened = await from.popup({
+        timeoutMs: options?.timeout ?? ctx.defaultTimeoutMs,
+        signal: ctx.signal,
+      });
+      return tabOver(opened, ctx, state);
+    },
+    answerDialogs(answers: DialogAnswers): void {
+      if (target.answerDialogs === undefined) {
+        throw targetIncomplete(target.driver, 'answerDialogs');
+      }
+      const { prompt } = answers;
+      if (typeof prompt === 'object') told(prompt.accept, ctx, state);
+      target.answerDialogs(resolveDialogAnswers(answers));
+    },
+    dialogs: () => safeDialogs(target.dialogs?.entries() ?? [], ctx.secrets),
+    dialogsDropped: () => target.dialogs?.dropped ?? 0,
     // `async`, for `download()`'s reason: `ScrapeTarget` is the seam a third party implements, and
     // a driver that throws synchronously from a promise-typed method would escape `.catch()`.
     async offline(enabled: boolean): Promise<void> {
@@ -302,7 +403,7 @@ export function pageOverTarget(target: ScrapeTarget, ctx: PageContext): ScrapePa
       await reported().prepare(expression);
     },
     cookies: (): Promise<readonly ScrapeCookie[]> => reported().cookies(),
-    session: () => reported().session(),
+    session: () => reread(rereadOf(ctx), async () => reported().session()),
     // The app's own statement that work is happening on a channel this page cannot see — its own
     // CDP session, a long warm-up. The watchdog's clock only: no usage is counted, because no
     // navigation or request was made through the framework.

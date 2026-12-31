@@ -7,6 +7,8 @@ import type { Span } from '@ultimat3/core';
 import { instrument, SEMCONV, subscribed } from '@ultimat3/core';
 import type { GenerateResult } from './provider';
 import type { RunMeter } from './run-meter';
+import { addTokens } from './token-usage';
+import { ZERO_USAGE } from './wire';
 
 /** What a cache hit, or a call no provider ever answered, reports as its provider. */
 export const NO_PROVIDER = 'unknown';
@@ -36,11 +38,11 @@ export function llmReport(span: Span, model: string, meter: RunMeter): LlmReport
     meter: watched,
     settle({ cacheHit, error }) {
       // The RUN's usage — every attempt, repair turns and fallback answers included — not the last
-      // answer's. `below` is a fallback model's answers: an `llm()` runs nothing underneath it.
-      const usage = meter.total()?.usage;
-      const apart = meter.below()?.usage;
-      const inputTokens = (usage?.inputTokens ?? 0) + (apart?.inputTokens ?? 0);
-      const outputTokens = (usage?.outputTokens ?? 0) + (apart?.outputTokens ?? 0);
+      // answer's. `below` is a fallback model's answers and any billed call the run went on past: an
+      // `llm()` runs nothing underneath it.
+      const { inputTokens, outputTokens } = meter
+        .below()
+        .reduce((sum, bill) => addTokens(sum, bill.usage), meter.total()?.usage ?? ZERO_USAGE);
       span.setAttributes({
         [SEMCONV.genAiProviderName]: provider,
         [SEMCONV.genAiResponseModel]: answeredBy,

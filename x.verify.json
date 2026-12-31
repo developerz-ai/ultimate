@@ -3,7 +3,8 @@
   "isolate": true,
   "stepTimeoutMs": {
     "unit": 1500000,
-    "live": 900000
+    "live": 900000,
+    "e2e": 600000
   },
   "skipCeiling": {
     "live": 3

@@ -12,7 +12,7 @@ const budgetOf = (app: { readonly files: Record<string, string> }): unknown =>
 /** The brief `x new` wrote at this hop: a row it took later is not one the hop made room for. */
 const BRIEF = String(
   docsFiles(names('demo-app')).find((file) => file.path === 'CLAUDE.md')?.contents,
-).replace(/\| Test time \|[^\n]*\n/, '');
+).replace(/\| (?:Test time|Secrets) \|[^\n]*\n/g, '');
 /** The brief `x new` wrote before the promoted rows: at 31.53.0's budget they do not fit it. */
 const BEFORE = BRIEF.replace(/\| Image \|[^\n]*\n(?:\| [^\n]*\n){3}\| States \|[^\n]*\n/, '');
 

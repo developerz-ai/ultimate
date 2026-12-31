@@ -2,7 +2,8 @@
 // turn, a killed one holds nothing, and a wait that runs out names who has it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs'; // why: exercise an in-place write in the same turn.
+// why: Bun changes no file mode, and an in-place write is exercised in the same turn.
+import { chmodSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises'; // why: `Bun.file().delete()` reports a missing file as a throw.
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
@@ -110,6 +111,17 @@ console.log(kept.pid)`,
     },
     TIMEOUT_MS,
   );
+
+  // Root's in a container over the folder, 0644: opened with no lock, two had one database open.
+  test.skipIf(process.getuid?.() === 0)('a lock this user may not write is refused', async () => {
+    const dir = dataDir();
+    const first = await holdDataDir(dir);
+    chmodSync(`${dir}.lock`, 0o444);
+    const refused = await refusalOf(holdDataDir(dir, undefined, 0));
+    expect(refused.code).toBe('X_DEV_STATE_UNWRITABLE');
+    expect(refused.fix).toStartWith(`ls -ld ${dir}.lock   # make it writable by this user`);
+    first.release();
+  });
 
   test('a holder sees a waiter, and only while one waits', async () => {
     const dir = dataDir();

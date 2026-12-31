@@ -8,6 +8,7 @@ import { cx } from '../cx';
 import { type HeadingLevel, headingTag } from './heading-level';
 import { headingNode } from './heading-node';
 import styles from './Section.module.scss';
+import { slotOnce } from './slot-once';
 
 export interface SectionProps {
   children: JSX.Element;
@@ -24,6 +25,7 @@ export interface SectionProps {
 }
 
 export function Section(props: SectionProps): JSX.Element {
+  const actions = slotOnce(() => props.actions);
   // Resolved once, so an off-scale level throws `X_UI_INVALID_VALUE` here as it always did.
   const heading = headingTag(props.level ?? 2);
   const titleId = useId('section');
@@ -31,7 +33,7 @@ export function Section(props: SectionProps): JSX.Element {
   const labelledBy = (): string | undefined => (props.title === undefined ? undefined : titleId);
   const title = (): string | undefined => props.title;
   const head = (): JSX.Element =>
-    props.title === undefined && props.actions === undefined ? null : (
+    props.title === undefined && actions() === undefined ? null : (
       <div class={styles['head']}>
         <div class={styles['text']}>
           {props.title === undefined
@@ -41,7 +43,7 @@ export function Section(props: SectionProps): JSX.Element {
             <p class={styles['description']}>{props.description}</p>
           )}
         </div>
-        {props.actions === undefined ? null : <div class={styles['actions']}>{props.actions}</div>}
+        {actions() === undefined ? null : <div class={styles['actions']}>{actions()}</div>}
       </div>
     );
   const body = (): JSX.Element => <div class={styles['body']}>{props.children}</div>;

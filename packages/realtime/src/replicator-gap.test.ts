@@ -91,6 +91,8 @@ describe('SeqGapDetector', () => {
     const replicated = encodeEnvelope(change, 4, 'r1');
     expect(JSON.parse(replicated)).not.toHaveProperty('source');
     expect(parseEnvelope(replicated)).toEqual({ change, seq: 4, producer: 'r1' });
+    const first = parseEnvelope(encodeEnvelope(change, 1, 'r2', undefined, formatLsn(3), 'c'));
+    expect(first).toEqual({ change, seq: 1, producer: 'r2', from: formatLsn(3), carries: 'c' });
     // A consumer that only knows the change reads the same payload unchanged.
     expect(parseChange(replicated)).toEqual(change);
     expect(parseEnvelope(encodeEnvelope(change, 1, 'w1', 'publisher'))).toEqual({

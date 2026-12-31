@@ -14,7 +14,7 @@ import {
   stringField,
   tryUseContext,
 } from '@ultimat3/core';
-import { isCallerAbort, statusFor } from '@ultimat3/http';
+import { errorLogLevel, isCallerAbort, statusFor } from '@ultimat3/http';
 import type { McpCaller } from './registry';
 
 /** A thrown value, boxed: `throw undefined` is a failure too, and must not read as "none". */
@@ -38,6 +38,17 @@ export function callerLeft(error: unknown): boolean {
  */
 export const hangUpOf = (error: unknown): Thrown | undefined =>
   callerLeft(error) ? { error: tryUseContext()?.signal.reason } : undefined;
+
+/**
+ * A 5xx that is no failure, by http's own rule (`errorLogLevel`): the 503 an app marks with
+ * `routineRefusal` and says when to end. Its line is `warn`, as the same throw is over HTTP. A 4xx is
+ * never this one: what level a caller's mistake gets here is the outcome's to say (`audit.ts`).
+ */
+export function refusedOnPurpose(error: unknown, code: string | undefined): boolean {
+  if (code === undefined) return false;
+  const status = statusFor(code);
+  return status >= 500 && errorLogLevel(status, error) !== 'error';
+}
 
 /**
  * This server's fault, by the rule `@ultimat3/http` reports by: a 5xx, or a throw with no code.

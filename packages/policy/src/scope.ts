@@ -7,6 +7,7 @@ import type { Permission } from './permissions';
 import type { Policy, PolicyKind } from './policy';
 import { markPreInput, preInputRun } from './pre-input-brand';
 import type { Actor } from './roles';
+import { closedNode } from './scope-closed';
 import { markWrapped, scopedCall, scopedFix } from './scope-fix';
 
 /**
@@ -29,7 +30,11 @@ export type ScopeColumn<R> = unknown extends R ? string : Extract<keyof NonNulla
 export interface ScopeCondition<R = unknown> {
   readonly column: ScopeColumn<R>;
   readonly op: ScopeOperator;
-  /** Absent for `is-null` / `is-not-null`; an array for `in`. Always bound, never spliced. */
+  /**
+   * Absent for `is-null` / `is-not-null`; an array for `in`. Always bound, never spliced. `undefined`
+   * (`actor?.orgId` of nobody) admits no row, but for `neq`: every row whose column is not empty, until the
+   * next major (`SCOPE_NO_VALUE`). `null` is a value.
+   */
   readonly value?: unknown;
 }
 
@@ -123,26 +128,10 @@ export const scoped = <I = unknown, R = unknown>(
   );
 };
 
-/** A node and everything under it, frozen — a caller still holding the tree cannot edit the read. */
-const frozen = (node: ScopeNode): ScopeNode => {
-  if ('or' in node) return Object.freeze({ or: Object.freeze(node.or.map(frozen)) });
-  if ('and' in node) return Object.freeze({ and: Object.freeze(node.and.map(frozen)) });
-  if ('via' in node) {
-    return Object.freeze({
-      via: Object.freeze({ ...node.via }),
-      where: Object.freeze(node.where.map(frozen)),
-    });
-  }
-  // The list may be a fact of the actor, which changes while the read is on its way.
-  return Object.freeze(
-    Array.isArray(node.value) ? { ...node, value: Object.freeze([...node.value]) } : { ...node },
-  );
-};
-
 /**
- * The where a read composes for `actor`, frozen at every depth, or `undefined` when the policy
- * declares no scope. What `@ultimat3/query` calls — never `policy.scope` directly, so the freeze
- * cannot be skipped. `reader` names who asks, for the one warning this may log (`SCOPE_DISCARDED`).
+ * The where a read composes for `actor`, closed and frozen at every depth (`closedNode`), or
+ * `undefined` when the policy declares no scope. What `@ultimat3/query` calls — never `policy.scope`
+ * directly, so neither can be skipped. `reader` names who asks, for the two warnings this may log.
  */
 export const policyScope = <I = unknown, R = unknown>(
   policy: Policy<I, R>,
@@ -151,7 +140,8 @@ export const policyScope = <I = unknown, R = unknown>(
 ): readonly ScopeNode[] | undefined => {
   warnDiscarded(policy, reader);
   if (policy.scope === undefined) return undefined;
-  return Object.freeze(policy.scope(actor).map(frozen));
+  const say = (column: string): void => sayUnequal(policy, column, reader);
+  return Object.freeze(policy.scope(actor).map((node) => closedNode(node, say)));
 };
 
 /** The fields the walks below read, so every `Policy<I, R>` satisfies it. */
@@ -172,8 +162,32 @@ export const conjoined = (clauses: readonly ScopedTree[]): PolicyScope | undefin
     ? (actor) => clauses.flatMap((clause) => clause.scope?.(actor) ?? [])
     : undefined;
 
-/** The one log message this writes: a subscriber matches `log.record`'s `message` against it. */
+/** One of the two log messages this writes: a subscriber matches `log.record`'s `message` against it. */
 export const SCOPE_DISCARDED = 'policy.scope_discarded';
+
+/** The other one: a scope asked for the rows whose column differs from a value the caller lacks, and got them. */
+export const SCOPE_NO_VALUE = 'policy.scope_no_value';
+
+/** Policies already said to compare with nothing, so a public page says it once. */
+let unequal = new WeakSet<object>();
+
+/**
+ * Said for `neq` alone, once per policy: `authorId is not actor?.id` answers a signed-out visitor with every
+ * row that has an author. Meant or not, the next major answers none, as every other operator does.
+ */
+const sayUnequal = (policy: ScopedTree, column: string, reader: string | undefined): void => {
+  if (unequal.has(policy)) return;
+  unequal.add(policy);
+  const named = /^[A-Za-z_$][\w$]*$/.test(column) ? `'${column}'` : "'<column>'";
+  logger.warn(SCOPE_NO_VALUE, {
+    rule: policy.label,
+    ...(reader === undefined ? {} : { reader }),
+    column,
+    cause: `the scope of ${policy.label} asks for the rows whose ${column} differs from undefined, a value this caller does not have, so it admits every row whose ${column} is not empty; the next major admits none`,
+    // Never a guess at what is compared: `actor.id` pasted where `actor.orgId` stood answers other rows.
+    fix: `[value === undefined ? { column: ${named}, op: 'is-not-null' } : { column: ${named}, op: 'neq', value }]   # value: what the scope compares ${column} to now, kept as it is. The rows it admits today, asked for by name; { column: ${named}, op: 'in', value: [] } in the first arm admits none`,
+  });
+};
 
 /** A clause that drops a scope, and the one to scope for it: the topmost `or()`/`not()` over it. */
 interface Dropped {
@@ -204,10 +218,11 @@ let walked = new WeakSet<object>();
  */
 let warned = new WeakSet<object>();
 
-/** Test seam: the next discarded scope of every rule warns again. */
+/** Test seam: the next discarded scope, and the next `neq` with no value, of every rule warns again. */
 export const resetScopeWarnings = (): void => {
   walked = new WeakSet();
   warned = new WeakSet();
+  unequal = new WeakSet();
 };
 
 /**

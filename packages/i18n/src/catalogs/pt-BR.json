@@ -90,6 +90,19 @@
     "outOfRange": "Digite um valor entre {min} e {max}",
     "mismatch": "Os valores não coincidem"
   },
+  "money": {
+    "refused": {
+      "notText": "Digite o valor como texto.",
+      "noDigits": "Este valor não tem nenhum dígito.",
+      "unexpectedMark": "“{mark}” não faz parte de um valor aqui.",
+      "repeatedDecimalMark": "“{mark}” aparece duas vezes. Use uma só vez, antes das casas decimais.",
+      "groupAfterDecimalMark": "“{mark}” separa os milhares e não pode vir depois do separador decimal.",
+      "misplacedGroupMark": "“{mark}” separa os milhares e não está onde os milhares terminam.",
+      "secondSign": "“{mark}” é um sinal a mais: os parênteses já tornam este valor negativo.",
+      "tooManyDecimals": "Dígitos depois do separador decimal: {digits}. O máximo para este valor em {currency}: {places}.",
+      "tooLarge": "Este valor é grande demais."
+    }
+  },
   "auth": {
     "signIn": {
       "title": "Entrar",
@@ -237,6 +250,7 @@
       "row-missing": "Nenhuma linha tem esse id.",
       "secret-required": "Um valor é obrigatório: esta coluna é selada e não tem padrão.",
       "action-not-applicable": "Esta ação não se aplica à linha no estado atual.",
+      "amount-minor-units": "Este valor chegou em unidades mínimas, como envia um formulário aberto antes de uma atualização, e não é um número inteiro delas. Nada foi salvo: digite-o como esta caixa o mostra agora, por exemplo {sample}.",
       "row-out-of-scope": "Com esta gravação, a linha sairia das linhas que esta conta pode ver.",
       "batch-not-offered": "Esta ação não é executada sobre uma seleção de linhas.",
       "row-changed": "Alguém alterou esta linha depois que você a abriu. Seus valores foram mantidos sobre a linha atual: revise e salve de novo."

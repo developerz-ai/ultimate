@@ -147,6 +147,11 @@ a route that forgets its offline strategy or its `<head>` does not compile. `def
 re-checks both at runtime (`X_ROUTE_OFFLINE_MISSING`, `X_ROUTE_META_MISSING`) for JS callers
 and generators.
 
+`workerStrategy` (optional) answers the page from the copy the service worker keeps, before the
+network: `'cache-first'` for a shell that changes only with a release, `'stale-while-revalidate'` to
+renew it behind the answer. Refused on a page rendered for one visitor, whose copy would be answered
+before the server is asked who is there (`X_ROUTE_MODE_INVALID`).
+
 `hydrate` was the third, and is not, `As of 2026-08`. It is the one key the framework can work
 out from the page's own declarations — see the island section — and requiring a value it already
 knows is not enforcement, it is a second place to get one thing wrong.
@@ -700,6 +705,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `isrController`†, `invalidateAndRevalidate`† | SWR + single-flight + tag triggers |
 | `isrKey`†, `isrRequestUrl`†, `undeclaredQuery`†, `isrRouteFor`† | the one derivation of an `isr` store key — the path in `@ultimat3/http`'s `canonicalPath` spelling, so every spelling the router answers with a page is that page's one entry — the request URL narrowed to `revalidate.query`, and the route a key reads back as (a key no route owns is never stored) |
 | `noStore`, `routeNoStoreOf` | a loader's "do not keep this answer" — a mark on the data, like `withStatus`; read by `isr` |
+| `noStore(data, { keepStored: true })`, `routeKeepsStoredOf`, `NoStoreOptions` | the same for a page built while its source was down: the stored copy stays, answered stale, and later requests try again |
 | `renderSsr`†, `streamResult`† | the per-request modes |
 | `renderToHtml`†, `renderComponent`†, `stylesFor`† | the server JSX writer and the surface's css |
 | `claimStylesheets`† | a package claims its own directory's stylesheets for ONE surface, so the other surface's documents never carry them |
@@ -718,6 +724,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `mountOver`, `IslandDraw` (on `/client` only) | an island's `mount` that clears the server markup for the live render and restores it when the render throws |
 | `modalAddress`, `modalLocation`, `addressOf`, `presentation`, `modalHistory`, `leaveModal`, `NAVIGATION_PRESENTATION_META`, `NAVIGATION_MODAL_ATTRIBUTE` | route-presented modals (`navigation: 'modal'`): the hash grammar, when an answer is a modal, and what leaving one does to history |
 | `declaresModal`, `reserveFor`, `parseModalRoutes`, `modalRouteList`, `ModalRoutes`, `NAVIGATION_MODALS_META`, `NAVIGATION_MODAL_BODY_ATTRIBUTE`, `NAVIGATION_MODAL_CLOSE_ATTRIBUTE`, `NAVIGATION_MODAL_SKELETON_ATTRIBUTE` | the modal that opens on the click: the meta naming a surface's modal routes (composed by the server, read by the router) and the frame's attributes, styled by `@ultimat3/ui`; `reserveFor` reads the loading height a matched modal reserved |
+| `WORKER_STRATEGIES`, `WorkerStrategy` | what `workerStrategy:` takes: `'cache-first'`, `'stale-while-revalidate'` |
 | `isRouteNavigation`, `navigationModeOf`, `navigationPrefetches`, `isModalReserve`, `MODAL_RESERVE_MIN_REM`, `MODAL_RESERVE_MAX_REM`, `RouteNavigationDeclaration`, `RouteModalPrefetch`, `ModalReserve` | `navigation:` read back: the spellings, which mode, prefetched or not, the loading frame's reserved height |
 | `@ultimat3/render/adapter` | the `isrStore` port (`IsrStore` and its entry shapes) and `AssetResolver`, the table `setAssetResolver` installs |
 | `clientPathStyleTags`, `CLIENT_PATH_STYLE_META` | `<meta name="ultimate-path-style">` — the action path style the server serves, for the browser's typed client. No tag for `'resource'`, the default |
@@ -793,7 +800,8 @@ a job boundary the class is gone and the `code` is what survives — match on th
   argument, `__x_origin`), and with one `load` is given that origin. `isr` and `static` render as
   nobody: no actor, no inbound header, the default zone. Per-visitor means `ssr`. **Never stored:** a
   5xx (the last good page keeps answering, stale; a 1 s cooldown stops a render per request), a
-  render whose `load` returned `noStore(data)`, one invalidated while it ran, a throw, a redirect.
+  render whose `load` returned `noStore(data)` (the stored copy goes too, unless it said
+  `{ keepStored: true }`: then it is read as a 5xx is), one invalidated while it ran, a throw, a redirect.
 - **A store two processes write needs `IsrStore.tagFence`**† — `sample` / `bump` / an atomic
   `setIfCurrent` over a generation per tag entity — or a replica whose render began before a
   purge writes the page back. `memoryIsrStore` has it; a bust also asks the store which keys it

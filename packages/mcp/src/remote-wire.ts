@@ -4,7 +4,7 @@
 
 import { isJsonObject } from '@ultimat3/core';
 import { takeFrames } from '@ultimat3/core/internal/sse-frames';
-import { META_PROTOCOL_VERSION } from './wire';
+import { defaultServerInfo, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION } from './wire';
 
 /** Each frame's data of a whole SSE body, parsed: core's frame reader, the last frame unterminated. */
 const sseData = (text: string): readonly unknown[] =>
@@ -49,7 +49,7 @@ export function resourceMetadataOf(challenge: string | null): string | undefined
   return match?.[1];
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   if (text.trim() === '') return undefined;
   try {
     return JSON.parse(text) as unknown;
@@ -59,11 +59,16 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** `Mcp-Name` must be a header value: printable ASCII verbatim, else the base64 sentinel. */
+/**
+ * A body value as a header value: printable ASCII verbatim, else the base64 sentinel — for a value
+ * that already looks like the sentinel too, and for one a space at either end of would be stripped
+ * from on the way, which the server compares and refuses.
+ */
 export function encodeHeader(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value) && !value.startsWith('=?')) return value;
-  const bytes = new TextEncoder().encode(value);
-  return `=?base64?${btoa(String.fromCharCode(...bytes))}?=`;
+  if (/^[\x20-\x7e]*$/.test(value) && !value.startsWith('=?') && value.trim() === value) {
+    return value;
+  }
+  return `=?base64?${new TextEncoder().encode(value).toBase64()}?=`;
 }
 
 /** Which body field a modern request mirrors into `Mcp-Name`. */
@@ -73,14 +78,23 @@ const NAMED: ReadonlyMap<string, string> = new Map([
   ['resources/read', 'uri'],
 ]);
 
-/** A modern request: `_meta` names the version, and the headers mirror the body. */
+/** `_meta`'s name for who is asking: the client's own `Implementation`. */
+const META_CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
+
+/**
+ * A modern request: `_meta` carries the version and what this client can do — both REQUIRED, a server
+ * answers 400 without either — and the headers mirror the body. No capability is declared: this
+ * client answers no elicitation. `mirrored` are the call's own `Mcp-Param-*` (`remote-headers.ts`).
+ */
 export function modernRequest(
   version: string,
   id: number,
   method: string,
   params: Record<string, unknown>,
+  mirrored: Readonly<Record<string, string>> = {},
 ): { readonly body: Record<string, unknown>; readonly headers: Record<string, string> } {
   const headers: Record<string, string> = {
+    ...mirrored,
     'mcp-protocol-version': version,
     'mcp-method': method,
   };
@@ -93,22 +107,51 @@ export function modernRequest(
       jsonrpc: '2.0',
       id,
       method,
-      params: { ...params, _meta: { ...meta, [META_PROTOCOL_VERSION]: version } },
+      params: {
+        ...params,
+        _meta: {
+          ...meta,
+          [META_PROTOCOL_VERSION]: version,
+          [META_CLIENT_INFO]: defaultServerInfo(),
+          [META_CLIENT_CAPABILITIES]: {},
+        },
+      },
     },
     headers,
   };
 }
 
-/** The text a model reads from a `tools/call` result: text blocks joined, others named. */
+/**
+ * The text a model reads from a `tools/call` result: text blocks as written, an embedded resource's
+ * text under its URI, a link as what it links to. Bytes (an image, a blob) are named, never pasted.
+ */
 export function resultText(result: Record<string, unknown>): string {
   const content = Array.isArray(result['content']) ? result['content'] : [];
-  const parts = content.map((block: unknown) => {
-    if (!isJsonObject(block)) return '';
-    if (block['type'] === 'text' && typeof block['text'] === 'string') return block['text'];
-    return `[${typeof block['type'] === 'string' ? block['type'] : 'unknown'} content]`;
-  });
+  const parts = content.map((block: unknown) => (isJsonObject(block) ? blockText(block) : ''));
   if (parts.length === 0 && result['structuredContent'] !== undefined) {
     return JSON.stringify(result['structuredContent']);
   }
   return parts.join('\n');
+}
+
+const textOf = (record: Record<string, unknown>, key: string): string | undefined => {
+  const value = record[key];
+  return typeof value === 'string' && value !== '' ? value : undefined;
+};
+
+function blockText(block: Record<string, unknown>): string {
+  const type = textOf(block, 'type') ?? 'unknown';
+  if (type === 'text') return textOf(block, 'text') ?? '';
+  const inner = block['resource'];
+  const resource = type === 'resource' && isJsonObject(inner) ? inner : block;
+  const uri = textOf(resource, 'uri');
+  const mime = textOf(resource, 'mimeType');
+  const kind = mime === undefined ? '' : ` (${mime})`;
+  if (uri === undefined) return `[${type} content${kind}]`;
+  const label = [textOf(resource, 'name'), textOf(resource, 'description')]
+    .filter((part) => part !== undefined && part !== uri)
+    .join(' — ');
+  const head = `[${type} ${uri}${label === '' ? '' : `: ${label}`}${kind}]`;
+  const text = textOf(resource, 'text');
+  return text === undefined ? head : `${head}\n${text}`;
 }

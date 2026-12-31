@@ -15,6 +15,7 @@ import styles from './Drawer.module.scss';
 import { type DrawerSnap, dragOffset, releaseSnap } from './drawer-gesture-view';
 import { IconButton } from './IconButton';
 import { modalDialog } from './modal-dialog';
+import { slotOnce } from './slot-once';
 
 export type DrawerSide = 'inline-start' | 'inline-end' | 'block-start' | 'block-end';
 
@@ -38,6 +39,7 @@ export interface DrawerProps {
 }
 
 export function Drawer(props: DrawerProps): JSX.Element {
+  const footer = slotOnce(() => props.footer);
   const ui = useUi();
   const rt = solid();
   const titleId = useId('drawer-title');
@@ -133,9 +135,7 @@ export function Drawer(props: DrawerProps): JSX.Element {
           </IconButton>
         </header>
         <div class={styles['body']}>{props.children}</div>
-        {props.footer === undefined ? null : (
-          <footer class={styles['footer']}>{props.footer}</footer>
-        )}
+        {footer() === undefined ? null : <footer class={styles['footer']}>{footer()}</footer>}
       </div>
     </dialog>
   );

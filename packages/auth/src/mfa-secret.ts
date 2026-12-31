@@ -3,9 +3,13 @@
 // stored in the clear. One writer, one reader, and the one-shot that seals what predates them.
 
 import { isSealed, openText, type SealKeySource, seal } from '@ultimat3/core';
-import type { UserStore } from './adapter';
+import type { AuthAdapter, UserPatch, UserStore } from './adapter';
+import { tellEnded } from './after-commit';
+import type { Auth } from './auth';
 import { authWriteFailed, mfaSecretInvalid, mfaSecretUnsealed } from './errors';
 import { base32Decode } from './mfa';
+import { owesFactor } from './mfa-enrolment';
+import { assertOneStep, currentCodeOwed } from './totp-enrolment-refusals';
 
 /** The slice of the seam this file reads and writes — what a CLI holding only a database can supply. */
 export interface MfaSecretStore {
@@ -16,25 +20,58 @@ export interface MfaSecretStore {
 export const MFA_SECRET_PURPOSE = 'auth:x_users.mfa_secret';
 
 /**
- * Enrolment's write: the base32 secret `enrolTotp` answered, sealed, onto the user's row. The
- * ONLY way a secret should reach `x_users.mfa_secret` — a value written past this is refused by
- * every reader until `sealMfaSecrets` has sealed it.
+ * A secret as the column holds it. One nothing can derive a code from is refused before it is sealed:
+ * sealed, it would be an opaque value nobody could tell was a lockout.
+ */
+export async function sealedTotpSecret(
+  secret: string,
+  keys: SealKeySource,
+  asker: string,
+): Promise<string> {
+  if (typeof secret !== 'string' || base32Decode(secret).length === 0) {
+    throw mfaSecretInvalid(asker);
+  }
+  return await seal(secret, { ...keys, purpose: MFA_SECRET_PURPOSE });
+}
+
+/**
+ * The bare write: the base32 secret, sealed, onto the user's row, for an import or a script. A page a
+ * person enrols on calls `confirmTotpEnrolment`, which asks for a code and keeps their session. A value
+ * written past the two is refused by every reader until `sealMfaSecrets` has sealed it.
+ *
+ * Which session is enrolling is not said here. So for somebody `mfa.requiredFor` names, who had no
+ * authenticator, EVERY session ends and any recovery code made before is dropped: a session held back
+ * would otherwise be opened by an enrolment it had no part in. In one step, and only while there still is none:
+ * where they enrolled themselves meanwhile it is `X_MFA_REQUIRED`, and theirs stands. Anybody else's sessions
+ * stand, and their authenticator is written over, as they always were.
  */
 export async function saveTotpSecret(
-  auth: MfaSecretStore,
+  auth: Auth | MfaSecretStore,
   userId: string,
   secret: string,
   keys: SealKeySource = {},
 ): Promise<void> {
-  // A secret nothing can derive a code from is refused before it is sealed: sealed, it would be
-  // an opaque value nobody could tell was a lockout.
-  if (typeof secret !== 'string' || base32Decode(secret).length === 0) {
-    throw mfaSecretInvalid('saveTotpSecret');
+  const mfaSecret = await sealedTotpSecret(secret, keys, 'saveTotpSecret');
+  if ('sessions' in auth) {
+    const user = await auth.adapter.findUserById(userId);
+    if (user !== null && (await owesFactor(auth.mfa, user))) {
+      const adapter: AuthAdapter = auth.adapter;
+      assertOneStep(adapter);
+      const first = { mfaSecret, recoveryCodeHashes: [] };
+      if ((await adapter.replaceSecondFactor(userId, null, first)) === null) {
+        if ((await adapter.findUserById(userId)) !== null) throw currentCodeOwed('overtaken');
+        throw authWriteFailed('replaceSecondFactor', 'x_users');
+      }
+      return await tellEnded(userId, null);
+    }
   }
-  const sealed = await seal(secret, { ...keys, purpose: MFA_SECRET_PURPOSE });
-  const user = await auth.adapter.updateUser(userId, { mfaSecret: sealed });
-  if (user === null) throw authWriteFailed('updateUser', 'x_users');
+  await store(auth, userId, { mfaSecret });
 }
+
+const store = async (auth: MfaSecretStore, userId: string, patch: UserPatch): Promise<void> => {
+  const user = await auth.adapter.updateUser(userId, patch);
+  if (user === null) throw authWriteFailed('updateUser', 'x_users');
+};
 
 /**
  * The base32 secret behind a stored value. A value that is not sealed is REFUSED, never read as

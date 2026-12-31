@@ -25,6 +25,14 @@ describe('unit · what an issue is told of a run', () => {
     expect(JSON.stringify(failed)).not.toContain(SECRET);
   });
 
+  // Cut at each file's header, the lines below it stood in a text of their own, with no name in front.
+  test('a line of a secret that reads like the header of a test file does not end it', () => {
+    const output = `src/a.test.ts:\nAPI_KEY="first line\nsrc/b.test.ts:\nsecond ${SECRET}"\n(fail) a > one [2ms]`;
+    const failed = issueFailures(output);
+    expect(failed.map((one) => one.test)).toEqual(['a > one']);
+    expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
   test('an ordinary failure is told as it was printed', () => {
     const output = 'src/a.test.ts:\nExpected: 1\nReceived: 2\n(fail) a > one [2ms]';
     expect(issueFailures(output)).toEqual([

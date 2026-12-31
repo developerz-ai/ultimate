@@ -23,10 +23,11 @@ import {
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { dirname, join } from 'node:path';
-import { logger, renderThrowable, systemClock } from '@ultimat3/core';
+import { logger, renderThrowable, stringField, systemClock } from '@ultimat3/core';
 import { DbError } from '@ultimat3/db';
 import { commandName, readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
+import { DevStateUnwritableError } from './dev-lock-errors';
 import { flockBinding, type TryLock } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
@@ -189,6 +190,11 @@ async function openLocks(dataDir: string): Promise<LockFiles | undefined> {
     return files;
   } catch (error) {
     for (const fd of opened) closeSync(fd);
+    // Another user's lock, that of root in a container say, who may have the database open.
+    if (stringField(error, 'code') === 'EACCES') {
+      const path = stringField(error, 'path') ?? lockFile(dataDir);
+      throw new DevStateUnwritableError({ stateDir: path, error });
+    }
     logger.warn('the embedded database is opened without a lock', {
       dataDir,
       cause: renderThrowable(error),

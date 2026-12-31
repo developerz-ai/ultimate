@@ -40,7 +40,7 @@ describe('defineEnv', () => {
     // The line to add and the file this environment loads — never `x env check`, which printed
     // this same error and this same fix, and never `.env`, which the scaffold does not write.
     expect(error.fix).toBe(
-      "echo 'DATABASE_URL=<value>' >> .env.development.local   # DATABASE_URL: an absolute URL; also malformed, where grep -n -e '^PORT=' -e '^REGION=' .env* finds them: PORT (an integer port 1-65535), REGION (one of us | eu)",
+      "echo 'DATABASE_URL=<value>' >> .env.development.local   # DATABASE_URL: an absolute URL; also malformed, where grep -Hno -e '^PORT=' -e '^REGION=' .env* finds them: PORT (an integer port 1-65535), REGION (one of us | eu)",
     );
     expect(error.fix).not.toContain('x env check');
   });
@@ -72,7 +72,7 @@ describe('defineEnv', () => {
       fix = (thrown as UltimateError).fix;
     }
     expect(fix).toBe(
-      "grep -n -e '^REGION=' .env*   # each line to correct: REGION (one of us | eu)",
+      "grep -Hno -e '^REGION=' .env*   # each line to correct: REGION (one of us | eu)",
     );
   });
 
@@ -122,7 +122,7 @@ describe('defineEnv', () => {
       { env: { REGION: 'qa', ROLE: 'web' } },
     ).issues.map((issue) => issue.fix);
     expect(fixes).toEqual([
-      "grep -n -e '^REGION=' .env*   # the line to set to one of us | eu",
+      "grep -Hno -e '^REGION=' .env*   # the line to set to one of us | eu",
       "echo '<KEY>=<value>' >> .env.development.local   # <value>: a non-empty string",
     ]);
   });
@@ -229,6 +229,13 @@ describe('defineEnv', () => {
     const sticky = { TAG: { type: 'string', pattern: /v\d+/y } } as const satisfies EnvSchema;
     expect(checkEnv(sticky, { env: { TAG: 'v1' } }).ok).toBe(true);
     expect(checkEnv(sticky, { env: { TAG: 'v1' } }).ok).toBe(true);
+  });
+
+  test('a pattern with a `test` of its own is asked by it', () => {
+    const pattern = Object.assign(/.*/, { test: (raw: string) => raw !== 'blocked' });
+    const named = { NAME: { type: 'string', pattern } } as const;
+    expect(checkEnv(named, { env: { NAME: 'blocked' } }).ok).toBe(false);
+    expect(checkEnv(named, { env: { NAME: 'open' } }).ok).toBe(true);
   });
 
   // One wall-clock round measures the runner, not this function: a CI box running six test shards

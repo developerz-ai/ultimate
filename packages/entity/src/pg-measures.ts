@@ -6,7 +6,7 @@ import { type DbClient, withStatementAttribution } from '@ultimat3/db';
 import { aggregateMinor, assertOneUnit, type MoneyUnit } from './aggregate';
 import { decodeAggregate } from './aggregate-decode';
 import type { EntityCore } from './entity';
-import { type MeasureReads, type PlannedMeasure, planMeasures } from './measures';
+import { isCount, type MeasureReads, type PlannedMeasure, planMeasures } from './measures';
 import { measuresStatement, unitAlias, valueAlias } from './pg-sql-measures';
 import { readPlan } from './plan';
 
@@ -26,7 +26,7 @@ const decodeMeasure = <Row>(
   units: unknown,
 ): unknown => {
   // `count` is never null: over no rows it is 0, which is what SQL answers and what a tile shows.
-  if (measure.fn === 'count') return Number(value ?? 0);
+  if (isCount(measure.fn)) return Number(value ?? 0);
   if (value === null || value === undefined) return null;
   const { fn, column, property = '' } = measure;
   const kind = column?.$meta.kind ?? 'integer';
@@ -39,6 +39,19 @@ const decodeMeasure = <Row>(
     ...(unit.scale === null ? {} : { scale: unit.scale }),
   };
 };
+
+/** A row of `measureOutputs` as the caller's names, each decoded by its column's kind. */
+export const decodeMeasures = <Row>(
+  entity: EntityCore<Row>,
+  planned: readonly PlannedMeasure[],
+  row: Readonly<Record<string, unknown>> | null | undefined,
+): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    planned.map((measure, index) => [
+      measure.name,
+      decodeMeasure(entity, measure, row?.[valueAlias(index)], row?.[unitAlias(index)]),
+    ]),
+  );
 
 export const postgresMeasures = <Row>(
   entity: EntityCore<Row>,
@@ -54,11 +67,6 @@ export const postgresMeasures = <Row>(
         measuresStatement(entity, plan, shape, planned),
       ),
     );
-    return Object.fromEntries(
-      planned.map((measure, index) => [
-        measure.name,
-        decodeMeasure(entity, measure, row?.[valueAlias(index)], row?.[unitAlias(index)]),
-      ]),
-    );
+    return decodeMeasures(entity, planned, row);
   },
 });

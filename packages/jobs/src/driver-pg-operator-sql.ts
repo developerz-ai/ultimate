@@ -7,6 +7,7 @@
 
 import { JOB_ROW_COLUMNS } from './driver-pg-jobs-sql';
 import { JOBS_WAKE_CHANNEL } from './driver-pg-wake-sql';
+import { dropOnRequeue } from './requeue-steps';
 
 const LIVE = `('ready', 'delayed', 'running', 'suspended')`;
 
@@ -23,10 +24,14 @@ const bulkMatch = (alias = ''): string =>
  * `remaining` is what a second call could still move, counted in the same statement off the same
  * snapshot: the eligible rows whose key this call did not just take. A held row was counted too,
  * so a caller told to "call again until it is zero" never stopped.
+ *
+ * A run whose cancel undid its steps drops those here, as the single requeue does (`requeue-steps.ts`), and
+ * as there a row moves only as the version this statement began on: one that moved on is `remaining`.
  */
 export const SQL_JOB_REQUEUE_MANY = `
 with eligible as (
-  select j.id, j.name, coalesce(j.tenant_id, '') as tenant, j.idempotency_key, j.created_at
+  select j.id, j.xmin as version, j.name, coalesce(j.tenant_id, '') as tenant, j.idempotency_key,
+         j.created_at
     from x_jobs j
    where ${bulkMatch('j.')}
      and not exists (
@@ -37,7 +42,7 @@ with eligible as (
           and l.state in ${LIVE}
      )
 ), candidates as (
-  select distinct on (name, tenant, idempotency_key) id, name, tenant, idempotency_key
+  select distinct on (name, tenant, idempotency_key) id, version, name, tenant, idempotency_key
     from eligible
    order by name, tenant, idempotency_key, created_at
    limit $4
@@ -45,8 +50,11 @@ with eligible as (
   update x_jobs
      set state = 'ready', attempt = 0, run_at = now(), updated_at = now(),
          claimed_by = null, visible_at = null, settle_owed = false, settle_result = null, expires_at = null
-   where id in (select id from candidates) and state = $1
-  returning id
+    from candidates p
+   where x_jobs.id = p.id and x_jobs.xmin = p.version and x_jobs.state = $1
+  returning x_jobs.id, x_jobs.run_id
+), dropped as (
+  ${dropOnRequeue('moved', { fromStep: 'null', cancelled: "$1 = 'cancelled'" })}
 )
 select (select count(*) from moved)::int as affected,
        (select count(*) from eligible e

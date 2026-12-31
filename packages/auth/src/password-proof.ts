@@ -6,8 +6,9 @@ import { isUltimateError, timingSafeEqual } from '@ultimat3/core';
 import type { AuthUser } from './adapter';
 import { checkAfterCommit } from './after-commit';
 import type { Auth } from './auth';
+import { openLoginAttempt } from './login-attempt';
 import { hashPassword, verifyPassword } from './password';
-import { loginFailed } from './rate-limit';
+import { accountKey, loginFailed } from './rate-limit';
 import type { IssuedSession } from './session';
 import { endSession } from './session-events';
 
@@ -40,6 +41,31 @@ export async function stillProven(
 }
 
 /**
+ * One guess at the password of somebody signed in, asked again before something a lifted cookie must not do.
+ * Metered as `login()` meters it, in the same buckets: a page that asks is no second place to guess at.
+ */
+export async function provePassword(
+  auth: Auth,
+  user: AuthUser,
+  password: string,
+  ip: string | null,
+): Promise<boolean> {
+  const attempt = await openLoginAttempt(auth, accountKey(user.email), ip);
+  let ok: boolean;
+  try {
+    await attempt.reserveOrg(user.orgId);
+    const hash = user.passwordHash;
+    ({ ok } = await verifyPassword({ hash, password, params: auth.password.params }));
+  } catch (thrown) {
+    // No verdict: the gate is full, or a tenant's cap. Not a wrong guess.
+    await attempt.release();
+    throw thrown;
+  }
+  if (ok) await attempt.succeed();
+  return ok;
+}
+
+/**
  * Today's cost for a password just proven against `proven`, while the plaintext is at hand: the only
  * moment it is possible without asking the person for anything. Answers the hash the row holds after,
  * which is the old one where somebody else's write is under way: the next sign-in stores it then.
@@ -63,10 +89,11 @@ export async function strengthenHash(
 }
 
 /**
- * What ends a session after its commit: a refusal, or the password gate being full, which only a hash
- * that changed gets as far as asking. Anything else is a store that did not answer, and is asked again.
+ * What ends a session after its commit: a refusal, a second factor the account got meanwhile, or the
+ * password gate being full, which only a hash that changed gets as far as asking. Anything else is a
+ * store that did not answer, and is asked again.
  */
-const ENDS: ReadonlySet<string> = new Set(['X_UNAUTHENTICATED', 'X_OVERLOADED']);
+const ENDS: ReadonlySet<string> = new Set(['X_UNAUTHENTICATED', 'X_MFA_REQUIRED', 'X_OVERLOADED']);
 
 /**
  * `issued` stands only while `check` answers, asked now that the session is written, and once more after

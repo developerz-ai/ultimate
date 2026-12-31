@@ -22,7 +22,9 @@ describe.skipIf(url === '')(testName('live', 'the redis cache tier'), () => {
     client.close();
   });
 
+  // No check here is about the command deadline, and a busy machine misses the default 150 ms.
+  const options = { prefix, buildId: null, rng: () => 0, commandTimeoutMs: 10_000 };
   behavesLike(cacheTierConformance, () =>
-    redisTier({ prefix, buildId: null, rng: () => 0, ...(client === undefined ? {} : { client }) }),
+    redisTier({ ...options, ...(client === undefined ? {} : { client }) }),
   );
 });

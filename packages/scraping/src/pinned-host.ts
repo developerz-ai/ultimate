@@ -25,6 +25,16 @@ export interface DialTarget {
   readonly serverName?: string | undefined;
 }
 
+/** What `fetch` may be handed. `data:` and `blob:` name no host and never leave the process. */
+const FETCHED_SCHEMES = new Set(['http:', 'https:', 'data:', 'blob:']);
+
+/**
+ * Bun's `fetch` also opens `s3://bucket/key`, signed with the worker's OWN credentials, and a host
+ * rule reads the bucket as the host: under `'*'` a site's redirect read the app's private bucket.
+ */
+export const isFetchedScheme = (url: string): boolean =>
+  URL.canParse(url) && FETCHED_SCHEMES.has(new URL(url).protocol);
+
 const isWildcard = (rule: HostRule): boolean => {
   const cleaned = rule.trim();
   return cleaned === '*' || cleaned.startsWith('*.');

@@ -4,7 +4,7 @@
 // issues against the fields they name — there is no client state to lose.
 
 import type { JSX } from '@solidjs/web';
-import { t } from '@ultimat3/i18n';
+import { t, useI18n } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, ErrorState, Field, Link } from '@ultimat3/ui';
 import styles from './admin.module.scss';
 import { type ControlText, clearFieldOf } from './control-text';
@@ -47,8 +47,11 @@ export interface AdminFormProps<Row extends AdminRow> {
   readonly clear?: readonly string[];
 }
 
+/** The column an issue is about: `price` for `price.minor`, whose one box is the price's. */
+const columnOf = (issue: ValidationIssue): string => issue.path.split('.')[0] ?? '';
+
 const issuesFor = (issues: readonly ValidationIssue[], field: string): readonly ValidationIssue[] =>
-  issues.filter((issue) => issue.path === field);
+  issues.filter((issue) => columnOf(issue) === field);
 
 /**
  * The line under a control: the declared `hintKey`, and — for a sealed column on an edit — that an
@@ -62,9 +65,14 @@ const hintOf = (field: AdminField, unchanged: boolean): string | undefined => {
   return lines.length === 0 ? undefined : lines.join(' ');
 };
 
-/** An issue the admin raised itself carries a key; the schema's own carry their message. */
+/**
+ * An issue the admin raised itself carries a key; the schema's own carry their message, which is also
+ * what is said where the app has no words for the key: the reason in English, never the key's name.
+ */
 export const issueText = (issue: ValidationIssue): string =>
-  issue.messageKey === undefined ? issue.message : t(issue.messageKey);
+  issue.messageKey === undefined || !useI18n().has(issue.messageKey)
+    ? issue.message
+    : t(issue.messageKey, issue.messageValues);
 
 export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX.Element {
   if (props.error !== null) {
@@ -74,6 +82,33 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
   const titleKey = props.mode === 'create' ? 'admin.form.create' : 'admin.form.edit';
 
   const clearable = props.mode === 'edit' ? clearableSecrets(props.resource) : [];
+
+  // A field that exists on the other side only (`on`) is not drawn, and a group left with nothing
+  // to draw is not drawn either.
+  const groups = props.resource.formGroups
+    .map((group) => ({ titleKey: group.titleKey, fields: fieldsFor(group.fields, props.mode) }))
+    .filter((group) => group.fields.length > 0);
+  const drawn = groups.flatMap((group) => group.fields);
+
+  /** One line of the summary, linked to the box it is about where this form draws one. */
+  const problem = (issue: ValidationIssue): JSX.Element => {
+    const field = drawn.find((one) => one.name === columnOf(issue));
+    // The row changed under the form, or a refusal of the whole row: no column to name.
+    if (issue.path === '' || issue.path === VERSION_FIELD) return <li>{issueText(issue)}</li>;
+    // Refused over a column this form does not draw: named, with no box to jump to.
+    if (field === undefined) {
+      return (
+        <li>
+          {issue.path}: {issueText(issue)}
+        </li>
+      );
+    }
+    return (
+      <li>
+        <a href={`#x-admin-field-${field.name}`}>{t(field.labelKey)}</a>: {issueText(issue)}
+      </li>
+    );
+  };
 
   const input = (field: AdminField): JSX.Element => {
     const secret = field.type === 'secret';
@@ -133,35 +168,20 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
         {props.issues.length === 0 ? null : (
           <div class="x-admin-issues" role="alert" tabindex={-1}>
             <h3>{t('admin.form.issues')}</h3>
-            <ul>
-              {props.issues.map((issue) =>
-                // The form's own issue (the row changed under it) names no control to jump to.
-                issue.path === VERSION_FIELD ? (
-                  <li>{issueText(issue)}</li>
-                ) : (
-                  <li>
-                    <a href={`#x-admin-field-${issue.path}`}>{issue.path}</a>: {issueText(issue)}
-                  </li>
-                ),
-              )}
-            </ul>
+            <ul>{props.issues.map(problem)}</ul>
           </div>
         )}
 
-        {props.resource.formGroups.map((group) => {
-          // A field that exists on the other side only (`on`) is not drawn, and a group left
-          // with nothing to draw is not drawn either.
-          const fields = fieldsFor(group.fields, props.mode);
-          if (fields.length === 0) return null;
-          return group.titleKey === null ? (
-            fields.map(input)
+        {groups.map((group) =>
+          group.titleKey === null ? (
+            group.fields.map(input)
           ) : (
             <fieldset class={styles['section']}>
               <legend>{t(group.titleKey)}</legend>
-              {fields.map(input)}
+              {group.fields.map(input)}
             </fieldset>
-          );
-        })}
+          ),
+        )}
 
         <div class={styles['actions']}>
           <Button type="submit">{t('admin.form.save')}</Button>

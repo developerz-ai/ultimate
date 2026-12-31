@@ -4,7 +4,7 @@
 // whose node dies resumes on a survivor from its CURSOR (a delta replay, no snapshot) with nothing
 // lost and nothing twice; a restarted node serves it a snapshot; and a node that misses changes on
 // the bus detects the gap and re-serves its pages. Loss and duplication are read off the frames
-// the page received, never off its state.
+// the page received (`failover-audit-fixture.ts`), never off its state.
 //
 // Skips unless a JetStream-enabled server is configured:
 //
@@ -17,16 +17,16 @@ import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock, logger } from '@ultimat3/core';
 import { browserSocket, dialUrl } from './browser-socket';
 import { RingChangeBuffer } from './change-buffer';
-import { type ChangeEvent, formatLsn } from './changefeed';
+import type { ChangeEvent } from './changefeed';
 import { ChannelHub } from './channel';
 import { channel } from './channel-decl';
 import { clearChannels } from './channel-registry';
 import { LiveClient, type LiveHandle } from './client';
 import type { ClientSocket } from './client-contract';
-import type { JsonObject, LiveRow } from './json';
+import { askedFrom, audit, type Carried, eachOf, feedQuery, Table } from './failover-audit-fixture';
+import type { LiveRow } from './json';
 import type { LiveQueryDefinition } from './live-contract';
 import { LiveQueryRegistry } from './live-query';
-import { patchFromChange } from './matcher-bridge';
 import { parseNatsUrl } from './nats-client';
 import { relayTo, throughRelay } from './nats-relay-fixture';
 import { NatsTransport } from './nats-transport';
@@ -35,7 +35,7 @@ import { changeFeedReplicator } from './replicator';
 import { gatedFeed, stubLock } from './replicator-rig-fixture';
 import { SocketRegistry } from './socket';
 import { type SyncNode, syncNode } from './sync-node';
-import { decode, type Frame } from './sync-protocol';
+import { decode } from './sync-protocol';
 
 const BUILD = 'build-multi-node';
 /** The bus's KV bucket for this suite; never the default an app uses. */
@@ -48,62 +48,6 @@ const waitFor = async (done: () => boolean, polls = 400): Promise<void> => {
   // real-clock: a real nats-server and a real socket answer on their own time
   for (let poll = 0; poll < polls && !done(); poll += 1) await Bun.sleep(10);
 };
-
-/** The database: rows and the position of the last commit, read together like a snapshot is. */
-class Table {
-  readonly name: string;
-  readonly rows = new Map<string, LiveRow>();
-  position = 0;
-
-  constructor(name: string) {
-    this.name = name;
-  }
-
-  /** One committed write, as the WAL decodes it. */
-  commit(op: 'insert' | 'update' | 'delete', id: string, fields: JsonObject = {}): ChangeEvent {
-    this.position += 1;
-    const before = this.rows.get(id) ?? null;
-    const after = op === 'delete' ? null : { ...(before ?? {}), id, ...fields };
-    if (after === null) this.rows.delete(id);
-    else this.rows.set(id, after);
-    return {
-      table: this.name,
-      op,
-      before,
-      after,
-      lsn: formatLsn(this.position),
-      txid: String(this.position),
-      orgId: null,
-      at: 0,
-      write: null,
-    };
-  }
-
-  /** What a reader holding every commit sees, by id. */
-  ids(): string[] {
-    return [...this.rows.keys()].sort();
-  }
-}
-
-/** The live query every node registers: the whole table, matched row by row. */
-function feedQuery(table: Table, name: string): LiveQueryDefinition {
-  return {
-    name,
-    entities: [table.name],
-    snapshot: async () => ({
-      rows: [...table.rows.values()].sort((a, b) => a.id.localeCompare(b.id)),
-      lsn: formatLsn(table.position),
-    }),
-    visible: () => true,
-    matcher: () => ({
-      entities: [table.name],
-      match: (change) => {
-        const patch = patchFromChange(change);
-        return { patches: patch === null ? [] : [patch], refill: false };
-      },
-    }),
-  };
-}
 
 interface FleetNode {
   /** The websocket URL a page dials. */
@@ -164,25 +108,29 @@ async function startReplicator(busUrl: string) {
 
 /** A page: one `LiveClient`, dialling whichever node `target()` names, every frame recorded. */
 function openPage(target: () => string, query: string) {
-  const frames: Frame[] = [];
+  const frames: Carried[] = [];
+  const sent: Carried[] = [];
   const errors: unknown[] = [];
   let dials = 0;
-  const tap = (socket: ClientSocket): ClientSocket => ({
+  const tap = (socket: ClientSocket, dial: number): ClientSocket => ({
     ...socket,
-    send: (data) => socket.send(data),
+    send: (data) => {
+      sent.push({ dial, frame: decode(data) });
+      socket.send(data);
+    },
     close: (code, reason) => socket.close(code, reason),
     onOpen: (handler) => socket.onOpen(handler),
     onClose: (handler) => socket.onClose(handler),
     onMessage: (handler) =>
       socket.onMessage((data) => {
-        frames.push(decode(data));
+        frames.push({ dial, frame: decode(data) });
         handler(data);
       }),
   });
   const client = new LiveClient({
     connect: () => {
       dials += 1;
-      return tap(browserSocket(dialUrl({ url: target(), buildId: BUILD })));
+      return tap(browserSocket(dialUrl({ url: target(), buildId: BUILD })), dials);
     },
     buildId: BUILD,
     heartbeatMs: 0,
@@ -196,13 +144,9 @@ function openPage(target: () => string, query: string) {
     client,
     live,
     frames,
+    sent,
     errors,
     dials: (): number => dials,
-    ids: (): string[] =>
-      live
-        .rows()
-        .map((row) => String((row as LiveRow).id))
-        .sort(),
     close: (): void => client.close(),
   };
 }
@@ -219,47 +163,14 @@ afterAll(async () => {
   clearChannels();
 });
 
-/** What one page's live subscription was sent, in arrival order. */
-interface Audit {
-  /** `snapshot` and `patch` frames, in order, by kind. */
-  readonly kinds: readonly string[];
-  /** Every patch's lsn, in arrival order. */
-  readonly lsns: readonly string[];
-  /** A patch at or below the position the page already held: delivered twice, or out of order. */
-  readonly backwards: readonly string[];
-}
-
-function audit(frames: readonly Frame[]): Audit {
-  const kinds: string[] = [];
-  const lsns: string[] = [];
-  const backwards: string[] = [];
-  let held = '';
-  for (const frame of frames) {
-    if (frame.type === 'snapshot') {
-      kinds.push('snapshot');
-      // A snapshot may only move the page forwards: one behind what it held would replay history.
-      if (frame.cursor.lsn < held) backwards.push(`snapshot@${frame.cursor.lsn}`);
-      held = frame.cursor.lsn;
-    }
-    if (frame.type === 'patch') {
-      kinds.push('patch');
-      for (const patch of frame.patches) {
-        lsns.push(patch.lsn);
-        if (patch.lsn <= held) backwards.push(patch.lsn);
-        held = patch.lsn;
-      }
-    }
-  }
-  return { kinds, lsns, backwards };
-}
-
 /** The page shows exactly what the table holds, row for row. */
-const shows = (page: Page, table: Table): boolean =>
-  JSON.stringify(page.ids()) === JSON.stringify(table.ids()) &&
-  page.live.rows().every((row) => {
-    const id = String((row as { id: unknown }).id);
-    return JSON.stringify(row) === JSON.stringify(table.rows.get(id));
-  });
+const shows = (page: Page, table: Table): boolean => {
+  const rows = page.live.rows().map((row) => row as LiveRow);
+  return Bun.deepEquals(
+    rows.sort((a, b) => a.id.localeCompare(b.id)),
+    table.at(table.position),
+  );
+};
 
 const busUrl = (): string => url ?? '';
 
@@ -274,13 +185,11 @@ async function fleet(name: string) {
     return started;
   };
   /** Commits and publishes in order; each publish awaited, as the pump awaits it. */
-  const write = async (from: number, to: number): Promise<void> => {
+  const write = async (from: number, to: number, id?: string): Promise<void> => {
     for (let n = from; n <= to; n += 1) {
-      const id = `r${n % 7}`;
-      const op = table.rows.has(id) ? (n % 3 === 0 ? 'delete' : 'update') : 'insert';
       // Every node's `start()` awaited its bus subscribe, flushed, before `node()` returned.
       // bus-order: a test writes only once its pages read `live` on a started node
-      await replicator.publish(table.commit(op, id, op === 'delete' ? {} : { n }));
+      await replicator.publish(table.write(n, id));
     }
   };
   const page = (target: () => string): Page => {
@@ -335,53 +244,63 @@ describe.skipIf(url === undefined)('two sync nodes over a real bus', () => {
 
     for (const page of [onA, onB]) {
       expect(shows(page, f.table)).toBe(true);
-      const seen = audit(page.frames);
-      expect(seen.backwards).toEqual([]);
       // One snapshot at subscribe, then every one of the 40 commits as a patch, none twice.
-      expect(seen.kinds.filter((kind) => kind === 'snapshot')).toHaveLength(1);
-      expect(seen.lsns).toHaveLength(40);
+      expect(audit(page.frames, f.table)).toEqual({
+        told: ['1 snapshot 0', ...eachOf(1, 1, 40)],
+        again: [],
+        wrong: [],
+      });
       expect(page.errors).toEqual([]);
     }
   }, 30_000);
 
   test('a node killed mid-stream: its page resumes on the survivor from its cursor, nothing lost and nothing twice', async () => {
+    const target = parseNatsUrl(busUrl());
+    const relay = await relayTo(target.host, target.port);
+    cleanup.push(() => relay.stop());
     const f = await fleet('kill');
-    const a = await f.node();
+    // A's bus goes through the relay, so the test says which changes A never heard.
+    const a = await f.node(throughRelay(busUrl(), relay.port));
     const b = await f.node();
     let dial = a.url;
     const moving = f.page(() => dial);
     // B serves the same query to a page of its own, so B's change buffer holds the window.
     const staying = f.page(() => b.url);
     await waitFor(() => moving.live.state() === 'live' && staying.live.state() === 'live');
-    await f.write(1, 20);
-    await waitFor(() => shows(moving, f.table) && shows(staying, f.table));
+    await f.write(1, 24);
+    // The last the page hears of A is of a row nobody writes to again: were it told that one once more,
+    // no later change of the row would stand in its place.
+    await f.write(25, 25, 'once');
+    await waitFor(() => shows(moving, f.table) && shows(staying, f.table), 2_000);
     expect(shows(moving, f.table)).toBe(true);
 
-    // Mid-stream: A dies with no goodbye while the replicator keeps publishing. The page is told
-    // nothing; it finds its socket gone and redials — onto B, the load balancer's answer.
-    const writing = f.write(21, 60);
-    await waitFor(() => audit(moving.frames).lsns.length >= 25, 2_000);
+    // Mid-stream: twenty changes that B has and A does not, and then A dies with no goodbye. The page
+    // is told nothing; it finds its socket gone and redials — onto B, the load balancer's answer.
+    relay.hold();
+    await f.write(26, 45);
+    await waitFor(() => shows(staying, f.table), 2_000);
+    expect(shows(staying, f.table)).toBe(true);
+    expect(audit(moving.frames, f.table).told).toHaveLength(26);
     dial = b.url;
     const dialled = moving.dials();
-    await a.kill();
-    await writing;
-    await waitFor(
-      () =>
-        moving.dials() > dialled &&
-        shows(moving, f.table) &&
-        audit(moving.frames).lsns.length >= 60,
-      2_000,
-    );
+    const dying = a.kill();
+    relay.cut();
+    await dying;
+    await waitFor(() => moving.dials() > dialled && shows(moving, f.table), 2_000);
+    await f.write(46, 60);
+    await waitFor(() => shows(moving, f.table), 2_000);
 
     expect(moving.dials()).toBe(dialled + 1);
     expect(shows(moving, f.table)).toBe(true);
-    const seen = audit(moving.frames);
-    expect(seen.backwards).toEqual([]);
-    // The cursor was inside B's retained window: replayed as patches, never re-snapshotted, and
-    // every commit arrived exactly once across the two nodes.
-    expect(seen.kinds.filter((kind) => kind === 'snapshot')).toHaveLength(1);
-    expect(seen.lsns).toHaveLength(60);
-    expect(new Set(seen.lsns).size).toBe(60);
+    // It went on from the last commit it had been told of.
+    expect(askedFrom(moving.sent)).toEqual([null, 25]);
+    // The cursor was inside B's retained window: the twenty it missed come as one frame of patches,
+    // never a snapshot, and B's own next commit follows them.
+    expect(audit(moving.frames, f.table)).toEqual({
+      told: ['1 snapshot 0', ...eachOf(1, 1, 25), '2 patch 45', ...eachOf(2, 46, 60)],
+      again: [],
+      wrong: [],
+    });
     expect(moving.errors).toEqual([]);
   }, 60_000);
 
@@ -406,13 +325,19 @@ describe.skipIf(url === undefined)('two sync nodes over a real bus', () => {
     await waitFor(() => shows(page, f.table), 2_000);
 
     expect(shows(page, f.table)).toBe(true);
-    const seen = audit(page.frames);
-    expect(seen.backwards).toEqual([]);
-    // Subscribe, then the restarted node's answer to the cursor: one snapshot holding 16–30.
-    expect(seen.kinds.filter((kind) => kind === 'snapshot')).toHaveLength(2);
-    expect(new Set(seen.lsns).size).toBe(seen.lsns.length);
-    // 1–15 before the kill and 31–45 after the restart, as patches; 16–30 only in the snapshot.
-    expect(seen.lsns).toHaveLength(30);
+    // 1–15 before the kill and 31–45 after the restart, as patches. Between them the restarted node's
+    // answer to the cursor: one snapshot holding 16–30.
+    const last = page.dials();
+    expect(audit(page.frames, f.table)).toEqual({
+      told: [
+        '1 snapshot 0',
+        ...eachOf(1, 1, 15),
+        `${String(last)} snapshot 30`,
+        ...eachOf(last, 31, 45),
+      ],
+      again: [],
+      wrong: [],
+    });
     expect(page.errors).toEqual([]);
   }, 60_000);
 
@@ -442,10 +367,10 @@ describe.skipIf(url === undefined)('two sync nodes over a real bus', () => {
 
       expect(reconnected()).toBe(true);
       expect(shows(page, f.table)).toBe(true);
-      const seen = audit(page.frames);
-      expect(seen.backwards).toEqual([]);
+      const seen = audit(page.frames, f.table);
+      expect([...seen.again, ...seen.wrong]).toEqual([]);
       // The repair is a snapshot: the changes the node never heard are replayable from nowhere.
-      expect(seen.kinds.filter((kind) => kind === 'snapshot')).toHaveLength(2);
+      expect(seen.told.filter((frame) => frame.includes('snapshot'))).toHaveLength(2);
       expect(page.errors).toEqual([]);
     } finally {
       warn.mockRestore();

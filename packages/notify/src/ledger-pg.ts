@@ -8,6 +8,8 @@ import type { PgExecutor } from '@ultimat3/core';
 import { finiteCount, uuidV7 } from '@ultimat3/core';
 import type { DeliveryClaim, DeliveryLedger, DeliveryRecord, DeliveryStatus } from './ledger';
 import { DEFAULT_DELIVERY_RECLAIM_MS, isDeliveryStatus } from './ledger';
+import { purgeInBatches } from './purge-batches';
+import { ownIdOf, placeApart } from './tenant-key';
 
 /**
  * Applied the way `SQL_JOBS_TABLE` and `SQL_IDEMPOTENCY_TABLE` are — by the boot, not by an app
@@ -38,26 +40,71 @@ create unique index if not exists x_notify_deliveries_claim_idx
 create index if not exists x_notify_deliveries_at_idx on x_notify_deliveries (at);
 
 alter table x_notify_deliveries add column if not exists claim_id uuid;
+alter table x_notify_deliveries add column if not exists tenant_id text;
+alter table x_notify_deliveries add column if not exists own_id uuid;
+
+create unique index if not exists x_notify_deliveries_own_idx
+  on x_notify_deliveries (own_id) where own_id is not null;
 `;
 
+const PLAIN =
+  "notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')";
+
 /**
- * The claim, atomic in one statement. The `do update` fires for a row that is not `sent` and not a
- * live claim, so a returned row always means this caller owns the delivery and must send. No row
- * back means it went out, or another attempt holds it: `SQL_NOTIFY_FIND` says which.
+ * The claim, atomic in one statement, and a row back always means this caller owns the delivery and must
+ * send. No row back means it went out, or another attempt holds it: `SQL_NOTIFY_FIND` says which.
+ *
+ * `plain` takes the key as the app said it. `again` takes over what is there: a row that is not `sent`
+ * and not a live claim, and the org's own, or one no org is known of. `apart` takes the org's own place
+ * (`$9`, `tenant-key.ts`), where another org's row is seen at the plain one.
+ *
+ * `on conflict` names no index, for either insert may meet either one: the place's, or the one over
+ * `own_id` (`$10`). That one is what lets an org hold ONE claim: a sweep may free the plain place between
+ * the look and the write, and two attempts then write to two places.
  *
  * `$7` is the job's clock minus the reclaim window, the rule `purgeExpired` states: `at` was written
  * by whichever process took the delivery, so `now()` here would measure two clocks' offset.
  */
 export const SQL_NOTIFY_CLAIM = `
-insert into x_notify_deliveries (notifier, key, recipient, channel, status, attempts, at, claim_id)
-values ($1, $2, $3, $4, 'sending', 1, $5, $6::uuid)
-on conflict (notifier, key, channel, coalesce(recipient, ''))
-do update set attempts = x_notify_deliveries.attempts + 1, status = 'sending', at = excluded.at,
-              claim_id = excluded.claim_id
-where x_notify_deliveries.status <> 'sent'
-  and (x_notify_deliveries.status <> 'sending' or x_notify_deliveries.at < $7)
-returning attempts
+with plain as (
+  insert into x_notify_deliveries
+    (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, own_id)
+  values ($1::text, $2::text, $3::text, $4::text, 'sending', 1, $5::timestamptz, $6::uuid,
+    $8::text, $10::uuid)
+  on conflict do nothing
+  returning attempts
+), again as (
+  update x_notify_deliveries
+  set status = 'sending', attempts = attempts + 1, at = $5, claim_id = $6,
+      tenant_id = coalesce(tenant_id, $8), own_id = coalesce($10, own_id)
+  where not exists (select 1 from plain)
+    and status <> 'sent' and (status <> 'sending' or at < $7::timestamptz)
+    and (own_id = $10 or (${PLAIN} and (tenant_id is null or $8 is null)
+      and not exists (select 1 from x_notify_deliveries kept where kept.own_id = $10)))
+  returning attempts
+), apart as (
+  insert into x_notify_deliveries
+    (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, own_id)
+  select $1::text, '', $3::text, $9::text, 'sending', 1, $5::timestamptz, $6::uuid,
+    $8::text, $10::uuid
+  where not exists (select 1 from plain) and not exists (select 1 from again)
+    and exists (select 1 from x_notify_deliveries where ${PLAIN} and tenant_id <> $8)
+  on conflict do nothing
+  returning attempts
+)
+select attempts from plain
+union all
+select attempts from again
+union all
+select attempts from apart
 `;
+
+/**
+ * How often a claim that answered nothing is made again, when what it met is gone, or free to take. Under
+ * READ COMMITTED an insert that waited for another's of the same row does nothing once that one commits,
+ * and cannot see it either: its snapshot is older. Two such waits may follow each other, one at each place.
+ */
+const MAX_LOOKS = 4;
 
 /**
  * `claim_id = $7 and status = 'sending'` is a FENCE, as on `SQL_IDEMPOTENCY_SETTLE`, and BOTH halves
@@ -67,15 +114,18 @@ returning attempts
  */
 export const SQL_NOTIFY_SETTLE = `
 update x_notify_deliveries set status = $5, at = $6
-where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
-  and claim_id = $7::uuid and status = 'sending'
+where claim_id = $7::uuid and status = 'sending'
+  and (own_id = $9::uuid or (${PLAIN} and (tenant_id is null or $8::text is null)))
 returning key
 `;
 
+/** The org's own row, wherever it is, before one at the plain place that no org is known of. */
 export const SQL_NOTIFY_FIND = `
-select notifier, key, recipient, channel, status, attempts, at
+select notifier, key, recipient, channel, status, attempts, at, tenant_id
 from x_notify_deliveries
-where notifier = $1 and key = $2 and channel = $4 and coalesce(recipient, '') = coalesce($3, '')
+where own_id = $6::uuid or (${PLAIN} and (tenant_id is null or $5::text is null))
+order by coalesce(own_id = $6::uuid, false) desc
+limit 1
 `;
 
 interface DeliveryRow {
@@ -86,6 +136,8 @@ interface DeliveryRow {
   readonly status: string;
   readonly attempts: number;
   readonly at: Date | string;
+  /** Whose it is; null on a row 33.4 wrote. */
+  readonly tenant_id?: string | null;
 }
 
 /** Positional in the order every statement above declares, so the four share one builder. */
@@ -104,18 +156,17 @@ const argsOf = (claim: DeliveryClaim): readonly unknown[] => [
  * Unconditional on status, deliberately. A `sending` row past the window belonged to a process
  * that died and never came back; keeping it forever protects nothing, because a re-claim is
  * already allowed on it (see `DeliveryLedger.claim`).
+ *
+ * At most `$2` rows, by where they lie, for the table has no id. One claimed again meanwhile has moved
+ * and is not there any more. `returning`, or a delete answers no rows through `PgExecutor` and the
+ * sweep reports zero for ever.
  */
 export const SQL_NOTIFY_DELIVERIES_PURGE = `
-delete from x_notify_deliveries where at < $1
+delete from x_notify_deliveries where at < $1 and ctid = any(array(
+  select ctid from x_notify_deliveries where at < $1 order by at limit $2
+))
+returning 1
 `;
-
-/**
- * The statement the store actually runs. A bare `delete` answers NO ROWS through `PgExecutor`, so
- * a count read off it is zero forever — a sweep that reports it deleted nothing while deleting
- * everything, which is indistinguishable in a log from a sweep that is not wired at all.
- * `SQL_IDEMPOTENCY_PURGE` is spliced the same way for the same reason.
- */
-const SQL_NOTIFY_DELIVERIES_PURGE_COUNTED = `${SQL_NOTIFY_DELIVERIES_PURGE} returning key`;
 
 export interface PostgresDeliveryLedgerOptions {
   readonly executor: PgExecutor;
@@ -163,10 +214,17 @@ export function postgresDeliveryLedger(
     options.reclaimAfterMs ?? DEFAULT_DELIVERY_RECLAIM_MS,
     1,
   );
+  /** The org's own row, by its id; null where the claim names none. */
+  const ownOf = ({ tenant, notifier, key, channel, recipient }: DeliveryClaim): string | null =>
+    tenant === undefined ? null : ownIdOf(tenant, notifier, key, channel, recipient ?? '');
+
   const find = async (claim: DeliveryClaim): Promise<DeliveryRecord | undefined> => {
-    const rows = await executor.query<DeliveryRow>(SQL_NOTIFY_FIND, argsOf(claim));
-    const row = rows[0];
-    return row === undefined ? undefined : toRecord(row);
+    const own = [claim.tenant ?? null, ownOf(claim)];
+    const [row] = await executor.query<DeliveryRow>(SQL_NOTIFY_FIND, [...argsOf(claim), ...own]);
+    // As the app said it, wherever it is kept.
+    return row === undefined
+      ? undefined
+      : { ...toRecord(row), key: claim.key, channel: claim.channel };
   };
   return {
     windowMs,
@@ -175,34 +233,34 @@ export function postgresDeliveryLedger(
       // is written by whichever process took the delivery, so a cutoff computed from `now()` in
       // Postgres measures the offset between two clocks instead of the age of the row.
       const before = new Date(finiteCount('purgeExpired', 'nowMs', nowMs, 0) - windowMs);
-      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_DELIVERIES_PURGE_COUNTED, [
-        before,
-      ]);
-      return rows.length;
+      return purgeInBatches(
+        async (limit) =>
+          (await executor.query(SQL_NOTIFY_DELIVERIES_PURGE, [before, limit])).length,
+      );
     },
     async claim(claim, at) {
       const claimId = uuidV7();
-      const rows = await executor.query<{ attempts: number }>(SQL_NOTIFY_CLAIM, [
-        ...argsOf(claim),
-        at,
-        claimId,
-        new Date(at.getTime() - reclaimAfterMs),
-      ]);
-      if (rows.length > 0) return { outcome: 'owned', claimId };
-      // Two statements, and safe as two: `sent` never moves, and any other answer only retries. A
-      // row a sweep took meanwhile reads as held too, and the retry then claims it clean.
-      const found = await find(claim);
-      if (found?.status === 'sent') return { outcome: 'sent' };
-      const left = (found?.at.getTime() ?? at.getTime()) + reclaimAfterMs - at.getTime();
-      return { outcome: 'held', retryAfterMs: Math.max(0, left) };
+      const { tenant, key, channel: name } = claim;
+      const apart = tenant === undefined ? null : placeApart(tenant, { key, name }).name;
+      const reclaimBefore = new Date(at.getTime() - reclaimAfterMs);
+      const own = [tenant ?? null, apart, ownOf(claim)];
+      const values = [...argsOf(claim), at, claimId, reclaimBefore, ...own];
+      for (let look = 0; look < MAX_LOOKS; look += 1) {
+        const taken = await executor.query<{ attempts: number }>(SQL_NOTIFY_CLAIM, values);
+        if (taken.length > 0) return { outcome: 'owned', claimId };
+        // Two statements, and safe as two: `sent` never moves, and any other answer only retries.
+        const found = await find(claim);
+        if (found?.status === 'sent') return { outcome: 'sent' };
+        const left = found === undefined ? -1 : found.at.getTime() - reclaimBefore.getTime();
+        if (found?.status === 'sending' && left >= 0)
+          return { outcome: 'held', retryAfterMs: left };
+      }
+      return { outcome: 'held', retryAfterMs: reclaimAfterMs };
     },
     async settle(claim, status, at, claimId) {
-      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, [
-        ...argsOf(claim),
-        status,
-        at,
-        claimId,
-      ]);
+      const own = [claim.tenant ?? null, ownOf(claim)];
+      const values = [...argsOf(claim), status, at, claimId, ...own];
+      const rows = await executor.query<{ key: string }>(SQL_NOTIFY_SETTLE, values);
       return rows.length > 0;
     },
     find,
@@ -223,4 +281,5 @@ const toRecord = (row: DeliveryRow): DeliveryRecord => ({
   status: (isDeliveryStatus(row.status) ? row.status : 'failed') satisfies DeliveryStatus,
   attempts: row.attempts,
   at: row.at instanceof Date ? row.at : new Date(row.at),
+  ...(typeof row.tenant_id === 'string' ? { tenant: row.tenant_id } : {}),
 });

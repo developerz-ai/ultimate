@@ -1,5 +1,6 @@
 // Single responsibility: the one deadline every goodbye of a replicator `stop()` is held to — the
 // feed's, the lock's, and a start still in flight — on the injected `Scheduler`, so a test fires it.
+// The leaves of a chunk of evicted sockets are held to it too (`drain-evictions.ts`).
 
 import type { Scheduler } from './thundering-herd';
 

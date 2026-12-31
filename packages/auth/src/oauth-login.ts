@@ -40,9 +40,9 @@ import {
   unscopedIssuerMayLink,
 } from './oauth-link-rules';
 import { type OAuthProfile, readOAuthProfile } from './oauth-profile';
-import { resolveActor } from './policy-bridge';
 import { loginFailed } from './rate-limit';
-import { createSession, sessionCookie } from './session';
+import { signInCookie } from './session';
+import { openSignIn } from './sign-in-session';
 
 /**
  * The address is proven to the provider, and an account that never proved it already holds it.
@@ -140,6 +140,8 @@ export interface OAuthSignInInput {
    * Absent means "the app has no opinion": the stored row is left exactly as it is.
    */
   readonly grants?: OAuthGrants | undefined;
+  /** `VerifiedIdentity.sessionEndsAt`: when the session must end, if sooner than the policy's ceiling. */
+  readonly sessionEndsAt?: Date | undefined;
 }
 
 async function userForAccount(auth: Auth, account: AuthAccount): Promise<AuthUser> {
@@ -409,21 +411,21 @@ export async function signInWithOAuth(auth: Auth, input: OAuthSignInInput): Prom
     linked === null ? account : { ...account, id: linked.id, createdAt: linked.createdAt },
   );
 
+  const owed = { passwordHashes: [user.passwordHash], sessionEndsAt: input.sessionEndsAt };
   if (user.mfaSecret !== null) {
-    throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes: [user.passwordHash] });
+    throw await mfaChallengeRequired(auth, user.id, {}, owed);
   }
 
-  const issued = await createSession(auth.sessions, {
-    userId: user.id,
-    ip: input.ip ?? null,
+  const { issued, actor } = await openSignIn(auth, user, {
+    ...owed,
+    ip: input.ip,
     userAgent: input.userAgent,
-    mfaSatisfied: true,
   });
   return {
-    actor: resolveActor({ kind: 'user', user, session: issued.session }),
+    actor,
     session: issued.session,
     token: issued.token,
-    cookie: sessionCookie(issued.token, auth.sessions.policy),
+    cookie: signInCookie(issued, auth.sessions, input.sessionEndsAt),
   };
 }
 

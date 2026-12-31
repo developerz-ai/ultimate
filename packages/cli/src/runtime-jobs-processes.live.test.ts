@@ -192,7 +192,9 @@ describe.skipIf(!runs)('live · two worker processes in one container', () => {
         event.at >= (burnStart?.at ?? 0) &&
         event.at <= (burnEnd?.at ?? 0),
     );
-    expect(during.length).toBeGreaterThanOrEqual(3);
+    // One is the proof: a burn holds its process's only thread, so the process running it renews
+    // nothing between its start and its end. How many fit is the machine's speed.
+    expect(during.length).toBeGreaterThanOrEqual(1);
     expect(during.every((event) => event.held === true)).toBe(true);
     expect(events.filter((event) => event.kind === 'lost')).toEqual([]);
   }, 30_000);

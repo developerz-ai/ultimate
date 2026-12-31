@@ -71,6 +71,7 @@ export function pwaRoutes(
         offline: route.offline,
         dynamic: route.dynamic,
         personal: route.personal,
+        ...(route.workerStrategy === undefined ? {} : { strategy: route.workerStrategy }),
         // Absent rather than invented for a route no build rendered — an `ssr` page, or one this
         // pass could not produce. `buildPrecacheManifest` then falls back to the build id.
         ...(document === undefined ? {} : { revision: document.revision, bytes: document.bytes }),

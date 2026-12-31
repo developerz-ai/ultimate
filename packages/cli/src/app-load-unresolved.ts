@@ -7,6 +7,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isJsonObject, stringField } from '@ultimat3/core';
+import { nearestModule } from './app-load-nearest-file';
 import type { Finding } from './output';
 import { hasPathSegment, isPathUnder } from './path-segments';
 import { posixRelative } from './posix-path';
@@ -103,9 +104,12 @@ export interface UnresolvedImport {
   readonly fix: string;
 }
 
-/** The line that shows the import to edit, in the file that holds it. */
-const editFix = (specifier: string, where: string): string =>
-  `grep -nF -- ${quoteArg(specifier)} ${quoteArg(where)}   # the import no file resolves: edit it`;
+/** The line that shows the import to edit, in the file that holds it, and what it likely meant. */
+const editFix = (specifier: string, where: string, referrer?: string): string => {
+  const meant = referrer === undefined ? undefined : nearestModule(specifier, referrer);
+  const to = meant === undefined ? '' : ` to ${quoteArg(meant)}, the nearest file there is`;
+  return `grep -nF -- ${quoteArg(specifier)} ${quoteArg(where)}   # the import no file resolves: edit it${to}`;
+};
 
 const declares = (owner: Owner, pkg: string): boolean => {
   const declared = owner.manifest?.['dependencies'];
@@ -159,7 +163,7 @@ function linkedFix(
 ): string {
   const owner = ownerOf(realPath(referrer));
   // No manifest to install from: what is left is the import itself.
-  if (pkg === undefined || owner.manifest === undefined) return editFix(specifier, where);
+  if (pkg === undefined || owner.manifest === undefined) return editFix(specifier, where, referrer);
   return declares(owner, pkg)
     ? `bun install --cwd ${quoteArg(owner.dir)}`
     : `bun add ${quoteArg(pkg)} --cwd ${quoteArg(owner.dir)}`;
@@ -181,7 +185,8 @@ export function unresolvedImport(error: unknown, root: string): UnresolvedImport
   // Installed, and missing only the subpath: `bun add` would exit 0 and change nothing.
   const installed = named !== undefined && referrer !== undefined && isInstalled(named, referrer);
   const pkg = installed ? undefined : named;
-  const ownFix = pkg === undefined ? editFix(specifier, where) : `bun add ${quoteArg(pkg)}`;
+  const ownFix =
+    pkg === undefined ? editFix(specifier, where, referrer) : `bun add ${quoteArg(pkg)}`;
   const fixAt = (from: string): string =>
     place === 'linked'
       ? linkedFix(specifier, where, from, pkg)

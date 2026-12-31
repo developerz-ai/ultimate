@@ -109,47 +109,46 @@ export function leasePool<T, R>(
 /**
  * Core-seconds each unit cost — wall seconds × the workers it ran on, as the gate prints them
  * (`418.8s  cli … (4 workers)`) — what `--shard` deals units by; a unit cut into parts
- * (`coverage-parts.ts`) deals each part at its share. Measured ON CI, the mean of the ten green
- * main runs of 2026-12-25 that docs/history/ci-split.md lists, the ones the per-file weights are
- * read from (ubuntu-latest, four cores, no services); `cli` and `scripts` are their parts' sums. A
- * drifted number only moves the balance, never a verdict; a unit missing weighs the median. Refresh
+ * (`coverage-parts.ts`) deals each part at its share. Measured ON CI, the mean of thirteen green
+ * runs of 2026-12-28 and 29, each one of those the per-file weights are read from (ubuntu-latest,
+ * four cores, no services); `cli` and `scripts` are their parts' sums. A drifted number only moves the balance, never a verdict; a unit missing weighs the median. Refresh
  * from the runs' `packages` logs, never from one run:
  * `gh api --allow-escape-sequences repos/developerz-ai/ultimate/actions/jobs/<id>/logs | grep -E 's  [a-z#/0-9-]+  '`.
  */
 export const UNIT_SECONDS: Readonly<Record<string, number>> = {
-  action: 22,
-  admin: 10,
-  ai: 12,
-  auth: 23,
+  action: 21,
+  admin: 11,
+  ai: 11,
+  auth: 32,
   cache: 9,
-  cli: 2806,
-  core: 72,
+  cli: 2887,
+  core: 82,
   'create-ultimate': 4,
-  db: 155,
-  effects: 6,
-  entity: 137,
+  db: 224,
+  effects: 3,
+  entity: 88,
   flags: 1,
   http: 6,
   i18n: 1,
-  jobs: 195,
-  mail: 11,
+  jobs: 226,
+  mail: 10,
   manifest: 16,
-  mcp: 3,
-  money: 2,
-  notify: 7,
+  mcp: 4,
+  money: 1,
+  notify: 6,
   policy: 1,
-  pwa: 4,
-  query: 5,
-  realtime: 119,
-  render: 37,
-  schema: 2,
-  scraping: 45,
-  scripts: 637,
-  seo: 1,
-  storage: 9,
-  testing: 255,
-  time: 4,
-  ui: 84,
+  pwa: 6,
+  query: 8,
+  realtime: 100,
+  render: 29,
+  schema: 1,
+  scraping: 49,
+  scripts: 774,
+  seo: 2,
+  storage: 8,
+  testing: 261,
+  time: 9,
+  ui: 66,
 };
 
 /** What `name` weighs when shards are dealt: its measured core-seconds, or the median's. */

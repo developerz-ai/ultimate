@@ -13,8 +13,8 @@ import { fakeAxSession } from './cdp-fake-a11y-fixture';
 import type { FakeBrowserTarget } from './cdp-fake-target-fixture';
 import { fakeBrowserTarget } from './cdp-fake-target-fixture';
 import type {
+  CdpBrowserSessionLike,
   CdpFrameLike,
-  CdpSessionLike,
   CompleteCdpBrowser,
   CompleteCdpPage,
   CompleteLauncher,
@@ -42,6 +42,9 @@ const clearedSelectorOf = (expression: string): string | undefined => {
   if (match?.[1] === undefined) return undefined;
   return JSON.parse(match[1]) as string;
 };
+
+/** The sessions a page keeps for as long as it is open: the one that hears its dialogs. */
+export const PAGE_SESSIONS = 1;
 
 export interface FakeCdpFrameInit {
   readonly url: string;
@@ -81,11 +84,25 @@ export interface FakeCdpPageInit {
   readonly blobs?: Readonly<Record<string, string>>;
 }
 
+/** The addresses whose document has no storage in a real Chrome. */
+const STORAGELESS_URL = /^(?:about|data|chrome-error):/;
+
+/**
+ * Runs a page expression where merely naming `localStorage` throws, as Chrome does on such a
+ * document. The expression is RUN, not matched: whether it survives that throw is the question.
+ */
+const withoutStorage = (expression: string): unknown =>
+  new Function('scope', `with (scope) { return ${expression}; }`)({
+    get localStorage(): never {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    },
+  });
+
 type Handlers = Map<string, ((payload: unknown) => void)[]>;
 
 export interface FakeCdpBrowser
   extends CompleteCdpBrowser,
-    Pick<FakeBrowserTarget, 'emitTargetRequest' | 'emitDownload' | 'browserFetch'> {
+    Pick<FakeBrowserTarget, 'emitTargetRequest' | 'emitDownload' | 'emitBrowser' | 'browserFetch'> {
   /** Fire a request event, as a real browser would when the page fetches a subresource. */
   emitRequest(url: string, resourceType: string): void;
   /**
@@ -94,6 +111,13 @@ export interface FakeCdpBrowser
    * and the target reads it defensively either way.
    */
   emitPageError(payload: unknown): void;
+  /**
+   * Fire any other page event the library has: `dialog`, `popup`, `error`. A dialog is told to the
+   * protocol's sessions as well, after the library as Chrome does, with the document it is `from`.
+   */
+  emitPage(event: string, payload: unknown, from?: string): void;
+  /** Tabs closed one by one, of a browser still open: this page's own `close()`. */
+  readonly pageClosed: boolean;
   readonly aborted: readonly string[];
   readonly closed: boolean;
   /** What `page.setOfflineMode()` last set, so a test asserts on the CONDITION, not on a call. */
@@ -117,7 +141,7 @@ export interface FakeCdpBrowser
    * engine, and a test asserts on WHAT was prepared and that it was prepared before `goto`.
    */
   readonly prepared: readonly string[];
-  /** How many raw CDP sessions were created and how many detached — a leak is a difference. */
+  /** How many raw CDP sessions were created and how many detached: past `PAGE_SESSIONS`, a leak. */
   readonly sessions: { readonly created: number; readonly detached: number };
 }
 
@@ -161,6 +185,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
   let url = init.url;
   let html = init.html;
   let closed = false;
+  let pageClosed = false;
   let offline = false;
   let colorScheme: string | null = null;
   const covered = new Set(init.covered ?? []);
@@ -181,7 +206,8 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       outOfProcess: frame.outOfProcess === true,
     }),
   );
-  const cdpSession = (): CdpSessionLike =>
+  const sessionHandlers: Handlers = new Map();
+  const cdpSession = (): CdpBrowserSessionLike =>
     fakeAxSession(
       axBySelector,
       () => url,
@@ -189,6 +215,8 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       () => {
         sessions.detached += 1;
       },
+      (event, handler) =>
+        sessionHandlers.set(event, [...(sessionHandlers.get(event) ?? []), handler]),
     );
 
   const documentOf = (read: () => string): FakeDocument => ({ html: read, typed: new Map() });
@@ -265,6 +293,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     content: () => Promise.resolve(html),
     async evaluate(expression: string): Promise<unknown> {
       if (expression.includes('localStorage')) {
+        if (STORAGELESS_URL.test(url)) return withoutStorage(expression);
         if (expression.includes('setItem')) return undefined;
         return JSON.stringify(storage);
       }
@@ -343,11 +372,14 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       handlers.set(event, listeners);
       return undefined;
     },
+    listenerCount: (event: string) => handlers.get(event)?.length ?? 0,
+    removeAllListeners: (event: string) => handlers.delete(event),
     // The MAIN frame first, then the children — puppeteer's own order, which a frame lookup and
     // the accessibility read's twin ordinal both have to survive.
     frames: (): readonly CdpFrameLike[] => [mainFrame, ...children],
     close: () => {
       closed = true;
+      pageClosed = true;
       return Promise.resolve();
     },
   };
@@ -357,6 +389,7 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     target: () => browserTarget.target,
     emitTargetRequest: (...args) => browserTarget.emitTargetRequest(...args),
     emitDownload: (download) => browserTarget.emitDownload(download),
+    emitBrowser: (event, payload) => browserTarget.emitBrowser(event, payload),
     browserFetch: browserTarget.browserFetch,
     cookies: () => Promise.resolve(cookies),
     // As a real jar does: one entry per name, domain and path, and a past `expires` removes it.
@@ -393,6 +426,15 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     },
     emitPageError(payload: unknown): void {
       for (const handler of handlers.get('pageerror') ?? []) handler(payload);
+    },
+    emitPage(event: string, payload: unknown, from = url): void {
+      for (const handler of handlers.get(event) ?? []) handler(payload);
+      if (event !== 'dialog') return;
+      for (const handler of sessionHandlers.get('Page.javascriptDialogOpening') ?? [])
+        handler({ url: from });
+    },
+    get pageClosed(): boolean {
+      return pageClosed;
     },
     aborted,
     get closed(): boolean {

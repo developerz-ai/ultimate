@@ -5,11 +5,13 @@
 import { bootWarning, NotImplementedError } from '@ultimat3/core';
 import type { AuthAdapter } from './adapter';
 
-type Closing = 'replacePasswordHash' | 'removeFromOrg';
+type Closing = 'replacePasswordHash' | 'replaceSecondFactor' | 'removeFromOrg';
 
 /** What a reader can still see happen, never the mechanism. */
 const LEAVES_OPEN: Readonly<Record<Closing, string>> = {
   replacePasswordHash: 'a sign-in running during a password reset can store the old password again',
+  replaceSecondFactor:
+    'confirmTotpEnrolment is refused, and saveTotpSecret for whoever mfa.requiredFor holds back, so nobody can add an authenticator through them',
   removeFromOrg:
     'a removal that stops half way leaves the person out of the org with their api keys for it live',
 };
@@ -24,7 +26,7 @@ export async function warnAdapterGaps(adapter: AuthAdapter): Promise<void> {
     const missing = CLOSING.filter((member) => typeof adapter[member] !== 'function');
     if (missing.length === 0) return;
     await bootWarning({
-      // As `listOrgApiKeys` refuses an adapter without its member.
+      // Core's code for a driver without a feature: the member is absent, and nothing throws for it.
       code: NotImplementedError.code,
       roles: ['web'],
       once: 'process',

@@ -3,8 +3,16 @@
 // Split from `query.ts` at its line ceiling; the chain's arguments arrive as `args()`, so every
 // terminal here counts exactly the rows `count()` counts.
 
-import type { CountByOptions, Measure, MeasureFn, MeasureMap, MeasureReads } from './measures';
+import { type AggregateBucket, aggregateByUnsupported, type GroupedReads } from './aggregate-by';
+import type {
+  AskedMeasures,
+  CountByOptions,
+  MeasureFn,
+  MeasureMap,
+  MeasureReads,
+} from './measures';
 import { measuresUnsupported } from './measures';
+import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { Repo } from './repo';
 import { seriesUnsupported } from './series-unsupported';
@@ -46,6 +54,18 @@ export interface ChainMeasure<Row, S extends SealedKeySet = NoSealedKeys> {
   readonly where?: readonly MeasureFilter<Row, S>[];
 }
 
+/**
+ * What `aggregate` and `aggregateBy` take: a `ChainMeasure`, or a count of a column's different values.
+ * A type of its own, so that code which handles every `fn` of a `ChainMeasure` and no other still does.
+ */
+export type MeasureInput<Row, S extends SealedKeySet = NoSealedKeys> =
+  | ChainMeasure<Row, S>
+  | {
+      readonly fn: 'countDistinct';
+      readonly column: Exclude<keyof Row & string, S['sealed']>;
+      readonly where?: readonly MeasureFilter<Row, S>[];
+    };
+
 /** What one measure answers: a count is a number, the rest what `sum`/`avg`/`min`/`max` answer. */
 export type MeasureValueOf<Row, M> = M extends { readonly fn: 'count' }
   ? number
@@ -56,6 +76,52 @@ export type MeasureValueOf<Row, M> = M extends { readonly fn: 'count' }
       : M extends { readonly fn: 'min' | 'max'; readonly column: infer K extends keyof Row }
         ? Row[K] | null
         : never;
+
+/** Each function and each column `M` may name, one at a time: any of their answers. */
+type AnyValueOf<Row, M> = M extends { readonly fn: infer F; readonly column?: infer K }
+  ? F extends 'count' | 'countDistinct'
+    ? number
+    : K extends keyof Row
+      ? MeasureValueOf<Row, { readonly fn: F; readonly column: K }>
+      : never
+  : never;
+
+/** Every measure's answer, by its name. */
+type MeasureValues<Row, M> = { readonly [N in keyof M]: AnyValueOf<Row, M[N]> };
+
+/** What `aggregateBy` may group by: a column of its own, or a money column's currency. */
+export type GroupColumn<Row, S extends SealedKeySet = NoSealedKeys> =
+  Exclude<keyof Row & string, S['sealed']> | Extract<MoneyPath<Row>, `${string}.currency`>;
+
+/** `never` for a union: which of its members a value is, the type does not say. */
+type OnlyOne<T, U = T> = T extends unknown ? ([U] extends [T] ? T : never) : never;
+
+/** The columns `C` names whatever it holds: a tuple's elements of one name, and none of an array. */
+type SurelyIn<C> = C extends readonly [infer First, ...infer Rest]
+  ? OnlyOne<First> | SurelyIn<Rest>
+  : never;
+
+/** The names of `M` where they are written out. A map built elsewhere may hold any, and says none. */
+type NamesOf<M> = string extends keyof M ? never : keyof M;
+
+/** A group's value of column `P`: the row's own, or an amount's currency. */
+type GroupValue<Row, P> = P extends keyof Row ? Row[P] : string | null;
+
+/**
+ * One group of `aggregateBy`: its columns' values, its bucket when one was asked, its measures. `C` is
+ * the list of columns as it was written. A column that may not be in it, `[key]` or an array built
+ * elsewhere, is optional on the row: the answer holds the columns asked for and no other. One with the
+ * name of a measure, or of the bucket, is that measure or bucket: a call that asks for both is refused.
+ */
+export type AggregateByRow<Row, C extends readonly string[], M, B> = C extends unknown
+  ? { readonly [P in SurelyIn<C> & string]: GroupValue<Row, P> } & {
+      readonly [P in Exclude<
+        C[number],
+        SurelyIn<C> | NamesOf<M> | (B extends AggregateBucket ? 'bucket' : never)
+      >]?: GroupValue<Row, P>;
+    } & MeasureValues<Row, M> &
+      (B extends AggregateBucket ? { readonly bucket: Date } : unknown)
+  : never;
 
 /** `ReadBuilder.series`'s argument. `timeZone` is required: there is no ambient zone. */
 export interface SeriesOptions<On, V> {
@@ -100,6 +166,43 @@ export interface ReadAggregates<Row, S extends SealedKeySet = NoSealedKeys> {
   aggregate<M extends Readonly<Record<string, ChainMeasure<Row, S>>>>(
     measures: M,
   ): Promise<{ readonly [N in keyof M]: MeasureValueOf<Row, M[N]> }>;
+  /** With a distinct count among them. A form of its own: the one above answers as it always did. */
+  aggregate<M extends Readonly<Record<string, MeasureInput<Row, S>>>>(
+    measures: M,
+  ): Promise<AggregateByRow<Row, readonly [], M, undefined>>;
+  /**
+   * `aggregate`'s measures once per group, in ONE statement: the breakdown by several columns that
+   * a `countBy` per column, or a fold over every row, is the hand-written form of —
+   * `payments.where({ orgId }).aggregateBy(['method', 'status'], { n: { fn: 'count' }, gross: { fn:
+   * 'sum', column: 'amount' } })`. Rows are plain objects: the group's columns, then its measures.
+   *
+   * `bucket: { on, unit, timeZone }` groups by a span of time as well, truncated as `series`
+   * truncates, answered as `row.bucket`; the columns may then be `[]`. A money column is grouped by
+   * its currency, `'amount.currency'`, which is also what makes `sum` over several currencies one
+   * answer per currency rather than a refusal.
+   *
+   * Ordered by bucket, then by the columns in the order given, `null` last. A combination no row
+   * has is absent. Refused: a column with no equality both drivers share (an instant, a `json()`,
+   * a decimal), a measure named as a column is, and more groups than one statement should answer.
+   */
+  aggregateBy<
+    const C extends readonly GroupColumn<Row, S>[],
+    M extends Readonly<Record<string, MeasureInput<Row, S>>>,
+    B extends AggregateBucket<TimestampKeys<Row, S>>,
+  >(
+    columns: C,
+    measures: M,
+    options: { readonly bucket: B },
+  ): Promise<readonly AggregateByRow<Row, C, M, B>[]>;
+  /** No bucket asked, so none on the row: an option object that may lack one is neither form. */
+  aggregateBy<
+    const C extends readonly GroupColumn<Row, S>[],
+    M extends Readonly<Record<string, MeasureInput<Row, S>>>,
+  >(
+    columns: C,
+    measures: M,
+    options?: { readonly bucket?: undefined },
+  ): Promise<readonly AggregateByRow<Row, C, M, undefined>[]>;
   /**
    * The four SQL aggregates, over exactly the rows `count()` counts — the chain's filters, its
    * tenancy and its soft-delete visibility, never its page. "Total spend this month" is
@@ -161,6 +264,7 @@ type AggregateRepo = Pick<Repo<unknown>, 'aggregate' | 'approximateCount' | 'ser
     options?: CountByOptions,
   ): Promise<ReadonlyMap<unknown, number>>;
   readonly aggregates?: MeasureReads['aggregates'];
+  readonly aggregateBy?: GroupedReads['aggregateBy'];
 };
 
 /** A chain's tuples as the repository's predicates, each refused on the line that wrote it. */
@@ -168,6 +272,30 @@ const predicatesOf = (
   entityName: string,
   where: readonly (readonly [string, Operator, unknown?])[] | undefined,
 ) => (where ?? []).map(([column, op, value]) => checkedPredicate(entityName, column, op, value));
+
+/** A chain's measures as the repository's, every filter judged on the line that wrote it. */
+const measuresFrom = <Row, S extends SealedKeySet>(
+  entityName: string,
+  measures: Readonly<Record<string, MeasureInput<Row, S>>>,
+): AskedMeasures =>
+  // `fromEntries` and never `map[name] = …`: a name is the caller's, and `__proto__` is a setter there.
+  Object.fromEntries(
+    Object.entries(measures).map(([name, { where, ...rest }]): [string, AskedMeasures[string]] => [
+      name,
+      where === undefined ? rest : { ...rest, where: predicatesOf(entityName, where) },
+    ]),
+  );
+
+/** `countDistinct` of a repository that has no word for it: `countBy`'s groups ARE the values. */
+const distinctByGroups = async (
+  repo: AggregateRepo,
+  { column = '', where = [] }: AskedMeasures[string],
+  args: Parameters<Repo['count']>[0],
+): Promise<number> => {
+  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with.
+  const groups = await repo.countBy(column, { ...args, where: [...(args?.where ?? []), ...where] });
+  return [...groups.keys()].filter((value) => value !== null).length;
+};
 
 export const readAggregates = <Row, S extends SealedKeySet>(
   entity: { readonly $name: string },
@@ -200,18 +328,40 @@ export const readAggregates = <Row, S extends SealedKeySet>(
       options?.where === undefined ? {} : { where: predicatesOf(entity.$name, options.where) },
     )) as ReadonlyMap<Row[K], number>,
 
-  aggregate: async <M extends Readonly<Record<string, ChainMeasure<Row, S>>>>(measures: M) => {
+  aggregate: async <M extends Readonly<Record<string, MeasureInput<Row, S>>>>(measures: M) => {
     if (repo.aggregates === undefined) throw measuresUnsupported(entity.$name);
-    const plain: Record<string, Measure> = {};
-    for (const [name, measure] of Object.entries(measures)) {
-      const { where, ...rest } = measure;
-      plain[name] =
-        where === undefined ? rest : { ...rest, where: predicatesOf(entity.$name, where) };
+    const asked = Object.entries(measuresFrom(entity.$name, measures));
+    // Both came in one release: a repository without `aggregateBy` knows a `MeasureFn` and no more.
+    const isNew = ([, { fn }]: (typeof asked)[number]): boolean =>
+      repo.aggregateBy === undefined && fn === 'countDistinct';
+    const known = Object.fromEntries(asked.filter((one) => !isNew(one))) as MeasureMap;
+    const later = asked.filter(isNew);
+    const answers =
+      later.length > 0 && later.length === asked.length
+        ? []
+        : Object.entries(await repo.aggregates(known, args()));
+    for (const [name, measure] of later) {
+      answers.push([name, await distinctByGroups(repo, measure, args())]);
     }
     // The same seam `sum` has: the repository is row-agnostic, the chain knows the measures.
-    return (await repo.aggregates(plain as MeasureMap, args())) as {
-      readonly [N in keyof M]: MeasureValueOf<Row, M[N]>;
-    };
+    return Object.fromEntries(answers) as MeasureValues<Row, M>;
+  },
+
+  aggregateBy: async <
+    C extends readonly string[],
+    M extends Readonly<Record<string, MeasureInput<Row, S>>>,
+    B extends AggregateBucket<TimestampKeys<Row, S>> | undefined,
+  >(
+    columns: C,
+    measures: M,
+    options?: { readonly bucket?: B },
+  ) => {
+    if (repo.aggregateBy === undefined) throw aggregateByUnsupported(entity.$name);
+    const rows = await repo.aggregateBy(
+      { by: columns, measures: measuresFrom(entity.$name, measures), bucket: options?.bucket },
+      args(),
+    );
+    return rows as readonly AggregateByRow<Row, C, M, B>[];
   },
 
   series: async <On extends TimestampKeys<Row, S>, V>(spec: SeriesOptions<On, V>) => {

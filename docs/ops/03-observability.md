@@ -5,25 +5,24 @@ dashboard.
 
 ## What Ultimate emits today
 
-`As of 2026-08`, verified against this repo — not assumed.
+`As of 2026-12`, verified against this repo — not assumed.
 
 | Signal | State | Consequence |
 |---|---|---|
 | Structured JSON logs, one line per event | **shipped** — [`packages/core/src/logger.ts`](../../packages/core/src/logger.ts) | works today: collect stdout, no app change |
 | `/healthz` and `/readyz`, both returning a JSON body — the verdict for everyone, the named checks for a peer in `healthDetailPeers` (default `['loopback']`) | **shipped** — `registerReadinessCheck(name, check)`, and `/readyz` is ready only when the state is ready **and** every check passes — and `every` over an EMPTY registry is vacuously true, so a process that registered no check answers **200** while checking nothing. `HealthReport.registered` is the field that tells those apart; read it, not just `ok`. Today the boot registers `database`, and `transport` where the transport can be disconnected ([`packages/core/src/lifecycle.ts`](../../packages/core/src/lifecycle.ts)) | works today: probes and blackbox checks. **`ReadinessCheck` is `() => boolean` — synchronous by design.** A probe that awaits a dependency turns a slow dependency into a wedged endpoint and then a restart loop, so whoever owns the dependency keeps a boolean fresh and the check just reads it. `/healthz` deliberately ignores the checks: a database outage that failed liveness everywhere would restart the whole fleet |
-| OTel-shaped spans, trace context propagated as `traceparent` | **shipped** — [`packages/core/src/telemetry.ts`](../../packages/core/src/telemetry.ts) | the default exporter is still a no-op, so nothing leaves the process until you register one |
-| An OTLP span and metric exporter | **shipped** — `otlpSpanExporter()` / `otlpMetricExporter()`, OTLP/HTTP JSON over `fetch`, no new dependency ([`packages/core/src/otlp.ts`](../../packages/core/src/otlp.ts)) | set `OTEL_EXPORTER_OTLP_ENDPOINT` to a collector's HTTP receiver and register the exporter. Spans batch, and batches are chained rather than concurrent, so a collector cannot reorder a parent behind its child |
+| OTel-shaped spans, trace context propagated as `traceparent` | **shipped** — [`packages/core/src/telemetry.ts`](../../packages/core/src/telemetry.ts) | nothing leaves the process until an OTLP endpoint is set, next row |
+| OTLP export of spans, metrics and logs | **shipped** — OTLP/HTTP JSON over `fetch`, no new dependency; the boot installs one exporter per signal ([`packages/cli/src/otlp-export.ts`](../../packages/cli/src/otlp-export.ts)) | set `OTEL_EXPORTER_OTLP_ENDPOINT` to a collector's HTTP receiver, nothing to register. One signal alone: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `_METRICS_ENDPOINT` or `_LOGS_ENDPOINT`. The log lines still go to stdout, so a shipper that also collects stdout stores each twice: pick one path. Spans go in batches, one batch at a time, in the order the spans ended: a child ends first and is sent before its parent, and a backend joins the two by id |
 | Head-based sampling | **shipped** — `parentBasedRatioSampler`, `OTEL_TRACES_SAMPLER_ARG` | `span.end()` honours `traceFlags`, so an upstream's do-not-sample decision is respected instead of propagated and ignored |
 | Retry of a transient OTLP export | **shipped** — `postOtlp` ([`packages/core/src/otlp-post.ts`](../../packages/core/src/otlp-post.ts)) sends a batch again on 429, 502, 503, 504 or a transport failure: 3 attempts, full jitter, `Retry-After` honoured, all inside the exporter's `timeoutMs` (default 10 s, the whole export) | nothing to wire. A collector rolling restart no longer drops a window. Any other status is one POST; the last outcome is one `otlp export rejected`/`failed` line per batch with `attempts`. A collector that accepted then answered 503 gets the batch twice: span ids dedupe at the backend |
-| An OTLP **logs** signal | **not implemented** | ship logs as stdout, as row 1 |
 | `/metrics` in the Prometheus text format, on every role | **shipped** — [`packages/cli/src/metrics-endpoint.ts`](../../packages/cli/src/metrics-endpoint.ts), served on `METRICS_PORT` (9090), **not** the app's port | scrape it; see [Scrape config](#scrape-config) |
 | Error reporting: caught server faults, with code, cause and `fix:` | **shipped as a seam** — [`packages/core/src/error-reporter.ts`](../../packages/core/src/error-reporter.ts), wired for HTTP, jobs and realtime | the default reporter is a no-op; set `SENTRY_DSN` to switch the shipped transport on |
-| `x logs` | listed **planned** in `x --help` | — |
+| `x logs tail [--role <role>]` | **shipped**, for the DEV log only (`.x/logs/`) | a deployed role's logs are the platform's: `kubectl logs`, `docker compose logs`, or the log store of row 1 |
 
-`As of 2026-09-23` these are the series the framework emits (`grep -rhoE "(counter|gauge|histogram)\('[a-z_]+'" packages/*/src`
-re-derives the list). The first six are declared in
-[`packages/core/src/runtime-metrics.ts`](../../packages/core/src/runtime-metrics.ts); each has
-exactly one emitter:
+These are the series the framework emits, and `scripts/ops-metric-series.test.ts` is red on one a
+package declares and this page does not name. The request, connection, queue and job counters are
+declared in [`packages/core/src/runtime-metrics.ts`](../../packages/core/src/runtime-metrics.ts); each
+has exactly one emitter:
 
 | Series | Type | Labels | Emitted by |
 |---|---|---|---|
@@ -46,8 +45,21 @@ exactly one emitter:
 | `process_cpu_seconds_total` | counter | none | every role, fed once a second; the boot's CPU is counted at start |
 | `process_event_loop_lag_seconds` | histogram | none | every role: how late a 1,000 ms timer fired, one sample a second |
 | `process_start_time_seconds` | gauge | none | every role |
+| `process_memory_limit_bytes` | gauge | none | every role whose container has a limit, read once at start (cgroup `memory.max`) |
 | `process_info` | gauge | `role` | every role; always 1 — join on it to split any `process_*` series by role |
 | `db_pool_max`, `db_pool_in_use`, `db_pool_waiting` | gauge | none | every role that opened a pool, derived from demand (`packages/db/src/pool-gauge.ts`) |
+| `db_server_connections`, `db_server_max_connections`, `db_longest_transaction_seconds`, `db_autovacuum_backlog_ratio` | gauge | none | the scheduler alone, every 15 s, over an external database (`packages/db/src/pg-stats-gauges.ts`) |
+| `db_replication_slot_retained_bytes` | gauge | `slot` | the same round: WAL the primary keeps for one logical slot |
+| `db_stats_sample_ok` | gauge | none | the same round: 0 when it failed, and the five series above hold their last good value |
+| `framework_schema_applied`, `framework_schema_major_skew` | gauge | none | every serving role, once per check of its schema (`packages/core/src/schema-metrics.ts`) |
+| `job_worker_in_flight`, `job_worker_capacity` | gauge | none | the worker: jobs this process runs now, and the most it may. Per process, so `sum` across pods is the fleet — unlike `queue_depth` (`packages/jobs/src/metrics.ts`) |
+| `job_duration_seconds` | histogram | `queue`, `outcome` (`ok`\|`error`) | the worker, once per run (`packages/core/src/metrics-semconv.ts`) |
+| `db_client_operation_duration_seconds` | histogram | `db_system_name`, `db_operation_name` (the leading keyword, else `other`), `error_type` on a failure | every role that queries Postgres, once per statement (same file) |
+| `gen_ai_client_token_usage` | histogram | `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_token_type`, `gen_ai_operation_name` | an `llm()` call that reached a model, input and output tokens apart (same file) |
+| `http_refusals_total` | counter | `code` | the HTTP pipeline, per 4xx (or a 503 marked routine): what the error monitor does not get (`packages/http/src/refusal-log.ts`) |
+| `undeclared_errors_total` | counter | `primitive`, `name`, `code` | a handler that threw a 4xx outside its `errors:` list, in production; elsewhere it throws `X_ERROR_UNDECLARED` (`packages/core/src/declared-errors.ts`) |
+| `otlp_dropped_total` | counter | `signal` | the OTLP exporter, per span or log record dropped from a full queue (`packages/core/src/otlp-batch.ts`) |
+| `web_vital_seconds`, `web_vital_cls` | histogram | `route` (PATTERN); the first also `metric` | the web role, per beacon a real browser sent ([Observability](../../wiki/Observability.md)) |
 | `queue_wake_live` | gauge | none | the worker: 1 while its `LISTEN` session is proven, 0 while jobs start on the poll alone (`packages/cli/src/role-wake.ts`) |
 
 **What a pod costs, and what is growing.** `As of 2026-10` every role answers the `process_*`

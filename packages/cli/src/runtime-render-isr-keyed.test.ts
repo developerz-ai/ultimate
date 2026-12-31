@@ -9,14 +9,16 @@ import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { resetRateLimitStore } from '@ultimat3/http/adapter';
 import { clearRoutes, defineRoute, h, noStore, registerRoute, withStatus } from '@ultimat3/render';
 import { isrController } from '@ultimat3/render/server';
+import { advanceClock } from '@ultimat3/testing';
 import { attachedIsr } from './runtime-isr';
 import { ISR_MAX_REQUEST_ORIGINS } from './runtime-isr-outcome';
 import { appRoutes } from './runtime-render';
+import { turns, untilTurn } from './runtime-turns-fixture';
 
 const BUILD_ID = 'isr-keyed-under-test';
 let loads = 0;
 /** What the next `load` answers: the page, the app's 503, or an answer it asks not to be kept. */
-let read: 'ok' | 'down' | 'preview' = 'ok';
+let read: 'ok' | 'down' | 'preview' | 'degraded' = 'ok';
 const seenUrls: string[] = [];
 
 const pageOf = (data: unknown): string =>
@@ -36,8 +38,11 @@ function registerBlog(query?: readonly string[]): void {
       load: ({ url }) => {
         loads += 1;
         seenUrls.push(url);
-        const data = { page: new URL(url).searchParams.get('pagina') ?? '1' };
+        const page = new URL(url).searchParams.get('pagina') ?? '1';
+        // A page made of a read that failed says so: kept in place of the whole one, it is seen.
+        const data = { page: read === 'degraded' ? 'without its prices' : page };
         if (read === 'down') return withStatus(503, data);
+        if (read === 'degraded') return noStore(data, { keepStored: true });
         return read === 'preview' ? noStore(data) : data;
       },
       meta: ({ url }) => ({ title: 'Blog', description: 'an isr page', canonical: url }),
@@ -258,6 +263,33 @@ describe('unit · an isr page whose read failed is not the stored page', () => {
     await get('/blog');
     expect(loads).toBe(2);
     expect(await isr.store().paths()).toEqual([]);
+    release();
+  });
+
+  // What the mark says of the copy already held is the only difference: a preview drops it, a page
+  // built from a read that failed leaves it for the next visitor.
+  test.each([
+    ['preview', 0],
+    ['degraded', 1],
+  ] as const)('a stored page past its ttl, then a %s one: %d kept', async (after, kept) => {
+    registerBlog();
+    const { isr, release, get } = serving();
+    await get('/blog');
+    expect(await isr.store().paths()).toHaveLength(1);
+    read = after;
+    advanceClock(6 * 60_000);
+    await get('/blog');
+    await untilTurn(() => loads === 2, 'the page past its ttl is made again, behind the answer');
+    await turns(50);
+    const paths = await isr.store().paths();
+    expect(paths).toHaveLength(kept);
+    for (const path of paths) {
+      const stored = JSON.stringify(await isr.store().get(path));
+      expect(stored).toContain('page 1 query');
+      expect(stored).not.toContain('without its prices');
+      // What the next visitor is answered with, too.
+      expect(await (await get('/blog')).text()).toContain('page 1 query');
+    }
     release();
   });
 });

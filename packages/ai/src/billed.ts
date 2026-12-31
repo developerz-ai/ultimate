@@ -10,6 +10,7 @@ import { isUltimateError } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
 import { addMoney } from './cost';
 import type { TokenUsage } from './provider';
+import { addTokens, readTokens } from './token-usage';
 
 /** The `meta` key every failure after a provider answered carries its bill under. */
 export const BILLED_META = 'billed';
@@ -17,7 +18,13 @@ export const BILLED_META = 'billed';
 export interface Billed {
   /** Summed over every provider call that ANSWERED — the provider's own counts. */
   readonly usage: TokenUsage;
-  /** The price of `usage`, rounded up once. */
+  /**
+   * The price of `usage`, rounded up once to the currency's minor unit. Exact instead, with a
+   * `scale`, as soon as an answer from beneath the run is in it: a tool that asked another model, a
+   * `fallbackModels` model, everything `meteredRun` sums. `scale` is the decimal place `minor`
+   * counts, so the two are read together: `{ minor: 250000, currency: 'USD', scale: 8 }` is a
+   * quarter of a cent, and `roundUpCost(cost)` is it in cents.
+   */
   readonly cost: Money;
   /** Provider calls that answered and are counted above. */
   readonly calls: number;
@@ -29,8 +36,6 @@ export interface Billed {
    */
   readonly unsettled: number;
 }
-
-const COUNTERS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const;
 
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -58,33 +63,50 @@ export function billedOf(error: unknown): Billed | undefined {
     return undefined;
   }
   const record = asRecord(raw);
-  const usage = asRecord(record?.['usage']);
-  const cost = asRecord(record?.['cost']);
+  const usage = readTokens(record?.['usage']);
+  const cost = moneyIn(record?.['cost']);
   if (record === undefined || usage === undefined || cost === undefined) return undefined;
-  if (!COUNTERS.every((key) => isCount(usage[key]))) return undefined;
-  if (!isCount(cost['minor']) || typeof cost['currency'] !== 'string') return undefined;
   if (!isCount(record['calls']) || !isCount(record['unsettled'])) return undefined;
+  return { usage, cost, calls: record['calls'], unsettled: record['unsettled'] };
+}
+
+function moneyIn(raw: unknown): Money | undefined {
+  const cost = asRecord(raw);
+  if (!isCount(cost?.['minor']) || typeof cost['currency'] !== 'string') return undefined;
   return {
-    usage: {
-      inputTokens: usage['inputTokens'] as number,
-      outputTokens: usage['outputTokens'] as number,
-      cacheReadTokens: usage['cacheReadTokens'] as number,
-      cacheWriteTokens: usage['cacheWriteTokens'] as number,
-    },
+    minor: cost['minor'],
+    currency: cost['currency'],
     // The scale travels with the amount: an exact cost read without it is a million times over.
-    cost: {
-      minor: cost['minor'],
-      currency: cost['currency'],
-      ...(isScale(cost['scale']) ? { scale: cost['scale'] } : {}),
-    },
-    calls: record['calls'],
-    unsettled: record['unsettled'],
+    ...(isScale(cost['scale']) ? { scale: cost['scale'] } : {}),
   };
 }
 
-/** One answered call, as a bill. */
-export function billedCall(usage: TokenUsage, cost: Money): Billed {
-  return { usage, cost, calls: 1, unsettled: 0 };
+/**
+ * `billedOf(error)` with its cost before it was rounded up, for whoever goes on adding: a ledger, a
+ * run's meter. Never handed to an app, which reads the unit `billedOf` answers.
+ */
+export function exactBillOf(error: unknown): Billed | undefined {
+  const bill = billedOf(error);
+  if (bill === undefined || !isUltimateError(error)) return bill;
+  const exact = moneyIn(asRecord(error.meta?.[BILLED_META])?.['costExact']);
+  return exact === undefined ? bill : { ...bill, cost: exact };
+}
+
+/** One answered call, as a bill. A refusal's keeps `costExact` beside it, for `exactBillOf`. */
+export function billedCall(usage: TokenUsage, cost: Money, costExact?: Money): Billed {
+  const exact = costExact === undefined ? {} : { costExact };
+  return { usage, cost, ...exact, calls: 1, unsettled: 0 };
+}
+
+/**
+ * `bill` among `bills`, one kept per currency: amounts of two cannot be added, and which is the
+ * run's own is known only where its total is made (`runTotal`).
+ */
+export function withBill(bills: readonly Billed[], bill: Billed): readonly Billed[] {
+  const same = bills.find((one) => one.cost.currency === bill.cost.currency);
+  return same === undefined
+    ? [...bills, bill]
+    : bills.map((one) => (one === same ? addBilled(one, bill) : one));
 }
 
 /**
@@ -93,12 +115,7 @@ export function billedCall(usage: TokenUsage, cost: Money): Billed {
  */
 export function addBilled(a: Billed, b: Billed): Billed {
   return {
-    usage: {
-      inputTokens: a.usage.inputTokens + b.usage.inputTokens,
-      outputTokens: a.usage.outputTokens + b.usage.outputTokens,
-      cacheReadTokens: a.usage.cacheReadTokens + b.usage.cacheReadTokens,
-      cacheWriteTokens: a.usage.cacheWriteTokens + b.usage.cacheWriteTokens,
-    },
+    usage: addTokens(a.usage, b.usage),
     cost:
       a.cost.currency === b.cost.currency
         ? addMoney(a.cost, b.cost)

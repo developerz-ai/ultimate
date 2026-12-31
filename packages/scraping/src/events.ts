@@ -5,13 +5,15 @@
 //
 // The event stream is the observability model: a debug report, an operator asking "where did it
 // stop", and any future recovery pass all read the same lines. So every step emits start, then
-// exactly one of success or failure, with its duration.
+// exactly one of success or failure, with its duration. A failed step is also what `scrape.failed`
+// says, step included, so its own line is `debug`: one failure is one line somebody is told of.
 //
 // What may be in a field is a CLOSED type. That is the mechanism that keeps a session cookie out
 // of a log line: `ScrapeEventFields` has no key to put one in, and core's logger redacts the
 // remaining spellings by key and every `Secret` by value.
 
 import type { Logger, SleepClock } from '@ultimat3/core';
+import { hasErrorCode } from '@ultimat3/core';
 import { errorCode } from './failures';
 
 export interface ScrapeEventFields {
@@ -68,11 +70,13 @@ export async function withStepEvent<T>(event: StepEvent, run: () => Promise<T>):
     });
     return result;
   } catch (thrown) {
-    event.logger.warn('scrape.step.failed', {
+    const code = errorCode(thrown);
+    event.logger.debug('scrape.step.failed', {
       step: event.name,
       attempt: event.attempt,
       durationMs: Math.round(event.clock.monotonic() - startedAt),
-      code: errorCode(thrown),
+      // One nobody registered may be any text, a secret too: `scrape.failed` says it, redacted.
+      code: code !== undefined && hasErrorCode(code) ? code : undefined,
     });
     throw thrown;
   }

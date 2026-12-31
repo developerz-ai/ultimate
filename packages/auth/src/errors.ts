@@ -292,23 +292,18 @@ export const signInUnconfigured = (role: string, missing: readonly string[]): Au
   });
 
 /**
- * `defineAuth({ mfa: { required: true } })`, refused where it is declared. The option read as a
- * security guarantee — "this deployment requires a second factor" — and nothing in this package
- * could make it true: `login()` and `signInWithOAuth()` branch on `user.mfaSecret` alone, so a
- * user who never enrolled was handed a fully-privileged session under it, and `actorFromUser`
- * strips privileges only for a user who HAS a secret, so there is no half-authenticated actor to
- * hand them instead. Enforcing it inside `login()` would refuse exactly the people with nothing to
- * offer, with no enrolment route shipped to send them to — a permanent lockout, not a second
- * factor. So the declaration is refused at boot, exactly as `assertAuthLimiterPolicy` refuses a
- * per-process limiter under a fleet-wide lockout: a guarantee this package cannot show holds is
- * never assumed. `X_CONFIG_INVALID` is core's code, borrowed rather than re-declared.
+ * `defineAuth({ mfa: { required: true } })`, refused where it is declared. It read as a guarantee and
+ * bound nobody: a sign-in branches on `user.mfaSecret` alone, so a user who never enrolled was handed a
+ * full session under it. Refusing them in `login()` instead is a permanent lockout, not a second factor.
+ * `mfa.requiredFor` is the rule that holds: signed in, and good for nothing but enrolling
+ * (`mfa-enrolment.ts`). `X_CONFIG_INVALID` is core's code, borrowed rather than re-declared.
  */
 export const mfaRequiredUnenforceable = (): AuthError =>
   new AuthError({
     code: 'X_CONFIG_INVALID',
     cause:
-      'defineAuth({ mfa: { required: true } }) declares a second factor this package does not enforce: login() mints a full session for any user whose mfaSecret is null',
-    fix: 'defineAuth({ mfa: { issuer } })   // drop required, and gate it in your own sign-in handler, where the enrolment route lives: if (user.mfaSecret === null) send them to enrolTotp(auth, { account: user.email }) instead of createSession(auth.sessions, ...)',
+      'defineAuth({ mfa: { required: true } }) declares a second factor nothing enforces: a user who has none could never sign in to enrol one',
+    fix: 'defineAuth({ mfa: { requiredFor: () => true } })   # drop required: whoever has no authenticator is signed in with no role or permission until they enrol, and owesMfaEnrolment(actor) says to send them to the page that calls enrolTotp and confirmTotpEnrolment',
   });
 
 /**

@@ -4,6 +4,7 @@
 
 import { renderCauseValue } from '@ultimat3/core/page';
 import { UI_ERROR_CODES, UiError } from '../errors';
+import { typeaheadStart } from './typed-word';
 
 export interface TreeNode {
   id: string;
@@ -131,8 +132,9 @@ export function treeMove(
 }
 
 /**
- * Type-ahead: the next visible node after `current` whose label starts with `typed`, wrapping.
- * Compared in `locale`, never the runtime's default, so a Turkish `i` matches its own capital.
+ * Type-ahead: the visible node whose label starts with the word `typed`, wrapping — after `current`
+ * for one character, from it for a longer word (`typeaheadStart`). Compared in `locale`, never the
+ * runtime's default, so a Turkish `i` matches its own capital.
  */
 export function treeTypeahead(
   flat: readonly FlatTreeNode[],
@@ -141,14 +143,14 @@ export function treeTypeahead(
   typed: string,
   locale: string,
 ): string | undefined {
-  const needle = typed.toLocaleLowerCase(locale);
-  if (needle === '') return undefined;
+  const { word, walks } = typeaheadStart(typed.toLocaleLowerCase(locale));
+  if (word === '') return undefined;
   const visible = visibleTreeIds(flat, open);
   const labels = new Map(flat.map((entry) => [entry.node.id, entry.node.label]));
-  const start = visible.indexOf(current);
-  for (let step = 1; step <= visible.length; step += 1) {
+  const start = Math.max(visible.indexOf(current) + (walks ? 1 : 0), 0);
+  for (let step = 0; step < visible.length; step += 1) {
     const id = visible[(start + step) % visible.length];
-    if (id !== undefined && (labels.get(id) ?? '').toLocaleLowerCase(locale).startsWith(needle)) {
+    if (id !== undefined && (labels.get(id) ?? '').toLocaleLowerCase(locale).startsWith(word)) {
       return id;
     }
   }

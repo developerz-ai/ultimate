@@ -150,6 +150,34 @@ export function stamped(
 export const resourceNotFoundCode = (era: McpEra): number =>
   era === 'modern' ? INVALID_PARAMS : METHOD_NOT_FOUND;
 
+/** The one served revision with no `resource_link` block: 2025-06-18 brought it. */
+const BEFORE_LINKS = '2025-03-26';
+
+/**
+ * The revision one HTTP request speaks. The header came with 2025-06-18, and the specification reads
+ * a request without it as the revision before: it is asked per request, for nothing else remembers.
+ */
+export const revisionOf = (headers: Headers): string =>
+  headers.get('mcp-protocol-version') ?? BEFORE_LINKS;
+
+/**
+ * `response` as a client of `revision` can read it: a `resource_link` is a block 2025-03-26 does not
+ * have, and a client that checks a result refuses the whole answer, so it is told the address as
+ * text. Asked by the transports, which know the revision; the dispatch answers one shape.
+ */
+export function answerIn(revision: string | undefined, response: JsonRpcResponse): JsonRpcResponse {
+  const { result } = response;
+  if (revision !== BEFORE_LINKS || !isJsonObject(result)) return response;
+  const blocks = result['content'];
+  if (!Array.isArray(blocks)) return response;
+  const content = blocks.map((block: unknown) =>
+    isJsonObject(block) && block['type'] === 'resource_link'
+      ? { type: 'text', text: block['uri'] }
+      : block,
+  );
+  return { ...response, result: { ...result, content } };
+}
+
 /**
  * Rate-limit class of a body WITHOUT executing it, and WITHOUT a caller — bucket selection is
  * metering, not authorization. All MCP traffic is one `POST /mcp`, so a coarse per-route rule would

@@ -296,7 +296,6 @@ describe('session events', () => {
     expect(events).toEqual([
       { kind: 'ended-for-user', userId: 'alice', keepSessionId: rotated.session.id },
       { kind: 'rotated', userId: 'alice', from: rotated.session.id, to: next ?? '' },
-      { kind: 'ended-for-user', userId: 'alice', keepSessionId: next ?? '' },
     ]);
   });
 

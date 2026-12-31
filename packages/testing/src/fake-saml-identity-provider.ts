@@ -13,6 +13,11 @@ export interface FakeSamlUser {
   readonly email?: string | null | undefined;
   /** The `displayName` attribute; absent omits it. */
   readonly name?: string | undefined;
+  /**
+   * When the IdP says its session for them ends (`SessionNotOnOrAfter`); absent says nothing. Ours
+   * ends with it only under `samlIdentityProvider({ honourSessionEnd: true })`.
+   */
+  readonly sessionNotOnOrAfter?: Date | undefined;
 }
 
 export interface FakeSamlTamper {
@@ -101,6 +106,9 @@ export async function fakeSamlIdentityProvider(
         nameId: current,
         email: user?.email ?? null,
         name: user?.name ?? null,
+        ...(user?.sessionNotOnOrAfter === undefined
+          ? {}
+          : { sessionNotOnOrAfter: user.sessionNotOnOrAfter }),
         signAssertion: flags.unsigned !== true,
         ...(flags.wrongKey === true ? { signer: rogue } : {}),
       });

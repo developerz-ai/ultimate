@@ -12,6 +12,7 @@ import { chromeCandidates } from './cdp-launch-candidates';
 import { startsChrome } from './cdp-launch-probe';
 import type { CdpWire } from './cdp-launch-wire';
 import { defaultWire, wireFlag } from './cdp-launch-wire';
+import { hostResolverRules } from './host-resolver-rules';
 
 export type { LaunchedBrowser } from './cdp-launch-attempt';
 export { CLOSE_GRACE_MS, LAUNCH_REAP_MS } from './cdp-launch-attempt';
@@ -91,6 +92,7 @@ export const chromeLaunchFlags = (
   wire: CdpWire = defaultWire(process.platform),
   sandbox = false,
   allowedPorts: readonly number[] = [],
+  onlyHosts?: readonly string[],
 ): readonly string[] => [
   '--headless=new',
   wireFlag(wire),
@@ -123,6 +125,7 @@ export const chromeLaunchFlags = (
   ...(allowedPorts.length === 0
     ? []
     : [`--explicitly-allowed-ports=${allowedPorts.join(',')}`, '--enable-unsafe-swiftshader']),
+  ...(onlyHosts === undefined ? [] : [`--host-resolver-rules=${hostResolverRules(onlyHosts)}`]),
   'about:blank',
 ];
 
@@ -177,10 +180,12 @@ export interface LaunchOptions {
   readonly sandbox?: boolean | undefined;
   /** Ports Chrome otherwise refuses to load (`CHROME_RESTRICTED_PORTS`): the e2e browser's own servers. */
   readonly allowedPorts?: readonly number[] | undefined;
+  /** The only hosts this browser may dial, WebSockets included (`host-resolver-rules.ts`). */
+  readonly onlyHosts?: readonly string[] | undefined;
 }
 
 /** What `launchFoundChrome` passes through to `launchChrome`, beside the deadline. */
-export type FoundChromeOptions = Pick<LaunchOptions, 'lifetimeMs' | 'sandbox'>;
+export type FoundChromeOptions = Pick<LaunchOptions, 'lifetimeMs' | 'sandbox' | 'onlyHosts'>;
 
 /**
  * Start Chrome on a throwaway profile and answer once it has answered one CDP call. A browser that
@@ -207,7 +212,13 @@ export async function launchChrome(options: LaunchOptions): Promise<LaunchedBrow
     const started = await launchAttempt({
       executable: options.executable,
       flags: (profileDir) =>
-        chromeLaunchFlags(profileDir, wire, options.sandbox === true, options.allowedPorts ?? []),
+        chromeLaunchFlags(
+          profileDir,
+          wire,
+          options.sandbox === true,
+          options.allowedPorts ?? [],
+          options.onlyHosts,
+        ),
       wire,
       timeoutMs: options.timeoutMs,
       launchTimeoutMs,

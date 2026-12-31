@@ -7,9 +7,15 @@ import { ariaBool } from '../a11y';
 import { UI_KEYS } from '../i18n-keys';
 import { iconChevronRight } from '../icons/glyphs/chevron-right';
 import { useUi } from '../theme/context';
+import type { Accessor } from '../theme/solid-adapter';
+import { solid } from '../theme/solid-adapter';
 import { Icon } from './Icon';
+import { keptRows } from './kept-rows';
 import styles from './Tree.module.scss';
+import { thunk } from './thunk';
 import type { TreeNode } from './tree-view';
+
+const NONE: readonly TreeNode[] = [];
 
 export interface TreeLinkNodeProps {
   node: TreeNode;
@@ -20,35 +26,39 @@ export interface TreeLinkNodeProps {
 
 /** Link mode: a `<details>` per branch, a link per leaf, `aria-current` on the selected one alone. */
 export function TreeLinkNode(props: TreeLinkNodeProps): JSX.Element {
-  const children = props.node.children ?? [];
-  if (children.length === 0) {
-    return (
-      <li class={styles['item']}>
-        <a
-          class={styles['link']}
-          href={props.hrefFor(props.node)}
-          aria-current={props.selected === props.node.id ? 'page' : undefined}
-        >
-          {props.node.label}
-        </a>
-      </li>
-    );
-  }
+  const rt = solid();
+  const children = (): readonly TreeNode[] => props.node.children ?? NONE;
+  const branch = rt.createMemo(() => children().length > 0);
+  const nodes = keptRows(
+    rt,
+    (node: TreeNode) => node.id,
+    (node: Accessor<TreeNode>) => (
+      <TreeLinkNode
+        node={node()}
+        hrefFor={props.hrefFor}
+        selected={props.selected}
+        open={props.open}
+      />
+    ),
+  );
   return (
     <li class={styles['item']}>
-      <details class={styles['branch']} open={props.open.has(props.node.id)}>
-        <summary class={styles['summary']}>{props.node.label}</summary>
-        <ul class={styles['group']}>
-          {children.map((child) => (
-            <TreeLinkNode
-              node={child}
-              hrefFor={props.hrefFor}
-              selected={props.selected}
-              open={props.open}
-            />
-          ))}
-        </ul>
-      </details>
+      {thunk(() =>
+        branch() ? (
+          <details class={styles['branch']} open={props.open.has(props.node.id)}>
+            <summary class={styles['summary']}>{props.node.label}</summary>
+            <ul class={styles['group']}>{thunk(() => nodes(children()))}</ul>
+          </details>
+        ) : (
+          <a
+            class={styles['link']}
+            href={props.hrefFor(props.node)}
+            aria-current={props.selected === props.node.id ? 'page' : undefined}
+          >
+            {props.node.label}
+          </a>
+        ),
+      )}
     </li>
   );
 }
@@ -79,6 +89,22 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
   const ui = useUi();
   const id = props.node.id;
   const branch = (): boolean => props.state(id)?.branch === true;
+  const nodes = keptRows(
+    solid(),
+    (node: TreeNode) => node.id,
+    (node: Accessor<TreeNode>) => (
+      <TreeSelectNode
+        node={node()}
+        state={props.state}
+        isOpen={props.isOpen}
+        isLoading={props.isLoading}
+        isStop={props.isStop}
+        selected={props.selected}
+        childrenOf={props.childrenOf}
+        onActivate={props.onActivate}
+      />
+    ),
+  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the tree's one keydown handler sits on `Tree`'s root
     <li
@@ -118,18 +144,7 @@ export function TreeSelectNode(props: TreeSelectNodeProps): JSX.Element {
       {branch() && props.isOpen(id) ? (
         // biome-ignore lint/a11y/useSemanticElements: APG nests a tree item's children in a `group`
         <ul class={styles['group']} role="group">
-          {props.childrenOf(props.node).map((child) => (
-            <TreeSelectNode
-              node={child}
-              state={props.state}
-              isOpen={props.isOpen}
-              isLoading={props.isLoading}
-              isStop={props.isStop}
-              selected={props.selected}
-              childrenOf={props.childrenOf}
-              onActivate={props.onActivate}
-            />
-          ))}
+          {thunk(() => nodes(props.childrenOf(props.node)))}
         </ul>
       ) : null}
     </li>

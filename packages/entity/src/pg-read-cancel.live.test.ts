@@ -88,7 +88,7 @@ describe.skipIf(!hasPostgres)('live · postgres · an entity read cancelled on a
   };
 
   for (const [name, read] of Object.entries(reads)) {
-    test(`${name}: abort behind a lock → X_ABORTED within 200 ms, the pool answering`, async () => {
+    test(`${name}: abort behind a lock → X_ABORTED while the lock is held, the pool answering`, async () => {
       const pinned = await lockTable();
       try {
         const controller = new AbortController();
@@ -100,7 +100,8 @@ describe.skipIf(!hasPostgres)('live · postgres · an entity read cancelled on a
           () => expect.unreachable(`${name} answered after its caller hung up`),
           (thrown: unknown) => thrown,
         );
-        expect(performance.now() - aborted).toBeLessThan(200);
+        // The lock is let go below, never before: any answer here is the cancel's.
+        expect(performance.now() - aborted).toBeLessThan(2_000);
         expect(error).toMatchObject({ code: 'X_ABORTED' });
       } finally {
         await pinned.execute(sql`rollback`);

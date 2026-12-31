@@ -25,6 +25,7 @@ import { appLocaleSet } from '@ultimat3/i18n/app-catalogs';
 import {
   appleTouchLinks,
   generateWebManifest,
+  manifestIcons,
   renderThemeColorMeta,
   serializeWebManifest,
 } from '@ultimat3/pwa';
@@ -35,7 +36,7 @@ import { loadAppConfig } from './app-config-load';
 import { assetRouteMeta } from './asset-route-meta';
 import { hasSourceIcon, iconPlan, iconRenderer } from './icon-assets';
 import type { AppLocales } from './pwa-manifest-locales';
-import { appLocales, localeMembers, spellIn } from './pwa-manifest-locales';
+import { appLocales, iconsOf, localeMembers, spellIn } from './pwa-manifest-locales';
 
 /** What a browser fetches from `<link rel="manifest">`. The spec's own extension, not `.json`. */
 export const WEB_MANIFEST_PATH = '/manifest.webmanifest';
@@ -143,11 +144,13 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
   // own rule forbids. Read at boot, like the rest of this function: adding the file takes effect
   // on the next start, because the manifest is generated once and served as bytes.
   const icons = (await hasSourceIcon(root)) ? iconPlan() : undefined;
+  // What the app drew itself, over what is generated of the same purpose (`manifestIcons`).
+  const own = iconsOf(app.block['icons']).map((icon) => ({ ...icon, src: hashed(icon.src, root) }));
   const manifests = app.locales.routed.map((locale): LocalizedManifest => {
     const result = generateWebManifest({
       name: app.name,
       tokens: app.colors,
-      icons: icons?.manifestIcons ?? [],
+      icons: manifestIcons(own, icons?.manifestIcons ?? []),
       ...withHashedAssets(localeMembers(app.block, locale, app.locales), root),
     });
     const path = spellIn(WEB_MANIFEST_PATH, locale, app.locales);
@@ -177,22 +180,28 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
 }
 
 /**
- * A screenshot or shortcut icon written as the asset it is — `assets/pwa/wide.png` or
+ * An icon, a screenshot or a shortcut icon written as the asset it is — `assets/pwa/wide.png` or
  * `/assets/pwa/wide.png` — answers the content-hashed URL the site actually serves, exactly as
  * `asset()` does in a page. The site serves an asset ONLY at its hashed URL, and the manifest took
  * `src` verbatim, so an app had to hash its own screenshots to avoid shipping a 404 in the install
  * sheet (one adopter's `pwa-install.ts`). A missing file is `X_ASSET_MISSING` at boot, never a
  * broken image in an install prompt; any other `src` passes untouched — an absolute path outside
  * `/assets/`, an already hashed one, or a shortcut icon's off-site URL (core screens screenshots and
- * shortcut urls to absolute paths, not icon sources).
+ * shortcut urls to absolute paths, not icon sources). A query or a fragment is no part of the file's
+ * name, and stays behind the URL.
  */
+function hashed(src: string, root: string): string {
+  const end = src.search(/[?#]/);
+  const rest = end === -1 ? '' : src.slice(end);
+  const path = (end === -1 ? src : src.slice(0, end)).replace(/^\//, '');
+  if (!path.startsWith('assets/') || parseHashedAssetUrl(`/${path}`) !== undefined) return src;
+  if (assetPathProblem(path) !== undefined) return src;
+  return `${siteAssetTable(root).resolve(path as AssetPath).url}${rest}`;
+}
+
+/** `hashed`, over every picture the locale's members name. */
 function withHashedAssets<M extends ReturnType<typeof localeMembers>>(members: M, root: string): M {
-  const resolve = (src: string): string => {
-    const path = src.replace(/^\//, '');
-    if (!path.startsWith('assets/') || parseHashedAssetUrl(`/${path}`) !== undefined) return src;
-    if (assetPathProblem(path) !== undefined) return src;
-    return siteAssetTable(root).resolve(path as AssetPath).url;
-  };
+  const resolve = (src: string): string => hashed(src, root);
   return {
     ...members,
     ...(members.screenshots === undefined

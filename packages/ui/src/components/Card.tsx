@@ -4,6 +4,7 @@
 import type { JSX } from '@solidjs/web';
 import { cx } from '../cx';
 import styles from './Card.module.scss';
+import { slotOnce } from './slot-once';
 import type { SpaceStep } from './variants';
 
 export type Elevation = 'flat' | 'xs' | 'sm' | 'md' | 'lg';
@@ -21,6 +22,8 @@ export interface CardProps {
 }
 
 export function Card(props: CardProps): JSX.Element {
+  const headerSlot = slotOnce(() => props.header);
+  const footerSlot = slotOnce(() => props.footer);
   const cls = (): string =>
     cx(
       styles['card'],
@@ -32,10 +35,10 @@ export function Card(props: CardProps): JSX.Element {
     '--card-padding': `var(--space-${props.padding ?? 5})`,
   });
   const header = (): JSX.Element =>
-    props.header === undefined ? null : <div class={styles['header']}>{props.header}</div>;
+    headerSlot() === undefined ? null : <div class={styles['header']}>{headerSlot()}</div>;
   const body = (): JSX.Element => <div class={styles['body']}>{props.children}</div>;
   const footer = (): JSX.Element =>
-    props.footer === undefined ? null : <div class={styles['footer']}>{props.footer}</div>;
+    footerSlot() === undefined ? null : <div class={styles['footer']}>{footerSlot()}</div>;
 
   // One intrinsic per case, never `const Tag = props.as; <Tag>`: the island build compiles a
   // capitalised tag to `createComponent(Tag)` and calls the string (#488, `intrinsic-root.test.ts`).

@@ -36,6 +36,22 @@ export const driverUnsupported = (
     meta: { capability, driver: driverName, entity: entityName, operation },
   });
 
+/**
+ * A `none` hop on a store. No capability asks for one: a store that ignored it would answer the rows
+ * it exists to leave out, and nothing in process can tell.
+ */
+export const driverNoneUnsupported = (
+  driverName: string,
+  entityName: string,
+  operation: string,
+): DriverError =>
+  new DriverError({
+    code: 'X_DRIVER_UNSUPPORTED',
+    cause: `${entityName}.${operation}() asks for the rows with no related row (a none hop), and driver ${renderCauseValue(driverName)} is a defineDriver store, which has no capability that answers one`,
+    fix: `database({ ${entityName}, … }, { driver: postgresDriver() })   # a none hop is one statement there; on this store, countBy() the related table by its key and leave out the rows it names`,
+    meta: { capability: 'none', driver: driverName, entity: entityName, operation },
+  });
+
 /** A declared capability with nothing behind it: refused when the driver is defined. */
 export const driverCapabilityMissing = (
   driverName: string,

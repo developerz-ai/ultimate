@@ -10,8 +10,8 @@ import { normaliseEmail } from './email';
 import { AuthError, authWriteFailed } from './errors';
 import { mfaChallengeRequired } from './mfa-challenge';
 import { assertNotHeld } from './oauth-link-rules';
-import { resolveActor } from './policy-bridge';
-import { createSession, sessionCookie } from './session';
+import { sessionCookie } from './session';
+import { openSignIn } from './sign-in-session';
 import { verificationPurpose } from './verification-purposes';
 import { consumeBound, VERIFICATION_PURPOSES, type VerificationPurpose } from './verify';
 
@@ -179,14 +179,13 @@ export async function signInWithLink(auth: Auth, input: LinkSignInInput): Promis
     throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes: [user.passwordHash] });
   }
 
-  const issued = await createSession(auth.sessions, {
-    userId: user.id,
-    ip: input.ip ?? null,
+  const { issued, actor } = await openSignIn(auth, user, {
+    ip: input.ip,
     userAgent: input.userAgent,
-    mfaSatisfied: true,
+    passwordHashes: [user.passwordHash],
   });
   return {
-    actor: resolveActor({ kind: 'user', user, session: issued.session }),
+    actor,
     session: issued.session,
     token: issued.token,
     cookie: sessionCookie(issued.token, auth.sessions.policy),

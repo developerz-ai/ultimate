@@ -17,11 +17,9 @@ export interface AuthUser {
   /** Direct grants that bypass roles. Rare; used by break-glass accounts. */
   readonly permissions: readonly string[];
   /**
-   * Capability strings this human may hold, landing on `Actor.scopes` — the field `hasScope()`
-   * reads and `permissions` is not. Without it a user actor's scopes were the hardcoded `[]`, so
-   * a scope-gated human surface (`tenancy:cross`, and every support tool built on one) was
-   * unreachable by any human and could only be reached by minting a `serviceActor`, which throws
-   * the operator's identity away. Empty for almost every account.
+   * Capability strings this human may hold, landing on `Actor.scopes`, the field `hasScope()` reads and
+   * `permissions` is not: what opens a scope-gated human surface (`tenancy:cross`, a support tool built on
+   * one) without a `serviceActor`, which throws the operator's identity away. Empty for almost every account.
    */
   readonly scopes: readonly string[];
   /**
@@ -134,6 +132,20 @@ export interface UserStore {
    */
   replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean>;
   /**
+   * Its rule for the whole second factor, and for an account that has none: write the secret AND the recovery
+   * codes only while the row still holds `expected`, `null` for none, and END every session of the user. One being
+   * stored at that moment is over with them, by a lock on the account it waits for or a stamp it is read against:
+   * nobody looks again. `goesOn` carries on: only while `goesOn.from` is live and theirs, with `goesOn.to` stored in
+   * its place. All of it in ONE atomic step, or none and `null`. Optional until the next major: without it its two
+   * callers refuse (`X_CONFIG_INVALID`).
+   */
+  replaceSecondFactor?(
+    userId: string,
+    expected: string | null,
+    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
+  ): Promise<AuthUser | null>;
+  /**
    * Remove one recovery-code hash from one user, and answer whether it was there — in ONE atomic
    * step. Single-use is a storage guarantee, exactly as `takeVerification`'s is: two concurrent
    * redemptions of one code must not both find it, which a read followed by a write lets happen.
@@ -168,6 +180,14 @@ export interface AuthSession {
   readonly ip: string | null;
   readonly userAgent: string | null;
   readonly mfaSatisfied: boolean;
+}
+
+/** One session in the place of another: `from`'s id, and the row that replaces it. */
+export interface SessionSwap {
+  readonly from: string;
+  readonly to: AuthSession;
+  /** The hash of the recovery code shown for it: nothing is written unless the row still holds it. */
+  readonly spends?: string | undefined;
 }
 
 export interface SessionPatch {
@@ -439,12 +459,9 @@ export interface AuthAdapter
   /** Reported by `Auth.adapter.name` so the driver in use is never a guess. */
   readonly name: string;
   /**
-   * Every session held by every member of one org. It spans two tables — `x_sessions` carries no
-   * `org_id` and deliberately does not gain one, because org membership lives on the user and a
-   * denormalised copy goes stale the moment somebody moves org, which makes the 03:00 sweep miss
-   * exactly the sessions it was run for. So it joins through `x_users`, which is why it sits on
-   * the full adapter rather than on `SessionStore`.
-   */
+   * Every session held by every member of one org. `x_sessions` carries no `org_id`, on purpose: a copy goes
+   * stale the moment somebody moves org, and the 03:00 sweep misses exactly the sessions it was run for. So it
+   * joins through `x_users`, and sits on the full adapter rather than on `SessionStore`. */
   deleteSessionsForOrg(orgId: string): Promise<number>;
   /**
    * Take one user out of one org: `org_id`, roles, permissions and scopes cleared, and every live api

@@ -29,6 +29,8 @@ export type S3FetchLike = (
     readonly body?: Uint8Array<ArrayBuffer> | undefined;
     /** The app-wide egress proxy (`outbound.proxy`), when this endpoint takes it. */
     readonly proxy?: string | undefined;
+    /** Bun's own `fetch` option: the body as it was sent, whatever its `Content-Encoding`. */
+    readonly decompress?: boolean | undefined;
   },
 ) => Promise<Response>;
 
@@ -293,6 +295,9 @@ export async function sendSigned(
   const response = await send(signed.url, {
     method: signed.method,
     headers: signed.headers,
+    // An object's `Content-Encoding` is the uploader's word: inflated here, 200 bytes are as many
+    // gigabytes as they name. It also asks for no coding, so nothing on the way adds one.
+    decompress: false,
     ...(proxy === undefined ? {} : { proxy }),
     // `fetch` takes an ArrayBuffer-backed view; only a view over shared memory is copied.
     ...(body === undefined

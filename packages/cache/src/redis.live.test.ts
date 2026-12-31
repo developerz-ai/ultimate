@@ -1,4 +1,4 @@
-// The only proof the lease script is Lua, and that the sorted-set commands the fake holds as state
+// The only proof the two scripts are Lua, and that the sorted-set commands the fake holds as state
 // mean the same on a real server — RESP3's `WITHSCORES` shape, `(` bounds, the prune. Every other
 // test hands `EVAL` to a fake that cannot run a script, so its body is inert text there. A real
 // server is the only thing that has an opinion about a script.
@@ -22,6 +22,8 @@ import { cacheStack, nowMs } from './tiers';
 
 /** How many seed writes are in flight at once: the seed, not the bust, is what this bounds. */
 const SEED_BATCH = 100;
+/** No subject here is the command deadline (`redis-deadline.test.ts` is): a busy machine misses 150 ms. */
+const commandTimeoutMs = 10_000;
 const url = Bun.env['TEST_REDIS_URL'];
 const hasRedis = typeof url === 'string' && url.length > 0;
 
@@ -53,7 +55,7 @@ describe.skipIf(!hasRedis)(
     };
 
     const tierOn = (client: RedisLike) =>
-      redisTier({ client, prefix: PREFIX, buildId: null, rng: () => 0 });
+      redisTier({ client, prefix: PREFIX, buildId: null, rng: () => 0, commandTimeoutMs });
 
     afterAll(async () => {
       // `KEYS` is what this package refuses to ship as an invalidation path; over a namespace this
@@ -99,6 +101,7 @@ describe.skipIf(!hasRedis)(
         prefix: PREFIX,
         buildId: null,
         rng: () => 0,
+        commandTimeoutMs,
         clock: frozenClock(nowMs(systemClock) - 3_600_000),
       });
       for (let i = 0; i < 50; i += 1) {
@@ -117,9 +120,7 @@ describe.skipIf(!hasRedis)(
       const client = raw();
       const tier = tierOn(client);
       const total = BUST_PAGE_SIZE * 2 + 3;
-      // Seeded SEED_BATCH at a time: 2,003 concurrent sets queued past the default 150 ms command
-      // deadline on a loaded runner (measured, 3 of 3 under 12 busy cores), and the seed is not
-      // the subject — the bust is, still on the tier's default settings.
+      // Seeded SEED_BATCH at a time, as an app writes: never 2,003 commands queued at once.
       for (let start = 0; start < total; start += SEED_BATCH) {
         await Promise.all(
           Array.from({ length: Math.min(SEED_BATCH, total - start) }, (_, offset) =>
@@ -198,14 +199,14 @@ describe.skipIf(!hasRedis)(
         get: (key) => client.get(key),
         set: (key, value) => client.set(key, value),
         async send(command: string, args: string[]): Promise<unknown> {
-          if (command === 'SET' && !busted) {
+          if (command === 'SET' && args[0]?.endsWith(':c:raced') === true && !busted) {
             busted = true;
             await buster.invalidateTags([tag('raced')]);
           }
           return await client.send(command, args);
         },
       };
-      const tier = redisTier({ client: racing, prefix: PREFIX, buildId: null, rng: () => 0 });
+      const tier = tierOn(racing);
 
       await tier.set('raced', 'v', { ttlMs: 60_000, tags: [tag('raced')] });
 
@@ -382,6 +383,18 @@ describe.skipIf(!hasRedis)(
           expect(pttl).toBeLessThanOrEqual(120_000);
         }
       });
+
+      // One command for all of an entity's: only a real server says it reached more than the first.
+      test('and every one an entry was built under outlives the entry', async () => {
+        const client = raw();
+        const tags = [tag('liveoutlive', '1'), tag('liveoutlive', '2')];
+        await tierOn(client).set('liveoutlive-feed', 'rows', { ttlMs: 600_000, tags });
+
+        for (const each of ['c', 'r:1', 'r:2']) {
+          const pttl = await count(client, 'PTTL', `${PREFIX}:g:{liveoutlive}:${each}`);
+          expect(pttl).toBeGreaterThan(600_000);
+        }
+      });
     });
 
     describe('a lost connection is a fast miss, then the tier answers again on its own', () => {
@@ -396,7 +409,7 @@ describe.skipIf(!hasRedis)(
         }
       };
 
-      test('CLIENT KILL: the read is its load inside 50 ms, recorded, and the next one hits', async () => {
+      test('CLIENT KILL: the read is its load at once, recorded, and the next one hits', async () => {
         const failures: CacheTierFailureEvent[] = [];
         const off = subscribe('cache.tier_failure', (event) => void failures.push(event.payload));
         // core's client, the one the tier takes when none is handed in, on a path of its own. It is
@@ -412,9 +425,9 @@ describe.skipIf(!hasRedis)(
           await until(() => !client.connected, 2_000);
 
           const stack = cacheStack([tier]);
-          const started = performance.now();
           expect(await stack.read('outage-feed', () => Promise.resolve('loaded'))).toBe('loaded');
-          expect(performance.now() - started).toBeLessThan(50);
+          // Refused by the client, so nothing was queued for the reconnect and the tier's own deadline
+          // did not have to end it: that would be its message here. Never a time a loaded machine misses.
           expect(failures[0]?.message).toContain('offline queue is disabled');
 
           await until(

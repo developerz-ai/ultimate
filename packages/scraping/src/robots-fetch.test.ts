@@ -52,6 +52,24 @@ describe('unit · the default robots.txt read', () => {
     expect(await pending).toEqual({ unreachable: 'cancelled' });
   });
 
+  test('a redirect to a bucket is no robots.txt, and never handed to fetch', async () => {
+    const asked: string[] = [];
+    const read = robotsFetcher({
+      allowHosts: ['shop.test', 'acme-private'],
+      fetch: (url) => {
+        asked.push(url);
+        return Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: 's3://acme-private/robots.txt' },
+          }),
+        );
+      },
+    });
+    expect(await read('https://shop.test/robots.txt')).toBeUndefined();
+    expect(asked).toEqual(['https://shop.test/robots.txt']);
+  });
+
   test('a robots.txt past the cap is abandoned, never held in full', async () => {
     let pulled = 0;
     const oversized = new ReadableStream<Uint8Array>({

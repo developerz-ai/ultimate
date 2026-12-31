@@ -211,6 +211,55 @@ export const orgDigests = cronJob({
 | `crossTenant()` around the LIST only | the enqueues need none: the cron job's actor has no org, so there is nothing for the payload's org to contradict |
 | `tenant: ({ orgId }) => orgId` on the child | each row is queued under the org its payload names and `executeJob` installs that org's actor: every read and write in `sendDigest` is scoped to it, and two orgs' identical keys are two jobs |
 
+### Waiting for them: `jobBatch()`
+
+A line of a job's body that sends one `child` job per input, parks the run until the last of them has
+ended, and answers how. `As of 2026-12`.
+
+```ts
+import { job, jobBatch, t } from '@ultimat3/jobs';
+
+declare function tellOps(text: string): Promise<void>;
+/** The app's own `UltimateError`, its code registered. */
+declare const HostDown: new (at: { host: string; status: number }) => Error;
+
+export const pollHost = job({
+  input: t.object({ host: t.string }),
+  tenant: 'none',
+  idempotencyKey: ({ host }) => `poll:${host}`,
+  retry: { attempts: 3 },
+  run: async ({ input }) => {
+    const { ok, status } = await fetch(`https://${input.host}/healthz`);
+    // `fetch` rejects on no answer, never on a bad one: returned, a 503 is a host that is well.
+    if (!ok) throw new HostDown({ host: input.host, status });
+  },
+});
+
+export const pollFleet = job({
+  input: t.object({ hosts: t.array(t.string) }),
+  tenant: 'none',
+  idempotencyKey: ({ hosts }) => `fleet:${hosts.join()}`,
+  retry: { attempts: 3 },
+  async run({ input, step }) {
+    const polled = await jobBatch('hosts', pollHost, () => input.hosts.map((host) => ({ host })));
+    if (polled.failed > 0) {
+      const which = polled.failures.map((one) => one.key).join(', ');
+      await step.run('tell', () => tellOps(`${polled.failed} of ${polled.total} down: ${which}`));
+    }
+  },
+});
+```
+
+| Piece | What it is |
+|---|---|
+| `<name>:enqueue` | the step that sends. The whole list, each child with its id, is on its record before the first goes out (`steps-draft.ts`), and `inputs` is asked once. What a statement of 1,000 was answered for leaves the list for its ids before the next goes out, and a replay sends the rest: no child is sent twice, not one that has finished and been deleted either, and none is forgotten. A child another caller has queued stands in it by that job's id, looked up before the send (`JobDriver.holderIds`). What cannot be waited for is refused before one is sent: a list past 32 MiB, ids past `stepOutputMax`, a batch with the parent itself in it, one of these names taken by a step before it. `--from-step <name>:enqueue` drops the list, so it is made and sent anew |
+| `<name>` | the wait: one step record however often it looks. Each look is one `JobDriver.tally` (a read, on Redis one for every 1,000 ids), after 1 s and then after a tenth of the batch's age, `BATCH_LOOK_MAX_MS` (5 min) at most, or the parent's `eventPoll` where that is shorter. A child that waits behind a cancelled run of its key has no row yet, and is asked for by `JobDriver.behind` |
+| `JobBatchResult` | `total`, `completed`, `failed`, `cancelled`, `unfinished`, `gone`, `failures` (`JobEnding`: `id`, `key`, `state`, `error`), the first `JOB_TALLY_ENDINGS` (50) |
+
+The children are asked and never count themselves: a cancel, a lease that lapsed on the last attempt and
+a worker of an older release all end a row, and none of them could be trusted to tell a counter. Every
+rule: [Jobs](https://github.com/developerz-ai/ultimate/wiki/Jobs-And-Workflows#a-batch-of-jobs--jobbatch).
+
 ## The export name is the job's name
 
 ```ts
@@ -1390,6 +1439,7 @@ half the margin later. A manual `stop()` aborts nothing: it waits for the work i
 | the same, on a job declaring `retry.deadLetter: false` | `dropped` — the row is `failed` | yes | `failed` |
 | the worker's drain (`X_DRAINING` on `ctx.signal`) | `interrupted` | **no** | not counted |
 | a cancel, once the run's completed steps are undone | `interrupted`, with `cancelled: true` beside it — the row is `cancelled` | — | not counted |
+| a cancel, and the body then throwing or returning | what that would have come to, with `cancelled: true` beside it — no dead letter, no retry, nothing reported. With steps to undo it is `turnedRound: true`: the row is back in the queue, and the attempt that undoes them says `cancelled`. On a driver with no `introspect` (Redis) nothing tells a cancel from a lost lease: the attempt counts as what the body came to, and its line is `jobs.settle.unowned` | — | not counted |
 | `whenBusy: 'fail'` over a busy concurrency key — the body never started | `refused` | **no** | `failed` |
 
 Three ceilings, declared on the job and nowhere else (`As of 2026-08` — `stepTimeout` and
@@ -1844,7 +1894,13 @@ failures does not retry in lockstep.
 Exhausted jobs are dead-lettered, never dropped: `x jobs retry <id>`. Only a finished job — dead,
 cancelled, failed or done — can be requeued: a live one is `X_JOB_NOT_REQUEUEABLE` (requeueing a
 running job used to run it twice), and one whose idempotency key a live job now holds is
-`X_JOB_DUPLICATE`. `--from-step <name>` drops that step and every step that started after it.
+`X_JOB_DUPLICATE`. `--from-step <name>` drops that step and every step that started after it; one that
+started in its very millisecond is not known to be later, and stays.
+
+A run whose steps were undone (`compensates: true`) never replays one of them as if it stood: a
+cancelled run goes forward from the first step its cancel undid, and `--from-step` takes every undone
+step along whichever one is named (`requeue-steps.ts`). A failed one retried plainly goes on undoing. From
+an undo itself (`compensate:<name>`) there is no retry, `X_JOB_NOT_REQUEUEABLE`: it would refund twice.
 
 ```
 retrySchedule({ attempts: 5, backoff: 'exponential', delay: 1000 })
@@ -2261,9 +2317,10 @@ export const syncAccountWatched = job({
 | Guarantee | Stated plainly |
 |---|---|
 | when | AFTER the row is settled, by the worker whose settle landed, under the job's declared tenant; `settled.ctx` is that context |
-| how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the optional `settleReplay` projection beside it (`x_jobs.settle_result`, erased once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, its last failed try too. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. An operator's `x jobs retry` before that re-drive drops the lost hook with the old run: only the ending after it is told. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
+| how often | **at least once** per ending a worker settles, across a crash, a completion included: the settle records the debt in its own write (`x_jobs.settle_owed`) and the optional `settleReplay` projection beside it (`x_jobs.settle_result`, erased once the hook returns) — the claim too, for a row it settles itself (a final-attempt burial, an expiry), named by `ClaimOptions.settleOwed` (`burialPolicy()`); the hook's return pays it, and so does the leader's own telling, however it ends. A debt older than `onSettledTimeout` × 3 (`SETTLE_GRACE_FACTOR`) is a dead worker's: the scheduler leader re-drives it, ≤ 50 a pass, every minute after a find and every 5 min after none, with `redriven: true, reason: 'lost'`. An operator's `x jobs retry` before that re-drive drops the lost hook with the old run: only the ending after it is told. A pass starts no hook it could not finish inside the grace its take bought (`onSettledTimeout` × 2 into the pass) and stops between rows once its node stops leading or drains — a drain hands the lock back first; the rest stay owed for the next pass. Every driver records it; a custom driver without `settleDebt` runs the hook at most once |
 | inside one process | `ON_SETTLED_ATTEMPTS` (3) tries, back to back. A hook that threw halfway is run again from the top, so write it idempotent |
-| a hook that keeps throwing | logged `jobs.on-settled.failed` and reported as `X_JOB_ON_SETTLED_FAILED`. The row, the outcome, the counters and `JobExecution` are untouched |
+| a hook cut off by `onSettledTimeout` | logged `jobs.on-settled.failed` (`again: false`), reported as an `error`, and paid: it may still be at work, and a second telling would run beside it |
+| a hook that threw on every try | logged `jobs.on-settled.failed` (`again: true`), reported as `X_JOB_ON_SETTLED_FAILED` at `warning`, and left owed: the leader tells it once more past the grace, `redriven: true`. That failing too is an `error`, and the debt is paid. The row, the outcome, the counters and `JobExecution` are untouched |
 | `result` | the live hook and `JobExecution.result` receive the body's original return. With `redriven: true`, the result is the optional `settleReplay` projection. Without a valid stored projection it is `undefined`. When the stored input no longer parses, the scheduler reports and clears the completed debt without calling the hook |
 | idempotency | every hook, a value-returning completion's included: any ending may be told twice — a re-drive after a crash, a retried try. Key the write on `jobId` / `runId` (an upsert, an idempotency key on the outbound call) so a second telling changes nothing. What needs the body's own live values is recorded by the BODY, inside a `step.run`; the hook is for a notification, a status column, a usage line |
 
@@ -2426,4 +2483,6 @@ Tier 3. Imports `@ultimat3/core`, `@ultimat3/schema`, `@ultimat3/entity`,
 | `ON_SETTLED_TIMEOUT_MS` | 30,000: the `onSettled` ceiling across every try unless the job declares `onSettledTimeout` |
 | `SETTLE_GRACE_FACTOR` | 3: an `onSettled` debt older than this many `onSettledTimeout`s is a dead worker's, re-driven by the scheduler leader |
 | `SETTLE_REDRIVE_INTERVAL_MS` / `SETTLE_REDRIVE_IDLE_INTERVAL_MS` | 60,000 / 300,000: how often the leader asks for lost debts after a pass that found some / none |
+| `jobBatch`, `JobBatchOptions`, `JobBatchResult`, `BATCH_LOOK_MAX_MS` | [a batch](#waiting-for-them-jobbatch) |
+| `JobTally`, `JobEnding` (types), `JOB_TALLY_ENDINGS` | what became of a set of jobs, `JobDriver.tally`'s answer. Optional on a driver of your own; without it `jobBatch` refuses. Without `JobDriver.holderIds`, optional too, it learns only from the send which jobs were queued already |
 | `SettleDebt`, `SettleDebtJob` (types) | the `onSettled` debt a driver records (`JobDriver.settleDebt`) and the job a take reads |

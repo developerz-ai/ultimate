@@ -164,13 +164,21 @@ export interface LanguageRange {
 const Q_VALUE = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 
 /**
+ * How many ranges of one header are read. A browser sends a handful; the header is the client's, and
+ * each range is matched against every supported locale on every request: 16 KB of `qq,` held the
+ * event loop for 60 ms before the request had an actor or a limit.
+ */
+export const MAX_LANGUAGE_RANGES = 50;
+
+/**
  * Parse `Accept-Language: en-GB,en;q=0.9,fr-CH;q=0.8,*;q=0.5` into ranges sorted by
- * quality descending, ties resolved by header order (stable sort).
+ * quality descending, ties resolved by header order (stable sort). The first `MAX_LANGUAGE_RANGES`
+ * of them: the rest is not read.
  */
 export function parseAcceptLanguage(header?: string | null): LanguageRange[] {
   if (!header) return [];
   const ranges: LanguageRange[] = [];
-  for (const part of header.split(',')) {
+  for (const part of header.split(',', MAX_LANGUAGE_RANGES)) {
     const [rawTag, ...params] = part.trim().split(';');
     const tag = rawTag?.trim();
     if (!tag) continue;

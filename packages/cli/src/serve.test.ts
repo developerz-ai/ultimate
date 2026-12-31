@@ -73,7 +73,7 @@ test('a PORT that is not a port fails the boot instead of silently becoming 3000
   for (const value of ['80abc', 'auto', '70000', '-1', '3000.5']) {
     const thrown: ThrownShape = thrownBy(() => portFromEnv({ PORT: value }));
     expect(thrown.code).toBe('X_PORT_INVALID');
-    expect(thrown.cause).toContain(value);
+    expect(thrown.cause).toStartWith(`PORT holds a value of ${value.length} characters `);
   }
 });
 
@@ -86,7 +86,7 @@ test('METRICS_PORT is its own knob, so moving the app port does not move the scr
 test('a METRICS_PORT that is not a port names ITSELF, or the fix line edits the wrong var', () => {
   const thrown: ThrownShape = thrownBy(() => metricsPortFromEnv({ METRICS_PORT: 'auto' }));
   expect(thrown.code).toBe('X_PORT_INVALID');
-  expect(thrown.cause).toContain('METRICS_PORT="auto"');
+  expect(thrown.cause).toStartWith('METRICS_PORT holds ');
   expect(thrown.fix).toContain('METRICS_PORT=9090');
 });
 

@@ -15,13 +15,15 @@ import {
   ROLES,
   renderFixShellArg,
   sentryErrorReporter,
+  tryResolveEnvironment,
   UltimateError,
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
-import { PortInvalidError, RoleUnknownError } from './errors';
+import { RoleUnknownError } from './errors';
 import { DEFAULT_METRICS_PORT } from './metrics-endpoint';
 import type { WebBinding } from './role-start';
 import type { Env } from './runtime-bindings';
+import { quoteArg } from './shell-quote';
 
 export const DEFAULT_PORT = 3000;
 
@@ -101,6 +103,39 @@ export function assertRoleDeclared(role: Role, config: AppConfig | undefined): v
 }
 
 /**
+ * Every PaaS injects `PORT` and expects the process to bind exactly it. Defaulting past a value
+ * that will not parse is how a deploy comes up on 3000, fails the platform's health probe, and
+ * reports nothing an operator can act on.
+ */
+export class PortInvalidError extends UltimateError {
+  /** `name` so the scrape port reports itself; the code stays one, because the fault is one. */
+  constructor(input: {
+    value: string;
+    name?: string;
+    /** An `x` command on a checkout, where an env file holds the value and no container is run. */
+    local?: boolean;
+  }) {
+    const name = input.name ?? 'PORT';
+    const example = quoteArg(`${name}=${name === 'PORT' ? 3000 : 9090}`);
+    super({
+      code: 'X_PORT_INVALID',
+      // Never the value: what was pasted there by mistake may be a secret, and a log keeps this.
+      cause: `${name} holds a value of ${input.value.length} characters that is not a TCP port number between 0 and 65535`,
+      fix:
+        input.local === true
+          ? `grep -Hno -e ${quoteArg(`^${name}=`)} .env*   # write a port there, ${example} say; in none of them, your shell has it: unset ${name}`
+          : `docker run -e ${example} my-app:latest`,
+    });
+  }
+}
+
+/** A checkout names development or test, or nothing; the image names production. */
+const isCheckout = (env: Env): boolean => {
+  const environment = tryResolveEnvironment({ env });
+  return environment === 'development' || environment === 'test';
+};
+
+/**
  * `Number.parseInt` would read `80abc` as 80, and `Number` reads `0x1F90` as 8080 and `8e3` as
  * 8000, so the whole string has to be decimal digits — a port spelled any other way is a deploy
  * that binds somewhere nobody wrote down.
@@ -110,7 +145,7 @@ function portValue(env: Env, name: string, fallback: number): number {
   if (raw === undefined || raw.trim().length === 0) return fallback;
   const port = Number(raw.trim());
   if (!/^\d+$/.test(raw.trim()) || !Number.isInteger(port) || port < 0 || port > 65_535)
-    throw new PortInvalidError({ value: raw, name });
+    throw new PortInvalidError({ value: raw, name, local: isCheckout(env) });
   return port;
 }
 

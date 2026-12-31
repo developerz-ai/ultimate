@@ -43,6 +43,9 @@ import {
  * a semi-join and, at a 1,000-row batch, hashes the whole of `x_jobs` for it; the lateral form is one
  * `x_jobs_run_idx` lookup per deleted run (EXPLAIN, 63,000 rows, 2026-10-17).
  *
+ * The steps go by an ARRAY of the batch's runs: joined to them, the planner read the whole of
+ * `x_job_steps` for 500 runs (448,000 rows, 125 ms a batch, 2026-12-30), and by the array its key.
+ *
  * Each branch is a KEYSET walk, the claim's shape: it seeks from `$4` (done) / `$5` (ended), the
  * newest `updated_at` the previous batch deleted from it, answered back as `done_after` /
  * `ended_after`. A delete leaves its index entry until vacuum, and while any snapshot older than the
@@ -92,8 +95,9 @@ with done_rows as (
    ) standing
 ), steps as (
   delete from x_job_steps s
-   where s.run_id in (select run_id from gone)
-     and s.run_id not in (select run_id from held)
+   where s.run_id = any(array(
+     select run_id from gone where run_id not in (select run_id from held)
+   ))
 )
 select (select count(*) from gone)::int as removed,
        (select coalesce(json_agg(run_id), '[]'::json) from held)::text as held,

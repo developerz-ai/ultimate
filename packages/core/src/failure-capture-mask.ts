@@ -3,6 +3,7 @@
 // `REDACTED` and LISTED by path, so `x repro` can say which fields it had to invent.
 
 import { isRedactedKey } from './logger';
+import { describeBytes, INVALID_DATE } from './logger-redact';
 import {
   appendRedactionPath,
   EMPTY_REDACTION_PATH,
@@ -39,8 +40,15 @@ function walk(
     if (kept === REDACTED) masked.push(at === '' ? '(the value)' : at);
     return kept;
   }
+  // JSON-safe is the promise: a bundle holding a bigint could not be stored at all, and an invalid
+  // Date threw out of the read being recorded, a 500 only a captured request answered.
+  if (typeof value === 'bigint') return walk(String(value), at, path, depth, masked);
   if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Date) return walk(value.toISOString(), at, path, depth, masked);
+  if (value instanceof Date) {
+    const text = Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
+    return walk(text, at, path, depth, masked);
+  }
+  if (ArrayBuffer.isView(value)) return walk(describeBytes(value), at, path, depth, masked);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
   if (Array.isArray(value)) {
     return value.map((entry, index) =>

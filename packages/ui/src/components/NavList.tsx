@@ -43,15 +43,13 @@ const isGroup = (entry: NavListEntry): entry is NavListGroup => 'items' in entry
 
 export function NavList(props: NavListProps): JSX.Element {
   const base = useId('nav-group');
-  const links = props.items.flatMap((entry) => (isGroup(entry) ? entry.items : [entry]));
-  const current = links[currentOf(links, props.currentHref)];
 
-  const link = (item: NavListLink): JSX.Element => (
+  const link = (item: NavListLink, current: boolean): JSX.Element => (
     <li>
       <a
         class={styles['link']}
         href={linkTarget(item.href).href}
-        aria-current={item === current ? 'page' : undefined}
+        aria-current={current ? 'page' : undefined}
       >
         {item.icon === undefined ? null : <span class={styles['icon']}>{item.icon}</span>}
         <span class={styles['label']}>{item.label}</span>
@@ -60,36 +58,44 @@ export function NavList(props: NavListProps): JSX.Element {
     </li>
   );
 
-  return (
-    <ul class={cx(styles['list'], props.class)}>
-      {props.items.map((entry, index) => {
-        if (!isGroup(entry)) return link(entry);
-        const headingId = `${base}-${index}`;
-        const list = (
-          <ul class={styles['list']} aria-labelledby={headingId}>
-            {entry.items.map(link)}
-          </ul>
-        );
-        return (
-          <li class={styles['group']}>
-            {entry.collapsible === true ? (
-              <details
-                open={current !== undefined && entry.items.includes(current) ? true : undefined}
-              >
-                <summary class={styles['heading']} id={headingId}>
-                  {entry.label}
-                </summary>
-                {list}
-              </details>
-            ) : (
-              <p class={styles['heading']} id={headingId}>
+  /**
+   * One read of the list draws all of it, and the current link is a PLACE in that read. Found in one
+   * read and looked for in another it was never there: in an island an inline list is new objects
+   * each time it is asked for, and no link of it was marked.
+   */
+  const drawn = (entries: readonly NavListEntry[]): JSX.Element => {
+    const links = entries.flatMap((entry) => (isGroup(entry) ? entry.items : [entry]));
+    const current = currentOf(links, props.currentHref);
+    let next = 0;
+    return entries.map((entry, index) => {
+      const first = next;
+      next += isGroup(entry) ? entry.items.length : 1;
+      if (!isGroup(entry)) return link(entry, first === current);
+      const headingId = `${base}-${index}`;
+      const list = (
+        <ul class={styles['list']} aria-labelledby={headingId}>
+          {entry.items.map((item, at) => link(item, first + at === current))}
+        </ul>
+      );
+      return (
+        <li class={styles['group']}>
+          {entry.collapsible === true ? (
+            <details open={current >= first && current < next ? true : undefined}>
+              <summary class={styles['heading']} id={headingId}>
                 {entry.label}
-              </p>
-            )}
-            {entry.collapsible === true ? null : list}
-          </li>
-        );
-      })}
-    </ul>
-  );
+              </summary>
+              {list}
+            </details>
+          ) : (
+            <p class={styles['heading']} id={headingId}>
+              {entry.label}
+            </p>
+          )}
+          {entry.collapsible === true ? null : list}
+        </li>
+      );
+    });
+  };
+
+  return <ul class={cx(styles['list'], props.class)}>{drawn(props.items)}</ul>;
 }

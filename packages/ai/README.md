@@ -200,8 +200,8 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
   if (chunk.type === 'text') process.stdout.write(chunk.text);
   if (chunk.type !== 'done') continue;
   debit(chunk.result.cost);   // real usage, not the estimate
-  // Here and not at the `tool-call` chunk: a refusal or a cut may still follow that one, and the
-  // calls that did arrive are then part of a turn the model never finished.
+  // The reason first: a refused or cut turn still lists the calls that arrived whole, and they are
+  // part of a turn the model never finished.
   const { stopReason } = chunk.result;
   if (stopReason === 'refusal' || isTruncated(stopReason)) break;
   for (const call of chunk.result.toolCalls) await runLlmToolCall(tools, call, actor);
@@ -210,9 +210,9 @@ for await (const chunk of ai.stream({ messages, maxTokens: 64_000 })) {
 
 | Rule | Why |
 |---|---|
-| A `tool-call` chunk arrives whole | `input_json_delta` fragments are not arguments until the block closes |
-| A refusal may follow a `tool-call` chunk | a classifier stops a stream wherever it stands, and `done` then says `stopReason: 'refusal'` with its `stopDetails`; a call cut in the middle is dropped. Hold a tool that changes anything until `done` |
-| A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: a call before the cut arrives whole, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
+| A `tool-call` chunk is a whole call of a turn that stands | it comes just before `done`, once the provider has read the end of the turn: a connection lost before that, a refusal, a cut at a ceiling or an answer the API takes back (`schema_enforcement_failed`) hands over none. Both wires, `As of 2026-12` |
+| `done` still lists the calls of a turn that was refused or cut | a classifier stops a stream wherever it stands: `stopReason: 'refusal'` with its `stopDetails`, and in `toolCalls` those that arrived whole. Read the reason before you run one |
+| A turn cut at a ceiling runs none of its calls | `isTruncated(stopReason)` is `max_tokens` and `model_context_window_exceeded`: `toolCalls` lists a call that was whole before the cut, and what the model meant to ask beside it does not. `agent()` refuses such a turn (`X_LLM_TRUNCATED`) before a tool runs |
 | `thinking` chunks never join `text` | concatenating every chunk must not ship the reasoning to the user |
 | An answer that came with thinking carries `GenerateResult.turn` | the assistant message to replay: its blocks as they were said, and the thinking (signatures included) on `AiMessage.thinking`. Put it in `messages` unedited, with everything before it unchanged, or leave `thinking` off all of them. Only `anthropicProvider()` makes it and sends it back, and only for the model, system prompt and tools it was written under; an `agent()` stores it in its transcript and drops it when it compacts |
 | A stream cut before `message_stop` **throws** | a truncated answer reporting `end_turn` is wrong with no signal |
@@ -588,6 +588,20 @@ export async function review(ctx: Ctx, input: { postId: string }) {
 }
 ```
 
+The event also carries `appended`, the messages this turn added as the model reads them (redacted,
+cut), for a live view or a table of your own.
+
+### A tool answered later
+
+`inProcessTool({ name, description, input, defer: true })` has no `execute`. A call to it ends the run
+as `X_AGENT_PARKED`: the turn's other calls ran, and nothing is left waiting in this process.
+`parkedOf(error)` → `{ transcript, pending: [{ id, name, input }] }`, plain JSON to store, `input` as the
+tool's schema parsed it; when the answer arrives, `agent.continue(input, { transcript, toolResults: [{ toolUseId: id, content }] })`.
+One answer per pending call, all at once; any other id is `X_AGENT_TRANSCRIPT_INVALID` before a
+provider is asked. The transcript is signed and re-sent byte for byte. A plain call parks too and
+keeps no handle: use `.run()`, or read `pending` in `onCheckpoint`.
+[Agents → A tool answered later](https://github.com/developerz-ai/ultimate/wiki/Agents#a-tool-answered-later-defer).
+
 ### Auto-compaction
 
 ```ts
@@ -706,7 +720,8 @@ provider is built.
 
 Usage: the chat-completions reader takes `prompt_tokens_details.cached_tokens` and
 `.cache_write_tokens` out of `prompt_tokens` (which includes both) and reports them as
-`cacheReadTokens` / `cacheWriteTokens`; a missing field is zero. `costOf` prices them at the model
+`cacheReadTokens` / `cacheWriteTokens`; a missing field is zero, and `usage.unreported` names it, so a
+`0` nobody stated is told from "no hit" on both wires and in every total. `costOf` prices them at the model
 row's `cacheReadPerMillion` / `cacheWritePerMillion` (absent: 0.1x / 1.25x input). A token budget
 counts all four counters, one token each. The gateway's pre-flight estimate prices the prompt as a
 write only when a provider serving the model would mark it (`Provider.marksPromptCache`), at the
@@ -1303,8 +1318,9 @@ gateway itself was backing off and trying again. `retry: "retry-after"` with
 `meta.retryAfterSeconds` only when the host named the wait: a `Retry-After` header on a retryable
 status, and, once the gateway gave up, one from every provider it asked (the soonest is reported).
 The half of the code that is NOT transient — no configured provider serves the model — carries a
-per-instance `terminal`, because that one is an `app.config.ts` edit. Every other code keeps core's
-fail-closed `terminal` default.
+per-instance `terminal`, because that one is an `app.config.ts` edit. `X_AI_PROVIDER_UNEXPECTED` is
+`terminal` for a schema missed twice and `retryable`, per instance, for a finish reason nobody knows.
+Every other code keeps core's fail-closed `terminal` default.
 
 | Code | Meaning |
 |---|---|
@@ -1315,6 +1331,9 @@ fail-closed `terminal` default.
 | `X_AI_MODEL_UNKNOWN` | a model id nothing called `registerModel` for; names the registered set |
 | `X_AI_CONTENT_UNSUPPORTED` | an image or document block the role, the model's `input` row or the wire format cannot take; names which, refused before the socket |
 | `X_AI_PROMPT_SECRET` | `vars()` returned a `Secret`, which would render `[redacted]` into the prompt |
+| `X_AGENT_PARKED` | an `agent()` called a deferred tool and ended to wait for its answer (`parkedOf(error)`) |
+| `X_AI_PROVIDER_UNEXPECTED` | a provider ended a turn for a reason that left no usable answer (`meta.reason`) — a strict tool call that broke its schema twice, or a finish reason nobody knows |
+| `X_LLM_TRUNCATED` | an answer was cut off at `maxTokens`, or by a full context window; the cause says which |
 | `X_LLM_OUTPUT_INVALID` | the model failed its `output` schema on the answer and on the repair turn |
 | `X_LLM_STREAM_INVALID` | a streamed answer failed its schema, and a stream cannot take a repair turn |
 | `X_AGENT_MAX_TURNS` | an `agent()` used every turn without answering |
@@ -1330,7 +1349,8 @@ fail-closed `terminal` default.
 | `X_VECTOR_UNSCOPED` | a store with no tenant bound was read or written inside a request, for any actor; `scope: UNSCOPED` is the named opt-out |
 | `X_NOT_IMPLEMENTED` | a remote driver with no key or transport; the fix names the env var |
 
-A failure thrown after a provider call was started carries what the run was billed on `meta.billed` (`billedOf(error)` → `{ usage, cost, calls, unsettled }`); `unsettled` counts the calls whose bill cannot be known. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
+A failure thrown after a provider call was started carries what the run was billed on `meta.billed` (`billedOf(error)` → `{ usage, cost, calls, unsettled }`); `cost` is in cents, or exact with a `scale` once
+spend from beneath the run is in it, so read the two together; `unsettled` counts the calls whose bill cannot be known. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
 
 ### Error classes
 
@@ -1342,6 +1362,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `AgentContextExhaustedError` | `X_AGENT_CONTEXT_EXHAUSTED` | `src/agent-errors.ts` |
 | `AgentDeadlineError` | `X_AGENT_DEADLINE` | `src/agent-errors.ts` |
 | `AgentMaxTurnsError` | `X_AGENT_MAX_TURNS` | `src/errors.ts` |
+| `AgentParkedError` | `X_AGENT_PARKED` | `src/agent-errors.ts` |
 | `AgentToolLoopError` | `X_AGENT_TOOL_LOOP` | `src/agent-errors.ts` |
 | `AgentToolUndeclaredError` | `X_AGENT_TOOL_UNDECLARED` | `src/agent-errors.ts` |
 | `AgentTranscriptInvalidError` | `X_AGENT_TRANSCRIPT_INVALID` | `src/agent-errors.ts` |
@@ -1349,6 +1370,7 @@ a job boundary the class is gone and the `code` is what survives — match on th
 | `AiBudgetExceededError` | `X_AI_BUDGET_EXCEEDED` | `src/errors.ts` |
 | `AiContentUnsupportedError` | `X_AI_CONTENT_UNSUPPORTED` | `src/content-errors.ts` |
 | `AiProviderUnavailableError` | `X_AI_PROVIDER_UNAVAILABLE` | `src/errors.ts` |
+| `AiProviderUnexpectedError` | `X_AI_PROVIDER_UNEXPECTED` | `src/answer-errors.ts` |
 | `AiRequestInvalidError` | `X_AI_REQUEST_INVALID` | `src/errors.ts` |
 | `AiTransportError` | `X_AI_PROVIDER_UNAVAILABLE` | `src/errors.ts` |
 | `EmbedderDimMismatchError` | `X_VECTOR_DIM_MISMATCH` | `src/errors.ts` |

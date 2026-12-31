@@ -37,9 +37,16 @@ const HELD_IN_33_1 = [
   'a row the claim buries or expires owes onSettled when settleOwed names its job',
 ];
 
+/** On members no driver had by then: nobody's proof can break by them, so they are red at once. */
+const ON_A_NEW_MEMBER = [
+  'holderIds names, in order, the row each request would meet: by its own id, else its key; it adds none',
+  'holderIds names no run a cancel is undoing for its key: an enqueue of it runs after that one',
+  'behind names those of the ids that wait for a run a cancel is undoing, until each has a row',
+];
+
 test('every check added since the last major is marked as one', () => {
   const held = JOB_DRIVER_CHECKS.filter((check) => check.addedInMinor !== true);
-  expect(held.map((check) => check.name)).toEqual(HELD_IN_33_1);
+  expect(held.map((check) => check.name)).toEqual([...HELD_IN_33_1, ...ON_A_NEW_MEMBER]);
 });
 
 describe('a driver written before the rule', () => {

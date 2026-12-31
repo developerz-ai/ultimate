@@ -5,7 +5,12 @@
 import type { Action, InvokeOptions } from '@ultimat3/action';
 import { asyncContext } from '@ultimat3/core';
 import type { InferInput, InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
-import type { AgentAction, AgentContinuation, AgentRun } from './agent-continue';
+import type {
+  AgentAction,
+  AgentContinuation,
+  AgentRun,
+  AgentToolContinuation,
+} from './agent-continue';
 import { AgentTranscriptInvalidError } from './agent-errors';
 
 /** One `.run()` / `.continue()` in flight: what to resume from, and where the loop leaves its run. */
@@ -17,7 +22,7 @@ export interface AgentSession {
    */
   readonly owner: object;
   claimed: boolean;
-  readonly resume: AgentContinuation | undefined;
+  readonly resume: AgentContinuation | AgentToolContinuation | undefined;
   finished: Omit<AgentRun<unknown>, 'output'> | undefined;
 }
 
@@ -44,7 +49,7 @@ export function sessionCalls<TInput extends StandardSchemaV1, TOutput extends St
 ): Pick<AgentAction<TInput, TOutput>, 'run' | 'continue'> {
   const invoke = async (
     input: InferInput<TInput>,
-    resume: AgentContinuation | undefined,
+    resume: AgentContinuation | AgentToolContinuation | undefined,
     opts: InvokeOptions | undefined,
   ): Promise<AgentRun<InferOutput<TOutput>>> => {
     const session: AgentSession = { owner, claimed: false, resume, finished: undefined };

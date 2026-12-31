@@ -15,12 +15,11 @@ name: deploy-docs-site
 # filters on completion, never on the verdict — and by nothing else: never a push, a pull request
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
-# commit ci judged, and publishes only when a path the site is built from changed since the last
-# green run of this workflow, whose commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`);
-# every doubt publishes.
+# commit ci judged, and publishes it only when that is the newest ci passed; an older one is skipped,
+# for the newer has it in it. A deploy that ended red is run again by hand (`gh run rerun <id>`), or put
+# right by the next commit.
 #
-# BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
-# dispatch always publishes. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
+# BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
 # #164/#165, actions/cache-poisoning/poisonable-step): a dispatch runs this workflow in the
 # dispatched ref's own context, with that branch's cache scope writable, and the job below checks
 # out a commit and runs its code. Under `workflow_run` alone the commit is one ci judged on main,
@@ -37,17 +36,23 @@ on:
     types: [completed]
     branches: [main]
 
-# One deployment at a time, and never cancel one mid-flight: Pages takes the newest artifact.
+# One deployment at a time, whatever started ci, and never cancel one mid-flight.
 concurrency:
-  # Keyed on what triggered ci: a scheduled ci run, every job here skipped, must never replace a
-  # push's deploy pending in the group.
-  group: deploy-docs-site-${{ github.event.workflow_run.event }}
+  group: deploy-docs-site
   cancel-in-progress: false
+  # Every run waits its turn. By default one may wait and the next to arrive replaces it, so an older
+  # commit's run, or a scheduled one with nothing to do, would drop the newest commit's.
+  queue: max
 
 permissions:
   contents: read
   # Read-only, to read the app gate's verdict on the commit this run publishes.
   checks: read
+
+env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
 
 jobs:
   # No gate run here: ci.yml's `reference-app-verify (dummy/docs-site)` already built and gated
@@ -122,39 +127,32 @@ jobs:
           echo "::error::${CHECK} concluded '${conclusion:-no verdict}' for ${SHA} (${REUSED_BY}: '${reused:-no verdict}') — not publishing."
           exit 1
 
-      # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
-      # the default branch's cache scope can write, into the job whose artifact Pages publishes.
-      # No cache here at all — deploy-social-demo.yml's rule. `deploy-due.ts` imports nothing.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      # Did anything the site is built from change since the last green publish? Fail-open: every
-      # `gh` failure is "no baseline" or "no comparison", and both publish.
-      - name: does a path the site is built from differ from the last publish
+      # ci runs end in any order, so an older commit's deploy may start after the newer one's. Asked
+      # inside the group: one that turns green after this answer waits its turn, and is published next.
+      # `deploy` asks again (`*due`, below).
+      - &due
+        name: the newest commit of main that ci passed
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.on-main.outputs.sha }}
-          EVENT: ${{ github.event.workflow_run.event }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          set -uo pipefail
-          if [ "$EVENT" = workflow_dispatch ]; then
-            echo "a dispatched ci run always publishes"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-docs-site.yml --branch main \
-            --status success --limit 20 --json displayTitle \
-            --jq '[.[].displayTitle | capture("(?<sha>[0-9a-f]{40})$").sha][0] // empty' || true)"
-          compare="$RUNNER_TEMP/compare.json"
-          if [ -n "$base" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${SHA}" \
-              --jq '{status, files: [.files[]? | .filename, (.previous_filename // empty)]}' > "$compare" || rm -f "$compare"
-          fi
-          bun run scripts/lib/ci/deploy-due.ts --app docs "$compare" > "$RUNNER_TEMP/due.json"
-          echo "last publish: ${base:-none}; $(jq -r '.summary' "$RUNNER_TEMP/due.json")"
-          jq -r '.data.shipped[:20][] | "  " + .' "$RUNNER_TEMP/due.json"
-          echo "due=$(jq -r '.data.due' "$RUNNER_TEMP/due.json")" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          newest="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${newest}...${SHA}" --jq .status)"
+          due=true
+          if [ "$status" = behind ]; then due=false; fi
+          echo "${SHA} against ${newest}, the newest ci passed: ${status}, due=${due}"
+          echo "due=${due}" >> "$GITHUB_OUTPUT"
+
+      # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
+      # the default branch's cache scope can write, into the job whose artifact Pages publishes.
+      # No cache here at all — deploy-social-demo.yml's rule.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.due.outputs.due != 'false'
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
 
       # The composite was also the install, and `bunx x build` is this workspace's CLI. From the
       # committed lock, uncached (a cold install, paid only by a run that publishes).
@@ -188,12 +186,18 @@ jobs:
     if: vars.DOCS_SITE_ORIGIN != '' && needs.build.outputs.due != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # `contents: read`: comparing two commits. A job's permissions replace the workflow's.
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Asked again: a re-run of this job alone comes with the answer and the artifact of an attempt
+      # after which a newer commit may have been published.
+      - *due
       - id: deployment
+        if: steps.due.outputs.due != 'false'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

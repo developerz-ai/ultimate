@@ -44,7 +44,7 @@ export const DEFAULT_SETTLE_HOURS = 24;
  * newest runs, with the fields a filing needs — the run's status and conclusion, its id, its
  * title, the commit it ran at, its URL and when it was created. `event` and `headBranch` are gone:
  * this workflow runs on ONE trigger — ci.yml's completion on `main`
- * (`.github/workflows/release-tag.yml:29-32`) — so both carry the same word on every run of it,
+ * (`.github/workflows/release-tag.yml`) — so both carry the same word on every run of it,
  * while `headSha` names the commit a filing must quote. The same field set and order as the health
  * brief's `tag runs ended well` row, so one query answers both: a command that returned only a
  * status could not say WHICH run failed, or quote its URL in the ask.

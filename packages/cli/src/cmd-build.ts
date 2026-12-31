@@ -371,6 +371,14 @@ export const buildCommand: CliCommand = {
     // typecheck, and eight seconds of `tsc` ahead of "that file does not exist" is eight seconds
     // an agent spends on the wrong question.
     requireEntry(root, target);
+    // The same rule for the builder: with no `docker` on the box, `exec`'s refusal naming it came after
+    // the whole gate; WSL has a `docker` that only says to install it, and exits 1. Asked of the
+    // client alone, because a remote builder needs no daemon here.
+    if (target === 'docker') {
+      const command = ['docker', '--version'];
+      const result = await ctx.runner(command, { cwd: root });
+      if (!result.ok) return buildResult({ target, artifact: 'none', command, result });
+    }
     const platform = readPlatform(flagString(ctx.args, 'platform'));
     if (target === 'prebuilt') return buildPrebuilt(root);
 

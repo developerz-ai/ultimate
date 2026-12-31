@@ -6,7 +6,7 @@ Honest answers. Where something is not built yet, it says so.
 
 ### Is it production ready?
 
-**Yes, for a single-region app on one Postgres, `As of 2026-11`, on the evidence below.** What you can check: [the live demo](https://social-media.ultimate.demo.developerz.ai), built from `dummy/social-media-clone/`, its image published from `main` after a green CI run that changed what the image ships (`deploy-social-demo.yml`); three apps in the repository build on it and gate on every push: the demo, the reference app `examples/dummy/` and the docs site `dummy/docs-site/` (`scripts/lib/gated-apps.ts`). The API is under semver, and the window and the next major's date are on [Stability](Stability). No outside security audit has been done ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md)).
+**Yes, for a single-region app on one Postgres, `As of 2026-11`, on the evidence below.** What you can check: [the live demo](https://social-media.ultimate.demo.developerz.ai), built from `dummy/social-media-clone/`, its image published from the newest commit of `main` that CI passed (`deploy-social-demo.yml`); three apps in the repository build on it and gate on every push: the demo, the reference app `examples/dummy/` and the docs site `dummy/docs-site/` (`scripts/lib/gated-apps.ts`). The API is under semver, and the window and the next major's date are on [Stability](Stability). No outside security audit has been done ([`SECURITY.md`](https://github.com/developerz-ai/ultimate/blob/main/SECURITY.md)).
 
 Outside the repository, the one claim no command here can check:
 

@@ -67,15 +67,26 @@ export const CI_ARGS = [
   '--json',
 ] as const;
 
+/** Row 3's second question: ten pushes hold a release's hour, and `x ci` answers the newest alone. */
+export const CI_PUSH_ARGS = [
+  ...['run', 'list', '--workflow', 'ci.yml', '--event', 'push', '--branch', 'main'],
+  ...['--limit', '10', '--json', 'conclusion,displayTitle'],
+] as const;
+
 /** Row 7's page size: a page this full is truncated, and the brief files nothing off it. */
 export const DEPENDABOT_LIMIT = 5;
 
 const GIT_BROKEN = { ok: false as const, output: '' };
 
-/** The origin/main tip, or undefined when git could not say — a read that failed is unreadable. */
+/**
+ * main's tip as GitHub has it, or undefined when git could not say — a read that failed is unreadable.
+ * Asked of the remote: `origin/main` is what this checkout last fetched, and after a merge a green main
+ * read as a tip with no green run.
+ */
 const headShaOf = async (root: string): Promise<string | undefined> =>
-  git(['rev-parse', 'origin/main'], root).then(
-    (answer) => (answer.ok ? answer.output.trim() : undefined),
+  git(['ls-remote', 'origin', 'refs/heads/main'], root).then(
+    (answer) =>
+      answer.ok ? /^([0-9a-f]{40,64})\trefs\/heads\/main$/m.exec(answer.output)?.[1] : undefined,
     () => undefined,
   );
 
@@ -116,12 +127,16 @@ export interface LastTagRead {
 }
 export interface StampedTaggedRead {
   readonly releaseDue: unknown;
+  /** ci.yml's newest push runs on `main`: whether the release commit's own is one still going. */
+  readonly ciRuns: unknown;
 }
 export interface TagRunsRead {
   readonly runs: unknown;
 }
 export interface NpmTreeRead {
   readonly audit: unknown;
+  /** The commit checked out, or undefined when git could not say. */
+  readonly head: string | undefined;
 }
 export interface AlarmsRead {
   readonly issues: unknown;
@@ -206,6 +221,7 @@ export const defaultReaders = (root: string, ghRunner: GhRunner = gh): HealthRea
     releaseDue: jsonDocument(
       (await run(['bun', 'run', 'scripts/release-due.ts', '--json'], { cwd: root })).output,
     ),
+    ciRuns: jsonDocument((await ghRunner([...CI_PUSH_ARGS], root)).output),
   }),
   'tag-runs-ended-well': async () => ({
     runs: jsonDocument((await ghRunner([...TAG_RUN_ARGS], root)).output),
@@ -213,6 +229,10 @@ export const defaultReaders = (root: string, ghRunner: GhRunner = gh): HealthRea
   'npm-serves-tree': async () => ({
     audit: jsonDocument(
       (await run(['bun', 'run', 'scripts/registry-audit.ts', '--json'], { cwd: root })).output,
+    ),
+    head: await git(['rev-parse', 'HEAD'], root).then(
+      (answer) => (answer.ok ? answer.output.trim() : undefined),
+      () => undefined,
     ),
   }),
   'automation-alarms': async () => ({
@@ -265,7 +285,7 @@ export const defaultReaders = (root: string, ghRunner: GhRunner = gh): HealthRea
             '--workflow',
             'deploy-social-demo.yml',
             '--limit',
-            '1',
+            '10',
             '--json',
             'databaseId,event,status,conclusion,headBranch,displayTitle,url,createdAt',
           ],

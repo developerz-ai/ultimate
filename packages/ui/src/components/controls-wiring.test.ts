@@ -211,9 +211,15 @@ describe('Tabs as links, under a real Solid runtime', () => {
     { id: 'mine', label: 'Mine' },
   ];
 
-  test('the current tab is scrolled into view, nearest on both axes; the others are not', () => {
+  // `scrollIntoView` moved the page too: tabs below the fold pulled a reader 2,000 px down on mount.
+  test('the strip scrolls to the current tab in its own box, and the page is asked for nothing', () => {
     setSolidRuntime(runtimeOf(solid));
-    const scrolled: unknown[] = [];
+    const box = (left: number, right: number) => ({
+      scrollLeft: 0,
+      getBoundingClientRect: () => ({ left, right }),
+      scrollIntoView: () => expect.unreachable('the page was asked to scroll'),
+    });
+    const strip = box(0, 200);
     let dispose = (): void => {};
     solid.createRoot((done) => {
       dispose = done;
@@ -222,20 +228,21 @@ describe('Tabs as links, under a real Solid runtime', () => {
       );
       const [all, mine] = byTag(nodes, 'a');
       if (all === undefined || mine === undefined) return expect.unreachable('two tab links');
-      attachRef(all, { scrollIntoView: (options: unknown) => scrolled.push(options) });
-      attachRef(mine, { scrollIntoView: () => scrolled.push('mine') });
+      attachRef(one(byTag(nodes, 'ul'), 'the strip'), strip);
+      attachRef(all, box(300, 380));
+      attachRef(mine, box(900, 980));
       expect(all.props['href']).toBe('/runs?f=all');
       expect(all.props['aria-current']).toBe('page');
       expect(mine.props['aria-current']).toBeUndefined();
     });
     // Solid 2 runs effects at the flush after the tree is built, never inside the build.
-    expect(scrolled).toEqual([]);
+    expect(strip.scrollLeft).toBe(0);
     solid.flush();
-    expect(scrolled).toEqual([{ block: 'nearest', inline: 'nearest' }]);
+    expect(strip.scrollLeft).toBe(180);
     dispose();
   });
 
-  test('a current tab with no scrollIntoView, and an href that is not a string, are handled', () => {
+  test('a tab in a DOM with no layout, and an href that is not a string, are handled', () => {
     setSolidRuntime(runtimeOf(solid));
     let dispose = (): void => {};
     solid.createRoot((done) => {

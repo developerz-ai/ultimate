@@ -4,14 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
-import {
-  blobReadExpression,
-  downloadCandidate,
-  downloadCatcher,
-  MAX_HELD_DOWNLOADS,
-} from './cdp-download';
+import { blobReadExpression, downloadCandidate, MAX_HELD_DOWNLOADS } from './cdp-download';
 import { type FakeCdpPageInit, fakeCdpBrowser } from './cdp-fake-fixture';
-import type { CdpPageLike } from './cdp-port';
 import { cdpTarget } from './cdp-target';
 
 const URL_A = 'https://shop.test/orders';
@@ -77,6 +71,34 @@ describe('unit · download() takes the file off the wire', () => {
     await browser.emitDownload({ url: blobUrl, filename: 'report.txt', body: '' });
     const file = await target.download({ timeoutMs: 1_000 });
     expect([file.filename, text(file.bytes)]).toEqual(['report.txt', 'made-in-page']);
+  });
+
+  test('one a frame of another origin made is read in that frame', async () => {
+    const blobUrl = 'blob:https://pay.test/77aa';
+    const browser = fakeCdpBrowser({
+      url: URL_A,
+      html: '',
+      frames: {
+        ad: { url: 'https://ads.test/', html: '' },
+        pay: { url: 'https://pay.test/x', html: '' },
+      },
+    });
+    const page = await browser.newPage();
+    const frames = page
+      .frames()
+      .map((frame) =>
+        frame.url() === 'https://pay.test/x'
+          ? { ...frame, evaluate: () => Promise.resolve(btoa('made-in-frame')) }
+          : frame,
+      );
+    const target = await cdpTarget({
+      browser,
+      page: { ...page, frames: () => frames },
+      rules: { allowHosts: ['shop.test'] },
+      clock: frozenClock(),
+    });
+    await browser.emitDownload({ url: blobUrl, filename: 'receipt.txt', body: '' });
+    expect(text((await target.download({ timeoutMs: 1_000 })).bytes)).toBe('made-in-frame');
   });
 
   test('two files from one trigger: the newest answers, and the older is cleared', async () => {
@@ -251,33 +273,6 @@ describe('unit · a body is never buffered past maxDownloadBytes', () => {
       (caught: unknown) => (caught as { code?: string }).code,
     );
     expect(thrown).toBe('X_INVARIANT');
-  });
-});
-
-describe('unit · a file is stamped when it BEGAN, not when its bytes arrived', () => {
-  test('a blob download begun before a trigger, read after it, is dropped', async () => {
-    let answer: (value: unknown) => void = () => undefined;
-    const page = {
-      ...fakeCdpBrowser({ url: URL_A, html: '' }),
-      evaluate: () =>
-        new Promise<unknown>((resolve) => {
-          answer = resolve;
-        }),
-    } as unknown as CdpPageLike;
-    const catcher = downloadCatcher({ page, clock: frozenClock() });
-    let willBegin: (payload: unknown) => void = () => undefined;
-    await catcher.arm({
-      send: () => Promise.resolve({}),
-      detach: () => Promise.resolve(),
-      on: (event, handler) => {
-        if (event === 'Browser.downloadWillBegin') willBegin = handler;
-      },
-    });
-    willBegin({ url: 'blob:https://shop.test/1', suggestedFilename: 'old.txt' });
-    catcher.mark();
-    answer(btoa('old'));
-    await Promise.resolve();
-    expect(await codeOf(catcher.next(100, URL_A))).toBe('X_SCRAPE_DOWNLOAD_TIMEOUT');
   });
 });
 

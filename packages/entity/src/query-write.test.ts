@@ -3,7 +3,7 @@
 // with a count. `updateWhere`/`deleteWhere` are the same write spelled with an equality filter.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
+import { ctxOf, isUltimateError, runWithContext, userActor } from '@ultimat3/core';
 import { type RecordingClient, recordingClient, setDbClient } from '@ultimat3/db';
 import { integer, text, timestamp, uuid } from './columns';
 import { entity } from './entity';
@@ -157,6 +157,27 @@ describe('an undefined chain predicate', () => {
       asOrg(() => table.where({ id: missing }).updateAll({ title: 'All' })),
     ).rejects.toBeUltimateError('X_WRITE_UNFILTERED');
     expect(await titles(ORG)).toEqual(['Post 0', 'Post 1', 'Post 2', 'Post 3', 'Post 4']);
+  });
+});
+
+describe('the fix of a refused chain', () => {
+  test('is the filter to put right, never a chain of its own that dropped the others', async () => {
+    const missing: string | undefined = undefined;
+    const chain = () => table.where({ orgId: ORG, title: 'Post 1' });
+    const refusals = [
+      () => chain().where({ id: missing }).deleteAll(),
+      () => chain().andWhere('id', 'neq', 'me').deleteAll(),
+    ];
+    const fixes: string[] = [];
+    for (const refused of refusals) {
+      const error: unknown = await asOrg(refused).catch((thrown: unknown) => thrown);
+      fixes.push(isUltimateError(error) ? error.fix : expect.unreachable('the write was taken'));
+    }
+    expect(fixes.map((fix) => fix.split('   # ')[0])).toEqual([
+      'db.query_write_posts.where(…).where({ id })',
+      "db.query_write_posts.where(…).andWhere('id', 'neq', value)",
+    ]);
+    for (const fix of fixes) expect(fix).toContain('the rest of the refused chain, kept');
   });
 });
 

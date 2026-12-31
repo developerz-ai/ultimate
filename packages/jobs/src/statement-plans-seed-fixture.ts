@@ -9,6 +9,9 @@ export const SEEDED = {
   runningRun: '00000000-0000-4000-8000-000000000101',
   dead: '00000000-0000-4000-8000-000000000002',
   deadRun: '00000000-0000-4000-8000-000000000102',
+  /** Cancelled and undone, over a run of 1,500 steps: what a retry reads all of, once. */
+  undone: '00000000-0000-4000-8000-000000000007',
+  undoneRun: '00000000-0000-4000-8000-000000000107',
   done: '00000000-0000-4000-8000-000000000003',
   doneRun: '00000000-0000-4000-8000-000000000103',
   delayed: '00000000-0000-4000-8000-000000000004',
@@ -25,6 +28,7 @@ export const SEEDED = {
 /** The table sizes the seed writes, asserted after it so a shrunk seed cannot pass vacuously. */
 export const SEEDED_FLOOR = {
   x_jobs: 60_000,
+  x_job_steps: 100_000,
   x_outbox: 20_000,
   x_webhook_attempts: 40_000,
   x_webhook_endpoints: 10_000,
@@ -91,14 +95,27 @@ export const SEED_STATEMENTS: readonly string[] = [
   `insert into x_jobs (id, name, queue, input, idempotency_key, run_id, state, run_at)
    values (gen_random_uuid(), 'invoice.sync', 'default', '{}', 'named:suspended',
            '${SEEDED.suspendedRun}', 'suspended', now() + interval '1 hour')`,
-  // Steps: two per run for a third of the finished runs, and the named runs' own.
+  // Steps: five per run for a third of the finished runs, and the named runs' own.
   `insert into x_job_steps (run_id, name, status, output, started_at, completed_at)
    select j.run_id, s.name, 'completed', '{}'::jsonb, j.created_at, j.updated_at
      from (select run_id, created_at, updated_at from x_jobs where state = 'done' limit 20000) j
-    cross join (values ('fetch'), ('send')) s(name)`,
+    cross join (select 'step-' || g as name from generate_series(1, 5) g) s(name)`,
   `insert into x_job_steps (run_id, name, status, started_at)
    values ('${SEEDED.runningRun}', 'fetch', 'completed', now() - interval '1 minute'),
           ('${SEEDED.deadRun}', 'charge', 'failed', now() - interval '1 day')`,
+  `insert into x_jobs (id, name, queue, input, idempotency_key, run_id, attempt, state, run_at,
+                       last_error, tenant_id, updated_at)
+   values ('${SEEDED.undone}', 'mail.send', 'mail', '{}', 'named:undone', '${SEEDED.undoneRun}', 1,
+           'cancelled', now() - interval '1 day', 'stopped', 'org-3', now() - interval '1 day')`,
+  `insert into x_job_steps (run_id, name, status, output, started_at)
+   select '${SEEDED.undoneRun}', 'page:' || g, 'completed', '{}'::jsonb,
+          now() - interval '2 days' + g * interval '1 second'
+     from generate_series(1, 1500) g`,
+  `insert into x_job_steps (run_id, name, status, output, started_at)
+   values ('${SEEDED.undoneRun}', 'unwinding', 'completed',
+           '{"error":"stopped","cancelled":true}', now() - interval '1 day'),
+          ('${SEEDED.undoneRun}', 'compensate:page:1400', 'completed', 'null',
+           now() - interval '1 day')`,
   `insert into x_job_steps (run_id, name, status, started_at, event, correlation_key, wake_at)
    values ('${SEEDED.suspendedRun}', 'await-pay', 'waiting', now(), '${SEEDED.event}', 'k1',
            now() + interval '1 hour')`,

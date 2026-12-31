@@ -12,6 +12,7 @@ import { appVersion } from '@ultimat3/core';
 import { withPrimaryReads, withReplicaReads } from '@ultimat3/db';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import { assertLiveOrderCollation } from './live-collation';
+import { warnLiveTextRange } from './live-range';
 import type { Patch } from './matcher';
 import { assertMatchable } from './matcher';
 import type { QueryPolicy, QuerySubject } from './policy-gate';
@@ -160,6 +161,8 @@ export async function toLiveQuery<TInput extends StandardSchemaV1, TRow extends 
   assertNoSealedKey(name, shape);
   // And a window ordered by text, which the matcher orders by code point and Postgres by collation.
   assertLiveOrderCollation(name, shape);
+  // The same two orders behind a `gt` on text: told, where the order key is refused.
+  warnLiveTextRange(name, shape.entity, shape.filters);
 
   const epoch = options.epoch ?? liveEpoch();
   const hash = queryHash(name, parsed);

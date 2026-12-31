@@ -6,19 +6,24 @@
 // the exact failure an offline driver exists to prevent.
 
 import type { SleepClock } from '@ultimat3/core';
-import type { CaptureClip } from './capture-clip';
 import type { ColorScheme } from './color-scheme';
+import { ownSite } from './dialogs';
 import { browserUnreachable, downloadTimeout, fixtureMissing, fixtureStale } from './error-throws';
+import { popupTimeout } from './error-throws-tabs';
 import { htmlAccessibility } from './html-a11y';
 import { queryHtml } from './html-query';
 import { markupBase, markupRequests } from './html-requests';
 import type { InterceptRules } from './intercept';
 import { interceptVerdict, refusalEntry } from './intercept';
 import { parseKeyChord } from './key-chord';
-import { pdfLayoutText } from './pdf-request';
+import { framedPng, laidOutPdf } from './offline-capture';
+import type { OfflineDialogs } from './offline-dialogs';
+import { offlineDialogs } from './offline-dialogs';
+import type { OfflineDocument } from './offline-document';
+import { queryDocument, setValue, typeInto } from './offline-document';
 import type { PageRecording } from './recording';
 import { splitDownload } from './recording';
-import type { ConsoleLine, NetworkEntry, PageError } from './rings';
+import type { ConsoleLine, NetworkEntry, NetworkRing, PageError } from './rings';
 import { boundedRing } from './rings';
 import type { DocumentWatch } from './robots-watch';
 import type { SessionSnapshot } from './session-state';
@@ -34,50 +39,6 @@ import type {
   ScrapeDownloadFile,
   ScrapeTarget,
 } from './target';
-
-/** Deterministic bytes, so an artifact test asserts on a stable digest. Not a real PNG render. */
-const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-/**
- * A capture answers DIFFERENT deterministic bytes for every framing fact that was set — one
- * picture per rectangle, one per colour preference. CI has no Chrome, so the offline drivers are
- * the only place a framing knob can be proved at all: a fake that answered the same eight bytes
- * whatever the rectangle would let a driver that silently drops the clip pass every test there is.
- *
- * The colour scheme joined that rule on 2026-08-26, and it is the same defect one axis over. `x
- * shot --island` photographed every state twice and delivered the second picture as a byte-for-
- * byte COPY of the first (issue #338), and no test could see it because this fake answered one
- * constant for both themes.
- *
- * Bytes with NO framing fact set are unchanged, and clip-only bytes are unchanged too — the notes
- * append in a fixed order, so every digest asserted before this existed still holds.
- */
-const framedPng = (clip: CaptureClip | undefined, scheme: ColorScheme | null): Uint8Array => {
-  const notes =
-    (clip === undefined
-      ? ''
-      : ` clip ${String(clip.x)},${String(clip.y)},${String(clip.width)},${String(clip.height)}`) +
-    (scheme === null ? '' : ` scheme ${scheme}`);
-  if (notes === '') return FAKE_PNG;
-  const suffix = new TextEncoder().encode(notes);
-  const out = new Uint8Array(FAKE_PNG.length + suffix.length);
-  out.set(FAKE_PNG);
-  out.set(suffix, FAKE_PNG.length);
-  return out;
-};
-const FAKE_PDF = new TextEncoder().encode('%PDF-1.4 offline');
-
-/**
- * The PDF rule `framedPng` keeps for pictures: different deterministic bytes per layout, so a
- * driver that dropped `format` or a margin fails a test instead of passing every one. No layout
- * asked for is the old constant, so every digest asserted before this existed still holds.
- */
-const laidOutPdf = (options: PdfOptions): Uint8Array => {
-  // The framing is not layout: a PDF has no clip (refused upstream) and is always the document.
-  const { fullPage: _fullPage, clip: _clip, ...layout } = options;
-  const notes = pdfLayoutText(layout);
-  return notes === '' ? FAKE_PDF : new TextEncoder().encode(`%PDF-1.4 offline ${notes}`);
-};
 
 export type RecordingLookup = (url: string) => Promise<PageRecording | undefined>;
 
@@ -95,6 +56,8 @@ export interface HtmlTargetInit {
   readonly session?: SessionSnapshot | undefined;
   /** Told of every page this target opens, a click's and a redirect's included (`robots-watch.ts`). */
   readonly onDocument?: DocumentWatch | undefined;
+  /** What a tab opened from another shares with it. Absent: this target is the session's first. */
+  readonly opener?: { readonly network: NetworkRing; readonly dialogs: OfflineDialogs } | undefined;
 }
 
 const EMPTY: PageRecording = { url: 'about:blank', html: '' };
@@ -111,33 +74,10 @@ const recorded = (
   key: string,
 ): string | undefined => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
 
-/** Typed text is an overlay keyed by `id`, then `name`, then the selector used to type it. */
-const keyOf = (selector: string, element: ElementSnapshot | undefined): string => {
-  if (element === undefined) return selector;
-  const id = element.attrs['id'];
-  if (id !== undefined) return `#${id}`;
-  const name = element.attrs['name'];
-  if (name !== undefined) return `[name=${name}]`;
-  return selector;
-};
-
-/**
- * ONE browsing context: the page's document, or a frame's. A browser gives every context its own
- * DOM and its own form state, so this target gives every one its own markup and its own overlay.
- *
- * It is the whole fix for the frame half. The frame target used to be `{ ...base }` with `query`
- * overridden, so `type`, `clear` and `select` read the element out of the PARENT's markup and
- * wrote into the PARENT's overlay — a value typed into an iframe'd login form then read back out
- * of `page.values()`, and a `fill` seeded itself from the parent field's value.
- */
-interface OfflineDocument {
-  html(): string;
-  readonly overlay: Map<string, string>;
-}
-
 export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
   const consoleRing = boundedRing<ConsoleLine>();
-  const networkRing = boundedRing<NetworkEntry>();
+  const networkRing = init.opener?.network ?? boundedRing<NetworkEntry>();
+  const dialogs = init.opener?.dialogs ?? offlineDialogs(init.clock);
   // Built and never pushed to, deliberately: this target parses markup and executes none of it, so
   // there is no uncaught exception for it to have. It ANSWERS rather than omitting the ring —
   // `page.pageErrors()` returning `[]` here is the honest "nothing threw, and nothing could",
@@ -153,7 +93,10 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
    */
   const frameOverlays = new Map<string, Map<string, string>>();
   let page: PageRecording = init.start ?? EMPTY;
+  const site = ownSite(() => page.url);
   let armed: string | undefined;
+  // The tab the last trigger opened, until `popup()` takes it.
+  let opened: (() => ScrapeTarget) | undefined;
   // `null` and not `'no-preference'`: nothing set one, which is the launcher's own default and not
   // a value this driver invents — and it is what keeps an unframed picture's bytes unchanged.
   let colorScheme: ColorScheme | null = null;
@@ -169,57 +112,19 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     if (closed) throw browserUnreachable(init.driver, 'the offline target is already closed');
   };
 
-  const withOverlay = (
-    document: OfflineDocument,
-    selector: string,
-    elements: readonly ElementSnapshot[],
-  ): ElementSnapshot[] =>
-    elements.map((element) => {
-      const typed = document.overlay.get(keyOf(selector, element));
-      return typed === undefined ? element : { ...element, value: typed };
-    });
-
-  const queryIn = async (
-    document: OfflineDocument,
-    selector: string,
-  ): Promise<readonly ElementSnapshot[]> => {
-    live();
-    return withOverlay(document, selector, await queryHtml(document.html(), selector));
+  const pageDocument: OfflineDocument = {
+    html: () => {
+      live();
+      return page.html;
+    },
+    overlay,
   };
-
-  const atIn = (
-    document: OfflineDocument,
-    selector: string,
-    index: number,
-  ): Promise<ElementSnapshot | undefined> =>
-    queryIn(document, selector).then((elements) => elements[index]);
-
-  /** Appends, exactly as typing does — the port's contract. `fill` is a `clear` and then this. */
-  const typeIn = async (
-    document: OfflineDocument,
-    selector: string,
-    text: string,
-  ): Promise<void> => {
-    const element = await atIn(document, selector, 0);
-    const key = keyOf(selector, element);
-    document.overlay.set(key, `${document.overlay.get(key) ?? element?.value ?? ''}${text}`);
-  };
-
-  const setIn = async (
-    document: OfflineDocument,
-    selector: string,
-    value: string,
-  ): Promise<void> => {
-    document.overlay.set(keyOf(selector, await atIn(document, selector, 0)), value);
-  };
-
-  const pageDocument: OfflineDocument = { html: () => page.html, overlay };
 
   const query = (selector: string): Promise<readonly ElementSnapshot[]> =>
-    queryIn(pageDocument, selector);
+    queryDocument(pageDocument, selector);
 
-  const at = (selector: string, index: number): Promise<ElementSnapshot | undefined> =>
-    atIn(pageDocument, selector, index);
+  const at = async (selector: string): Promise<ElementSnapshot | undefined> =>
+    (await query(selector))[0];
 
   /** Interception, offline: every request the markup would make, judged by the same rule. */
   const intercept = (recording: PageRecording): void => {
@@ -264,6 +169,47 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       at: init.clock.now().getTime(),
     });
     intercept(found);
+    dialogs.raise(found);
+  };
+
+  /** A tab of this session: its own document and form state, over the same recordings. */
+  const tab = (start?: PageRecording): ScrapeTarget =>
+    htmlTarget({ ...init, start, session, opener: { network: networkRing, dialogs } });
+
+  /** What a click does beside navigating. Every click re-arms, a plain one to nothing. */
+  const clicked = async (selector: string, element: ElementSnapshot): Promise<void> => {
+    const id = element.attrs['id'];
+    const names = id === undefined ? [selector] : [selector, id, `#${id}`];
+    // The file and the tab are the LAST click's, as on the browser driver.
+    armed = names.map((name) => recorded(page.downloads, name)).find((file) => file !== undefined);
+    const popup = names.map((name) => recorded(page.popups, name)).find((url) => url !== undefined);
+    opened = undefined;
+    dialogs.raise(page, names);
+    if (popup === undefined) return;
+    // Loaded by the click, as a browser loads it: what it says and asks for is listed from then on,
+    // whether or not the run takes it.
+    const target = tab();
+    await target.goto(new URL(popup, page.url).toString(), { timeoutMs: 0 });
+    opened = () => target;
+  };
+
+  /**
+   * An `<a target="_blank">`. This driver has always shown its page in place of the one the link
+   * was on, and run bodies written for that still pass; `popup()` is what tells the two apart: it
+   * hands out the page that loaded as a tab and puts this one back as it was.
+   */
+  const openBlank = async (href: string): Promise<void> => {
+    const left = { page, typed: [...overlay], frames: [...frameOverlays] };
+    await navigate(href, markupBase(page.html, page.url));
+    const landed = page;
+    opened = () => {
+      page = left.page;
+      overlay.clear();
+      for (const [key, value] of left.typed) overlay.set(key, value);
+      frameOverlays.clear();
+      for (const [key, value] of left.frames) frameOverlays.set(key, value);
+      return tab(landed);
+    };
   };
 
   /** `from`: what a relative address is relative to — the page's, and for a link its `<base>`. */
@@ -300,27 +246,30 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
    * so a frame has no map of its own to read.
    */
   const frameTarget = (html: string, url: string, key: string): ScrapeTarget => {
-    const document: OfflineDocument = { html: () => html, overlay: overlayFor(key) };
+    const document: OfflineDocument = {
+      html: () => {
+        live();
+        return html;
+      },
+      overlay: overlayFor(key),
+    };
     return {
       ...base,
       url: () => url,
       content: () => Promise.resolve(html),
-      query: (selector) => queryIn(document, selector),
+      query: (selector) => queryDocument(document, selector),
       async click(selector: string): Promise<void> {
-        const element = await atIn(document, selector, 0);
+        const element = (await queryDocument(document, selector))[0];
         if (element === undefined) throw fixtureMissing(`${url} ${selector}`, init.source);
-        const download =
-          recorded(page.downloads, selector) ?? recorded(page.downloads, element.attrs['id'] ?? '');
-        // Every click re-arms, a non-download one to nothing: the file is the LAST click's.
-        armed = download;
+        await clicked(selector, element);
       },
-      type: (selector, text) => typeIn(document, selector, text),
-      clear: (selector) => setIn(document, selector, ''),
-      select: (selector, values) => setIn(document, selector, values[0] ?? ''),
+      type: (selector, text) => typeInto(document, selector, text),
+      clear: (selector) => setValue(document, selector, ''),
+      select: (selector, values) => setValue(document, selector, values[0] ?? ''),
       // The frame's OWN document, for `click`'s reason: inheriting `base.focus` would refuse a
       // selector that exists only in the frame, and accept one that exists only in the parent.
       async focus(selector: string): Promise<void> {
-        const element = await atIn(document, selector, 0);
+        const element = (await queryDocument(document, selector))[0];
         if (element === undefined) throw fixtureMissing(`${url} ${selector}`, init.source);
       },
       // The frame's OWN markup, for `click`'s reason: the parent's would describe the wrong form.
@@ -337,29 +286,40 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     console: consoleRing,
     network: networkRing,
     pageErrors: pageErrorRing,
+    dialogs: dialogs.ring,
+    answerDialogs(answers): void {
+      site.chosen();
+      dialogs.answer(answers, site.now);
+    },
     url: () => page.url,
-    goto: (url: string, _options: GotoOptions): Promise<void> => navigate(url),
+    async goto(url: string, _options: GotoOptions): Promise<void> {
+      opened = undefined;
+      await site.going(() => navigate(url));
+    },
     content: (): Promise<string> => {
       live();
       return Promise.resolve(page.html);
     },
     query,
     async click(selector: string): Promise<void> {
-      const element = await at(selector, 0);
+      const element = await at(selector);
       if (element === undefined) throw fixtureMissing(`${page.url} ${selector}`, init.source);
-      const download =
-        recorded(page.downloads, selector) ?? recorded(page.downloads, element.attrs['id'] ?? '');
-      // Every click re-arms, a non-download one to nothing: the file is the LAST click's, as on
-      // the browser driver (`cdp-download.ts`'s trigger mark).
-      armed = download;
-      const href =
-        element.attrs['data-goto'] ?? (element.tag === 'a' ? element.attrs['href'] : undefined);
-      if (href !== undefined && href !== '') await navigate(href, markupBase(page.html, page.url));
+      await clicked(selector, element);
+      // A recorded popup stands for whatever the click would run: this page stays where it is.
+      if (opened !== undefined) return;
+      const link = element.tag === 'a' ? element.attrs['href'] : undefined;
+      const href = element.attrs['data-goto'] ?? link;
+      if (href === undefined || href === '') return;
+      if (href === link && element.attrs['target']?.toLowerCase() === '_blank') {
+        await openBlank(href);
+      } else {
+        await navigate(href, markupBase(page.html, page.url));
+      }
     },
-    type: (selector: string, text: string): Promise<void> => typeIn(pageDocument, selector, text),
-    clear: (selector: string): Promise<void> => setIn(pageDocument, selector, ''),
+    type: (selector: string, text: string): Promise<void> => typeInto(pageDocument, selector, text),
+    clear: (selector: string): Promise<void> => setValue(pageDocument, selector, ''),
     select: (selector: string, values: readonly string[]): Promise<void> =>
-      setIn(pageDocument, selector, values[0] ?? ''),
+      setValue(pageDocument, selector, values[0] ?? ''),
     /**
      * PARSED and then resolved, for `setColorScheme`'s reason and not `setOfflineMode`'s. There is
      * no JS engine here, so no `keydown` listener can hear the chord — but the one thing this
@@ -370,13 +330,15 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     press(chord: string): Promise<void> {
       live();
       parseKeyChord(chord);
-      // A key is a trigger on the browser driver, so it disarms here too: no recorded key makes a file.
+      // A key is a trigger on the browser driver, so it disarms here too: no recorded key makes a
+      // file or opens a tab.
       armed = undefined;
+      opened = undefined;
       return Promise.resolve();
     },
     /** The selector must exist, as `click` requires — a focus on nothing is a fixture gap. */
     async focus(selector: string): Promise<void> {
-      const element = await at(selector, 0);
+      const element = await at(selector);
       if (element === undefined) throw fixtureMissing(`${page.url} ${selector}`, init.source);
     },
     /**
@@ -464,6 +426,14 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
       const { filename, contents } = splitDownload(armed);
       armed = undefined;
       return { filename, bytes: new TextEncoder().encode(contents) };
+    },
+    /** At once or not at all, as `download` is: a recording has no tab still on its way. */
+    async popup(options): Promise<ScrapeTarget> {
+      live();
+      const open = opened;
+      if (open === undefined) throw popupTimeout(options.timeoutMs, page.url);
+      opened = undefined;
+      return open();
     },
     async frames(): Promise<readonly FrameRef[]> {
       const refs: FrameRef[] = [];

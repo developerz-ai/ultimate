@@ -469,7 +469,7 @@ query's name is written by hand on the ref, and no check reads it: `X_QUERY_REF_
 | a policy subject | `row: ({ params, ctx }) => …` loads what the policy decides about, the way an action's `row:` does |
 | registration | `channel()` registers itself in the process's channel table. `new ChannelHub({ transport, sockets })` serves every declared channel |
 | subscribe | by declared name + params. An undeclared name is `X_TOPIC_FORBIDDEN`, and so is a policy denial, latched per (socket, topic) until the session changes. Two more are denials before the policy runs: an anonymous socket on a channel that declares `row`, and a `row` loader the tenant guard refused |
-| re-authorization | when a socket's grant is renewed every seat is decided again. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
+| re-authorization | when a socket's grant is renewed every seat is decided again. An open socket hears of a changed rule then and not before, `mfa.requiredFor` included: at the first pass after `credentialTtlMs` (five minutes). A pass starts every 30 s and asks socket by socket, so one over many sockets, or a slow authenticator, takes longer. A rule that throws fails HTTP requests, and leaves an open socket its old actor for as long as it throws, or for as long after its last answer as the app says with `configureAuthenticator(resolve, { reauthFailureLimitMs: 900_000 })` (`As of 33.5`; at or under `credentialTtlMs`, five minutes unless you say, it is refused with `X_INVARIANT`, since the first failure would close every socket): the socket is then closed `1013 X_SOCKET_AUTH_UNAVAILABLE` and the page dials again after a delay of its own, still signed in, its queued writes kept. Denied: dropped, and refused to the client under its sid. An actor with another id, org, grants or facts than the last hears nothing on a seat until its policy has said yes; a renewal that changes none of those interrupts nothing. Undecided (the policy or loader raised): kept but **suspended**, and asked again every 30 s (`reauthenticateIntervalMs`). After the yes a records channel is sent what it missed, in order, or `replay-gap` when that is more than the node keeps. Events are not kept: on an events-only channel a page that gave its `position` gets `onGap` when one went by. No answer at all for 10 s (`grantRefreshDeadlineMs`): the socket is closed with `1008` and dials again, so every seat is decided afresh and no other socket's sign-out waits on it |
 | the first join | a join with no cursor on a channel that carries records is answered with **one** `replay-gap`, so the client runs one catch-up read. Rows written between a page's render and its join are otherwise never seen. A resubscribe with `since` replays from the ring, or gets `replay-gap` when `since` fell out of it (`channel-logs.ts`, `resume`). A `since` that is already current is answered too — the `records` frame at that cursor, carrying nothing — so `useChannel()` leaves `joining`; an `events`-only channel leaves it on its first `events` frame, which is its presence roster |
 | records | rows of the listed entities travel as `records` frames, carrying `seq` and `epoch`, into the record store; read them back as a list with `useRecords(type, { where?, order? })` |
 | a missed change | a hole in a producer's `seq` on the change bus, or a bus that reconnected, tells every member of every open records topic `replay-gap` at a new epoch, beside the live windows' re-snapshot (24.0.0, #681) |
@@ -553,6 +553,75 @@ the 30 s safety re-read above.
 
 A page with no router does nothing on a `scheduleRefresh()`: it never reloads under a reader. Pause
 toggles, a flash on change and a "live" dot are the app's.
+
+## A live tail: one visitor's own stream
+
+`As of 2026-12`. A log tail, a build's output, another system's feed: lines that belong to one visitor's query and
+to no row of yours. It needs no poll, no channel and no `sync` role: a
+[streamed action](Actions#streaming-stream-and-an-async-generator) relays them from the `web` role, under the
+action's own policy.
+
+```ts
+// app/logs/actions/tail-logs.ts
+import { action } from '@ultimat3/action';
+import { can } from '@ultimat3/policy';
+import { t } from '@ultimat3/schema';
+
+/** Yours: the lines past `after`. It returns when `signal` aborts. */
+declare function readLines(
+  from: { readonly service: string; readonly after: string },
+  signal: AbortSignal,
+): AsyncIterable<{ at: string; line: string }>;
+
+const STREAM_MS = 20_000; // under drain.deadlineMs (25 s) and the request deadline (30 s)
+
+export const tailLogs = action({
+  input: t.object({ service: t.string, after: t.string }),
+  output: t.object({ after: t.string }),
+  stream: t.object({ at: t.string, line: t.string }),
+  policy: can('logs:read'),
+  async *handle({ input, ctx }) {
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(STREAM_MS)]);
+    let after = input.after;
+    for await (const line of readLines(input, signal)) {
+      after = line.at;
+      yield line;
+    }
+    return { after };
+  },
+});
+```
+
+```ts
+// in the island: the page rendered the newest lines, this goes on after them
+let after = props.after;
+const left = new AbortController();
+const read = async (): Promise<void> => {
+  try {
+    const lines = browserClient.tailLogs.stream({ service, after }, { signal: left.signal });
+    for await (const line of lines) {
+      after = line.at;
+      show(line);
+    }
+  } catch (error) {
+    if (!left.signal.aborted) throw error;
+  }
+};
+const stop = visibleInterval(read, 1_000); // from '@ultimat3/core/page'
+onCleanup(() => {
+  stop();
+  left.abort();
+});
+```
+
+| Rule | Why |
+|---|---|
+| the stream ends itself, and the page opens the next one where it stopped | one that never ends holds a deploy for the whole drain (25 s, measured) and is then cut. It also asks the policy once and never again: reopened, a visitor who lost the permission is refused within `STREAM_MS` |
+| `after` is a position the source orders by | it is what makes a reopened, or a broken, stream go on with no line lost and none twice |
+| `visibleInterval`, and no call of `read` beside it | it never overlaps two streams, opens none in a hidden tab, waits longer after each failure and stops when the session is lost |
+| `ctx.signal` reaches the source | the visitor leaves, and the read behind the stream ends with them |
+| HTTP/2 at the edge | over HTTP/1.1 a browser opens six connections to an origin, and each tail holds one |
+| many visitors, one feed | read it once in a job and `publishChannelEvent`: the channel says there is more, the page reads it ([above](#a-channel-event-re-reads-the-page)) |
 
 ## What each role needs from the bus
 
@@ -915,6 +984,7 @@ A deploy restarts both realtime roles; what each restart costs a subscriber, `As
 |---|---|
 | a `sync` node | its sockets reconnect, spread over `drainSpreadMs` ([`sync` drain](#sync-drain)); each live query resumes from its cursor — the change buffer when the cursor is inside it, one bounded snapshot when not |
 | the `replicator`, after a clean stop — `stop()`, SIGTERM, a deploy | **free**: no window re-read, no snapshot frame. The stopping run publishes a handover on `x.change.-handover` (its last `seq`, and how far its slot was confirmed), and the next run's first envelope says where it resumed (`from`, envelope v2); a node that read up to there takes it as a continuation. Held by `replicator.live.test.ts` against Postgres: stop + start, and a second process after a clean stop, both 0 invalidations |
+| the `replicator`, in a deploy that adds or drops a table | **one re-read per live window**, as a crash: the old run passed over what was written to a table it did not know, so the new one is no continuation of it (`As of 33.5`; before, a page opened on the new table meanwhile missed those rows, and nothing said so) |
 | the `replicator`, after a crash (killed, OOM, lost lock) | **one re-read per live window** on every node: with no handover, the new run resumes at the slot's confirmed position, above what any node read, and the node cannot tell a lost tail from none. Each window is re-snapshotted on its next change. A run that comes back after ANOTHER process confirmed the slot past it (it lost its lock, the successor was killed) costs the same one: Postgres starts it at the slot's position, and it says so rather than claiming its own older lsn. Held by `replicator.live.test.ts`: lock lost → takeover → kill → return, 1 invalidation |
 | a lost tail, a new or recreated slot, a resync | one re-read per window, as a crash |
 | a mixed fleet mid-roll (one side before 31.14.0) | one re-read per window: an older node drops the handover and ignores `from`, an older replicator sends neither. Roll `sync` nodes first, so the replicator's own roll lands on nodes that chain |

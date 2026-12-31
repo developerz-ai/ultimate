@@ -3,7 +3,7 @@
 // socket as the visitor (cross-site websocket hijacking). And the ACCEPT BUDGET, spent only by an
 // upgrade that authenticated — one client with no credential must not starve every reconnect.
 import { describe, expect, test } from 'bun:test';
-import { frozenClock, installLogSink, logger, userActor } from '@ultimat3/core';
+import { frozenClock, installLogSink, userActor } from '@ultimat3/core';
 import { SocketOriginRefusedError } from './errors';
 import type { SyncAuthenticator } from './sync-auth';
 import { handleUpgrade, type UpgradeDeps, type UpgradeTarget } from './sync-upgrade';
@@ -270,7 +270,7 @@ describe('a reconnect herd reaches authenticate bounded by the burst', () => {
 
 describe('the origin refusal', () => {
   // Pins the Known-Gaps row: a red test here is a gap that closed, and the row goes with it.
-  test('known gap: a page refused by origin is told on no socket, and the node logs nothing', async () => {
+  test('known gap: a page refused by origin is told on no socket, only the node says it', async () => {
     const lines: string[] = [];
     const restore = installLogSink((line) => lines.push(line));
     try {
@@ -279,10 +279,9 @@ describe('the origin refusal', () => {
       // Read by `curl`, never by the page: a browser hands a script no status for a failed upgrade.
       expect(response?.status).toBe(403);
       expect(count()).toBe(0);
-      expect(lines).toEqual([]);
-      // The sink hears this node's logger, so silence above is the node's and not the test's.
-      logger.warn('heard');
       expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('sync.origin_refused');
+      expect(lines[0]).toContain('asked from https://evil.test');
     } finally {
       restore();
     }
@@ -291,11 +290,13 @@ describe('the origin refusal', () => {
   const refusal = (asked: string | null, admitted: readonly string[] = []) =>
     new SocketOriginRefusedError({ reason: 'x', asked, admitted });
 
-  // A fix is a command an agent can run, never a sentence — and it names the origin that asked.
-  test('its fix is the export that admits the origin that asked', () => {
-    expect(refusal('https://app.example.com').fix).toStartWith(
-      'export APP_URL=https://app.example.com ',
-    );
+  // A fix is a command an agent can run, never a sentence — so it never holds what the caller sent:
+  // `export APP_URL=<whoever asked>` admits any page that cares to ask.
+  test('its fix declares the app`s own origin, and does not hold the one that asked', () => {
+    const { fix } = refusal('https://app.example.com');
+    expect(fix).toStartWith('export APP_URL=https://www.example.com ');
+    expect(fix).toContain('syncNode({ allowedOrigins })');
+    expect(fix).not.toContain('app.example.com');
   });
 
   test('its cause names the origin that asked and every origin the node admits', () => {
@@ -317,9 +318,7 @@ describe('the origin refusal', () => {
       const error = refusal(hostile);
       expect(`${error.cause}${error.fix}`).not.toContain('$(');
       expect(`${error.cause}${error.fix}`).not.toContain('[');
-      if (URL.parse(hostile) === null || hostile.includes('[')) {
-        expect(error.fix).toStartWith('export APP_URL=https://www.example.com ');
-      }
+      expect(error.fix).toBe(refusal(null).fix);
     });
   }
 });

@@ -14,8 +14,15 @@ import { SIBLING_SCOPE_WAIT_MS, siblingTurn } from './sibling-turn';
 import { raw, type SqlFragment } from './sql';
 import { isRetryableState, sqlState } from './sqlstate';
 import { serializationRetryDelayMs } from './transaction-backoff';
+import { type ScopeEffects, scopeEffects } from './transaction-effects';
 import { commitUnknown, siblingScopeTimeout, transactionAborted } from './transaction-errors';
-import { refuseAbandoned, refuseIfFinished, storage, type TxMark } from './transaction-guard';
+import {
+  refuseAbandoned,
+  refuseIfFinished,
+  storage,
+  type TxMark,
+  type TxOutcome,
+} from './transaction-guard';
 import { beginStatement, type DbTx, type TransactionOptions } from './transaction-options';
 import { newRevision, noteStatement, type Revision, revise } from './transaction-revision';
 import { transactionSettings } from './transaction-settings';
@@ -23,9 +30,8 @@ import { transactionSettings } from './transaction-settings';
 export interface TxState {
   readonly tx: DbTx;
   readonly connection: DbClient;
-  readonly undos: (() => void)[];
-  /** This scope's `onCommit` effects; a nested scope hands its own to the parent on RELEASE. */
-  readonly commits: (() => void)[];
+  /** This scope's `onCommit` and `onRollback`; a nested scope hands both to its parent on RELEASE. */
+  readonly effects: ScopeEffects;
   /** How the root ended — shared by reference, like `live`. */
   readonly outcome: TxOutcome;
   /** Shared by reference across nesting levels so savepoint names never collide. */
@@ -115,13 +121,6 @@ export function liveTxConnection(): DbClient | undefined {
   return state?.live.value === true ? state.connection : undefined;
 }
 
-/**
- * How the ROOT transaction ended, shared by every nested scope. An effect registered by a straggler
- * — a promise chain `fn` forgot to await, still inside the store after the scope closed — runs at
- * once after a COMMIT and is dropped after a ROLLBACK, rather than waiting on a list nobody reads.
- */
-type TxOutcome = { value: 'open' | 'ending' | 'committed' | 'rolled-back' | 'unknown' };
-
 /** One statement on the scope's connection, its refusal remembered before the caller can drop it. */
 async function watched<T>(abort: TxAbort, sent: Promise<T>): Promise<T> {
   try {
@@ -135,8 +134,7 @@ async function watched<T>(abort: TxAbort, sent: Promise<T>): Promise<T> {
 function makeTx(
   id: string,
   connection: DbClient,
-  undos: (() => void)[],
-  commits: (() => void)[],
+  effects: ScopeEffects,
   origin: DbClient,
   outcome: TxOutcome,
   abort: TxAbort,
@@ -158,15 +156,8 @@ function makeTx(
       guarded(fragment.text, () => connection.query<T>(fragment)),
     one: <T>(fragment: SqlFragment) => guarded(fragment.text, () => connection.one<T>(fragment)),
     execute: (fragment: SqlFragment) => guarded(fragment.text, () => connection.execute(fragment)),
-    onRollback: (undo: () => void) => {
-      undos.push(undo);
-    },
-    onCommit: (effect: () => void) => {
-      // Off the straggler's dead store: the effect is after the COMMIT, so `db()` in it is the pool.
-      if (outcome.value === 'committed') storage.exit(() => runCommits([effect]));
-      // 'ending' too: an in-flight COMMIT runs this list once answered, a ROLLBACK never does.
-      else if (outcome.value === 'open' || outcome.value === 'ending') commits.push(effect);
-    },
+    onRollback: effects.onRollback,
+    onCommit: effects.onCommit,
   };
   // Only when the connection copies (`postgresClient`'s pin): a COPY on it is this transaction's,
   // guarded like every statement. Absent, `canCopyIn(tx)` answers false and callers insert.
@@ -181,28 +172,6 @@ function makeTx(
 
 const isAborted = (error: unknown): boolean =>
   error instanceof DbError && error.code === 'X_DB_TRANSACTION_ABORTED';
-
-/** Commit effects are best-effort too: the transaction is durable, and one throwing must not undo that. */
-function runCommits(commits: readonly (() => void)[]): void {
-  for (const effect of commits) {
-    try {
-      effect();
-    } catch {
-      // swallowed deliberately — see above
-    }
-  }
-}
-
-/** Undo hooks are best-effort: one throwing must not mask the error that caused the rollback. */
-function runUndos(undos: readonly (() => void)[]): void {
-  for (let index = undos.length - 1; index >= 0; index -= 1) {
-    try {
-      undos[index]?.();
-    } catch {
-      // swallowed deliberately — see above
-    }
-  }
-}
 
 async function runNested<T>(
   outer: TxState,
@@ -226,13 +195,11 @@ async function runNested<T>(
   outer.savepoints.value += 1;
   const name = `x_sp_${outer.savepoints.value}`;
   outer.holder.value = name;
-  const undos: (() => void)[] = [];
-  const commits: (() => void)[] = [];
+  const effects = scopeEffects(outer.outcome, outer.effects);
   const tx = makeTx(
     `${outer.tx.id}/${name}`,
     outer.connection,
-    undos,
-    commits,
+    effects,
     outer.tx.origin,
     outer.outcome,
     abort,
@@ -246,18 +213,14 @@ async function runNested<T>(
   await watched(abort, outer.connection.execute(raw(`SAVEPOINT ${name}`)));
   try {
     const children = createTurnQueue();
-    const scope: TxState = { ...outer, tx, undos, commits, children, holder: { value: undefined } };
+    const scope: TxState = { ...outer, tx, effects, children, holder: { value: undefined } };
     const result = await storage.run(scope, () => fn(tx));
     refuseIfFinished(outer.tx.id, outer.outcome.value);
     // The body swallowed a failed statement. RELEASE would answer `25P02`; the scope is rolled
     // back below instead, which is the one thing that makes the OUTER transaction usable again.
     if (abort.value) throw transactionAborted(abort.first);
     await watched(abort, outer.connection.execute(raw(`RELEASE SAVEPOINT ${name}`)));
-    // The nested scope committed into an outer one that can still roll back, so its undos
-    // must survive: hand them to the parent rather than dropping them. Its commit effects wait
-    // for the ROOT's COMMIT the same way — a released savepoint is not yet durable.
-    outer.undos.push(...undos);
-    outer.commits.push(...commits);
+    effects.released();
     return result;
   } catch (error) {
     // The caller still needs the error that caused the rollback, never the rollback's own — but a
@@ -278,7 +241,7 @@ async function runNested<T>(
       abort.value = true;
     }
     revise(outer.revision);
-    runUndos(undos);
+    effects.rolledBack();
     throw error;
   }
 }
@@ -307,17 +270,15 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     ? await client.reserve()
     : undefined;
   const connection: DbClient = reserved ?? client;
-  const undos: (() => void)[] = [];
-  const commits: (() => void)[] = [];
   const outcome: TxOutcome = { value: 'open' };
+  const effects = scopeEffects(outcome);
   const abort: TxAbort = { value: false, first: undefined };
   const completing = { value: false };
   const revision = newRevision();
   const tx = makeTx(
     `tx_${nanoid(12)}`,
     connection,
-    undos,
-    commits,
+    effects,
     client,
     outcome,
     abort,
@@ -329,8 +290,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
   const state: TxState = {
     tx,
     connection,
-    undos,
-    commits,
+    effects,
     outcome,
     savepoints: { value: 0 },
     live: { value: true },
@@ -364,7 +324,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     outcome.value = 'committed';
     // Over before its effects run: a query one of them reads was answered from before the write.
     state.live.value = false;
-    runCommits(commits);
+    effects.committed();
     return result;
   } catch (error) {
     if (committed) throw error;
@@ -380,7 +340,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     }
     outcome.value = 'rolled-back';
     state.live.value = false;
-    runUndos(undos);
+    effects.rolledBack();
     throw error;
   } finally {
     // The scope says when it CLOSED, on every exit, because nothing else can: the store it left

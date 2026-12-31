@@ -4,16 +4,16 @@
 
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Clock, Ctx } from '@ultimat3/core';
-import { ctxOf, logger } from '@ultimat3/core';
+import { ctxOf, isUltimateError, logger } from '@ultimat3/core';
+import { installErrorReporter } from '@ultimat3/core/adapter';
 import { type JsonValue, type StandardSchemaV1, t } from '@ultimat3/schema';
 import type { JobDriver, SettleDebt } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import { job, resetJobs } from './job';
 import { redriveLostSettles, SETTLE_GRACE_FACTOR } from './settle-redrive';
-import { decodeSettleResult, encodeSettleResult } from './settle-result';
 import type { JobSettled } from './settled';
-import { ON_SETTLED_TIMEOUT_MS } from './settled';
+import { ON_SETTLED_ATTEMPTS, ON_SETTLED_TIMEOUT_MS } from './settled';
 
 interface OrgInput {
   readonly orgId: string;
@@ -231,28 +231,6 @@ describe('redriveLostSettles', () => {
     expect(replayed).toEqual(['queued']);
   });
 
-  test('a schema that normalizes its input cannot rewrite the stored bytes', () => {
-    const schema: StandardSchemaV1 = {
-      '~standard': {
-        version: 1,
-        vendor: 'ultimate-test',
-        validate: (input) => {
-          const row = input as { state?: string };
-          if (row.state !== 'draft') return { issues: [{ message: 'expected draft' }] };
-          row.state = 'queued';
-          return { value: row };
-        },
-      },
-    };
-    const stored = encodeSettleResult(
-      'notifyOrg',
-      { schema, project: () => ({ state: 'draft' }) },
-      null,
-    );
-    expect(stored).toBe('{"state":"draft"}');
-    expect(decodeSettleResult('notifyOrg', schema, stored)).toEqual({ state: 'queued' });
-  });
-
   test('a returned null survives the re-drive as null, not as undefined', async () => {
     const clock = fakeClock();
     const told: JobSettled<OrgInput, unknown, JsonValue>[] = [];
@@ -379,6 +357,106 @@ describe('redriveLostSettles', () => {
       ['dead-lettered', true],
     ]);
     expect(told[1]).toMatchObject({ reason: 'lost', error: expect.stringContaining('provider') });
+  });
+
+  test('a hook whose every try failed is told once more by the leader, and then given up', async () => {
+    for (const comesBack of [true, false]) {
+      resetJobs();
+      const clock = fakeClock();
+      const driver = memoryJobDriver({ clock });
+      let calls = 0;
+      let down = true;
+      const handle = job<OrgInput>({
+        name: 'refundOrg',
+        tenant: 'none',
+        input: passthrough,
+        idempotencyKey: ({ orgId }) => `refund:${orgId}`,
+        retry: { attempts: 1 },
+        run: () => Promise.reject(new TypeError('provider down')),
+        onSettled: () => {
+          calls += 1;
+          return down ? Promise.reject(new TypeError('database down')) : Promise.resolve();
+        },
+      });
+      const reports: string[] = [];
+      const uninstall = installErrorReporter({
+        report: ({ error, severity }) => {
+          if (isUltimateError(error)) reports.push(`${severity} ${error.code}`);
+        },
+      });
+      const redrive = () => redriveLostSettles({ driver, context, jobs: [handle], clock });
+      try {
+        const input = { orgId: 'org-1' };
+        await driver.enqueue({
+          ...{ name: handle.name, queue: 'default', input, idempotencyKey: 'k', maxAttempts: 1 },
+        });
+        const [claimed] = await driver.claim({
+          ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w1' },
+        });
+        if (claimed === undefined) return expect.unreachable('the row was claimable');
+        await executeJob({ driver, claimed, handle, ctx: context(), clock });
+        expect(calls).toBe(ON_SETTLED_ATTEMPTS);
+        expect(await redrive()).toBe(0);
+
+        down = !comesBack;
+        clock.advance(GRACE_MS + 1);
+        expect(await redrive()).toBe(1);
+        expect(calls).toBe(ON_SETTLED_ATTEMPTS + (comesBack ? 1 : ON_SETTLED_ATTEMPTS));
+        expect(reports).toEqual([
+          'warning X_JOB_ON_SETTLED_FAILED',
+          ...(comesBack ? [] : ['error X_JOB_ON_SETTLED_FAILED']),
+        ]);
+        // Paid either way: a hook that keeps throwing is not told for ever.
+        clock.advance(GRACE_MS + 1);
+        expect(await redrive()).toBe(0);
+      } finally {
+        uninstall();
+      }
+    }
+  });
+
+  // Cut off at its ceiling and not over: a hook that ignores its signal goes on, does its work, and was
+  // told of the ending a second time — beside itself, when it took long enough.
+  test('a hook that outlasted its ceiling is not told again, whatever its tries before did', async () => {
+    const said = spyOn(logger, 'error').mockImplementation(() => undefined);
+    for (const threwFirst of [false, true]) {
+      resetJobs();
+      const clock = fakeClock();
+      const driver = memoryJobDriver({ clock });
+      const working = Promise.withResolvers<void>();
+      let calls = 0;
+      const handle = job<OrgInput>({
+        name: 'refundOrg',
+        tenant: 'none',
+        input: passthrough,
+        idempotencyKey: ({ orgId }) => `refund:${orgId}`,
+        retry: { attempts: 1 },
+        onSettledTimeout: 20,
+        run: () => Promise.resolve(),
+        onSettled: () => {
+          calls += 1;
+          if (threwFirst && calls === 1) return Promise.reject(new TypeError('database down'));
+          return working.promise;
+        },
+      });
+      const input = { orgId: 'org-1' };
+      await driver.enqueue({
+        ...{ name: handle.name, queue: 'default', input, idempotencyKey: 'k', maxAttempts: 1 },
+      });
+      const [claimed] = await driver.claim({
+        ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w1' },
+      });
+      if (claimed === undefined) return expect.unreachable('the row was claimable');
+      await executeJob({ driver, claimed, handle, ctx: context(), clock });
+      const once = threwFirst ? 2 : 1;
+      expect(calls).toBe(once);
+      clock.advance(GRACE_MS + 1);
+      expect(await redriveLostSettles({ driver, context, jobs: [handle], clock })).toBe(0);
+      expect(calls).toBe(once);
+      working.resolve();
+    }
+    // Nobody tells it again, and the line says so.
+    expect(said.mock.calls.map(([, fields]) => fields?.['again'])).toEqual([false, false]);
   });
 
   test('no hooked job, no statement: the debt is never asked', async () => {

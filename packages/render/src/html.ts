@@ -140,13 +140,78 @@ const isAttributeName = (name: string): boolean => ATTRIBUTE_NAME.test(name);
 const cssProperty = (name: string): string =>
   name.startsWith('--') ? name : name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
-/** `{ marginTop: '1rem' }` → `margin-top:1rem`. A string style passes through untouched. */
+/** A property's name and nothing else: with a `:`, a bracket or a comment in it, it is a declaration. */
+const PROPERTY = /^(?:[-\w\u0080-\uffff]|\\[ -/:-@[-`{-~\u0080-\uffff])+$/;
+
+/** Where a CSS value may begin something that reaches past it: a string, an escape, a comment, a url. */
+const OPENS = /["'\\]|\/\*|url\(/i;
+
+/**
+ * Those begun and ended in the value, as CSS reads them, and a comment that never ends, taken whole to
+ * be read once and told apart by its group. A `url(` that ends a longer name (`xurl(`) is a function,
+ * whose brackets and strings count. Of the escapes outside both, one of a mark is a character of a name
+ * (`--spacing-2\.5`); one of a letter or a digit is never closed, for it can spell the name of either:
+ * `u\rl(a"b);position:fixed` is a url to CSS and was a string to this. White space is CSS's five, never
+ * `\s`: a no-break space is a character of the url, and the quote after it opens no string.
+ */
+const CLOSED =
+  /(\\[ -/:-@[-`{-~\u0080-\uffff])|\/\*[\s\S]*?(?:\*\/|($))|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\([\t\n\f\r ]*(?=["'])|(?<![-\w#@]|\\[ -/:-@[-`{-~\u0080-\uffff]|[^\t\n\f\r -~])url\([\t\n\f\r ]*(?:(?:[^"'()\\\t\n\f\r ]|\\[^\n\r\f])+[\t\n\f\r ]*)?\)|"(?:[^"\\\n\r\f]|\\[^\n\r\f])*"|'(?:[^'\\\n\r\f]|\\[^\n\r\f])*'/gi;
+
+/**
+ * Whether `value` is the value of ONE declaration. `style={{ color: row.colour }}` over a row holding
+ * `red;position:fixed;inset:0` wrote three, where the same object set in a browser sets none: its
+ * `setProperty` takes one value or nothing. A `;` inside a string, a bracket or a `url(data:…)` is the
+ * value.
+ */
+function isOneValue(name: string, value: string): boolean {
+  // A `url(` before a string keeps its bracket: the one that closes it is still in the value.
+  const bare = OPENS.test(value)
+    ? value.replace(CLOSED, (piece, escaped?: string, endless?: string) => {
+        if (escaped !== undefined) return '_';
+        if (endless !== undefined) return '/*';
+        return /^url\([\t\n\f\r ]*$/i.test(piece) ? '(' : ' ';
+      })
+    : value;
+  // `color:{a}top:0` is a rule and a declaration to CSS: only a custom property has a block for a value.
+  if (!name.startsWith('--') && bare.includes('{')) return false;
+  return !OPENS.test(bare) && isClosed(bare);
+}
+
+const OPENER: ReadonlyMap<string, string> = new Map([
+  [')', '('],
+  [']', '['],
+  ['}', '{'],
+]);
+
+/** Whether each bracket ends in the value, which CSS reads on past it, and no `;` stands outside one. */
+function isClosed(value: string): boolean {
+  const open: string[] = [];
+  for (const mark of value.match(/[()[\]{};]/g) ?? []) {
+    const opener = OPENER.get(mark);
+    if (mark === ';') {
+      if (open.length === 0) return false;
+    } else if (opener === undefined) open.push(mark);
+    else if (open.pop() !== opener) return false;
+  }
+  return open.length === 0;
+}
+
+/**
+ * `{ marginTop: '1rem' }` → `margin-top:1rem`. A declaration that would not stay one is left out, as a
+ * browser leaves it out. A string style is its author's whole and passes through untouched.
+ */
 export function styleValue(value: unknown): string | null {
   if (typeof value === 'string') return value;
   if (typeof value !== 'object' || value === null) return null;
   const parts = Object.entries(value as Record<string, unknown>)
-    .filter(([, item]) => item !== undefined && item !== null && item !== false)
-    .map(([name, item]) => `${cssProperty(name)}:${String(item)}`);
+    .filter(
+      ([name, item]) =>
+        PROPERTY.test(name) && item !== undefined && item !== null && item !== false,
+    )
+    // Text once: an object may say another thing when asked again, and what was judged is what is written.
+    .map(([name, item]) => [name, String(item)] as const)
+    .filter(([name, text]) => isOneValue(name, text))
+    .map(([name, text]) => `${cssProperty(name)}:${text}`);
   return parts.length === 0 ? null : parts.join(';');
 }
 

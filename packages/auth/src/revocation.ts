@@ -8,7 +8,7 @@
 
 import { logger } from '@ultimat3/core';
 import type { AuthSession, AuthUser } from './adapter';
-import { sweepAfterCommit } from './after-commit';
+import { writeEndingSessions } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import {
@@ -123,8 +123,8 @@ export interface DisabledUser {
  * Stamping the column is not enough on its own: every one of those readers re-reads the user row,
  * so a disabled account stops working on its next request, but the live session rows are still
  * there and still slide, and the api keys still read as live in every listing. Both go in the
- * same call, in that order — stamp first, so a request racing the revocation finds the row
- * already disabled. Re-enabling restores neither.
+ * same call: the sessions with the stamp, in one write, so no crash leaves one that re-enabling would
+ * bring back; the keys after it. Re-enabling restores neither.
  *
  * The log line is written before the first write, as every revocation's is: an incident review
  * must find the reason even when the write that followed it failed.
@@ -136,18 +136,16 @@ export async function disableUser(
 ): Promise<DisabledUser> {
   record('disableUser', userId, reason);
   const now = auth.clock.now();
-  const user = await auth.adapter.updateUser(userId, { disabledAt: now });
+  const ended = await writeEndingSessions(auth.adapter, userId, { disabledAt: now }, null);
   // No row came back: either there is no such user, or the adapter did not return the update.
   // Both mean the account is not known to be disabled, and reporting success would be a lie.
-  if (user === null) throw authWriteFailed('updateUser', 'x_users');
-  sweepAfterCommit(auth.adapter, userId, null);
-  const sessionsRevoked = await endUserSessions(auth.adapter, userId, null);
+  if (ended === null) throw authWriteFailed('updateUser', 'x_users');
   let apiKeysRevoked = 0;
   for (const key of await auth.adapter.listApiKeys(userId)) {
     if (key.revokedAt !== null) continue;
     if (await auth.adapter.revokeApiKey(key.id, now)) apiKeysRevoked += 1;
   }
-  return { user, sessionsRevoked, apiKeysRevoked };
+  return { user: ended.user, sessionsRevoked: ended.sessionsRevoked, apiKeysRevoked };
 }
 
 /** The inverse. No sessions are restored — a re-enabled account signs in again, deliberately. */

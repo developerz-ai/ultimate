@@ -6,6 +6,7 @@ import { ariaBool } from '../a11y';
 import { cx } from '../cx';
 import { followed } from './field-state';
 import styles from './Input.module.scss';
+import { slotOnce } from './slot-once';
 import type { Size } from './variants';
 
 export type InputType =
@@ -55,6 +56,8 @@ export interface InputProps {
 }
 
 export function Input(props: InputProps): JSX.Element {
+  const prefix = slotOnce(() => props.prefix);
+  const suffix = slotOnce(() => props.suffix);
   let input: HTMLInputElement | undefined;
   const value = followed(
     () => props.value ?? '',
@@ -67,9 +70,9 @@ export function Input(props: InputProps): JSX.Element {
       class={cx(styles['wrap'], styles[`size-${props.size ?? 'md'}`], props.class)}
       data-disabled={props.disabled === true ? 'true' : undefined}
     >
-      {props.prefix === undefined ? null : (
+      {prefix() === undefined ? null : (
         <span aria-hidden="true" class={styles['adornment']}>
-          {props.prefix}
+          {prefix()}
         </span>
       )}
       <input
@@ -100,9 +103,9 @@ export function Input(props: InputProps): JSX.Element {
         onChange={props.onChange}
         onBlur={props.onBlur}
       />
-      {props.suffix === undefined ? null : (
+      {suffix() === undefined ? null : (
         <span aria-hidden="true" class={styles['adornment']}>
-          {props.suffix}
+          {suffix()}
         </span>
       )}
     </span>

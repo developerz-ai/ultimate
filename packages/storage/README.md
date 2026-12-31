@@ -97,9 +97,17 @@ honours only the process-wide `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (measure
 sidecar so `get()`/`list()` round-trip everything `put()` was handed; sidecars never appear in
 `list()`. `s3Driver` STORES both — a `put()` carrying `cacheControl`, `metadata`, `retention` or
 `legalHold` goes past the Bun client as one SigV4-signed PUT (`x-amz-meta-*`, `Cache-Control`,
-`Content-MD5`), against the same endpoint, region and credentials — but its `get()`/`stat()` read
-through Bun's HEAD, which exposes neither, so there they are absent rather than invented. A plain
-`put()` stays on the Bun client. A metadata name must be a header token and every value printable
+`Content-MD5`), against the same endpoint, region and credentials — and `stat()` and `get()` read
+both back (`As of 2026-12-29`), `stat()` in one signed HEAD. A header name has no case, so s3 answers a
+metadata name in lower case: write it so. A plain `put()` stays on the Bun client.
+
+**What an s3 disk answers is what it stores** (`As of 2026-12-29`). A presigned PUT does not sign
+`Content-Encoding`, so the uploader chooses it, and Bun's `fetch` and S3 client both inflate such a
+body: 193 bytes came back as 128 MiB, past `maxGetBytes`. Every body read is now a signed GET that
+decodes nothing, so `get()`, `stream()` and `streamRange()` answer the stored bytes, and
+`promoteAttachment` refuses a coded image by them. An object another tool stored with
+`Content-Encoding: gzip` therefore reads as gzip: `Bun.gunzipSync(bytes)`.
+ A metadata name must be a header token and every value printable
 ASCII (`X_INVARIANT` otherwise): S3 carries them as headers. The local and memory disks keep any
 string and warn once per field, in production too (`fake.storage.metadata`, `As of 2026-12-24`):
 34.0.0 refuses it on every disk. Write `encodeURIComponent(value)`, read `decodeURIComponent(value)`.
@@ -234,7 +242,7 @@ for a disk that really does write large objects server-side, and remember S3 cap
 
 **`get()` buffers too, so it has the same ceiling**: `maxGetBytes`, on all three drivers,
 defaulting to that disk's `maxPutBytes`. An object past it is `X_STORAGE_TOO_LARGE` — decided on
-the disk's own size (a HEAD on s3) before a byte is read — and is read with `stream()`. It exists
+the disk's own size (the GET's `Content-Length` on s3) before a byte is read — and is read with `stream()`. It exists
 because an object's size is not the server's to choose: a URL signed with no `contentLength` lands
 in a bucket unmeasured, so a later `get()` of it was heap growth the uploader picked.
 
@@ -242,7 +250,8 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 
 `streamRange` reads no byte before `first`: s3 and local through `slice(...).stream()`, memory from
 its copy. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
-past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. `stream(key, { etag })` and
+past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for exactly that
+window: an endpoint that ignores `Range` sends the whole object, and is `X_STORAGE_READ_FAILED`. `stream(key, { etag })` and
 `streamRange(key, range, { etag })` serve that revision only — another is `X_STORAGE_OBJECT_CHANGED`
 (409): s3 sends `If-Match`, local checks the file it opened against the etag at the call and again at the first read, memory compares. `/_storage`
 pins every read to the etag its headers came from. `putStream` takes `contentType`, `cacheControl`,

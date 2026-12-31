@@ -164,6 +164,40 @@ describe.skipIf(target === undefined)('live · s3 · who wrote, and what is ther
     expect(textOf(new Uint8Array(await response.arrayBuffer()))).toBe('é');
   });
 
+  test('stat, get and a ranged get tell the metadata and the cache-control put was given', async () => {
+    const options = { cacheControl: 'private, max-age=60', metadata: { 'uploaded-by': 'user-1' } };
+    await disk.put(at('told'), bytesOf('hello'), options);
+    const ranged = await disk.get(at('told'), { range: [0, 1] });
+    for (const object of [
+      await disk.stat(at('told')),
+      (await disk.get(at('told'))).object,
+      ranged.object,
+    ]) {
+      expect(object).toMatchObject({ size: 5, ...options });
+    }
+  });
+
+  // `Content-Encoding` is not in a presigned PUT's signature, so it is whatever the uploader sends.
+  test('an uploaded Content-Encoding inflates nothing here: every read is the bytes stored', async () => {
+    const [key, attached] = upload();
+    const inflated = new Uint8Array(4 * 1024 * 1024);
+    inflated.set(PNG);
+    const body = Bun.gzipSync(inflated);
+    const url = await disk.signedUrl(key, { method: 'PUT', contentLength: body.byteLength });
+    const headers = { 'content-type': 'image/png', 'content-encoding': 'gzip' };
+    expect((await fetch(url, { method: 'PUT', body, headers })).status).toBe(200);
+    const etag = (await disk.stat(key))?.etag ?? expect.unreachable('the upload is there');
+    const drained = async (stream: Promise<ReadableStream<Uint8Array>>) =>
+      (await new Response(await stream).bytes()).byteLength;
+    expect((await disk.get(key)).bytes.byteLength).toBe(body.byteLength);
+    expect(await drained(disk.stream(key))).toBe(body.byteLength);
+    expect(await drained(disk.stream(key, { etag }))).toBe(body.byteLength);
+    expect(await drained(disk.streamRange(key, [0, 9]))).toBe(10);
+    // Judged by what is stored, so gzip under an image's name is refused and never attached.
+    expect((await confirm(disk, key))[0]).toBe('X_STORAGE_TYPE_REJECTED');
+    expect(await disk.exists(attached)).toBe(false);
+  });
+
   test('a write whose answer is lost: stored is stored, and unsent is unknown', async () => {
     const proxy = losingProxy(target?.endpoint ?? '');
     const unmark = markListening(proxy.endpoint);

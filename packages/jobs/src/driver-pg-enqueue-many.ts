@@ -7,6 +7,7 @@ import { uuidV7 } from '@ultimat3/core';
 import { nowMs } from './clock';
 import type { EnqueueRequest, EnqueueResult } from './driver';
 import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
+import { NEXT_RUN_STEP } from './driver-enqueue';
 import { stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 
@@ -65,7 +66,10 @@ select r.id, r.run_id,
  * whose holder a cancel is undoing (`stopping`): it is no duplicate of that run, and runs after it.
  */
 export const SQL_ENQUEUE_MANY_RESOLVE = `
-select (t.r->>'ord')::int as ord, x.id, x.run_id, x.stopping
+select (t.r->>'ord')::int as ord, x.id, x.run_id, x.stopping,
+       case when x.stopping then (
+         select n.output->>'id' from x_job_steps n
+          where n.run_id = x.run_id and n.name = '${NEXT_RUN_STEP}' and n.attempts <= 0) end as next_id
   from jsonb_array_elements($1::jsonb) as t(r)
   cross join lateral (
     select c.id, c.run_id, c.pick, c.stopping from (
@@ -90,6 +94,8 @@ interface Inserted {
 interface Resolved extends Inserted {
   readonly ord: number | string;
   readonly stopping?: boolean;
+  /** What waits behind that run already. */
+  readonly next_id?: string | null;
 }
 
 /** A request with its ids settled: the batch is read back by id, so every row needs one. */
@@ -108,6 +114,25 @@ const wire = (request: Stated, at: number) => ({
   traceparent: request.traceparent,
   enqueuedBy: request.enqueuedBy,
 });
+
+/** `JobDriver.holderIds`: the resolve alone, before anything is inserted. It reads no input. */
+export async function pgHolderIds(
+  exec: PgExecutor,
+  requests: readonly EnqueueRequest[],
+): Promise<readonly (string | undefined)[]> {
+  if (requests.length === 0) return [];
+  const asked = requests.map(({ id, name, idempotencyKey, tenantId }, ord) => ({
+    ...{ ord, id, name, idempotencyKey, tenantId },
+  }));
+  const found = await exec.query<Resolved>(SQL_ENQUEUE_MANY_RESOLVE, [JSON.stringify(asked)]);
+  const ids = new Map(
+    found.map((row) => [
+      Number(row.ord),
+      row.stopping === true ? (row.next_id ?? undefined) : row.id,
+    ]),
+  );
+  return requests.map((_, ord) => ids.get(ord));
+}
 
 /**
  * `enqueueMany` over `exec`. `enqueueOne` is the driver's own `enqueue`, for the one request

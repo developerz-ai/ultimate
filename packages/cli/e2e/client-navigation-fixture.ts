@@ -30,7 +30,7 @@ import {
   openE2eBrowserIfAvailable,
 } from '@ultimat3/testing';
 import { buildNavigationScript } from '../src/worker-bundle';
-import { purposeOf } from './client-navigation-purpose-fixture';
+import { missingRoute, purposeOf } from './client-navigation-purpose-fixture';
 
 const ENTRY = fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url));
 const script = await buildNavigationScript(process.cwd(), { entry: ENTRY });
@@ -165,7 +165,7 @@ export async function recorded(line: string, timeoutMs = 15_000): Promise<void> 
   const arrived = await seen;
   watchers.delete(watch);
   clearTimeout(timer);
-  if (!arrived) expect.unreachable(`no route recorded '${line}': ${JSON.stringify(ran)}`);
+  if (!arrived) expect.unreachable(await missingRoute(line, ran, requests, read));
 }
 
 /**

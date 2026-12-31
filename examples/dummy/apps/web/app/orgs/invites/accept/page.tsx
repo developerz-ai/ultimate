@@ -34,10 +34,11 @@ export const config = defineRoute({
   render: 'stream',
   hydrate: 'never',
   offline: 'network-only',
-  // measured: 40,440 B (2026-12-24; x build --target static) — why: the client router every `app/`
-  // document carries (39,085 B, `navigation` in `app.config.ts`). The page adds no script of its own:
-  // its forms and links work with none.
-  budget: { js: '40kb' },
+  // measured: 41,032 B (2026-12-30; x build --target static) — why: the client router every `app/`
+  // document carries (39,677 B, `navigation` in `app.config.ts`), +592 B for one that never hangs: a
+  // stylesheet or a script that does not answer ends the navigation in a full load. The page adds no
+  // script of its own: its forms and links work with none. Raised 40kb → 40.2kb.
+  budget: { js: '40.2kb' },
   load: async ({ url }): Promise<AcceptPage> => {
     const link = readInviteLink(url);
     const standing: InviteStanding =

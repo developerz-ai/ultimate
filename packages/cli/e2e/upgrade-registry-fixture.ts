@@ -9,9 +9,7 @@ import { cpSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const UPSTREAM = 'https://registry.npmjs.org';
-// `.serve-fixture`: `serve.live.test.ts`'s gitignored run dirs, whose Postgres data a test still
-// tearing down deletes under `cpSync` (ENOENT mid-copy). `bun pm pack` ships none of these.
-const SKIP_COPY = new Set(['node_modules', 'dist', 'coverage', '.serve-fixture']);
+const SKIP_COPY = new Set(['node_modules', 'dist', 'coverage']);
 
 interface Stamped {
   readonly manifest: Record<string, unknown>;
@@ -42,6 +40,15 @@ function prepack(root: string, copyRoot: string, scripts: unknown): void {
   if (ran.exitCode !== 0) process.exit(1);
 }
 
+/**
+ * What the copy takes. Nothing hidden at a package's root: those are the run dirs of suites that may be
+ * running now, whose Postgres deletes a file under `cpSync` (ENOENT mid-copy), and no `files` list ships one.
+ */
+const copied = (source: string, path: string): boolean => {
+  const name = basename(path);
+  return !SKIP_COPY.has(name) && !(name.startsWith('.') && path === join(source, name));
+};
+
 /** One workspace as `bun pm pack` ships it, under the stamped version. */
 async function pack(
   root: string,
@@ -60,7 +67,7 @@ async function pack(
   const copy = join(copyRoot, 'packages', basename(source));
   cpSync(source, copy, {
     recursive: true,
-    filter: (path) => !SKIP_COPY.has(path.split('/').at(-1) ?? ''),
+    filter: (path) => copied(source, path),
   });
   await Bun.write(join(copy, 'package.json'), stamp(text, to));
   const out = join(work, 'tarballs');

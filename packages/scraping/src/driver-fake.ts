@@ -93,7 +93,7 @@ export const FAKE_PAGE_URL = 'https://fake.test/';
  * nothing else. No session and no driver: `page.html()`, `page.click()` and `page.values()` are
  * the whole surface under test.
  */
-export function fakePage(dom: string, options: FakePageOptions = {}): ScrapePage {
+export function fakePage(dom: string, options: FakePageOptions = {}): Required<ScrapePage> {
   const url = options.url ?? FAKE_PAGE_URL;
   const start: PageRecording = { url, html: dom };
   const clock = options.clock ?? ambientClock();

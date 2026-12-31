@@ -73,7 +73,8 @@ export async function streamedAnswer<
     });
   }
   if (isTruncated(result.stopReason)) {
-    throw new LlmTruncatedError({ prompt: name, maxTokens: request.maxTokens });
+    const { stopReason: reason } = result;
+    throw new LlmTruncatedError({ prompt: name, maxTokens: request.maxTokens, reason });
   }
   // Prose, and its JSON parse when it has one. Both, because a stream carries no `respond` tool
   // to tell them apart: `output: t.string` is satisfied by the text itself, and an object schema

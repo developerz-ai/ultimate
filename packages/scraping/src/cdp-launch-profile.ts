@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmdirSync, rmSync }
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { basename, dirname, join } from 'node:path';
+import { claimProfile, PROFILE_PREFIX, sweepProfiles } from './profile-owner';
 
 /**
  * How long a removed profile is watched for coming back before it counts as gone. Chrome's late
@@ -134,7 +135,7 @@ export const POSIX_TEMP_ROOT = '/tmp';
 const byteLength = (path: string): number => new TextEncoder().encode(path).byteLength;
 
 const socketPathFits = (root: string): boolean => {
-  const profile = byteLength(join(root, 'x-e2e-chrome-')) + MKDTEMP_SUFFIX;
+  const profile = byteLength(join(root, PROFILE_PREFIX)) + MKDTEMP_SUFFIX;
   const vendor = byteLength(join(root, CHROMIUM_SINGLETON_DIR));
   return Math.max(profile, vendor) + SINGLETON_SOCKET.length < SUN_PATH_LIMIT;
 };
@@ -148,7 +149,9 @@ export function throwawayProfile(root: string = tmpdir()): ThrowawayProfile {
   // is 0700 (`mkdtempSync`), so it stays private, and the prefix still marks it ours for a leak.
   const fallback = process.platform !== 'win32' && !socketPathFits(root);
   const base = fallback ? POSIX_TEMP_ROOT : root;
-  const path = mkdtempSync(join(base, 'x-e2e-chrome-'));
+  sweepProfiles(base);
+  const path = mkdtempSync(join(base, PROFILE_PREFIX));
+  claimProfile(path);
   return {
     path,
     tempRoot: base,

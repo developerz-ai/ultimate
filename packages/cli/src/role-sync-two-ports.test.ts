@@ -175,7 +175,7 @@ describe('unit · the combined-role container, APP_URL declared', () => {
     expect((await node.mounted(pages.origin, pages.origin))?.status).toBe(403);
   });
 
-  test('the refusal names the declared origin and the one that asked, and its fix admits it', async () => {
+  test('the refusal names the declared origin and the one that asked, and its fix never holds the latter', async () => {
     const pages = web();
     const node = await sync({ APP_URL: 'https://www.example.com/' }, CONTAINER, pages.origin);
     const refused = await handshake(node.url, 'https://app.example.com');
@@ -187,7 +187,8 @@ describe('unit · the combined-role container, APP_URL declared', () => {
       expect(error.code).toBe('X_SOCKET_ORIGIN_REFUSED');
       expect(error.cause).toContain('https://www.example.com');
       expect(error.cause).toContain('https://app.example.com');
-      expect(error.fix).toStartWith('export APP_URL=https://app.example.com ');
+      expect(error.fix).toStartWith('export APP_URL=https://www.example.com ');
+      expect(error.fix).not.toContain('app.example.com');
     }
   });
 });

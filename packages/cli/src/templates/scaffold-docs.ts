@@ -32,8 +32,9 @@ import { testServicesFiles } from './scaffold-test-services';
  * Then +198 B: the test-time row naming `frozen-clock-limit`, gated in a new app. For the name the
  * budget tests use (`dashboardapp`) the default went from 13,706 B to 13,904 B and `saas`, still the
  * largest, from 13,981 B to 14,179 B, so the cap went from 14,000.
+ * Then +131 B: the secrets row naming `hardcoded-secret`, gated in a new app: 14,035 B and 14,310 B.
  */
-export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_200;
+export const SCAFFOLD_AGENTS_MD_MAX_BYTES = 14_400;
 
 /**
  * The one convention file, under two names: `CLAUDE.md` holds it and `AGENTS.md` is a relative
@@ -69,6 +70,7 @@ queries, jobs, MCP tools, published operations and tests it touches, each with p
 | Vendors | a server \`fetch(\` carries a \`signal\` in its own options — better, it is \`outbound()\` from \`@ultimat3/core/outbound\`: a deadline, the caller's signal, safe-only retry | \`raw-fetch\` |
 | Runtime | every Bun pin — \`packageManager\`, \`.bun-version\`, CI's \`bun-version:\`, the image's \`FROM oven/bun:\` — names the version \`engines.bun\` declares, and an image builds on a digest | \`runtime-pin\` |
 | Env | declared in \`envSchema\` | \`undeclared-env\` |
+| Secrets | no credential in the code or its configuration: \`bunx x secrets set <NAME>\`, read from \`env\` | \`hardcoded-secret\` |
 | Polling | an island re-reads a query on a timer with \`useQuery(ref, input, { poll: pollEvery(ms) })\` (\`@ultimat3/realtime\`), anything else with \`visibleInterval(run, ms)\` from \`@ultimat3/core/page\` — no call while the tab is hidden, none after a lost session — never a bare \`setInterval(\`; a \`// why:\` on the line admits a tick that is not a read | \`raw-interval\` |
 | Confirmation | a destructive act asks through \`ConfirmDialog\` from \`@ultimat3/ui\` — Cancel focused, a native post, stays open on a refusal — never \`confirm(\`; a \`// why:\` on the line admits a call that is not that question | \`native-confirm\` |
 | Errors | never \`throw new Error\` — declare each code once, \`defineError({ code, title, status, cause, fix })\` from \`@ultimat3/core/page\`, and throw its class; never a handwritten \`UltimateError\` subclass | \`bare-error\`, \`error-declared\` |

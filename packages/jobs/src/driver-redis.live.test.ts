@@ -329,7 +329,8 @@ describe.skipIf(url === '')('live · redis · the job driver', () => {
         () => expect.unreachable('an enqueue on a killed connection answered'),
         (error: unknown) => error,
       );
-      expect(performance.now() - started).toBeLessThan(50);
+      // At once, never a dial timeout later (1 s): a busy machine takes longer than 50 ms.
+      expect(performance.now() - started).toBeLessThan(800);
       expect(refusal).toBeInstanceOf(DriverUnavailableError);
 
       await until(

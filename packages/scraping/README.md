@@ -74,7 +74,8 @@ Drive the **browser** through login, 2FA and navigation; then reverse-engineer t
 endpoints and pull the bulk over **HTTP**. `http` is session-bound, never a bare `fetch`: the
 browser's cookies, headers and proxy, the same `allowHosts`, the same robots gate, the same rate
 limit, the same cancellation. `page.session()` exposes the handoff so an author can see what
-carried over.
+carried over. A page with no `localStorage` (Chrome's error page, `about:blank`, a sandboxed document)
+answers an empty `storage` and an empty `origin`, and the HTTP leg works from it.
 
 The jar is scoped per request, RFC 6265: a cookie stored for `bank.test` is sent to `bank.test`
 and to nothing else — not `evilbank.test`, not `sub.bank.test` — and only a domain-scoped
@@ -231,10 +232,10 @@ export const answer = (input: { runId: string; index: number; answer: string }) 
 
 | Field | Rule |
 |---|---|
-| `egress` | `(input, ctx) => string \| undefined`, sync or async, called in the WORKER under the job's tenant — so the input carries an id and a row carries the exit. An exit whose password is also in the input rode the queue payload and is refused before the browser opens: `X_SCRAPE_EGRESS_IN_PAYLOAD`, terminal. Reaches the driver as `SessionInit.proxy` and wins over the driver's `proxy`. A URL with credentials never reaches the process arguments: a launched browser answers the proxy through `page.authenticate()`, and a launcher without it is `X_SCRAPE_EGRESS_UNSUPPORTED` |
+| `egress` | `(input, ctx) => string \| undefined`, sync or async, called in the WORKER under the job's tenant — so the input carries an id and a row carries the exit. An exit whose password is also in the input rode the queue payload and is refused before the browser opens: `X_SCRAPE_EGRESS_IN_PAYLOAD`, terminal. Reaches the driver as `SessionInit.proxy` and wins over the driver's `proxy`. A URL with credentials never reaches the process arguments: a launched browser gives them to the exit when the EXIT asks, over the browser's own session, and never to a site that answers 401 |
 | `remoteBrowser({ cdpUrl })` | a fixed URL, or a `CdpResolver`: called once per `open()` with `{ scrape, runId, egress, signal }`; `release()` runs once — in `close()` after the browser is quit, or at once when the attach fails. A `release()` that throws is logged `scrape.browser.release_failed` (`code`, `driver`, `origin` as scheme and host) through `SessionInit.logger`, which every driver now requires. A fixed URL handed a different exit is `X_SCRAPE_EGRESS_UNSUPPORTED` |
 | `concurrency` | the job's own field, passed through: a number, or `{ key, limit, whenBusy }` |
-| `failureLogLevels` | severity overrides by code for `scrape.failed` only, for example `failureLogLevels: { X_SCRAPE_HOST_BLOCKED: 'warn' }`. Levels: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. `X_ABORTED` stays `info`; failures without a matching override log at `error`. The logger's threshold still applies |
+| `failureLogLevels` | severity overrides by code for `scrape.failed` only, for example `failureLogLevels: { X_SCRAPE_HOST_BLOCKED: 'warn' }`. Levels: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. A run that was stopped, not failed, stays `info`; failures without a matching override log at `error`. The logger's threshold still applies |
 | `auth.store` | `storageSessionStore(() => disk('sessions'), { prefix?, keySource? })` — a THUNK, read per call: a scrape is declared when its module loads and the app's disks exist after boot. Seals with core's `seal()`, purpose `SESSION_SEAL_PURPOSE`. Anything in the bucket that is not its own sealed record for that key is burned — except a record sealed under a key this process does not hold yet (`X_SEAL_KEY_UNKNOWN`, a rotation rolling out), which is skipped and kept for the pods that do; no master key is `X_SEAL_KEY_MISSING` before the browser opens. `artifacts.storage` is the same thunk |
 | `onSettled` | the job's own hook (`@ultimat3/jobs`), with what a scrape adds: `completed` hands over the `ScrapeReport`; `dead-lettered` / `dropped` / `refused` carry `code` and the last attempt's `usage` (`undefined` for `refused` — the body never ran). After the row is settled, under the job's tenant, **at least once** across a crash — a re-drive (`redriven: true`) hands a completion only the stored usage measurements or `undefined`, and any other ending `usage: undefined`: write it to be repeated — and a hook that throws changes nothing |
 | `run({ progress, finalAttempt })` | the job's own, passed through |
@@ -289,6 +290,7 @@ A third-party driver takes part by reading three `SessionInit` fields: dial `pro
 | `page.values(selector)` | `ElementValue[]` — tag, text, value, attrs. The projection row assembly wants |
 | `page.query(selector)` | `ElementSnapshot[]` — the same matches PLUS `visible`, `enabled`, and the layout `box`/`hitTarget` a driver with a layout engine can answer. The read for a decision ABOUT an element |
 | `page.frame(nameOrSelector)` | a `ScrapeFrame`, re-resolved on every call through it |
+| `page.popup()` | the tab the last click, key or navigation opened, as a `ScrapeTab`: every verb, and `close()` |
 | `page.offline(enabled)` | cuts the BROWSER's network, or restores it |
 | `page.colorScheme(scheme)` | what the browser reports as the user's OS colour preference — `'light'`, `'dark'`, or `'no-preference'` to CLEAR the override |
 
@@ -304,6 +306,28 @@ centre before measuring — `elementFromPoint` answers nothing off-screen, so an
 fold read as covered. `text()`, `count()`, `values()` and `query()` never move the page. A target
 with no layout engine ignores `QueryOptions` (`cdp-target-reveal.test.ts`,
 `cdp-snapshot.e2e.test.ts`).
+
+**A read outlives the page it was sent to.** While a click replaces the document, a browser rejects a
+read already on its way. `document-replaced.ts` asks it again of the next one, inside the read's own
+timeout; `evaluate()` and the acts are sent once, and say `meta.documentReplaced`
+(`document-replaced.test.ts`).
+
+**A tab the site opened is a page.** Two rules, each over the one record a tab has (`cdp-tab-book.ts`).
+`page.popup()` answers the tabs its page opened since its last trigger, in the order they opened, each
+once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
+the run has not taken that tab, and `download()` answers the one that began last of those read since the trigger
+(`cdp-download.ts`). The tab comes in the same vocabulary, host rules, network ring, dialogs and taint.
+Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first. Offline it is an `<a target="_blank">`, which stands in for its opener until
+`popup()` takes it, or a recorded `popups` entry, loaded by the click (`popup.test.ts`).
+
+**Every dialog is answered**, by this package or by a launcher that listens for them itself. An unanswered `alert()` holds the page until the watchdog fires, so one
+is accepted as it opens, a question gets no, and `page.answerDialogs()` says otherwise. A tab the site
+opened is answered through the browser's own session (`cdp-site-tabs.ts`): the library has no page for
+it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline. The text of a
+`prompt` goes to the site the run took the page to (`ownSite`), never to a frame or a tab of another, nor
+where a link led on to (`cdp-dialog-frames.ts`, `real-chrome.e2e.test.ts`).
+A launcher's own `dialog` listener keeps them until `answerDialogs()` removes it: one it leaves open holds the
+page, and it is listed with no `answer` (`dialogs.test.ts`).
 
 **A frame verb reaches the FRAME.** `fill`, `type`, `select`, `clear`, `click` and `query` through
 a `ScrapeFrame` handle all address that frame's own document — never the parent's, even when the
@@ -354,7 +378,7 @@ constant for both themes is precisely what let the defect above ship.
 
 ## What the page reports back, and the one thing a picture cannot say
 
-Three bounded rings, read off `ScrapePage`. Bounded because a ten-thousand-page run that kept
+Four bounded rings, read off `ScrapePage`. Bounded because a ten-thousand-page run that kept
 every line holds the whole browsing history in the worker's heap — and each read says how much the
 bound threw away, so a count taken from one is never quietly a floor.
 
@@ -363,14 +387,15 @@ bound threw away, so a count taken from one is never quietly a floor.
 | `page.console()` | `ConsoleLine[]` — what the page LOGGED |
 | `page.pageErrors()` / `page.pageErrorsDropped()` | `PageError[]` — what the page THREW and nobody caught, with the `stack` when the exception carried one |
 | `page.network()` / `page.networkDropped()` | `NetworkEntry[]` — every request, refusals included |
+| `page.dialogs()` / `page.dialogsDropped()` | `PageDialog[]` — what an `alert`, `confirm` or `prompt` said, and what it was answered |
 
-None of the three reads is activity; every verb that reaches the browser is, `cookies()`,
+None of the four reads is activity; every verb that reaches the browser is, `cookies()`,
 `session()`, `screenshot()` and `pdf()` included. Work on a channel the page cannot see — the app's
 own CDP session, a long warm-up — is reported with `page.activity()`: the wedge watchdog's idle
 clock only, no usage counted. When the watchdog fires it closes the browser then, not at unwind,
 so a call blocked on an attached browser's socket rejects as `X_SCRAPE_WEDGED`.
 
-All three are **redacted by value** on the way out, the same pass `page.html()` makes: a login
+All four are **redacted by value** on the way out, the same pass `page.html()` makes: a login
 endpoint fetched with the password in its query string, or a site that logs the credential it
 rejected, would otherwise put the value in `page.network()`/`page.console()` verbatim and from
 there into the stored failure artifact — percent-encoded, form-encoded or HTML-escaped as much as
@@ -489,7 +514,11 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `page.ts` / `page-over-target.ts` | the driver-blind vocabulary, implemented once |
 | `target.ts` / `driver.ts` | the two seams: what a driver answers, and what a session is |
 | `driver-cdp.ts` / `cdp-*.ts` | the real browser, over a structural CDP port |
-| `driver-fake.ts` / `driver-recorded.ts` / `html-target.ts` | the offline drivers |
+| `dialogs.ts` / `cdp-dialogs.ts` / `cdp-dialog-frames.ts` / `cdp-site-tabs.ts` / `cdp-popups.ts` | JavaScript dialogs and the tabs a site opens |
+| `document-replaced.ts` | the moment between two documents: a read asked again, an act never |
+| `until-stopped.ts` | a navigation still loading when the run is stopped ends there; one made after the stop goes through |
+| `failure-level.ts` | how loud `scrape.failed` is: `failureLogLevels`, and a stopped run at `info` |
+| `driver-fake.ts` / `driver-recorded.ts` / `html-target.ts` / `offline-*.ts` | the offline drivers |
 | `html-tokens.ts` / `html-references.ts` / `html-tree.ts` / `html-formatting.ts` / `html-rules.ts` | the document a browser builds from an HTML text, by the HTML standard: unclosed elements, character references, document order |
 | `html-document.ts` / `html-query.ts` / `html-visible.ts` / `html-a11y.ts` / `html-requests.ts` | what is read from it: selectors (matched by Bun's `HTMLRewriter`), snapshots, visibility, accessibility, the requests a page makes |
 | `robots.ts` / `robots-fetch.ts` / `robots-watch.ts` | robots.txt: the rules and the gate, the one read of the file, and the pages reached without `goto()` |
@@ -501,13 +530,13 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `event-prompt.ts` | `eventPrompt()` and `answerPrompt()`: a prompt answered from another process, over the job event bus, with the browser open |
 | `cdp-resolver.ts` | a browser rented per session: acquired once, released once |
 | `usage.ts` | what one run used, counted where the work happens |
-| `secrets.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
+| `secrets.ts` / `secret-spellings.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
 | `expect.ts` | the silent-green alarm |
 | `watchdog.ts` | the wedge and zombie discipline |
 | `pdf-action.ts` / `pdf-render.ts` / `pdf-cdp-params.ts` / `pdf-slots.ts` / `pdf-fence.ts` | `pdf()` over `action`; one page printed over raw CDP; a layout in the protocol's words; the bound on live browsers; the request fence |
 | `cdp.ts` / `cdp-launch*.ts` / `cdp-connection.ts` / `cdp-pipe.ts` / `cdp-wire-watch.ts` / `cdp-errors.ts` | `@ultimat3/scraping/cdp`: the raw-CDP launcher and connection (moved from `@ultimat3/testing` in 31.0.0) |
 | `capture-clip.ts` | the one framing rule — crop, whole page, or a refusal — checked before any driver sees it |
-| `errors.ts` / `error-throws.ts` / `error-throws-session.ts` | this package's `X_*` codes and their retry classification |
+| `errors.ts` / `error-throws.ts` / `error-throws-session.ts` / `error-throws-tabs.ts` | this package's `X_*` codes and their retry classification |
 
 ## Extending it — there is no plugin API, and none is needed
 
@@ -530,8 +559,8 @@ interface MyOptions {
   readonly endpoint: string;
 }
 
-// Implement `ScrapeTarget` — every member, all driver-blind — and the vocabulary above it,
-// actionability and frame re-resolution included, comes from `pageOverTarget` unchanged.
+// Implement `ScrapeTarget` — every member, all driver-blind; `popup`, `dialogs` and `answerDialogs`
+// may wait until the next major — and the vocabulary above it, actionability and frame re-resolution included, comes from `pageOverTarget` unchanged.
 declare function myTarget(options: MyOptions, init: SessionInit): Promise<ScrapeTarget>;
 declare function myHttp(target: ScrapeTarget, init: SessionInit): ScrapeHttp;
 

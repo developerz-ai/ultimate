@@ -168,6 +168,9 @@ export async function attemptDelivery(
     // a durable ledger row, and a null-prototype throwable makes both of those a `TypeError`.
     return { ok: false, status: null, detail: renderThrowable(error) };
   }
+  // The status is the whole answer. Left unread, the body is the receiver's to stream for as long as
+  // it likes, into a socket nobody gives back until the garbage collector finds the response.
+  void response.body?.cancel().catch(() => undefined);
   if (response.ok) return { ok: true, status: response.status };
   const stated = retryAfterSeconds(response);
   return {

@@ -414,8 +414,8 @@ describe('the pg driver`s introspection', () => {
       'with',
     ]);
     expect(executor.calls[2]?.sql).toContain("set state = 'ready', attempt = 0");
-    // No step named: the statement's delete arm is switched off by its own parameter.
-    expect(executor.calls[2]?.params).toEqual(['job-1', null]);
+    // No step named; whether the row was cancelled is the locked row's to say (`requeue-steps.ts`).
+    expect(executor.calls[2]?.params).toEqual(['job-1', null, 0]);
     expect(record?.state).toBe('ready');
   });
 
@@ -438,7 +438,7 @@ describe('the pg driver`s introspection', () => {
     expect(executor.calls[2]?.sql).toContain('delete from x_job_steps');
     expect(executor.calls[2]?.sql).toContain('s.run_id = r.run_id');
     expect(executor.calls[2]?.sql).toContain('started_at >');
-    expect(executor.calls[2]?.params).toEqual(['job-1', 'charge']);
+    expect(executor.calls[2]?.params).toEqual(['job-1', 'charge', 0]);
   });
 
   test('requeueing an id that does not exist is X_JOB_NOT_FOUND, never a silent undefined', async () => {

@@ -14,6 +14,7 @@ create table "x_users" (
   "recovery_code_hashes" text[] default '{}'::text[] not null,
   "disabled_at" timestamp with time zone,
   "created_at" timestamp with time zone default now() not null,
+  "session_epoch" integer default 0 not null,
   constraint "x_users_pkey" PRIMARY KEY (id),
   constraint "x_users_email_key" UNIQUE (email),
   constraint "x_users_external_id_key" UNIQUE (external_id)

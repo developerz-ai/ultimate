@@ -5,10 +5,11 @@
 // the repo's loudest measured claim describing a run that never happened. The prose lived in root
 // `CLAUDE.md` until 2026-09-23 and moved beside the results it describes.
 //
-//   bun run scripts/bench-claims.ts [--json]
+//   bun run scripts/bench-claims.ts [--write] [--json]
 
 import { quoteArg } from '../packages/cli/src/shell-quote';
-import { parseScriptArgs } from './lib/args';
+import { flagBool, parseScriptArgs } from './lib/args';
+import { restated } from './lib/bench-claims-restate';
 import type { BenchClaim, BenchFormat } from './lib/bench-claims-table';
 import { CLAIMS, CLAIMS_FILE } from './lib/bench-claims-table';
 import type { Finding } from './lib/log';
@@ -32,10 +33,14 @@ export {
  * `unstated` is the vacuous-parser guard: a claim whose sentence no longer matches is a claim this
  * check silently stopped making. `mismatch` is the hazard. `unmeasured` is the results file moving
  * out from under a path — a comparison against `undefined` that would otherwise read as agreement.
+ * `partial` is a figure of fewer runs than the pages say it is of, which no edit of the figure mends.
  * `absent` is both files gone: root `CLAUDE.md` links the claims page, so a tree without it is a
  * tree that lost its measurements, never one that makes no claims.
  */
-export type BenchGapKind = 'unstated' | 'mismatch' | 'unmeasured' | 'absent';
+export type BenchGapKind = 'unstated' | 'mismatch' | 'unmeasured' | 'partial' | 'absent';
+
+/** The pages say "the median of the five" and "in all five runs": `bench.yml` runs each this often. */
+const RUNS = 5;
 
 export interface BenchGap {
   readonly kind: BenchGapKind;
@@ -74,20 +79,44 @@ export const groupDigits = (value: number): string =>
  * landing exactly on a `.x5` boundary settles by `toFixed`, so a mismatch finding always carries the
  * string to write instead of asking an author for a decision.
  */
-export function renderBench(value: number, format: BenchFormat): string {
+export function renderBench(value: number | string, format: BenchFormat): string {
+  if (typeof value === 'string') {
+    return format === 'cpu' ? value.replace(/ \d+-Core Processor$/, '') : value;
+  }
   if (format === 'seconds') return (value / 1000).toFixed(1);
   if (format === 'plain') return String(value);
   return groupDigits(value);
 }
 
-/** One number off a parsed results file, checked rather than cast — the file is data, not a type. */
-export function readNumber(source: unknown, path: string): number | undefined {
+/** Words where a number is measured, or a number where words are, is a fact nobody measured. */
+const isWords = (format: BenchFormat): boolean => format === 'text' || format === 'cpu';
+
+/** One fact off a parsed results file, checked rather than cast — the file is data, not a type. */
+export function readFact(source: unknown, path: string): number | string | undefined {
   let cursor: unknown = source;
   for (const key of path.split('.')) {
     if (typeof cursor !== 'object' || cursor === null) return undefined;
     cursor = (cursor as Record<string, unknown>)[key];
   }
-  return typeof cursor === 'number' ? cursor : undefined;
+  return typeof cursor === 'number' || typeof cursor === 'string' ? cursor : undefined;
+}
+
+/**
+ * Whether the result holds the figure for all `RUNS` runs. A run that failed is left out of its
+ * spread, so the median of four was written under "green in all five runs"; and `version` is the one
+ * asked for, where each run says which it `resolved`. A figure of one run has nothing to count.
+ */
+function ofEveryRun(source: unknown, { path }: BenchClaim, measured: unknown): boolean {
+  if (/^spread\..+\.median$/.test(path)) {
+    return readFact(source, path.replace(/median$/, 'n')) === RUNS;
+  }
+  if (path !== 'version') return true;
+  const runs: unknown = (source as { readonly runs?: unknown }).runs;
+  return (
+    Array.isArray(runs) &&
+    runs.length === RUNS &&
+    runs.every((one) => readFact(one, 'resolved') === measured)
+  );
 }
 
 /** Pure, so the negative case is a fixture rather than an edit to CLAUDE.md or to a bench result. */
@@ -100,9 +129,13 @@ export function checkBenchClaims(input: BenchInput): readonly BenchGap[] {
   const gaps: BenchGap[] = [];
   for (const claim of input.claims) {
     const prose = claim.doc === undefined ? main : (docs.get(claim.doc) ?? '');
-    const measured = readNumber(input.results[claim.file], claim.path);
-    if (measured === undefined) {
+    const measured = readFact(input.results[claim.file], claim.path);
+    if (measured === undefined || (typeof measured === 'string') !== isWords(claim.format)) {
       gaps.push({ kind: 'unmeasured', claim });
+      continue;
+    }
+    if (!ofEveryRun(input.results[claim.file], claim, measured)) {
+      gaps.push({ kind: 'partial', claim });
       continue;
     }
     const stated = claim.pattern.exec(prose)?.[1];
@@ -120,18 +153,26 @@ export function checkBenchClaims(input: BenchInput): readonly BenchGap[] {
 /** The page a claim is stated on. */
 const pageOf = (claim: BenchClaim): string => claim.doc ?? CLAIMS_FILE;
 
+/** No fix holds what a result says: with a line break in it, the rest of it is a command to paste. */
 const mismatchFinding = (gap: BenchGap): Finding => ({
   code: 'X_BENCH_CLAIM_STALE',
   cause: `${pageOf(gap.claim)} states ${gap.stated ?? ''} for ${gap.claim.label} and ${gap.claim.file} measured ${gap.measured ?? ''}`,
-  fix: `grep -nF ${quoteArg(gap.stated ?? '')} ${quoteArg(pageOf(gap.claim))}   # write ${gap.measured ?? ''} where it says ${gap.stated ?? ''} for ${gap.claim.label}, then: bun run scripts/bench-claims.ts --json`,
+  fix: `bun run scripts/bench-claims.ts --write   # in ${pageOf(gap.claim)}, ${gap.claim.label}; it writes every stale figure, once stale figures are all that is reported`,
   at: pageOf(gap.claim),
 });
 
 const unstatedFinding = (gap: BenchGap): Finding => ({
   code: 'X_BENCH_CLAIM_STALE',
-  cause: `no sentence in ${pageOf(gap.claim)} states ${gap.claim.label} any more, so this rule stopped checking ${gap.claim.file}'s ${gap.claim.path} without failing`,
-  fix: `git log -p -- ${quoteArg(pageOf(gap.claim))}   # restore the sentence stating ${gap.claim.label} (${gap.measured ?? ''}) there, or drop that claim from CLAIMS in scripts/lib/bench-claims-table.ts — then: bun run scripts/bench-claims.ts --json`,
+  cause: `no sentence in ${pageOf(gap.claim)} states ${gap.claim.label} any more (measured ${gap.measured ?? ''}), so this rule stopped checking ${gap.claim.file}'s ${gap.claim.path} without failing`,
+  fix: `git log -p -- ${quoteArg(pageOf(gap.claim))}   # restore the sentence stating ${gap.claim.label} there, or drop that claim from CLAIMS in scripts/lib/bench-claims-table.ts — then: bun run scripts/bench-claims.ts --write`,
   at: pageOf(gap.claim),
+});
+
+const partialFinding = (gap: BenchGap): Finding => ({
+  code: 'X_BENCH_CLAIM_STALE',
+  cause: `${pageOf(gap.claim)} states ${gap.claim.label} of all five runs, and ${gap.claim.file} does not hold it for all five: a run failed, or ran another version`,
+  fix: `gh workflow run bench.yml --ref main   # measures all five again; or say in ${pageOf(gap.claim)} which runs ${gap.claim.label} is of`,
+  at: gap.claim.file,
 });
 
 const unmeasuredFinding = (gap: BenchGap): Finding => ({
@@ -156,6 +197,7 @@ const FINDINGS: Readonly<Record<BenchGapKind, (gap: BenchGap) => Finding>> = Obj
     mismatch: mismatchFinding,
     unstated: unstatedFinding,
     unmeasured: unmeasuredFinding,
+    partial: partialFinding,
     absent: absentFinding,
   } satisfies Record<BenchGapKind, (gap: BenchGap) => Finding>,
 );
@@ -214,8 +256,47 @@ export async function benchClaimGaps(root: string): Promise<readonly BenchGap[]>
 export const benchClaimFindings = async (root: string): Promise<readonly Finding[]> =>
   (await benchClaimGaps(root)).map(benchGapFindingFor);
 
+/**
+ * Write each measured figure where a page states another, and none of them beside a gap that no edit of
+ * a figure mends: a page would state half of this run and half of the last.
+ */
+export async function writeBenchClaims(root: string): Promise<void> {
+  const stale = await benchClaimGaps(root);
+  if (stale.some((gap) => gap.kind !== 'mismatch')) return;
+  for (const page of new Set(stale.map((gap) => pageOf(gap.claim)))) {
+    const file = Bun.file(`${root}/${page}`);
+    const text = stale
+      .filter((gap) => pageOf(gap.claim) === page)
+      .reduce(
+        (now, { claim, measured }) => restated(now, claim, measured ?? ''),
+        await file.text(),
+      );
+    await Bun.write(file, text);
+  }
+}
+
 if (import.meta.main) {
-  const args = parseScriptArgs(Bun.argv.slice(2));
+  const args = parseScriptArgs(Bun.argv.slice(2), {
+    names: ['write'],
+    values: [],
+    refuse: (unknown, flags) =>
+      report(
+        {
+          ok: false,
+          script: 'bench-claims',
+          summary: `refusing: unknown flag(s) ${unknown.map((name) => `--${name}`).join(', ')}`,
+          findings: [
+            {
+              code: 'X_CLI_BAD_FLAG',
+              cause: `bench-claims takes --write and --json, and was given ${unknown.map((name) => `--${name}`).join(', ')}`,
+              fix: 'bun run scripts/bench-claims.ts --json',
+            },
+          ],
+        },
+        flags.has('json'),
+      ),
+  });
+  if (flagBool(args, 'write')) await writeBenchClaims(repoRoot());
   const gaps = await benchClaimGaps(repoRoot());
   report(
     {

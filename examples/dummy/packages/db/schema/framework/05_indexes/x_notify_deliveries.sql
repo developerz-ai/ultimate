@@ -3,3 +3,5 @@
 CREATE INDEX x_notify_deliveries_at_idx ON public.x_notify_deliveries USING btree (at);
 
 CREATE UNIQUE INDEX x_notify_deliveries_claim_idx ON public.x_notify_deliveries USING btree (notifier, key, channel, COALESCE(recipient, ''::text));
+
+CREATE UNIQUE INDEX x_notify_deliveries_own_idx ON public.x_notify_deliveries USING btree (own_id) WHERE (own_id IS NOT NULL);

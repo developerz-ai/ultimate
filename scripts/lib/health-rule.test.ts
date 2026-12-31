@@ -125,7 +125,7 @@ describe('row 5 · npm serves the tree', () => {
     ...over,
   });
   const verdict = (states: readonly AuditState[], ok = true, findings: string[] = []) =>
-    npmTreeVerdict({ audit: { ok, findings, states } });
+    npmTreeVerdict({ audit: { ok, findings, states }, offTip: false });
 
   test("the audit's own refusal is unhealthy, its codes named", () => {
     expect(verdict([], false, ['X_REGISTRY_UNREACHABLE']).reason).toContain(

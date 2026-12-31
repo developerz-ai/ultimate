@@ -72,6 +72,17 @@ export function partCopyBytes(
   return found.entry.bytes.slice(Number(first), Number(last) + 1);
 }
 
+/** The headers of a PUT the provider answers again on every read of the object. */
+export const recordedHeaders = (
+  fake: Pick<CopyStore, 'headersOf'>,
+  key: string,
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(fake.headersOf.get(key) ?? {}).filter(
+      ([name]) => name.startsWith('x-amz-meta-') || name === 'cache-control',
+    ),
+  );
+
 /** A signed HEAD: the headers a PUT recorded, the type, the size and the etag. */
 export function headAnswer(
   fake: CopyStore,
@@ -83,13 +94,10 @@ export function headAnswer(
   const etag = fake.etagOf(entry);
   const ifMatch = headers['if-match'];
   if (ifMatch !== undefined && ifMatch !== etag) return new Response(null, { status: 412 });
-  const recorded = Object.entries(fake.headersOf.get(key) ?? {}).filter(
-    ([name]) => name.startsWith('x-amz-meta-') || name === 'cache-control',
-  );
   return new Response(null, {
     status: 200,
     headers: {
-      ...Object.fromEntries(recorded),
+      ...recordedHeaders(fake, key),
       'content-type': entry.type ?? 'application/octet-stream',
       'content-length': String(entry.bytes.byteLength),
       etag,

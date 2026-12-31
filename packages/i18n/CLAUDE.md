@@ -125,8 +125,10 @@ Imported by every package that renders a string.
   `X_CATALOG_MISSING_KEYS`; an entry nothing in framework source names, in a namespace the
   framework already renders (`admin.*`, `dev.*`, `ui.*`), is `X_CATALOG_KEY_UNREACHABLE`. The
   namespaces the framework only *ships* for an app (`common.*`, `auth.*`, `errors.*`,
-  `pagination.*`, `validation.*`, `time.*`) are exempt from the second half and derived, not
-  listed. `ui.*` is pinned exactly by `packages/ui/src/i18n-keys.test.ts`, because every ui string
+  `pagination.*`, `validation.*`, `money.*`, `time.*`) are exempt from the second half and derived, not
+  listed. `money.refused.*` is the one the framework renders itself, by a key it builds
+  (`packages/admin/src/money-text.ts`), which no scan can follow: `packages/money/src/amount-refusal.test.ts`
+  holds it, a sentence for each reason in every catalog. `ui.*` is pinned exactly by `packages/ui/src/i18n-keys.test.ts`, because every ui string
   resolves as `ui.t(UI_KEYS.x)` and no static scan can follow that.
 - A name is a **leaf or a branch, never both** — `parseNestedCatalog` refuses a dot inside a key,
   so `admin.detail.not-found` and `admin.detail.not-found.fix` cannot coexist. Both keys shipped

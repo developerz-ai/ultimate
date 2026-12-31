@@ -1,8 +1,8 @@
 // `probeDatabaseName` is the one way a live or contract suite names the database it creates and
 // drops: a fixed name let two runs against one server drop each other's database mid-suite (#705).
 
-import { describe, expect, test } from 'bun:test';
-import { PROBE_DATABASE_NAME_MAX, probeDatabaseName } from './probe-database';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { PROBE_DATABASE_NAME_MAX, probeDatabaseName, probeNow } from './probe-database';
 
 /** 2027-01-15T08:00:00Z; its second in base 36 is `tro8w0`. */
 const now = 1_800_000_000_000;
@@ -20,6 +20,17 @@ describe('probeDatabaseName', () => {
     const names = new Set(Array.from({ length: 50 }, () => probeDatabaseName('x_probe')));
     expect(names.size).toBe(50);
     for (const name of names) expect(name.startsWith(`x_probe_${String(process.pid)}_`)).toBe(true);
+  });
+
+  test('its second is the real one, though a test stops `Date.now()`', () => {
+    const frozen = spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const second = Number.parseInt(probeDatabaseName('x_p').split('_').at(-2) ?? '', 36);
+      expect(Math.abs(second - probeNow() / 1000)).toBeLessThan(5);
+      expect(second).not.toBe(now / 1000);
+    } finally {
+      frozen.mockRestore();
+    }
   });
 
   test('two processes never share a name, whatever their randomness', () => {

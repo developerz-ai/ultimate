@@ -2,7 +2,7 @@
 // leaves none of them behind. A hung step used to eat the whole CI job timeout and report nothing
 // (#589); now it fails by name. The number itself is `verify-step-deadline.ts`'s.
 
-import { realPerformanceNow } from '@ultimat3/testing';
+import { elapsedClockMs } from './elapsed-clock';
 import type { ExecResult, OutputStream, Runner } from './exec';
 import { execOutput } from './exec';
 import { heavyWaitClock } from './heavy';
@@ -124,7 +124,7 @@ export function guardStep(
   // progress.
   let finished = { runs: 0, slowestMs: 0 };
   // real-clock: the idle limit judges a child's silence on the clock a test cannot pin.
-  let lastAt = realPerformanceNow();
+  let lastAt = elapsedClockMs();
   // Every child's pid, recorded the moment it exists and dropped when its run settles (a settled
   // pid may be reused). Windows reads no process's environment, so this is the step's only handle.
   const spawned = new Map<number, readonly string[]>();
@@ -154,13 +154,13 @@ export function guardStep(
         env: { ...options.env, [STEP_TAG_ENV]: value },
         onSpawn: (spawnedPid) => {
           pid = spawnedPid;
-          lastAt = realPerformanceNow();
+          lastAt = elapsedClockMs();
           spawned.set(spawnedPid, command);
           options.onSpawn?.(spawnedPid);
         },
         onOutput: (stream, text) => {
           printed[stream] += text.length;
-          lastAt = realPerformanceNow();
+          lastAt = elapsedClockMs();
           options.onOutput?.(stream, text);
         },
       });
@@ -181,7 +181,7 @@ export function guardStep(
         return result;
       } finally {
         inFlight.delete(run);
-        lastAt = realPerformanceNow();
+        lastAt = elapsedClockMs();
         if (pid !== undefined) spawned.delete(pid);
       }
     },
@@ -441,7 +441,7 @@ export async function raceDeadline<T>(
 ): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   // real-clock: the deadline must elapse even when a test pins performance.now.
-  const started = realPerformanceNow();
+  const started = elapsedClockMs();
   const waitedAtStart = waited();
   const expired = new Promise<{ readonly timedOut: true }>((resolve) => {
     const arm = (delay: number): void => {
@@ -449,7 +449,7 @@ export async function raceDeadline<T>(
         () => {
           const due = started + ms + (waited() - waitedAtStart);
           // real-clock: same clock as `started`; a pinned performance.now would never advance here.
-          const left = due - realPerformanceNow();
+          const left = due - elapsedClockMs();
           if (left > 0) arm(Math.min(left, MAX_TIMER_MS));
           else resolve({ timedOut: true });
         },

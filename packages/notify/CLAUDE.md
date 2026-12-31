@@ -68,7 +68,7 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    load-bearing, not decoration**: a bulk channel claims one row for the whole audience with a NULL
    recipient, and NULLs are DISTINCT in a plain unique index — so without it a bulk claim is
    claimable without bound and every replay re-sends the whole audience. `ledger-pg.ts` spells it in
-   the index and again in `SQL_NOTIFY_CLAIM`'s `on conflict`, and `errors.test.ts` pins all three
+   the index and again where `SQL_NOTIFY_CLAIM` looks a row up, and `errors.test.ts` pins all three
    spellings against each other.
 
 `attempt.ts` is the only place a send happens, so there is exactly one implementation of that order.
@@ -124,17 +124,19 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `notifier.ts` | the declaration, and the `job()` it builds |
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
 | `fanout.ts` | the run body: audience, the agenda, delivery |
-| `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences |
-| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share |
+| `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences; in a digest once per EVENT, under that event's org, never the opener's |
+| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share. An event is kept with the address its OWN run had (`HeldEvent.to`), the preferences are asked with it, and a flush is one delivery an address: the opener's is another org's, and not for this one's news |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |
 | `inbox.ts` · `inbox-pg.ts` | the in-app inbox, memory and Postgres |
+| `tenant-key.ts` | two orgs answering one `key`: the first keeps the plain key, another's row is kept under the EMPTY one (`job()` refuses it, so no app key spells it) with `[name, tenant, key]` as its channel / notifier; the stores answer it as the app said it, by the row's own `tenant_id`. ONE row an org, wherever it is: `own_id` (org + what was said) under its own unique index, and every insert `on conflict do nothing` with no index named. Never a look first and a write after, nor a lock: the sweep frees the plain place in between, and two writes took one place each (`tenant-key-race.live.test.ts` holds each order). A provider's key (`dedupeKey`) is the run's word alone, never the ledger's nor the newest event's: the window, or the event's key and org, whichever release began the run. `rolling-deploy.live.test.ts` lists what a deploy costs (a text whose answer was lost, tried again by the other release, goes out twice); it loses nothing 33.4 alone would have sent. Not the tenant in the unique index: the release before inserts `on conflict` on that very index. Never folded into a digest `group`: a pod of the release before would drain another slot and lose the window |
 | `preferences.ts` · `digest.ts` | the gate and the window, as seams |
 | `digest-pg.ts` | the digest window in Postgres: one row per window, at most one OPEN per slot |
 | `stores.ts` | the one installer for all four (`installNotifyStores`) and the reads behind it |
 | `adapter.ts` | `@ultimat3/notify/adapter`: the installer + reset, the four store interfaces, `NotifyStoreMissingError` — never the `.` barrel; an app's line is `notifyStores:` in `apps/<app>/runtime.ts` |
-| `retention.ts` | the three sweeps, read off the installed seam |
+| `retention.ts` · `purge-batches.ts` | the three sweeps, read off the installed seam; the batches of the ledger's and the inbox's |
+| `statement-plans*.ts` | every `SQL_*` planned over 200,000 rows: a new statement needs its case, and may read no table end to end |
 | `errors.ts` | this package's `X_NOTIFY_*` codes and their titles |
 | `native-push.ts` | `nativePush()`: every device of a person, dead tokens dropped, bad tokens counted, a credential refusal ending its provider's fan-out, refusals coded |
 | `apns.ts` · `fcm.ts` | one device's send per provider: credential, wire shape, answer. An `apns-collapse-id` is at most 64 BYTES: a longer tag, or one no header can carry, goes as core's `fingerprint` |

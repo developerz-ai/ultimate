@@ -3,7 +3,7 @@
  * `step.sleep('3d')` in @ultimat3/jobs and every `retry.backoff` value comes through here.
  */
 
-import { assertLocale, finiteOption } from '@ultimat3/core/page';
+import { assertLocale, cachedFormatter, finiteOption } from '@ultimat3/core/page';
 import { durationInvalid, scheduleInvalid } from './errors';
 
 export const MS = 1;
@@ -154,6 +154,26 @@ const FORMAT_UNITS: readonly [string, number][] = [
 ];
 
 /**
+ * Each formatter through core's bounded cache, keyed on the screened tag: `format.ts`'s rule. Built
+ * per call, one duration cost 220 µs, and a 500-row "took" column held the event loop for 110 ms.
+ */
+const unitFormatters = new Map<string, Intl.NumberFormat>();
+const unitFormatter = (tag: string, unit: string, style: 'long' | 'short' | 'narrow') =>
+  cachedFormatter(
+    unitFormatters,
+    `${tag}|${unit}|${style}`,
+    () => new Intl.NumberFormat(tag, { style: 'unit', unit, unitDisplay: style }),
+  );
+
+const listFormatters = new Map<string, Intl.ListFormat>();
+const listFormatter = (tag: string) =>
+  cachedFormatter(
+    listFormatters,
+    tag,
+    () => new Intl.ListFormat(tag, { style: 'narrow', type: 'unit' }),
+  );
+
+/**
  * `formatDuration(9_000_000, 'de-DE')` → `2 Std., 30 Min.`
  * Built from `Intl.NumberFormat` unit style + `Intl.ListFormat`, so unit names and the
  * list separator are both localized. `Intl.DurationFormat` is not yet everywhere.
@@ -186,20 +206,12 @@ export function formatDuration(
     const count = Math.floor(remaining / scale);
     if (count === 0) continue;
     remaining -= count * scale;
-    pieces.push(
-      new Intl.NumberFormat(tag, { style: 'unit', unit, unitDisplay: style }).format(count),
-    );
+    pieces.push(unitFormatter(tag, unit, style).format(count));
   }
 
-  if (pieces.length === 0) {
-    return new Intl.NumberFormat(tag, {
-      style: 'unit',
-      unit: 'second',
-      unitDisplay: style,
-    }).format(0);
-  }
+  if (pieces.length === 0) return unitFormatter(tag, 'second', style).format(0);
 
-  const joined = new Intl.ListFormat(tag, { style: 'narrow', type: 'unit' }).format(pieces);
+  const joined = listFormatter(tag).format(pieces);
   return ms < 0 ? `-${joined}` : joined;
 }
 

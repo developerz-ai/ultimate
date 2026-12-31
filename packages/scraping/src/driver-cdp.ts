@@ -13,11 +13,13 @@
 import type { Logger } from '@ultimat3/core';
 import type { MoneyValue } from '@ultimat3/schema';
 import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
+import type { ProxyCredentials } from './cdp-proxy-auth';
 import type { CdpResolver } from './cdp-resolver';
 import { acquireCdp } from './cdp-resolver';
 import { cdpSocket } from './cdp-socket';
 import { CDP_DRIVER, cdpTarget } from './cdp-target';
 import { connectOptions } from './connect-options';
+import { reread } from './document-replaced';
 import type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
 import { browserUnreachable, cdpAttachFailed, remoteRequired } from './error-throws';
 import { egressUnsupported } from './error-throws-session';
@@ -26,12 +28,14 @@ import type { ScrapeEventFields } from './events';
 import { errorCode } from './failures';
 import { httpOverFetch } from './http';
 import { launchArgs } from './launch-args';
+import { startLocal } from './local-launch';
 import { pageOverTarget } from './page-over-target';
 import { robotsWatch } from './robots-watch';
 import type { ReceivedCookie } from './set-cookie';
 import type { ScrapeTarget } from './target';
+import { untilStopped } from './until-stopped';
 import { endpointLabel, hasCredentials, splitCredentials, urlSecretValues } from './url-secrets';
-import { createWedgeGuard } from './watchdog';
+import { createWedgeGuard, DEFAULT_GRACE_MS, quitWithin } from './watchdog';
 
 export { CDP_DRIVER } from './cdp-target';
 
@@ -82,11 +86,29 @@ export interface RemoteBrowserOptions extends BrowserOptions {
 interface SessionWiring {
   /** The exit both legs dial: the run's, else the driver's. */
   readonly proxy: string | undefined;
-  /** True when THIS driver must answer the proxy's auth challenge — a launched browser only. */
-  readonly authenticate: boolean;
+  /** What THIS driver answers the exit's challenge with: a launched browser only. */
+  readonly proxyAuth?: ProxyCredentials | undefined;
+  /** What `close()` does once the browser is quit: the rental handed back, or the profile removed. */
   readonly release?: (() => Promise<void>) | undefined;
   readonly cost?: MoneyValue | undefined;
 }
+
+/**
+ * Ends a browser no session owns yet, under the ceiling a session's own `close()` has: one that
+ * would not open a page may not close either. Best effort, and it may never replace the failure
+ * that caused it: that is the tab limit or the refused interception the reader needs.
+ */
+const abandon = (
+  browser: CdpBrowserLike,
+  init: SessionInit,
+  options: BrowserOptions,
+): Promise<void> =>
+  quitWithin({
+    clock: init.clock,
+    graceMs: init.watchdog?.graceMs ?? options.graceMs ?? DEFAULT_GRACE_MS,
+    quit: async () => browser.close(),
+    kill: () => void browser.process?.()?.kill(9),
+  }).catch(() => undefined);
 
 /**
  * The page, its interception and its restored session — or a closed browser and the failure.
@@ -97,28 +119,14 @@ interface SessionWiring {
 async function opened(
   browser: CdpBrowserLike,
   init: SessionInit,
+  options: BrowserOptions,
   wiring: SessionWiring,
   ended: () => unknown,
-  maxDownloadBytes: number | undefined,
 ): Promise<ScrapeTarget> {
   try {
     // `cdpTarget` checks the page and browser for every verb it forwards to before arming anything;
     // a refusal there lands in the rollback below, which closes the browser this launched.
     const page = await browser.newPage();
-    if (wiring.authenticate && wiring.proxy !== undefined) {
-      // Before the first navigation, and through its owner: the challenge arrives with the first
-      // request, and `--proxy-server` was deliberately handed the exit WITHOUT its userinfo.
-      if (typeof page.authenticate !== 'function') {
-        throw egressUnsupported({
-          driver: CDP_DRIVER,
-          egress: wiring.proxy,
-          reason:
-            'the exit carries credentials and this launcher has no page.authenticate() to answer the proxy with',
-        });
-      }
-      const { username, password } = splitCredentials(wiring.proxy);
-      await page.authenticate({ username, password });
-    }
     const target = await cdpTarget({
       page,
       browser,
@@ -128,15 +136,15 @@ async function opened(
       // HTTP leg's rule, for the same reason (`browser-dial.ts`).
       proxied: wiring.proxy !== undefined,
       ended,
-      maxDownloadBytes,
+      maxDownloadBytes: options.maxDownloadBytes,
+      // `--proxy-server` was handed the exit WITHOUT its userinfo: the challenge is answered here.
+      proxyAuth: wiring.proxyAuth,
       onDocument: robotsWatch(init),
     });
     if (init.restore !== undefined) await target.restore(init.restore);
     return target;
   } catch (thrown) {
-    // Best effort, and it may never replace the failure that caused it: a close that also throws
-    // would hide the tab limit or the refused interception the reader actually needs.
-    await browser.close().catch(() => undefined);
+    await abandon(browser, init, options);
     throw isScrapeError(thrown) ? thrown : browserUnreachable(CDP_DRIVER, thrown);
   }
 }
@@ -195,7 +203,13 @@ async function sessionOver(
   // Late-bound: the target is built before the guard that can end it. Until the guard exists no
   // fire can have happened, so a failure inside `opened()` keeps its own label.
   let ended = (): unknown => undefined;
-  const target = await opened(browser, init, wiring, () => ended(), options.maxDownloadBytes);
+  const opening = (): Promise<ScrapeTarget> =>
+    opened(browser, init, options, wiring, () => ended());
+  const target = await untilStopped(opening, init.signal).catch(async (thrown: unknown) => {
+    // `opened()` closes the browser for a failure of its own; a stop leaves it waiting on one.
+    if (init.signal?.aborted === true) await abandon(browser, init, options);
+    throw thrown;
+  });
   const guard = createWedgeGuard({
     clock: init.clock,
     what: `scrape "${init.name}"`,
@@ -245,7 +259,9 @@ async function sessionOver(
       network: target.network,
       // Straight through to the live browser: the HTTP leg must see the cookies a login two calls
       // ago produced, and a snapshot taken at open time would be the logged-out one forever.
-      session: () => target.session(),
+      // Read again when the page is between two documents, as the call after a login's click is.
+      session: () =>
+        reread({ clock: init.clock, timeoutMs: init.timeoutMs, signal }, () => target.session()),
       storeCookies: (cookies) => keepCookies(browser, cookies, init.logger),
       robots: init.robots,
       pace: init.pace,
@@ -324,33 +340,45 @@ export function localBrowser(options: LocalBrowserOptions): ScrapeDriver {
         throw remoteRequired('local browser: the launcher has no launch()');
       }
       const proxy = exitFor(init, options);
-      const authenticate = proxy !== undefined && hasCredentials(proxy);
+      const exit =
+        proxy !== undefined && hasCredentials(proxy) ? splitCredentials(proxy) : undefined;
       // The userinfo never reaches the argument list: Chrome ignores it there, and an argument is
       // readable by every process on the box. `opened()` answers the challenge instead.
-      const proxyArg = proxy !== undefined && authenticate ? splitCredentials(proxy).bare : proxy;
+      const proxyArg = exit?.bare ?? proxy;
       // The caller's args FIRST and the exit appended after them, never a spread that lets one
       // replace the other: `{ args: ['--no-sandbox'] }` — every container deploy's — used to
       // overwrite the proxy flag, and the browser dialled direct while the session reported the exit.
       const { args: callerArgs, ...passthrough } = options.options ?? {};
-      const args = launchArgs(callerArgs, proxyArg);
-      let browser: CdpBrowserLike;
-      try {
-        browser = await launch.call(options.launcher, {
+      const args = launchArgs(callerArgs, proxyArg, init.rules.allowHosts);
+      const { browser, forget } = await startLocal({
+        launch: launch.bind(options.launcher),
+        driver: CDP_DRIVER,
+        signal: init.signal,
+        end: (late) => abandon(late, init, options),
+        options: {
           headless: options.headless ?? true,
           ...(options.executablePath === undefined
             ? {}
             : { executablePath: options.executablePath }),
           ...(options.profileDir === undefined ? {} : { userDataDir: options.profileDir }),
           ...passthrough,
-          ...(args === undefined ? {} : { args }),
+          args,
           // AFTER the caller's spread, so `options: { pipe: false }` cannot undo it: Chrome's pipe,
           // never its WebSocket, which Bun's client misread under load (#1410).
           pipe: true,
+        },
+      });
+      try {
+        // The profile goes last, as a rental does: a browser still open would write it back.
+        return await sessionOver(browser, init, options, {
+          proxy,
+          proxyAuth: exit && { username: exit.username, password: exit.password },
+          release: forget,
         });
       } catch (thrown) {
-        throw browserUnreachable(CDP_DRIVER, thrown);
+        await forget();
+        throw thrown;
       }
-      return sessionOver(browser, init, options, { proxy, authenticate });
     },
   };
 }
@@ -392,6 +420,13 @@ export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
         egress: proxy,
         signal: init.signal,
       });
+      let socket: ReturnType<typeof cdpSocket> | undefined;
+      // The socket FIRST: a browser that would not close, or a launcher that read a reply and then
+      // refused, leaves it open to a browser this run hands back. Closed already, it stays so.
+      const handBack = async (): Promise<void> => {
+        socket?.transport.close();
+        await acquired.release();
+      };
       // From here the rental exists, and `runScrape`'s `finally` cannot hand back a session
       // `open()` never returned — so every throw below releases it first. `sessionOver` rolls the
       // BROWSER back on its own; this is the half only the resolver knows how to end.
@@ -403,29 +438,26 @@ export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
         // The package's own socket, never `browserWSEndpoint`: that makes the library dial Bun's
         // WebSocket client, which misread an intact stream under load and dropped the connection
         // to a browser still running (#1410, `cdp-socket.ts`). It dials on the library's first send.
-        const socket = cdpSocket(acquired.cdpUrl, { headers, upgradeTimeoutMs: init.timeoutMs });
+        socket = cdpSocket(acquired.cdpUrl, { headers, upgradeTimeoutMs: init.timeoutMs });
         let browser: CdpBrowserLike;
         try {
-          browser = await connect.call(options.launcher, {
-            ...passthrough,
-            transport: socket.transport,
-          });
+          const { transport } = socket;
+          const attaching = (): Promise<CdpBrowserLike> =>
+            connect.call(options.launcher, { ...passthrough, transport });
+          browser = await untilStopped(attaching, init.signal);
         } catch (thrown) {
-          // Closed BEFORE the rental is released below: a launcher that read a reply and then
-          // refused leaves an open socket to a browser this run is about to hand back.
-          socket.transport.close();
+          if (init.signal?.aborted === true) throw init.signal.reason;
           // The library only heard "connection closed"; the socket knows the 401 or the refusal.
           throw cdpAttachFailed(acquired.cdpUrl, socket.failure() ?? thrown);
         }
         return await sessionOver(browser, init, options, {
           proxy,
-          // The provider launched this browser; answering its proxy is the provider's.
-          authenticate: false,
-          release: acquired.release,
+          // No `proxyAuth`: the provider launched this browser, and answering its proxy is theirs.
+          release: handBack,
           cost: acquired.cost,
         });
       } catch (thrown) {
-        await acquired.release();
+        await handBack();
         throw thrown;
       }
     },

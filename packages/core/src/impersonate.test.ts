@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { actorLabel, serviceActor, userActor } from './actor';
-import { ctxOf, runWithContext, useContext } from './context';
+import { actorLabel, agentActor, serviceActor, userActor } from './actor';
+import { ctxOf, runWithContext, useContext, withChildContext } from './context';
 import { isUltimateError } from './errors';
 import { impersonate, impersonationReason, isImpersonating } from './impersonate';
 import { structuredLogger } from './logger';
@@ -82,5 +82,95 @@ describe('impersonate', () => {
       impersonate(alreadyStamped, 'ticket 4821', () => useContext().actor.onBehalfOf),
     );
     expect(origin).toEqual({ actorId: 'eng-7', actorKind: 'service' });
+  });
+
+  // `onBehalfOf` also says whom an agent works for. That is no swap under way, so the agent is the
+  // one who starts this swap; the user it works for never asked for it.
+  test('an actor that works for somebody is itself the origin of a swap it starts', () => {
+    const agent = agentActor({ id: 'bot', onBehalfOf: { actorId: 'u-1', actorKind: 'user' } });
+    const lines: Record<string, unknown>[] = [];
+    const logger = structuredLogger({ writer: (line) => lines.push(JSON.parse(line)) });
+    const origins = runWithContext(ctxOf({ actor: agent, logger }), () =>
+      impersonate(customer, 'ticket 4821', () => [
+        useContext().actor.onBehalfOf,
+        impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+      ]),
+    );
+    expect(origins).toEqual([
+      { actorId: 'bot', actorKind: 'agent' },
+      { actorId: 'bot', actorKind: 'agent' },
+    ]);
+    // Whom it works for is on the line that says the swap began.
+    expect(lines[0]).toMatchObject({ actorId: 'bot', onBehalfOfId: 'u-1' });
+  });
+
+  // A new scope inside an impersonation, as an in-process call or a queued run opens one: the agent in
+  // it is nobody's borrowed identity, and the swap it starts is its own.
+  test('nor does an outer impersonation lend its origin to an actor it did not install', () => {
+    const agent = agentActor({ id: 'bot', onBehalfOf: { actorId: 'u-1', actorKind: 'user' } });
+    const origin = inRequest(() =>
+      impersonate(customer, 'ticket 4821', () =>
+        runWithContext(ctxOf({ actor: agent }), () =>
+          impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+        ),
+      ),
+    );
+    expect(origin).toEqual({ actorId: 'bot', actorKind: 'agent' });
+  });
+
+  test('a narrowed copy of the borrowed identity still carries it', () => {
+    const origin = inRequest(() =>
+      impersonate(customer, 'ticket 4821', () =>
+        withChildContext({ actor: userActor({ ...useContext().actor, scopes: ['read'] }) }, () =>
+          impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+        ),
+      ),
+    );
+    expect(origin).toEqual({ actorId: 'eng-7', actorKind: 'service' });
+  });
+
+  describe('an impersonation inside another', () => {
+    const staff = userActor({ id: 'staff-b', orgId: 'org-1' });
+    const nested = <T>(fn: () => T): T =>
+      inRequest(() =>
+        impersonate(staff, 'ticket 1: see the console as staff-b', () =>
+          impersonate(customer, 'ticket 1: then as the customer', fn),
+        ),
+      );
+
+    test('names the person who started it, not the one they were wearing', () => {
+      nested(() => {
+        const { actor } = useContext();
+        expect(actor.onBehalfOf).toEqual({ actorId: 'eng-7', actorKind: 'service' });
+        expect(actorLabel(actor)).toBe('service:eng-7→user:cust-99@org-3');
+      });
+    });
+
+    test('the one in between is on the line that says it began', () => {
+      const lines: Record<string, unknown>[] = [];
+      const logger = structuredLogger({ writer: (line) => lines.push(JSON.parse(line)) });
+      runWithContext(ctxOf({ actor: support, logger }), () =>
+        impersonate(staff, 'first', () => impersonate(customer, 'second', () => undefined)),
+      );
+      expect(lines).toMatchObject([
+        { actor: 'service:eng-7→user:staff-b@org-1', reason: 'first', actorId: 'eng-7' },
+        {
+          actor: 'service:eng-7→user:cust-99@org-3',
+          reason: 'second',
+          actorId: 'staff-b',
+          onBehalfOfId: 'eng-7',
+        },
+      ]);
+    });
+
+    test('ends where it began: the outer identity is back, still on the same record', () => {
+      const after = inRequest(() =>
+        impersonate(staff, 'outer', () => {
+          impersonate(customer, 'inner', () => undefined);
+          return actorLabel(useContext().actor);
+        }),
+      );
+      expect(after).toBe('service:eng-7→user:staff-b@org-1');
+    });
   });
 });

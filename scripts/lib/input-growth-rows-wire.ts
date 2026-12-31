@@ -23,6 +23,7 @@ import { decodeHeader } from '../../packages/mcp/src/protocol-era';
 import { assertReadOnlyQuery } from '../../packages/mcp/src/readonly-sql';
 import { rankRecipes } from '../../packages/mcp/src/recipe-search';
 import {
+  parseJson,
   readNotifications,
   readRpcAnswer,
   resourceMetadataOf,
@@ -116,6 +117,7 @@ export const WIRE_ROWS: readonly InputRow[] = [
     name: "An MCP header and another MCP server's answer",
     reads: [
       'packages/mcp/src/protocol-era.ts#decodeHeader',
+      'packages/mcp/src/remote-wire.ts#parseJson',
       'packages/mcp/src/remote-wire.ts#readRpcAnswer',
       'packages/mcp/src/remote-wire.ts#readNotifications',
       'packages/mcp/src/remote-wire.ts#resourceMetadataOf',
@@ -125,11 +127,12 @@ export const WIRE_ROWS: readonly InputRow[] = [
     run: (text) => {
       decodeHeader(text);
       resourceMetadataOf(text);
+      parseJson(text);
       readRpcAnswer('text/event-stream', text, 1);
       readNotifications('text/event-stream', text);
       takeFrames(text);
     },
-    starts: ['=?base64?', 'resource_metadata="', 'data: '],
+    starts: ['=?base64?', 'resource_metadata="', 'data: ', '{"a":'],
     pumps: ['data: a\n\n', 'data: a\n', 'resource_metadata="', '\r\n', 'event:', ':\n'],
   },
   {

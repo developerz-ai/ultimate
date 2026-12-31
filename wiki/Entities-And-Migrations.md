@@ -164,6 +164,60 @@ depth. `{ account: { id: undefined } }` is `{ account: {} }` then: `contains` wo
 whose `account` is an object, and `neq` every row but those whose whole value is `{ account: {} }`:
 one with another key beside it is reached. An empty object you wrote yourself is meant, and answered.
 
+### `or`, a related row, and no related row
+
+`andWhereNode(node)` adds one predicate tree to a chain, in the one statement:
+
+| Node | Rows |
+|---|---|
+| `{ column, op, value }` | what `andWhere(column, op, value)` answers |
+| `{ or: [...] }` · `{ and: [...] }` | any member holds · every member holds |
+| `{ via: { column, entity, target }, where: [...] }` | a row of `entity` matching `where` has this row's `column` as its `target` |
+| `{ none: { column, entity, target }, where: [...] }` | no such row exists, `As of 2026-12`: invoices never paid, people who never signed in |
+
+```ts
+import { database, entity, enumerated, uuid } from '@ultimat3/entity';
+
+const invoices = entity('invoices', {
+  columns: { id: uuid().primaryKey(), orgId: uuid().tenant() },
+});
+const payments = entity('payments', {
+  columns: {
+    id: uuid().primaryKey(),
+    orgId: uuid().tenant(),
+    invoiceId: uuid().references(() => invoices.id),
+    status: enumerated(['ok', 'refused']),
+  },
+});
+const db = database({ invoices, payments });
+
+export const unpaid = (orgId: string) =>
+  db.invoices
+    .where({ orgId })
+    .andWhereNode({
+      none: { column: 'id', entity: 'payments', target: 'invoiceId' },
+      where: [
+        { column: 'orgId', op: 'eq', value: orgId },
+        { column: 'status', op: 'eq', value: 'ok' },
+      ],
+    })
+    .orderBy('id')
+    .limit(100)
+    .page();
+```
+
+| | |
+|---|---|
+| Tenancy | the related entity is read under its own tenant and soft delete, as a read of it would be: a deleted payment is no payment, and neither is another tenant's. In a request the actor's tenant applies by itself; a job, a script or a seed names it in the hop's `where` too, as above, or the read is `X_TENANCY_UNSCOPED` |
+| NULL | a row whose own `column` is NULL has no related row, so `none` answers it and `via` does not. A NULL `target` matches nothing under either; `not in` would answer no row at all |
+| `undefined` in a `none`'s `where`, or in a list there | `X_ENTITY_PREDICATE_NODE_INVALID`, in a read too: no row matches it, so every row would be answered |
+| the two columns of a `none` | of one kind, an `integer()` and a `bigint()` being one: else `X_ENTITY_PREDICATE_NODE_INVALID`. Postgres compares no text with a uuid, so no row would ever be found |
+| the related entity, in memory | named in a `database({ … })` over the same driver, as `payments` is above. A `none` into one that is not is `X_ENTITY_PREDICATE_NODE_INVALID`: the driver holds no rows of it, so every row would have none |
+| an empty list in a `none`'s `where` | answers every row: a block list with nobody on it blocks nobody |
+| `updateAll()` / `deleteAll()` | take an `or`, an `and` and a `via`, and reach exactly the rows the read would. A `none`, anywhere in the tree, is `X_WRITE_UNFILTERED`: one that finds nobody, by a typo or a tenant that is not yours, spares nobody, and the write would reach every row the rest matches. Read the rows with it, look at them, then write by key: `.where({ id }).deleteAll()` |
+| Index | the `target` column's, which a `.references()` key has. Postgres plans `none` as an anti-join (`not exists`) |
+| Drivers | Postgres and memory. A `defineDriver` store takes `or` and `via` by capability, and answers `none` with `X_DRIVER_UNSUPPORTED` |
+
 ### Which invariants reach the database
 
 "Where expressible" is a rule, not a hedge. An invariant reports a `sql:` string or `sql: null`, and
@@ -947,8 +1001,9 @@ a `number | undefined` — and the `undefined` is load-bearing.
 | Statement | `select "post_id" as group_value, count(*) as group_count … group by "post_id"` — both names are fixed aliases, so an entity may still declare a column called `count`, and the grouped value is re-parsed by the column that declared it |
 | Tenancy | the plan's, as everywhere else: an unscoped chain on a tenant-scoped entity is `X_TENANCY_UNSCOPED`, never a count across tenants |
 
-There is no `groupBy()` builder and no error code of its own: `countBy` is a terminal on the chain
-that already exists, over exactly the rows `count()` counts.
+`countBy` is a terminal on the chain that already exists, over exactly the rows `count()` counts.
+Grouping by several columns, or measuring more than a count per group, is
+[`aggregateBy`](#several-measures-per-group-one-statement).
 
 ### A filtered count and several measures, one statement
 
@@ -984,10 +1039,61 @@ export const orderTile = (orgId: string) =>
 |---|---|
 | `where` | `andWhere`'s three arguments as a tuple, per filter; narrows that measure only, inside the rows the chain matched (filters, tenancy, soft delete) |
 | `countBy` with `where` | a group the chain matched but no row satisfies is present with `0` — what tells it from `andWhere(…).countBy(col)`, where it is absent |
-| Measures | `fn` is `'count'` (no `column`: `count(*)`; with one, its non-null values), `'sum'`, `'avg'`, `'min'`, `'max'`. At most `MAX_MEASURES` (32) |
-| Answers | a `count` a number, `0` over no rows; the rest exactly what `sum()`/`avg()`/`min()`/`max()` answer — decimal text, money a `MoneyValue`, `null` over no rows. Never a float |
+| Measures | `fn` is `'count'` (no `column`: `count(*)`; with one, its non-null values), `'countDistinct'` (that column's different values, NULL being none; the kinds `countBy` takes; `As of 2026-12`), `'sum'`, `'avg'`, `'min'`, `'max'`. At most `MAX_MEASURES` (32) |
+| Answers | a `count` or a `countDistinct` a number, `0` over no rows; the rest exactly what `sum()`/`avg()`/`min()`/`max()` answer — decimal text, money a `MoneyValue`, `null` over no rows. Never a float |
 | Refused | before any row is read, `X_AGGREGATE_UNSUPPORTED`: an unknown function, an undeclared column or filter column, a kind with no aggregate, `avg` over money, no measures or more than 32. Two currencies under one money `sum`, or two scales of one: `X_AGGREGATE_MIXED_CURRENCY`. An amount stating its currency's own scale (`{ minor: 500, currency: 'USD', scale: 2 }`) is the same as one stating none (`As of 2026-12`) |
 | Drivers | one statement on Postgres and memory. A `defineDriver` store composes both from the capabilities it already declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer. A hand-written `Repo` without `aggregates` answers `aggregate()` with `X_AGGREGATE_UNSUPPORTED` |
+
+### Several measures per group, one statement
+
+`aggregateBy(columns, measures, { bucket })` is `aggregate` once per group: `group by` any number of
+columns, and a span of time beside them, `As of 2026-12`.
+
+```ts
+import { database, entity, enumerated, money, timestamp, uuid } from '@ultimat3/entity';
+
+const payments = entity('payments', {
+  columns: {
+    id: uuid().primaryKey(),
+    orgId: uuid().tenant(),
+    buyerId: uuid(),
+    method: enumerated(['card', 'bank']).nullable(),
+    status: enumerated(['open', 'paid']),
+    amount: money(),
+    createdAt: timestamp().defaultNow(),
+  },
+});
+const db = database({ payments });
+
+// [{ method: 'card', status: 'paid', n: 12, buyers: 9, last: Date }, …]
+export const byMethod = (orgId: string) =>
+  db.payments.where({ orgId }).aggregateBy(['method', 'status'], {
+    n: { fn: 'count' },
+    buyers: { fn: 'countDistinct', column: 'buyerId' },
+    last: { fn: 'max', column: 'createdAt' },
+  });
+
+// [{ bucket: Date, 'amount.currency': 'EUR', gross: MoneyValue | null }, …]: a day and a currency each
+export const grossPerDay = (orgId: string, from: Date, timeZone: string) =>
+  db.payments
+    .where({ orgId, status: 'paid' })
+    .andWhere('createdAt', 'gte', from)
+    .aggregateBy(
+      ['amount.currency'],
+      { gross: { fn: 'sum', column: 'amount' } },
+      { bucket: { on: 'createdAt', unit: 'day', timeZone } },
+    );
+```
+
+| Property | Behavior |
+|---|---|
+| Rows | one plain object per group that holds rows: the columns, then the measures, each typed. A combination no row has is absent. A column the type cannot be sure was asked for, `[key]` with a `key` of two names or an array built elsewhere, is optional on the row |
+| Columns | `uuid`, `text`, `char`, `enumerated`, `boolean`, `integer`, `bigint`, `date`, and a money column's `'<amount>.currency'`, which turns a sum over several currencies into one answer per currency. An instant is `{ bucket }`; a `decimal`, a `json()` or a whole amount is `X_AGGREGATE_UNSUPPORTED` |
+| Measures | [`aggregate`'s](#a-filtered-count-and-several-measures-one-statement), filters included. A measure may not have the name of a column it is grouped by |
+| `bucket` | [`series`'](#a-count-per-day-is-a-series) `on`, `unit` and `timeZone`, answered as `row.bucket`. A row with no instant is in no bucket. With one, `columns` may be `[]` |
+| Order | by bucket, then by the columns in the order given, `null` last; numbers as numbers |
+| More than 1000 groups | `X_INVARIANT_VIOLATED`, never truncated |
+| Drivers | Postgres and memory. A `defineDriver` store or a hand-written `Repo` without it answers `X_AGGREGATE_UNSUPPORTED` |
 
 ## A count per day is a series
 

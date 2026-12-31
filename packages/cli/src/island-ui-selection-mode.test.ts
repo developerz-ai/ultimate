@@ -53,27 +53,24 @@ interface Handle {
 }
 
 let app: FixtureApp | undefined;
+let built: Awaited<ReturnType<typeof buildIslands>> | undefined;
 let mounted: MountedIsland | undefined;
-const MOUNT_TIMEOUT_MS = 60_000;
 beforeAll(async () => {
   app = await fixtureAppRoot('ui-selection-mode', [{ path: FILE, contents: ISLAND }]);
-}, MOUNT_TIMEOUT_MS);
-afterAll(() => {
-  app?.[Symbol.dispose]();
-});
-// Each mount starts uncontrolled and owns its DOM, callbacks and global handle.
+  built = await buildIslands(app.path);
+}, 60_000);
+afterAll(() => app?.[Symbol.dispose]());
+// Built once and mounted for each test: the selection, the filter and what was heard are the island's
+// own state, and one mounted for the file handed each test what the last one left in them.
 beforeEach(async () => {
-  mounted = await mountIsland({
-    build: buildIslands,
-    root: app?.path ?? expect.unreachable('no app'),
-    file: FILE,
-    globals: { __selection: undefined },
-  });
-}, MOUNT_TIMEOUT_MS);
+  const [root, islands] = [app?.path, built];
+  if (root === undefined || islands === undefined) return expect.unreachable('not built');
+  mounted = await mountIsland({ build: async () => islands, root, file: FILE });
+});
 afterEach(() => {
-  const island = mounted;
+  mounted?.[Symbol.dispose]();
   mounted = undefined;
-  island?.[Symbol.dispose]();
+  Reflect.deleteProperty(globalThis, '__selection');
 });
 const handle = (): Handle => Reflect.get(globalThis, '__selection') as Handle;
 

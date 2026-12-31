@@ -174,7 +174,13 @@ export function otlpSpanExporter(options: OtlpSpanExporterOptions = {}): OtlpSpa
     return postOtlp({ url, headers, body, timeoutMs, fetch: send, ...seams });
   };
 
-  const batcher = otlpBatcher<ReadableSpan>({ maxBatchSize, maxQueueSize, flushIntervalMs, post });
+  const batcher = otlpBatcher<ReadableSpan>({
+    signal: 'traces',
+    maxBatchSize,
+    maxQueueSize,
+    flushIntervalMs,
+    post,
+  });
 
   return {
     export(span: ReadableSpan): void {

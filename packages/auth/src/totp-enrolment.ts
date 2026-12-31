@@ -1,0 +1,208 @@
+// Single responsibility: `confirmTotpEnrolment`, the last step of adding or replacing an authenticator.
+// The first code proves the new phone, a code of the one in use that its owner is asking, and only the
+// session that showed them goes on: every other one was opened with less than this account now asks for.
+
+import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
+import { currentTx, isRetryableState } from '@ultimat3/db';
+import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
+import { noteOpened, standsAfter, tellEnded } from './after-commit';
+import type { Auth, LoginResult } from './auth';
+import { type AuthError, sessionUnknown } from './errors';
+import { generateRecoveryCodes, verifyTotp } from './mfa';
+import { sealedTotpSecret } from './mfa-secret';
+import { provePassword } from './password-proof';
+import { resolveActor } from './policy-bridge';
+import {
+  hasAuthenticator,
+  holdsCode,
+  presentedAs,
+  proveSecondFactor,
+  recoveryHashOf,
+  sameFactor,
+} from './second-factor';
+import {
+  newSession,
+  remainingMaxAgeSeconds,
+  replacing,
+  sessionCookie,
+  sessionExpiry,
+} from './session';
+import { announceSessionEvent } from './session-events';
+import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
+
+/**
+ * How long a sign-in is recent enough to add the first authenticator on. Long enough to fetch an app and scan
+ * the code; a cookie lifted later than that is worth no phone.
+ */
+export const RECENT_SIGN_IN_MS = 15 * 60_000;
+
+export interface ConfirmTotpEnrolmentInput {
+  /** Who is asking, off the request: `ctx.actor`. Never an id a form posted. */
+  readonly actor: Actor;
+  /** The secret `enrolTotp` answered, as the page held it. */
+  readonly secret: string;
+  /** The six digits the authenticator shows for it. */
+  readonly code: string;
+  /**
+   * Where the account already has an authenticator: the six digits THAT one shows, or one recovery code
+   * where the phone is lost. Not read where there is none.
+   */
+  readonly currentCode?: string | undefined;
+  /**
+   * Where the account has none and this sign-in is older than `RECENT_SIGN_IN_MS`: the password. Not read
+   * otherwise. Somebody with no password signs in again.
+   */
+  readonly currentPassword?: string | undefined;
+  /** The caller's address: a wrong `currentCode` or password counts against it, as one at a sign-in does. */
+  readonly ip?: string | null | undefined;
+}
+
+/** What `login()` answers, for the session that goes on: send `cookie`, the old one is dead. */
+export interface ConfirmedTotpEnrolment extends LoginResult {
+  /** Shown ONCE. Any code made before this is gone with the authenticator it was for. */
+  readonly recoveryCodes: readonly string[];
+}
+
+/**
+ * The secret stored, new recovery codes with it, this session rotated to one that has shown its second
+ * factor, and every other session of the account ended, in one step of the adapter's. `null` when the code
+ * does not match the secret, or was spent: nothing changed, no recovery code is gone, ask for the next one. Of
+ * two calls at once the first to write counts, and the other is refused like one with no `currentCode`.
+ *
+ * Refused `X_UNAUTHENTICATED` for a caller with no sign-in session of their own (an api key, somebody
+ * impersonating), and `X_MFA_REQUIRED` where the account has an authenticator and `currentCode` is not its
+ * code: a session may be older than the authenticator and opened with the password alone, and `mfaSatisfied`
+ * says that nothing was owed then, not that this one was shown. The same code where it has none, and the
+ * sign-in is not recent and `currentPassword` is not the password: `meta.field` says which of the two to ask
+ * for, `null` for a sign-in. Guesses lock the account (`X_ACCOUNT_LOCKED`).
+ */
+export async function confirmTotpEnrolment(
+  auth: Auth,
+  { actor, secret, code, currentCode, currentPassword, ip }: ConfirmTotpEnrolmentInput,
+  keys: SealKeySource = {},
+): Promise<ConfirmedTotpEnrolment | null> {
+  const adapter: AuthAdapter = auth.adapter;
+  assertOneStep(adapter);
+  const { user, session } = await ownSession(auth, actor);
+  const shown = given(currentCode);
+  const password = given(currentPassword);
+  // By the sign-in: a rotation gives a session a new id and the birth it had.
+  const recent = auth.clock.now().getTime() - session.createdAt.getTime() < RECENT_SIGN_IN_MS;
+  if (hasAuthenticator(user)) {
+    if (shown === null) throw currentCodeOwed('missing');
+  } else if (!recent && (password === null || user.passwordHash === null)) {
+    throw freshSignInOwed(user, 'missing');
+  }
+  // Sealed before anything ends: no master key, or no secret, is refused with the sessions intact.
+  const mfaSecret = await sealedTotpSecret(secret, keys, 'confirmTotpEnrolment');
+  const now = auth.clock.now();
+  const verdict = verifyTotp({ secret, code: presentedAs(code), at: now });
+  if (!verdict.ok || verdict.step === null) return null;
+  const { step } = verdict;
+  if (hasAuthenticator(user) && shown !== null) {
+    // After the new code is checked, so a typo there spends neither the current one nor a recovery code. That
+    // one goes with the write, which may still be refused or fail, and the last of them opens nothing twice.
+    const guess = await proveSecondFactor(auth, user, shown, { ...keys, ip }, step);
+    if (guess === 'rejected') throw currentCodeOwed('rejected');
+    if (guess === 'spent') return null;
+  } else {
+    if (!recent && !(await provePassword(auth, user, password ?? '', ip ?? null))) {
+      throw freshSignInOwed(user, 'rejected');
+    }
+    if ((await auth.totpReplay.claim(user.id, step, now)) !== true) return null;
+  }
+
+  // Once more: what it was asked for may have waited its turn, and the write gives this session a new life.
+  if (!isLive(auth, session)) throw sessionUnknown();
+  const recovery = generateRecoveryCodes();
+  const next = { mfaSecret, recoveryCodeHashes: recovery.hashes };
+  // Stored by the write below and by nothing else.
+  const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: true }));
+  const spends = (hasAuthenticator(user) && shown !== null && recoveryHashOf(shown)) || undefined;
+  // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
+  // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
+  const goesOn = { from: session.id, to: issued.session, spends };
+  const stored = await unlessBrokenOff(() =>
+    adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn),
+  );
+  if (stored === null) throw await notStored(auth, user, spends);
+  // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
+  standsAfter(user.id, null);
+  noteOpened(issued.session);
+  // Said now that it is so, and of nobody whose write was refused. That every other one is over comes first: a
+  // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
+  // and what that one opened is not over. So it is said of the id everything here still hangs on.
+  await tellEnded(user.id, session.id);
+  await announceSessionEvent({
+    kind: 'rotated',
+    userId: user.id,
+    from: session.id,
+    to: issued.session.id,
+  });
+  return {
+    actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
+    session: issued.session,
+    token: issued.token,
+    // By the clock now: a listener may have taken its time.
+    cookie: sessionCookie(issued.token, auth.sessions.policy, {
+      maxAgeSeconds: remainingMaxAgeSeconds(issued.session, auth.clock.now()),
+    }),
+    recoveryCodes: recovery.codes,
+  };
+}
+
+/** What a page posted, `null` for an empty field. */
+const given = (posted: string | undefined): string | null =>
+  typeof posted === 'string' && posted.trim() !== '' ? posted : null;
+
+/**
+ * `write`, asked again where Postgres broke it off to end a deadlock: it is undone whole then, so it is the
+ * same claim once more. Never inside a transaction, which is lost with it and its owner's to run again, and
+ * for no other failure: after a lost answer it may be written, and asked again it would find itself in its way.
+ */
+async function unlessBrokenOff<T>(write: () => Promise<T>): Promise<T> {
+  const again = currentTx() === undefined ? 2 : 0;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await write();
+    } catch (thrown) {
+      if (attempt === again || !isRetryableState(thrown)) throw thrown;
+      await Bun.sleep(backoffDelay({ attempt: attempt + 1, base: 10, max: 100, jitter: 'full' }));
+    }
+  }
+}
+
+/** Why the write found nothing to write over: another authenticator, a code used since, a session ended since. */
+async function notStored(
+  { adapter }: Auth,
+  read: AuthUser,
+  spends: string | undefined,
+): Promise<AuthError> {
+  const now = await adapter.findUserById(read.id);
+  if (now === null) return sessionUnknown();
+  if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken');
+  return spends !== undefined && !holdsCode(now, spends)
+    ? currentCodeOwed('rejected')
+    : sessionUnknown();
+}
+
+/** Neither clock has run out: a request in flight may carry a session that ended since it was let in. */
+function isLive({ sessions, clock }: Auth, session: AuthSession): boolean {
+  const { absoluteExpired, idleExpired } = sessionExpiry(session, sessions.policy, clock.now());
+  return !absoluteExpired && !idleExpired;
+}
+
+/** The live session this actor signed in with, and its account. One refusal for every way there is none. */
+async function ownSession(
+  auth: Auth,
+  actor: Actor,
+): Promise<{ readonly user: AuthUser; readonly session: AuthSession }> {
+  if (actor.sessionId === undefined || actor.onBehalfOf !== undefined) throw sessionUnknown();
+  const session = await auth.adapter.getSession(actor.sessionId);
+  if (session === null || session.userId !== actor.id || !isLive(auth, session)) {
+    throw sessionUnknown();
+  }
+  const user = await auth.adapter.findUserById(session.userId);
+  if (user === null || user.disabledAt !== null) throw sessionUnknown();
+  return { user, session };
+}

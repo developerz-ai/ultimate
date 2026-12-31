@@ -1,109 +1,204 @@
 // The fence, held in Redis. `fence.ts` is module state: it cannot see a bust another replica ran
 // until the broadcast arrives, and a lost broadcast means never. A per-tag generation in the
-// shared store is the one thing both replicas read. Plain `SET`/`GET` — no script — so the fake
-// that cannot run Lua still proves every interleaving (`redis-fence.test.ts`).
+// shared store is the one thing both replicas read, and `redis-fence.test.ts` proves every
+// interleaving on the fake.
+//
+// One rule, and nothing else has to happen for it to hold: an entry carries the generations of its
+// tags from before its load, a bust replaces them, and the entry is an answer only while each is still
+// there and the same. What a bust sweeps and deletes afterwards is memory, and what a pod of 33.4
+// reads, which knows no generation of an entry.
 
-import type { Clock } from '@ultimat3/core';
 import type { FenceScope } from './fence';
+import { REDIS_TAG_LEASE_SCRIPT } from './redis-buckets';
 import type { CacheTag } from './tags';
 import type { FenceVerdict, TierFence } from './tier-fence';
-import { nowMs } from './tiers';
 
 /** The slice of the client a generation needs. `RedisLike` satisfies it. */
 export interface GenerationClient {
-  get(key: string): Promise<string | null>;
   send(command: string, args: string[]): Promise<unknown>;
 }
 
-/** How long a generation outlives the bust that wrote it. Bounds the keys a write-heavy app holds. */
+/**
+ * How long a generation lasts by itself, and past the last entry built under it: longer than a load
+ * takes. One that is gone is a miss for whatever was built under it, never an old value.
+ */
 export const GENERATION_LEASE_MS = 120_000;
 
-/**
- * How long a fence can vouch for its sample — half the lease. A generation EXPIRES: sampled
- * absent, written by a bust, expired again reads as "nothing happened". A bust after the sample
- * is still on the server for the whole window, so inside it an unchanged reading is a proof; past
- * it nothing is, and the fence says so instead of guessing.
- */
-export const FENCE_PROOF_WINDOW_MS = GENERATION_LEASE_MS / 2;
+/** Generation key → the stamp there, `null` when there is none. An entry keeps its own as its `g`. */
+export type Generations = ReadonlyMap<string, string | null>;
 
 /**
- * `tagMatches` in keys, the way `redis.ts`'s buckets are. Three generations per entity:
- * `r:<id>` moves on a bust of that row, `c` on a collection bust, `a` on ANY bust of the entity.
- * A row fill is hit by its own row and by the collection; a collection fill by anything. One
- * counter per entity would decline every row fill while any OTHER row was being written.
- * `{entity}` is the Cluster hash tag the buckets already carry.
+ * `tagMatches` in keys, the way `redis.ts`'s buckets are. Three generations an entity: `r:<id>` moves on
+ * a bust of that row, `c` on a collection bust, `a` on any. A row fill is hit by its own row and by the
+ * collection; a collection fill by anything. One counter per entity would decline every row fill while
+ * any OTHER row was being written.
  */
-function generationKeys(ns: string) {
-  const row = (owned: CacheTag): string => `${ns}:g:{${owned.entity}}:r:${owned.id ?? ''}`;
-  const collection = (entity: string): string => `${ns}:g:{${entity}}:c`;
-  const any = (entity: string): string => `${ns}:g:{${entity}}:a`;
-  return {
-    bumpedBy: (bust: CacheTag): string[] =>
-      bust.id === undefined
-        ? [collection(bust.entity), any(bust.entity)]
-        : [row(bust), any(bust.entity)],
-    watchedBy: (owned: CacheTag): string[] =>
-      owned.id === undefined ? [any(owned.entity)] : [row(owned), collection(owned.entity)],
-  };
-}
+const keyOf = (ns: string, entity: string, which: string): string => `${ns}:g:{${entity}}:${which}`;
 
 const unique = (keys: readonly string[]): string[] => [...new Set(keys)];
 
+/** The generations that decide about what carries `tags`. */
+export const watchedBy = (ns: string, tags: readonly CacheTag[]): string[] =>
+  unique(
+    tags.flatMap(({ entity, id }) =>
+      id === undefined
+        ? [keyOf(ns, entity, 'a')]
+        : [keyOf(ns, entity, `r:${id}`), keyOf(ns, entity, 'c')],
+    ),
+  );
+
 /**
- * The write half, run by a bust BEFORE it reads its buckets. That order is the whole argument: a
- * fill re-checks after its own `SET`, so either it sees this generation and withdraws, or it
- * wrote early enough that the bucket read that follows finds its key and deletes it.
- *
- * A fresh token rather than `INCR`: a counter that expired restarts at 1 and can repeat a value
- * a fence already sampled.
+ * The keys of each entity, for one command: `{entity}` is the Cluster hash tag the buckets carry too, so
+ * they share a slot. A command a key was thousands at once for one entry of a thousand rows.
+ */
+function byEntity(keys: readonly string[]): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const key of keys) {
+    const slot = key.slice(0, key.indexOf('}'));
+    const group = groups.get(slot);
+    if (group === undefined) groups.set(slot, [key]);
+    else group.push(key);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Every generation of an entity that one bust moves, in ONE step. In two, a fill could sample the one
+ * already moved and read an entry that still stood by the other: it kept the old rows under a new stamp.
+ */
+export const REDIS_BUST_SCRIPT = `
+for _, key in ipairs(KEYS) do
+  redis.call('SET', key, ARGV[1], 'PX', ARGV[2])
+end
+return 1
+`.trim();
+
+/**
+ * The write half, run by a bust BEFORE it reads its buckets: from here on nothing built earlier is
+ * an answer, whether or not the bust lives to delete it.
  */
 export async function bumpGenerations(
   client: GenerationClient,
   ns: string,
   tags: readonly CacheTag[],
 ): Promise<void> {
-  const keys = unique(tags.flatMap(generationKeys(ns).bumpedBy));
-  if (keys.length === 0) return;
-  const token = crypto.randomUUID();
-  const lease = String(GENERATION_LEASE_MS);
-  // One key per command, so each is slot-local; issued together, so the bust pays one round trip.
-  await Promise.all(keys.map((key) => client.send('SET', [key, token, 'PX', lease])));
+  const moved = unique(
+    tags.flatMap(({ entity, id }) => [
+      keyOf(ns, entity, id === undefined ? 'c' : `r:${id}`),
+      keyOf(ns, entity, 'a'),
+    ]),
+  );
+  const entities = byEntity(moved);
+  // Two entities are two slots, so two steps: a fill that began between them is overtaken by a second round.
+  for (let round = 0; round < Math.min(entities.length, 2); round += 1) {
+    // Fresh and random, never `INCR`: a counter that expired restarts at 1 and can repeat a value.
+    const stamp = [crypto.randomUUID(), String(GENERATION_LEASE_MS)];
+    await Promise.all(
+      entities.map((keys) =>
+        client.send('EVAL', [REDIS_BUST_SCRIPT, String(keys.length), ...keys, ...stamp]),
+      ),
+    );
+  }
 }
+
+export async function readGenerations(
+  client: GenerationClient,
+  watched: readonly string[],
+): Promise<Generations> {
+  const read = await Promise.all(
+    byEntity(watched).map(async (keys) => {
+      const reply = await client.send('MGET', keys);
+      const held: readonly unknown[] = Array.isArray(reply) ? reply : [];
+      return keys.map((key, i) => [key, typeof held[i] === 'string' ? held[i] : null] as const);
+    }),
+  );
+  return new Map(read.flat());
+}
+
+/**
+ * What something about to be built is built under: each generation as it stands, begun where there
+ * is none. Read again after that, since another fill or a bust may have begun it first.
+ */
+export async function openGenerations(
+  client: GenerationClient,
+  watched: readonly string[],
+): Promise<Generations> {
+  const held = await readGenerations(client, watched);
+  const missing = watched.filter((key) => held.get(key) === null);
+  if (missing.length === 0) return held;
+  const begun = [crypto.randomUUID(), 'PX', String(GENERATION_LEASE_MS), 'NX'];
+  await Promise.all(missing.map((key) => client.send('SET', [key, ...begun])));
+  return new Map([...held, ...(await readGenerations(client, missing))]);
+}
+
+/** Before an entry of `ttlMs` is written: its generations outlive it. A lease here only grows. */
+export async function keepGenerations(
+  client: GenerationClient,
+  watched: readonly string[],
+  ttlMs: number,
+): Promise<void> {
+  const seconds = String(Math.ceil((ttlMs + GENERATION_LEASE_MS) / 1_000));
+  await Promise.all(
+    byEntity(watched).map((keys) =>
+      client.send('EVAL', [REDIS_TAG_LEASE_SCRIPT, String(keys.length), ...keys, seconds]),
+    ),
+  );
+}
+
+/** The part of a sample an entry is built under. What was never sampled is `null`, and no answer. */
+export const builtUnder = (sampled: Generations, watched: readonly string[]): Generations =>
+  new Map(watched.map((key) => [key, sampled.get(key) ?? null]));
+
+/**
+ * What became of the generations something was `built` under. `stands`: each is there and the same.
+ * `moved`: one is another now. `lost`: one is gone, or never was there. `asked` is what the caller read
+ * of them beside something else.
+ */
+export async function since(
+  client: GenerationClient,
+  built: Generations,
+  asked: Generations = new Map(),
+): Promise<'stands' | 'moved' | 'lost'> {
+  const unasked = [...built.keys()].filter((key) => !asked.has(key));
+  const now = new Map([...asked, ...(await readGenerations(client, unasked))]);
+  const pairs = [...built].map(([key, was]) => [was, now.get(key) ?? null] as const);
+  if (pairs.some(([was, is]) => was !== null && is !== null && was !== is)) return 'moved';
+  return pairs.some(([was, is]) => was === null || is === null) ? 'lost' : 'stands';
+}
+
+/** Fence → what it sampled, for the `set` of the fill it guards (`sampledBy`). */
+const samples = new WeakMap<TierFence, Generations>();
+
+const UNSAMPLED: Generations = new Map();
+
+/**
+ * What the fill's `fence` sampled before its load. Nothing, for a fence this module did not take (the
+ * tier could not be asked): never a sample taken now, which is after the load, and would call a value
+ * read before a bust built under it. Under nothing, it is no answer to anybody.
+ */
+export const sampledBy = (fence: TierFence): Generations => samples.get(fence) ?? UNSAMPLED;
+
+const VERDICT = { stands: 'valid', moved: 'busted', lost: 'unprovable' } as const;
 
 /** The read half: sample now, and answer later whether anything covered moved in between. */
 export async function sampleGenerations(
   client: GenerationClient,
   ns: string,
-  clock: Clock,
   scope: FenceScope,
 ): Promise<TierFence> {
-  const keysFor = (tags: readonly CacheTag[] | undefined): string[] =>
-    unique((tags ?? []).flatMap(generationKeys(ns).watchedBy));
-  const sampledAt = nowMs(clock);
-  const sampled = new Map<string, string | null>();
-  await Promise.all(
-    keysFor(scope.tags).map(async (key) => {
-      sampled.set(key, await client.get(key));
-    }),
-  );
-  let coveredUnsampled = false;
+  const covered = [...(scope.tags ?? [])];
+  const sampled = await openGenerations(client, watchedBy(ns, covered));
 
-  return {
-    cover(next: FenceScope): void {
-      // Unlike the in-process ring there is no history to reach back into: a tag that arrives
-      // after the sample was never read, so nothing can be said about it.
-      if (keysFor(next.tags).some((key) => !sampled.has(key))) coveredUnsampled = true;
-    },
+  const fence: TierFence = {
+    // Unlike the in-process ring there is no history to reach back into: a tag that arrives after the
+    // sample was never read, so nothing can be said about it (`builtUnder`).
+    cover: (next: FenceScope): void => void covered.push(...(next.tags ?? [])),
 
-    async verdict(): Promise<FenceVerdict> {
-      if (coveredUnsampled) return 'unprovable';
-      const elapsed = nowMs(clock) - sampledAt;
-      // A clock that ran backwards measured nothing; that is not a proof either.
-      if (!(elapsed >= 0 && elapsed < FENCE_PROOF_WINDOW_MS)) return 'unprovable';
-      const current = await Promise.all(
-        [...sampled].map(async ([key, before]) => (await client.get(key)) === before),
-      );
-      return current.every(Boolean) ? 'valid' : 'busted';
-    },
+    // `moved` is a bust, or a fill that began a lost one again: near tiers let go for either. `lost` is
+    // a lease that ran out, which says nothing of the value.
+    verdict: async (): Promise<FenceVerdict> =>
+      VERDICT[await since(client, builtUnder(sampled, watchedBy(ns, covered)))],
   };
+  samples.set(fence, sampled);
+  return fence;
 }

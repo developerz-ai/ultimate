@@ -7,7 +7,10 @@ name: ci-nightly
 # shows first, and a red scheduled run that only sits in the Actions tab is a signal nobody reads.
 #
 # The registry-audit.yml pattern: ONE open `ci-nightly` issue, retitled and commented each red
-# run, closed by the next green run. A cancelled run is no evidence either way: nothing moves.
+# run, closed by the next green run. A cancelled run is a red one: GitHub calls a job that passed its
+# timeout `cancelled`, and the run with it (36637793104, `verify` at its 12 minutes), and no newer run
+# takes a scheduled one's place (ci.yml's group holds it by its own id). Read as no evidence, a job
+# that hung every week was said nowhere.
 # No checkout and no install: every step is `gh` over the finished run, so no code from the tree
 # runs beside the `issues: write` token.
 
@@ -29,8 +32,7 @@ jobs:
   alarm:
     if: >-
       github.event.workflow_run.event == 'schedule' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -61,7 +63,8 @@ jobs:
             gh api "repos/${GH_REPO}/labels/ci-nightly" >/dev/null 2>&1 || { printf '%s\n' "$err" >&2; exit 1; }
           fi
           red="$(gh run view "$RUN_ID" --json jobs \
-            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name]')"
+            --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+              | if .conclusion == "cancelled" then "\(.name): cancelled, at its timeout or by hand" else .name end]')"
           count="$(jq 'length' <<< "$red")"
           title="ci scheduled run: ${count} job(s) red on main"
           body="$(jq -r --arg url "$RUN_URL" --arg sha "$SHA" --arg id "$RUN_ID" --arg conclusion "$CONCLUSION" \

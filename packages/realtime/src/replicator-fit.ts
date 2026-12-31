@@ -13,6 +13,7 @@ export interface EnvelopeStamp {
   readonly producer: string;
   readonly source?: EnvelopeSource | undefined;
   readonly from?: string | undefined;
+  readonly carries?: string | undefined;
 }
 
 const utf8 = new TextEncoder();
@@ -65,7 +66,7 @@ const BARE_TENANT = 1_024;
  */
 export const bareEnvelope = (
   { table, op, lsn, txid, at, orgId, before, after }: ChangeEvent,
-  { seq, producer, source, from }: EnvelopeStamp,
+  { seq, producer, source, from, carries }: EnvelopeStamp,
 ): string =>
   encodeEnvelope(
     {
@@ -84,6 +85,7 @@ export const bareEnvelope = (
     producer,
     source,
     from,
+    carries,
   );
 
 /** The change as the bus carries it: whole when it fits `limit` (none known: always). */
@@ -92,8 +94,8 @@ export function fitEnvelope(
   stamp: EnvelopeStamp,
   limit: number | undefined,
 ): string {
-  const { seq, producer, source, from } = stamp;
-  const whole = encodeEnvelope(change, seq, producer, source, from);
+  const { seq, producer, source, from, carries } = stamp;
+  const whole = encodeEnvelope(change, seq, producer, source, from, carries);
   if (limit === undefined || whole.length * 3 <= limit) return whole;
   const bytes = bytesOf(whole);
   if (bytes <= limit) return whole;
@@ -114,6 +116,7 @@ export function fitEnvelope(
       producer,
       source,
       from,
+      carries,
     );
     if (bytesOf(text) <= limit) break;
   }

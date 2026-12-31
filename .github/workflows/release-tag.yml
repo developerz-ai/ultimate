@@ -47,6 +47,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
+
 jobs:
   prepare:
     # A green ci.yml run, from a push to main of THIS repository — never a fork's pull_request run,

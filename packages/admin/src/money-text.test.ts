@@ -59,11 +59,17 @@ describe('unit · text that is no amount', () => {
       { text: '7', currency: 'USD', scale: 'en:99' },
     ]) {
       expect(amountOf(given)).toBe(given.text);
-      expect(amountProblem(given, 'en')).toBeString();
+      expect(amountProblem(given, 'en')?.message).toBeString();
     }
-    expect(amountProblem({ text: '19,99', currency: 'USD', scale: 'en' }, 'en')).toContain(
-      'could not be read as USD in en',
-    );
+    const problem = amountProblem({ text: '19,99', currency: 'USD', scale: 'en' }, 'en');
+    expect(problem?.message).toContain('could not be read as USD in en');
+    expect([problem?.messageKey, problem?.messageValues]).toEqual([
+      'money.refused.misplacedGroupMark',
+      { mark: ',' },
+    ]);
+    // Refused for its currency, not its digits: no reason of the amount's own to say.
+    const nowhere = amountProblem({ text: '7', currency: 'usd', scale: 'en' }, 'en');
+    expect(nowhere?.messageKey).toBeUndefined();
     expect(amountProblem({ text: '19.99', currency: 'USD', scale: 'en' }, 'en')).toBeUndefined();
   });
 });
@@ -74,11 +80,19 @@ describe('unit · minor units are whole digits', () => {
     (text) => {
       const given = { text, currency: 'EUR' };
       expect(amountOf(given)).toBe(text);
-      expect(amountProblem(given, 'en')).toContain('for example 19.99');
-      expect(amountProblem(given, 'de-DE')).toContain('for example 19,99');
-      expect(amountProblem({ ...given, currency: 'JPY' }, 'en')).toContain('for example 1999');
+      expect(amountProblem(given, 'en')?.message).toContain('for example 19.99');
+      expect(amountProblem(given, 'de-DE')).toMatchObject({
+        messageKey: 'admin.error.amount-minor-units',
+        messageValues: { sample: '19,99' },
+      });
+      expect(amountProblem(given, 'de-DE')?.message).toContain('for example 19,99');
+      expect(amountProblem({ ...given, currency: 'JPY' }, 'en')?.message).toContain(
+        'for example 1999',
+      );
       // A currency nobody registered is drawn, and so typed, in minor units.
-      expect(amountProblem({ ...given, currency: 'QQQ' }, 'en')).toContain('for example 1999');
+      expect(amountProblem({ ...given, currency: 'QQQ' }, 'en')?.message).toContain(
+        'for example 1999',
+      );
     },
   );
 

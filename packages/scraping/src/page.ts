@@ -11,6 +11,7 @@ import type { Secret } from '@ultimat3/core';
 import type { ActionabilityState } from './actionability';
 import type { CaptureFraming } from './capture-clip';
 import type { ColorScheme } from './color-scheme';
+import type { DialogAnswers, PageDialog } from './dialogs';
 import type { PdfRequest } from './pdf-request';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 import type { SessionSnapshot } from './session-state';
@@ -120,6 +121,11 @@ export interface DownloadRequest {
   readonly timeout?: number | undefined;
 }
 
+export interface PopupRequest {
+  /** Milliseconds. Falls back to the scrape's own page timeout. */
+  readonly timeout?: number | undefined;
+}
+
 export interface ScrapePage extends ScrapeFrame {
   /**
    * Navigate. Refused before a byte leaves when the host is not in `allowHosts`
@@ -135,10 +141,41 @@ export interface ScrapePage extends ScrapeFrame {
    */
   pdf(options?: PdfRequest): Promise<Uint8Array>;
   /**
-   * The file the last click, key or navigation produced — the newest since it, older ones cleared —
-   * or `X_SCRAPE_DOWNLOAD_TIMEOUT`. Never a file an earlier trigger made.
+   * The file the last click, key or navigation on THIS tab produced — the newest since it, older
+   * ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. Never a file an earlier trigger made, nor one of
+   * a tab `popup()` handed out; a file from a tab the run did not take is its opener's.
    */
   download(options?: DownloadRequest): Promise<ScrapeDownloadFile>;
+  /**
+   * The tab the last click, key or navigation opened — a `target="_blank"` link, `window.open` —
+   * as a page of its own: every verb, the same host rules, pacing, secrets and cookies. Waits for
+   * one, and `X_SCRAPE_TIMEOUT` says none came. Two tabs from one click are two calls, in the order
+   * they opened. The page it was opened from stays where it was, and stays usable. One exception,
+   * for run bodies written before this verb: OFFLINE, a click on a plain `<a target="_blank">`
+   * shows its page in place of the opener until this is called, which puts the opener back. So
+   * take the tab before reading the page it came from.
+   *
+   * This and the three below are optional HERE alone, for a page of an app's own written against
+   * 33.4. Every page a run is handed has them, `Required<ScrapePage>`: the type to give a helper
+   * that calls one.
+   */
+  popup?(options?: PopupRequest): Promise<ScrapeTab>;
+  /**
+   * What the next JavaScript dialogs are answered, on every tab of this session, until the next
+   * call. A `confirm` and a `prompt` are answered NO until this says otherwise, so set it before
+   * the click that asks: `page.answerDialogs({ confirm: 'accept' })`. Rows left out are the default.
+   * A prompt's text is for the site this page is on: a tab of another origin is told no.
+   */
+  answerDialogs?(answers: DialogAnswers): void;
+  /**
+   * The dialogs this session's tabs opened, oldest first, the bounded tail: this is where an
+   * alert's text is read. Each was answered the moment it opened, except on a launcher whose own
+   * code listens for `dialog`: until `answerDialogs()` is called that code answers them, one it
+   * leaves open holds the page, and they are listed with no `answer`.
+   */
+  dialogs?(): readonly PageDialog[];
+  /** How many the bound threw away, for `networkDropped()`'s reason. */
+  dialogsDropped?(): number;
   cookies(): Promise<readonly ScrapeCookie[]>;
   /**
    * Tell the wedge watchdog the run is working on a channel this page cannot see — the app's own
@@ -207,4 +244,15 @@ export interface ScrapePage extends ScrapeFrame {
    * tail of 200 would be a number a reader trusts and should not.
    */
   pageErrorsDropped(): number;
+}
+
+/** What each callback of a run is handed beside its own fields: a page with every verb there. */
+export interface RunPage {
+  readonly page: Required<ScrapePage>;
+}
+
+/** A tab the site opened, from `page.popup()`: `await using tab = await page.popup()`. */
+export interface ScrapeTab extends Required<ScrapePage>, AsyncDisposable {
+  /** Closes this tab alone. Twice is once, and one the site closed itself is closed already. */
+  close(): Promise<void>;
 }

@@ -401,8 +401,8 @@ export class SocketLimitError extends RealtimeError {
 export class SocketOriginRefusedError extends RealtimeError {
   constructor(args: { reason: string; asked: string | null; admitted: readonly string[] }) {
     // The asking origin is a request header: it travels only as the origin a URL parser read out
-    // of it AND only when the shell screen carries it verbatim, so neither the cause nor the
-    // pasted `export` can hold anything the client wrote beyond a scheme, a host and a port.
+    // of it AND only when the shell screen carries it verbatim, so the cause can hold nothing the
+    // client wrote beyond a scheme, a host and a port.
     const parsed = URL.parse(args.asked ?? '')?.origin;
     const asked = isFixShellSafe(parsed) ? parsed : null;
     const { admitted } = args;
@@ -413,7 +413,9 @@ export class SocketOriginRefusedError extends RealtimeError {
     super({
       code: 'X_SOCKET_ORIGIN_REFUSED',
       cause: `the websocket upgrade was refused: ${args.reason} — asked from ${asked ?? 'an origin that cannot be rendered'}; this node admits ${list}`,
-      fix: `export APP_URL=${renderFixShellArg(asked, 'https://www.example.com')}   # on the sync role, and only when that is the origin your pages are served on (or syncNode({ allowedOrigins }))`,
+      // Never with the origin that asked in it: whoever runs a `fix:` as it stands would admit any
+      // page that cares to ask, and the visitors' sessions with it.
+      fix: 'export APP_URL=https://www.example.com   # on the sync role: the origin YOUR pages are served on. The one in the cause is only who asked, and any page can ask (or syncNode({ allowedOrigins }))',
     });
   }
 }

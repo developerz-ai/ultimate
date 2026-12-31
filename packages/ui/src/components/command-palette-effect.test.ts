@@ -10,10 +10,12 @@ import {
   fire,
   nodesOf,
   one,
+  type RenderNode,
   renderNodes,
   withAttr,
 } from '@ultimat3/core/render-nodes';
 import { browserSolid, runtimeOf, type Solid } from '../browser-fake-fixture';
+import { UI_KEYS } from '../i18n-keys';
 import { clearSolidRuntime, setSolidRuntime } from '../theme/runtime-slot';
 import { CommandPalette } from './CommandPalette';
 
@@ -36,12 +38,57 @@ const base = {
   onClose: noop,
 };
 
+/** What a region says as it is asked. */
+const said = (region: RenderNode): unknown => {
+  const words = region.props['children'];
+  return typeof words === 'function' ? words() : words;
+};
+
 describe('CommandPalette under a real Solid runtime', () => {
   let solid: Solid;
   beforeAll(async () => {
     solid = await browserSolid();
   });
   afterEach(clearSolidRuntime);
+
+  // One region replaced by another that came with its words is what a screen reader misses.
+  test('results, then loading, then nothing found: one region, drawn once, says each in turn', () => {
+    setSolidRuntime(runtimeOf(solid));
+    const [items, setItems] = solid.createSignal<typeof base.items>(base.items);
+    const [loading, setLoading] = solid.createSignal(false);
+    let dispose = noop;
+    const output = solid.createRoot((done) => {
+      dispose = done;
+      return CommandPalette({
+        ...base,
+        open: true,
+        get items() {
+          return items();
+        },
+        get loading() {
+          return loading();
+        },
+      });
+    });
+    const region = () => one(withAttr(nodesOf(output), 'role', 'status'), 'the region');
+    const first = region();
+    const heard = [said(first)];
+    const then = (change: () => void): void => {
+      change();
+      solid.flush();
+      expect(region()).toBe(first);
+      heard.push(said(region()));
+    };
+    then(() => setLoading(true));
+    then(() => {
+      setLoading(false);
+      setItems([]);
+    });
+    then(() => setItems(base.items));
+    // No provider here, so no catalog: the key stands for the words.
+    expect(heard).toEqual(['', `⟦${UI_KEYS.loading}⟧`, 'No matches', '']);
+    dispose();
+  });
 
   test('the open attribute follows the flag, focus goes to the filter, refs reach the caller', () => {
     setSolidRuntime(runtimeOf(solid));
@@ -172,7 +219,19 @@ describe('CommandPalette markup', () => {
   test('loading says so in a status in place of the list', () => {
     const nodes = renderNodes(CommandPalette, { ...base, open: true, loading: true });
     expect(byTag(nodes, 'ul')).toHaveLength(0);
-    expect(withAttr(nodes, 'role', 'status')).toHaveLength(1);
+    expect(said(one(withAttr(nodes, 'role', 'status'), 'the region'))).toBe('Loading…');
+  });
+
+  // A region put on the page with its words already in it is one most screen readers do not read, so
+  // it is there, empty, beside the list too. "No matches" was in none.
+  test.each([
+    ['a list', {}, 1, ''],
+    ['nothing found', { items: [] }, 0, 'No matches'],
+    ['loading, with nothing yet', { items: [], loading: true }, 0, 'Loading…'],
+  ])('%s: one status region says what is in place of the list', (_state, props, lists, words) => {
+    const nodes = renderNodes(CommandPalette, { ...base, open: true, ...props });
+    expect(byTag(nodes, 'ul')).toHaveLength(lists);
+    expect(said(one(withAttr(nodes, 'role', 'status'), 'the region'))).toBe(words);
   });
 
   test('grouped items render under one labelled group per run; the ungrouped run is a bare list', () => {

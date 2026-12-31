@@ -3,19 +3,21 @@
 // one found by port or by name, so agents sharing a box cannot end each other's servers.
 
 import { drainDeadlineMs, renderThrowable, stringField, UltimateError } from '@ultimat3/core';
-import { realPerformanceNow } from '@ultimat3/testing';
 import { parseDuration } from '@ultimat3/time';
 import { requireAppRoot } from './app-root';
 import { stopSpec } from './cmd-stop-spec';
 import type { CliCommand, CommandContext } from './command';
-import { clearStaleLock, reusedPid } from './dev-lock';
-import { type DevLock, isProcessAlive, type LockedProcess, writtenLock } from './dev-lock-file';
+import { clearStaleLock } from './dev-lock';
+import { type DevLock, isProcessAlive, runsHere, writtenLock } from './dev-lock-file';
+import { heldElsewhere, pidsAreHere, stopThereFix, whoElsewhere } from './dev-lock-presence';
+import { elapsedClockMs } from './elapsed-clock';
 import { BadFlagError } from './errors';
 import { MIN_RELEASE_MS } from './hold';
 import { msg } from './messages';
 import type { CommandResult } from './output';
 import { flagString } from './parse';
 import { resolveServices } from './runtime-bindings';
+import { quoteArg } from './shell-quote';
 
 /** How often the wait asks whether the pid has left. */
 const POLL_MS = 50;
@@ -31,6 +33,30 @@ export class DevStopDeniedError extends UltimateError {
       cause: `x stop may not signal pid ${String(input.pid)}, the x dev this checkout's lock names: another user owns it (EPERM)`,
       fix: `ps -o user= -p ${String(input.pid)}   # then, as that user: x stop --json`,
       meta: { pid: input.pid },
+    });
+  }
+}
+
+/** The `x dev` runs in a container over this folder: no signal from here reaches it. */
+export class DevStopElsewhereError extends UltimateError {
+  constructor(lock: DevLock) {
+    super({
+      code: 'X_DEV_STOP_DENIED',
+      cause: `x stop may not signal ${whoElsewhere(lock)}, the x dev this checkout's lock names: a pid means nothing outside its own host`,
+      fix: stopThereFix(lock),
+      meta: { pid: lock.pid, host: lock.host },
+    });
+  }
+}
+
+/** A pid and nothing else (33.4 and before, on Windows): that number may be anybody's by now. */
+export class DevStopUnsureError extends UltimateError {
+  constructor(lock: DevLock) {
+    super({
+      code: 'X_DEV_STOP_DENIED',
+      cause: `x stop may not signal pid ${String(lock.pid)}: the lock an older x dev wrote says neither which machine that is on nor when it started, so it may be another process by now`,
+      fix: `curl -sI ${quoteArg(lock.url)}   # it answers: end that x dev where it runs, with Ctrl-C; nothing answers: delete dev.lock in the state directory (.x)`,
+      meta: { pid: lock.pid },
     });
   }
 }
@@ -87,20 +113,17 @@ function signal(pid: number, kill: (pid: number) => void): void {
   }
 }
 
-/** Whether the process a lock names is still the one that wrote it: alive, and no reused pid. */
-const isRunning = async (named: LockedProcess, alive: (pid: number) => boolean): Promise<boolean> =>
-  alive(named.pid) && !(await reusedPid(named));
-
 /**
  * The supervisor the lock names, while it runs. Only on a start time that matches: a pid with none
  * recorded (Windows) may be anybody's by now, and nothing here signals a guess.
  */
 async function supervisorOf(
-  { supervisor }: DevLock,
+  lock: DevLock,
   alive: (pid: number) => boolean,
 ): Promise<number | undefined> {
+  const { supervisor } = lock;
   if (supervisor?.started === undefined) return undefined;
-  return (await isRunning(supervisor, alive)) ? supervisor.pid : undefined;
+  return (await runsHere(lock, supervisor, alive)) ? supervisor.pid : undefined;
 }
 
 /**
@@ -117,20 +140,26 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   const lock = writtenLock(input.stateDir);
   if (lock === undefined) return { stopped: false };
   const supervisor = await supervisorOf(lock, alive);
-  const held = await isRunning(lock, alive);
+  const held = await runsHere(lock, lock, alive);
   if (!held && supervisor === undefined) {
-    if (!alive(lock.pid)) return { stopped: false };
+    if (await heldElsewhere(input.stateDir, lock)) throw new DevStopElsewhereError(lock);
+    // It was killed, or its container was, or this machine started again: the next `x dev` clears it.
+    if (!pidsAreHere(lock) || !alive(lock.pid)) return { stopped: false };
     // Nothing is signalled. The lock is cleared, under `preflight`'s own guard and only while it
     // still holds the bytes judged here (`stealStale`): `x stop` returning means nothing holds the
     // directory, and a lock left behind kept answering "stale" until the next `x dev`.
     clearStaleLock(input.stateDir, lock);
     return { stopped: false, stale: true };
   }
+  // Of a supervisor the start time matched.
+  if (supervisor === undefined && lock.machine === undefined && lock.started === undefined) {
+    throw new DevStopUnsureError(lock);
+  }
   const windows = (input.platform ?? process.platform) === 'win32';
-  const started = realPerformanceNow();
+  const started = elapsedClockMs();
   const target = supervisor ?? lock.pid;
   signal(target, input.kill ?? ((pid: number) => process.kill(pid, 'SIGTERM')));
-  const waited = (): number => Math.round(realPerformanceNow() - started);
+  const waited = (): number => Math.round(elapsedClockMs() - started);
   // The drain gives the lock up AFTER it stopped the server (`cmd-dev.ts`), so the pids are waited
   // for and never the lock: one whose drain never ran left it behind, which the clear below finishes.
   while (alive(target) || (held && alive(lock.pid))) {
@@ -144,7 +173,9 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   }
   // Whichever of them it names by now, under the same guard: a claim made since is another's.
   const left = writtenLock(input.stateDir);
-  if (left !== undefined && !alive(left.pid)) clearStaleLock(input.stateDir, left);
+  if (left !== undefined && pidsAreHere(left) && !alive(left.pid)) {
+    clearStaleLock(input.stateDir, left);
+  }
   return { stopped: true, pid: lock.pid, port: lock.port, waitedMs: waited(), drained: !windows };
 }
 

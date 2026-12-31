@@ -26,6 +26,7 @@ import { createIndex, impliedByColumnClause } from './index-ddl';
 import { extensionStatements } from './index-extension';
 import { freeMovedNames } from './index-name-moved';
 import { indexPlan } from './index-plan';
+import { keysUnderIndexes } from './index-under-key';
 import {
   type ColumnDescription,
   findTable,
@@ -325,7 +326,7 @@ export function generateMigration(given: GenerateOptions): GeneratedMigration {
   const options = { ...given, fates, entities: withSameTenantIndexes(tables, current) };
   const plan: Plan = { up: [], down: [] };
   // Applied AFTER `plan`, outside its transaction, in a step of its own (`concurrent-plan.ts`).
-  const concurrent = emptyConcurrentPlan();
+  const concurrent = emptyConcurrentPlan(keysUnderIndexes(options.entities, current, views));
   // Every column that step makes NOT NULL: the files ahead of it record each one nullable.
   const contracts: NotNullContracts = { concurrent, columns: [] };
   // Merged into `plan` once every table statement is in, never interleaved with them.

@@ -4,6 +4,7 @@
 // world is the false alarm this rule exists to prevent. Document shapes: health-narrow.ts.
 
 import { timingSafeEqual } from '../../packages/core/src/timing-safe-equal';
+import { codeCounts, newerOnNpm } from './health-in-flight';
 import type { AlarmIssue, AuditDoc, CiDoc, DependabotPr, RunRow } from './health-narrow';
 
 /** The three ways a row can answer. `unverdicted` is a re-run, never a filing. */
@@ -190,11 +191,20 @@ export function lastTagVerdict(input: LastTagInput): RowVerdict {
 export interface StampedTaggedInput {
   readonly lastTag: string | undefined;
   readonly reason: string | undefined;
+  /** What still runs that tags the release (`tagInFlight`), when something does. */
+  readonly inFlight?: string | undefined;
 }
 
 /** Row 3. Only release-due's own answer reaches here; its refusal is the orchestrator's. */
 export function stampedTaggedVerdict(input: StampedTaggedInput): RowVerdict {
   const base = { row: 'stamped-version-tagged' as const };
+  if (input.reason === 'awaiting_tag' && input.inFlight !== undefined) {
+    return {
+      ...base,
+      verdict: 'unverdicted',
+      reason: `the tree is awaiting its tag: ${input.inFlight} — re-run before filing`,
+    };
+  }
   if (input.reason === 'awaiting_tag') {
     return {
       ...base,
@@ -258,17 +268,37 @@ export function tagRunsVerdict(input: TagRunsInput): RowVerdict {
 
 export interface NpmTreeInput {
   readonly audit: AuditDoc;
+  /** What still runs that brings the stamped version to npm (`npmInFlight`), when something does. */
+  readonly inFlight?: string | undefined;
+  /** Whether the checkout is known to be another commit than `main`'s tip: only that is mended by a pull. */
+  readonly offTip: boolean;
 }
 
 /** Row 5. The audit's own refusal is this row's unhealthy, not the script's; every field is re-read. */
 export function npmTreeVerdict(input: NpmTreeInput): RowVerdict {
   const base = { row: 'npm-serves-tree' as const };
   const audit = input.audit;
+  if (input.inFlight !== undefined) {
+    return {
+      ...base,
+      verdict: 'unverdicted',
+      reason: `npm does not serve this release yet: ${input.inFlight} — re-run before filing`,
+    };
+  }
+  const newer = input.offTip ? newerOnNpm(audit) : undefined;
+  if (newer !== undefined) {
+    return {
+      ...base,
+      verdict: 'unverdicted',
+      reason: `npm's latest is ${newer}, newer than this checkout: it is the checkout that is behind`,
+      fix: 'git switch main && git pull --ff-only && bun run scripts/health.ts --json',
+    };
+  }
   if (!audit.ok) {
     return {
       ...base,
       verdict: 'unhealthy',
-      reason: `registry-audit refused (${audit.findings.join(', ') || 'no readable findings'}) — npm may not serve what the tree says`,
+      reason: `registry-audit refused (${codeCounts(audit.findings) || 'no readable findings'}) — npm may not serve what the tree says`,
     };
   }
   if (audit.states.some((state) => state.tagged === undefined)) {
@@ -437,7 +467,7 @@ export function demoShippedVerdict(input: DemoShippedInput, mainGreen: Verdict):
         verdict: 'unhealthy',
         ...fields,
         reason:
-          'the deploy job skipped: ci.yml completed without a green push (deploy-social-demo.yml:65-69) — check for a non-push ci.yml run',
+          'the deploy job skipped and no earlier run shipped that commit: ci.yml completed without a green push — check for a non-push ci.yml run',
       };
     }
     // One ask per unhealthy row: with main not green the skip is main's symptom, and the
@@ -456,6 +486,6 @@ export function demoShippedVerdict(input: DemoShippedInput, mainGreen: Verdict):
     ...base,
     verdict: 'unhealthy',
     ...fields,
-    reason: `the demo deploy ended ${run.conclusion} — name the guard the run log's ::error:: line names: the not-on-main-tip guard (deploy-social-demo.yml:99-115) or the app-gate-verdict guard (deploy-social-demo.yml:123-164), whose skip is legal only beside a green tested job`,
+    reason: `the demo deploy ended ${run.conclusion} — name the guard the run log's ::error:: line names: the not-on-main-tip guard or the app-gate-verdict guard, whose skip is legal only beside a green tested job (.github/workflows/deploy-social-demo.yml)`,
   };
 }

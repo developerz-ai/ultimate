@@ -13,6 +13,7 @@ import { useUi } from '../theme/context';
 import { solid } from '../theme/solid-adapter';
 import styles from './BulkBar.module.scss';
 import { followed } from './field-state';
+import { slotOnce } from './slot-once';
 
 /** Every row the list's filter matches, across pages: what the "all matching" box posts. */
 export interface SelectionMatching {
@@ -49,6 +50,7 @@ export interface BulkBarProps {
 }
 
 export function BulkBar(props: BulkBarProps): JSX.Element {
+  const actions = slotOnce(() => props.children);
   const ui = useUi();
   const rt = solid();
   const count = (): number | undefined =>
@@ -114,7 +116,7 @@ export function BulkBar(props: BulkBarProps): JSX.Element {
           {ui.t(UI_KEYS.selectionClear)}
         </button>
       )}
-      {props.children === undefined ? null : <div class={styles['actions']}>{props.children}</div>}
+      {actions() === undefined ? null : <div class={styles['actions']}>{actions()}</div>}
     </div>
   );
 }

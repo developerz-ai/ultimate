@@ -36,7 +36,8 @@
 // `legacy-jsx-attribute`, a camelCase DOM attribute Solid 2 no longer maps, on a native tag. And one
 // about JOBS: `unawaited-enqueue`, an `.enqueue()` whose promise nobody holds. And one about the
 // app's own TESTS: `frozen-clock-limit`, a limit on `Date.now() - started`, which the test preload
-// freezes, so it never fails. It is a guard because every rule read off an app's source text is one:
+// freezes, so it never fails. One is about SECRETS: `hardcoded-secret`, a credential its issuer marks
+// with a prefix, in the code or its configuration. It is a guard because every rule read off an app's source text is one:
 // Biome takes no rule of ours, and `scripts/test-*.ts` judge this repository alone.
 
 import { SHIPPED_GUARD_NAMES as NAMES, type ShippedGuardName } from '../guards-shipped-names';
@@ -49,6 +50,7 @@ import { errorDeclaredGuardFiles } from './guard-error-declared';
 import { fixtureInImageGuardFiles } from './guard-fixture-in-image';
 import { focusVisibleGuardFiles } from './guard-focus-visible';
 import { frozenClockLimitGuardFiles } from './guard-frozen-clock-limit';
+import { hardcodedSecretGuardFiles } from './guard-hardcoded-secret';
 import { imageDimensionsGuardFiles } from './guard-image-dimensions';
 import { imageExcludedImportGuardFiles } from './guard-image-excluded-import';
 import { internalHrefGuardFiles } from './guard-internal-href';
@@ -99,6 +101,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
   'fixture-in-image': fixtureInImageGuardFiles,
   'focus-visible': focusVisibleGuardFiles,
   'frozen-clock-limit': frozenClockLimitGuardFiles,
+  'hardcoded-secret': hardcodedSecretGuardFiles,
   'image-dimensions': imageDimensionsGuardFiles,
   'image-excluded-import': imageExcludedImportGuardFiles,
   'internal-href': internalHrefGuardFiles,
@@ -140,6 +143,7 @@ const SHIPPED: Readonly<Record<ShippedGuardName, () => readonly GeneratedFile[]>
 const STRICT_FROM_NEW: readonly ShippedGuardName[] = [
   'animated-layout-script',
   'frozen-clock-limit',
+  'hardcoded-secret',
   'legacy-jsx-attribute',
   'raw-motion-script',
   'unawaited-enqueue',

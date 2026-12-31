@@ -10,6 +10,7 @@ import type { JSX } from '@solidjs/web';
 import { focusableWithin, rovingTabindex } from '../a11y';
 import { cx } from '../cx';
 import { useUi } from '../theme/context';
+import { slotOnce } from './slot-once';
 import styles from './Toolbar.module.scss';
 
 export interface ToolbarProps {
@@ -25,6 +26,7 @@ export interface ToolbarProps {
 }
 
 export function Toolbar(props: ToolbarProps): JSX.Element {
+  const actions = slotOnce(() => props.actions);
   const ui = useUi();
   let strip: HTMLDivElement | undefined;
 
@@ -49,7 +51,7 @@ export function Toolbar(props: ToolbarProps): JSX.Element {
       onKeyDown={onKeyDown}
     >
       <div class={styles['start']}>{props.children}</div>
-      {props.actions === undefined ? null : <div class={styles['end']}>{props.actions}</div>}
+      {actions() === undefined ? null : <div class={styles['end']}>{actions()}</div>}
     </div>
   );
 }

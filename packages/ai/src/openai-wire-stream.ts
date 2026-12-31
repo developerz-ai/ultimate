@@ -18,6 +18,7 @@ import {
 import type { StopDetails, StopReason, StreamChunk, TokenUsage } from './provider';
 import type { SseFrame } from './sse';
 import { streamedTokens } from './stream-bill';
+import { estimatedCounts } from './token-usage';
 
 interface PendingCall {
   /** Where the call sorts among its turn's: the wire's `index`, else its order of arrival. */
@@ -67,7 +68,7 @@ export class ChatCompletionStream {
     // The sentinel is not JSON, and parsing it is how a stream reader ends in a syntax error.
     if (frame.data.trim() === '[DONE]') {
       this.done = true;
-      return this.end();
+      return [];
     }
     const payload = this.payloadOf(frame);
     throwInBandError(payload, this.provider, this.screen);
@@ -83,17 +84,16 @@ export class ChatCompletionStream {
   }
 
   /**
-   * The stream is over: the calls a finished turn made, whole, in index order. Called by the
-   * provider when the socket closes, and by `[DONE]` — whichever comes first; the second is empty.
+   * The stream is over: reads the calls a finished turn made, whole, in index order. Asked by
+   * `state()`, and empty the second time.
    *
    * Here, and not when the finish reason arrives: this format has no per-call stop event, and
    * nothing in it orders the finish reason against the last argument fragment — a call read at the
    * reason is read half way whenever a gateway sends the reason first. A turn with no finish
    * reason drains nothing: its fragments stay open, and `isComplete()` refuses the stream.
    */
-  end(): readonly StreamChunk[] {
-    if (!this.finished) return [];
-    const chunks: StreamChunk[] = [];
+  private end(): void {
+    if (!this.finished) return;
     for (const pending of this.pending.splice(0).sort((a, b) => a.index - b.index)) {
       if (pending.name === '') continue;
       if (pending.unkeyed === true) {
@@ -101,11 +101,9 @@ export class ChatCompletionStream {
         this.read.malformed.push({ name: pending.name, chars: pending.args.length, unkeyed: true });
         continue;
       }
-      const call = collect(this.read, pending.id, pending.name, pending.args);
-      if (call !== undefined) chunks.push({ type: 'tool-call', call });
+      collect(this.read, pending.id, pending.name, pending.args);
     }
     this.byIndex.clear();
-    return chunks;
   }
 
   /** True once `[DONE]` arrived: the format sends nothing after it, whether or not the socket closes. */
@@ -143,17 +141,16 @@ export class ChatCompletionStream {
     if (this.usage !== undefined) {
       return { ...this.usage, outputTokens: Math.max(this.usage.outputTokens, streamed) };
     }
-    return {
+    return estimatedCounts({
       inputTokens: promptTokens,
       outputTokens: streamed,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
-    };
+    });
   }
 
   /** What the stream accumulated. `cost` is applied by the provider, which owns prices. */
   state(): ChatAnswer {
-    // Idempotent, so a reader that never called `end()` still sees a finished turn's calls.
     this.end();
     const details = this.refusalDetails();
     return {

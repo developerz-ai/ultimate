@@ -9,6 +9,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { clearDeclaredIslands } from '@ultimat3/render/server';
 
 /**
  * Modules per entry. A bound, not a tuning knob: the loader holds a batch's whole graph — every
@@ -98,6 +99,8 @@ async function importOne(absolute: string): Promise<Imported> {
   try {
     return { ok: true, module: (await import(absolute)) as Record<string, unknown> };
   } catch (error) {
+    // What it declared before it threw is no island of the next module's.
+    clearDeclaredIslands();
     return { ok: false, error };
   }
 }

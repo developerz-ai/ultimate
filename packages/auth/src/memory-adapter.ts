@@ -15,16 +15,19 @@ import type {
   CreateUserInput,
   PasskeyStore,
   SessionPatch,
+  SessionSwap,
   SessionWithUser,
   StoredMfaSecret,
   UserInOrg,
   UserPatch,
   UserQuery,
 } from './adapter';
+import { endsInOneWrite } from './after-commit';
 import { pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
+import { holdsCode, sameFactor } from './second-factor';
 import { distinctUserIds } from './users-by-ids';
 
 const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
@@ -83,6 +86,13 @@ export class MemoryAuthAdapter implements AuthAdapter {
    */
   constructor(clock: Clock = liveClock) {
     this.#clock = clock;
+    // No `await` between the write and the deletes: the two are one step, as the statement is.
+    endsInOneWrite(this, MemoryAuthAdapter.prototype, async (id, patch, keep) => {
+      const user = this.#patch(id, patch);
+      if (user === null) return null;
+      const ends = (one: AuthSession): boolean => one.userId === id && one.id !== keep;
+      return { user, sessionsRevoked: this.#deleteSessionsWhere(ends) };
+    });
   }
 
   /**
@@ -168,6 +178,10 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null> {
+    return this.#patch(id, patch, from);
+  }
+
+  #patch(id: string, patch: UserPatch, from?: UserInOrg): AuthUser | null {
     const user = this.#users.get(id);
     if (user === undefined || (from !== undefined && user.orgId !== from.orgId)) return null;
     // `external_id text unique`, on the UPDATE as on the INSERT: every OTHER row, and only a
@@ -215,13 +229,35 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   // No `await` between the check and the write: the two are one step, as the UPDATE is.
+  async replaceSecondFactor(
+    userId: string,
+    expected: string | null,
+    { mfaSecret, recoveryCodeHashes }: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    goesOn?: SessionSwap,
+  ): Promise<AuthUser | null> {
+    const user = this.#users.get(userId);
+    if (user === undefined || !sameFactor(user.mfaSecret, expected)) return null;
+    if (goesOn !== undefined && this.#sessions.get(goesOn.from)?.userId !== userId) return null;
+    if (goesOn?.spends !== undefined && !holdsCode(user, goesOn.spends)) return null;
+    // `id text primary key`: a `Map.set` over somebody else's session would sign them out.
+    const taken = goesOn && this.#sessions.get(goesOn.to.id);
+    if (taken !== undefined && taken.userId !== userId) {
+      throw authUniqueViolation('replaceSecondFactor', 'x_sessions', 'id');
+    }
+    this.#deleteSessionsWhere((session) => session.userId === userId);
+    if (goesOn !== undefined) this.#sessions.set(goesOn.to.id, { ...goesOn.to, userId });
+    const written: AuthUser = { ...user, mfaSecret, recoveryCodeHashes };
+    this.#users.set(userId, written);
+    return written;
+  }
+
+  // No `await` between the check and the write: the two are one step, as the UPDATE is.
   async consumeRecoveryCode(userId: string, codeHash: string): Promise<boolean> {
     const user = this.#users.get(userId);
-    const held = (stored: string): boolean => timingSafeEqual(stored, codeHash);
-    if (user === undefined || !user.recoveryCodeHashes.some(held)) return false;
+    if (user === undefined || !holdsCode(user, codeHash)) return false;
     this.#users.set(userId, {
       ...user,
-      recoveryCodeHashes: user.recoveryCodeHashes.filter((stored) => !held(stored)),
+      recoveryCodeHashes: user.recoveryCodeHashes.filter((one) => !timingSafeEqual(one, codeHash)),
     });
     return true;
   }
@@ -291,13 +327,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    let killed = 0;
-    for (const [id, session] of this.#sessions) {
-      if (session.userId !== userId || id === keepSessionId) continue;
-      this.#sessions.delete(id);
-      killed += 1;
-    }
-    return killed;
+    return this.#deleteSessionsWhere(({ id, userId: of }) => of === userId && id !== keepSessionId);
   }
 
   async deleteSessionsForUser(userId: string): Promise<number> {

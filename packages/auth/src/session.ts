@@ -131,10 +131,25 @@ export function parseSessionToken(token: string): { id: string; secret: string }
   return { id: token.slice(0, dot), secret: token.slice(dot + 1) };
 }
 
-export async function createSession(
-  runtime: SessionRuntime,
-  input: CreateSessionInput,
-): Promise<IssuedSession> {
+/**
+ * Asked right before a session is opened that an identity provider ends at `endsAt`, and again once it is
+ * written: the assertion was judged as it arrived, and what came between took time. Let stand, it would be a
+ * sign-in that worked and a cookie the browser drops at once: `Max-Age` counts whole seconds, so with less
+ * than one left it is over too.
+ */
+export function refuseEnded({ clock }: SessionRuntime, endsAt: Date | undefined): void {
+  if (endsAt === undefined || !(endsAt.getTime() - clock.now().getTime() < 1000)) return;
+  throw new AuthError({
+    code: 'X_UNAUTHENTICATED',
+    cause:
+      'the session at the identity provider ended while this sign-in was under way, so there is none to open here',
+    fix: 'identityProviderRoutes(auth, { … }).start   // send the person through it again: the provider signs them in anew',
+    callerFix: 'sign in again',
+  });
+}
+
+/** A session and its token, stored nowhere yet: for a write that stores it in one step with something else. */
+export function newSession(runtime: SessionRuntime, input: CreateSessionInput): IssuedSession {
   const now = runtime.clock.now();
   // Screened ABOVE the write: `Math.min(NaN, …)` is NaN, so an Invalid Date stored a ceiling
   // nothing ever reaches.
@@ -144,7 +159,7 @@ export async function createSession(
   const secret = randomToken(32);
   const born = Math.min(inheritedBorn ?? now.getTime(), now.getTime());
   const ceiling = born + runtime.policy.absoluteTtlMs;
-  const session = await runtime.store.createSession({
+  const session: AuthSession = {
     id,
     userId: input.userId,
     tokenHash: sha256Hex(secret),
@@ -154,9 +169,18 @@ export async function createSession(
     ip: input.ip ?? null,
     userAgent: input.userAgent ?? null,
     mfaSatisfied: input.mfaSatisfied ?? false,
-  });
-  noteOpened(session);
+  };
   return { session, token: `${id}.${secret}` };
+}
+
+export async function createSession(
+  runtime: SessionRuntime,
+  input: CreateSessionInput,
+): Promise<IssuedSession> {
+  const { session: made, token } = newSession(runtime, input);
+  const session = await runtime.store.createSession(made);
+  noteOpened(session);
+  return { session, token };
 }
 
 /** The two clocks are computed separately; neither can mask the other. */
@@ -236,6 +260,19 @@ export async function admitSession(
   return touched ?? session;
 }
 
+/** What a rotation puts in the place of `session`: a new id and secret, and the lifetime it had. */
+export const replacing = (
+  session: AuthSession,
+  patch?: { readonly mfaSatisfied?: boolean | undefined },
+): CreateSessionInput => ({
+  userId: session.userId,
+  ip: session.ip,
+  userAgent: session.userAgent,
+  mfaSatisfied: patch?.mfaSatisfied ?? session.mfaSatisfied,
+  createdAt: session.createdAt,
+  absoluteExpiresAt: session.absoluteExpiresAt,
+});
+
 /**
  * Privilege change (role grant, MFA satisfied, password change) must not reuse the old id:
  * whoever already holds the old cookie would inherit the new privileges.
@@ -252,14 +289,7 @@ export async function rotateSession(
   // S' is minted first so `rotated` is announced while S still stands. A listener that fails to
   // move a device is logged by the announce, not fatal: undoing a mint here cannot undo a row an
   // earlier listener already moved, and the caller's S is invalidated by the delete below.
-  const issued = await createSession(runtime, {
-    userId: session.userId,
-    ip: session.ip,
-    userAgent: session.userAgent,
-    mfaSatisfied: patch?.mfaSatisfied ?? session.mfaSatisfied,
-    createdAt: session.createdAt,
-    absoluteExpiresAt: session.absoluteExpiresAt,
-  });
+  const issued = await createSession(runtime, replacing(session, patch));
   // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
   // a privilege change would orphan it where no sign-out can find it. A listener that fails is
   // reported by the announce; it cannot hold back the rotation S' has already been minted for.
@@ -310,6 +340,20 @@ export async function revokeOtherSessions(
 export interface SessionCookieOptions {
   readonly name?: string | undefined;
   readonly maxAgeSeconds?: number | undefined;
+}
+
+/**
+ * The cookie of a sign-in whose session may have been given an end of its own (`endsAt`: an identity
+ * provider's): it lives what is left of that session. With none it is the policy's, as ever.
+ */
+export function signInCookie(
+  { session, token }: IssuedSession,
+  runtime: SessionRuntime,
+  endsAt: Date | undefined,
+): string {
+  if (endsAt === undefined) return sessionCookie(token, runtime.policy);
+  const maxAgeSeconds = remainingMaxAgeSeconds(session, runtime.clock.now());
+  return sessionCookie(token, runtime.policy, { maxAgeSeconds });
 }
 
 /**

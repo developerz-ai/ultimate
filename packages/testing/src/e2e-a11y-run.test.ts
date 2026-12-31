@@ -331,7 +331,7 @@ describe('what the audit tells, and how long it waits', () => {
             setTimeout(() => resolve(page.evaluate(expression)), SETTLE_SLICE_MS + 400);
           }),
       };
-      const run = startA11yRun(slow, [], new Set(), SETTLE_SLICE_MS * 4);
+      const run = startA11yRun(slow, [], new Set(), SETTLE_SLICE_MS * 10);
       const outcome = await run.check().then(
         () => 'read',
         (error: unknown) => String(error),
@@ -339,7 +339,7 @@ describe('what the audit tells, and how long it waits', () => {
       expect(outcome).toBe('read');
       expect(verdictOf(run)).toBeUndefined();
     },
-    SETTLE_SLICE_MS * 8,
+    SETTLE_SLICE_MS * 15,
   );
 
   test('a renderer that never answers is refused inside the audit budget, naming the page', async () => {
@@ -363,8 +363,9 @@ describe('what the audit tells, and how long it waits', () => {
   // Review #1796: the settle was bounded, the two reads after it were not. Review #1797: with the
   // settle answering at once, a fresh budget per read passed too, so the settle here spends most
   // of it, and the stalled read is refused at the audit's deadline, never a whole budget later.
-  const BUDGET_MS = 600;
-  const SETTLE_SPENDS_MS = 450;
+  // A second to spare on each side: a busy machine froze this process past the 150 ms it had.
+  const BUDGET_MS = 3_000;
+  const SETTLE_SPENDS_MS = 2_000;
   const stalledAt = async (stall: 'tree' | 'final state') => {
     const { page } = pageWith([titled]);
     const never = new Promise<never>(() => undefined);
@@ -403,8 +404,8 @@ describe('what the audit tells, and how long it waits', () => {
       expect((refused as CdpTimeoutError).cause).toContain('http://app.test/feed');
       expect(ms).toBeGreaterThanOrEqual(SETTLE_SPENDS_MS);
       // A fresh budget for the stalled read would end near SETTLE_SPENDS_MS + BUDGET_MS.
-      expect(ms).toBeLessThan(BUDGET_MS + 250);
-    }, 4_000);
+      expect(ms).toBeLessThan(BUDGET_MS + SETTLE_SPENDS_MS / 2);
+    }, 15_000);
   }
 
   // Review #1797: the audit stopped waiting on a stalled tree, and the tab went on describing
@@ -413,7 +414,7 @@ describe('what the audit tells, and how long it waits', () => {
     const { refused, asked } = await stalledAt('tree');
     expect(refused).toBeUltimateError('X_CDP_TIMEOUT');
     expect(asked.map((request) => request.signal?.aborted)).toEqual([true]);
-  }, 4_000);
+  }, 15_000);
 
   // Review #1797: an answer already in hand won the zero-delay timer once the deadline had
   // passed, so a read made after the audit's budget was spent still passed.

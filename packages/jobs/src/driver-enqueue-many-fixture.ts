@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test';
 import { UltimateError, uuidV7 } from '@ultimat3/core';
 import type { EnqueueRequest, JobDriver, JobRecord } from './driver';
+import { claimOf } from './driver';
 
 const request = (key: string, extra: Partial<EnqueueRequest> = {}): EnqueueRequest => ({
   name: 'enqueue-many-parity',
@@ -108,6 +109,33 @@ export function driverEnqueueManyScenarios(label: string, harness: EnqueueManyHa
     const other = await harness.row(driver, batched?.id ?? '');
     expect(other?.state).toBe('delayed');
     expect(other?.runAt).toBe(one?.runAt ?? Number.NaN);
+  });
+
+  // The row an enqueue would answer, asked before it is one: a batch puts it on record first.
+  test(`${label}: holderIds names the row each request would meet, and adds none`, async () => {
+    const driver = await fresh();
+    const [over, live] = await many(driver, [
+      request('over', { tenantId: 'org-a' }),
+      request('live'),
+    ]);
+    const how = { queues: ['default'], limit: 1, visibilityTimeoutMs: 60_000, workerId: 'w' };
+    const [claimed] = await driver.claim(how);
+    expect(claimed?.id).toBe(over?.id ?? '');
+    await driver.ack(claimed?.id ?? '', claimOf(claimed ?? expect.unreachable('one was due')));
+    const asked = [
+      request('live', { id: uuidV7() }),
+      // Its key is free again, and its own id names it for good.
+      request('over', { id: uuidV7(), tenantId: 'org-a' }),
+      request('over', { id: over?.id ?? '', tenantId: 'org-a' }),
+      request('live', { tenantId: 'org-a' }),
+      request('new'),
+    ];
+    expect(await driver.holderIds?.(asked)).toEqual([
+      ...[live?.id, undefined, over?.id],
+      ...[undefined, undefined],
+    ]);
+    expect(await driver.holderIds?.([])).toEqual([]);
+    expect(await harness.count(driver)).toBe(2);
   });
 
   test(`${label}: an empty batch answers []`, async () => {

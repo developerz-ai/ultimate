@@ -1,0 +1,35 @@
+// `page.popup()`. One rule: it answers the tabs its page opened since the page's last trigger, a click,
+// a key or a navigation, in the order they OPENED, each once. One that closed is not among them.
+
+import type { SleepClock } from '@ultimat3/core';
+import type { CdpPageLike } from './cdp-port';
+import type { TabBook } from './cdp-tab-book';
+import { deadline } from './clock';
+import { popupTimeout } from './error-throws-tabs';
+import type { PopupOptions } from './target';
+
+const POLL_MS = 50;
+
+/**
+ * The next of them, or `X_SCRAPE_TIMEOUT`. One still loading is waited for while there is time, and
+ * then the first that has a page is the answer: a tab whose address answers 204 never gets one.
+ */
+export async function nextPopup(
+  tabs: TabBook,
+  page: CdpPageLike,
+  clock: SleepClock,
+  { timeoutMs, signal }: PopupOptions,
+): Promise<CdpPageLike> {
+  const budget = deadline(clock, timeoutMs, 'page.popup()');
+  for (;;) {
+    const late = budget.expired();
+    const opened = tabs.openedBy(page);
+    const tab = late ? opened.find((each) => each.page !== undefined) : opened[0];
+    if (tab?.page !== undefined) {
+      tab.taken = true;
+      return tab.page;
+    }
+    if (late) throw popupTimeout(timeoutMs, page.url());
+    await clock.sleep(Math.min(POLL_MS, budget.remainingMs()), signal);
+  }
+}

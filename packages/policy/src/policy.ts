@@ -96,7 +96,7 @@ export interface Policy<I = unknown, R = unknown> {
   readonly scope?: PolicyScope | undefined;
 }
 
-const record = (
+export const record = (
   recorder: Recorder | undefined,
   policy: { kind: PolicyKind; label: string },
   depth: number,

@@ -31,8 +31,8 @@ export interface StepRecord {
   readonly name: string;
   readonly status: StepStatus;
   /**
-   * The memoized return value. Present when `status === 'completed'` — and on a `waiting` record
-   * holding its search floor (`waitFloor`).
+   * The memoized return value. Present when `status === 'completed'` — on a `waiting` record holding
+   * its search floor (`waitFloor`), and on a `started` or `failed` one its draft (`steps-draft.ts`).
    */
   readonly output?: unknown;
   readonly startedAt: number;

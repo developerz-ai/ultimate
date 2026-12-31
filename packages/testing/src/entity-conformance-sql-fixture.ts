@@ -26,7 +26,6 @@ export const recreateTables = async (
   for (const statement of statementsOf(migration.up)) await client.execute(raw(statement));
 };
 
-/** `setDbClient(client)` first: seeds, locks and transactions resolve the ambient client. */
 /** Backends of this database blocked on a lock, this one aside: the pool's contenders. */
 export const pgLockWaiters = (client: () => DbClient) => async (): Promise<number> =>
   (
@@ -37,6 +36,7 @@ export const pgLockWaiters = (client: () => DbClient) => async (): Promise<numbe
     )
   )?.n ?? 0;
 
+/** `setDbClient(client)` first: seeds, locks and transactions resolve the ambient client. */
 export const sqlSubject = (
   client: () => DbClient,
   options: { readonly lockWaiters?: () => Promise<number> } = {},

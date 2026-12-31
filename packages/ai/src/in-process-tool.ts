@@ -15,6 +15,7 @@ import { InputInvalidError } from '@ultimat3/action';
 import type { Actor } from '@ultimat3/core';
 import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { formatIssues, toWireSchema, validateAsync } from '@ultimat3/schema';
+import { Deferral } from './deferred-tool';
 import { AiRequestInvalidError } from './errors';
 import { RESPOND } from './respond';
 import type { ProjectableAction } from './tools';
@@ -35,11 +36,31 @@ export interface InProcessToolDef<TInput extends StandardSchemaV1> {
   readonly discloseErrors?: boolean;
 }
 
+/**
+ * A tool whose answer comes from OUTSIDE the run: a person's decision, a webhook, another system's
+ * callback. No `execute`: a call whose arguments pass `input` ends the run as `X_AGENT_PARKED`,
+ * with a signed handle (`parkedOf`), and `.continue(input, { transcript, toolResults })` answers it
+ * — in this process or another, seconds or weeks later. Arguments `input` refuses are answered to
+ * the model at once, as any tool's are, so what reaches a person is always well formed.
+ */
+export interface DeferredToolDef<TInput extends StandardSchemaV1>
+  extends Omit<InProcessToolDef<TInput>, 'execute'> {
+  readonly defer: true;
+}
+
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** One whose answer comes later, from outside the run (`DeferredToolDef`). */
+export function inProcessTool<TInput extends StandardSchemaV1>(
+  def: DeferredToolDef<TInput>,
+): ProjectableAction;
 /** A tool for `agent({ tools })` that is this process's alone. Declared once, at module scope. */
+// Last: `Parameters<typeof inProcessTool>` reads the last overload, and apps type a config by it.
 export function inProcessTool<TInput extends StandardSchemaV1>(
   def: InProcessToolDef<TInput>,
+): ProjectableAction;
+export function inProcessTool<TInput extends StandardSchemaV1>(
+  def: InProcessToolDef<TInput> | DeferredToolDef<TInput>,
 ): ProjectableAction {
   if (!NAME.test(def.name) || def.name === RESPOND) {
     throw new AiRequestInvalidError({
@@ -53,6 +74,13 @@ export function inProcessTool<TInput extends StandardSchemaV1>(
       fix: `inProcessTool({ name: '${def.name}', description: 'Read one document by id.', … })`,
     });
   }
+  if (isDeferred(def) && 'execute' in def) {
+    // One of the two would be ignored, and either way the reader of the declaration is wrong.
+    throw new AiRequestInvalidError({
+      detail: `inProcessTool("${def.name}") declares both defer: true and an execute; a deferred call is answered from outside the run, so execute would never run`,
+      fix: `inProcessTool({ name: '${def.name}', description, input, defer: true })   # or keep execute and drop defer`,
+    });
+  }
   return {
     name: def.name,
     description: def.description,
@@ -62,14 +90,19 @@ export function inProcessTool<TInput extends StandardSchemaV1>(
     ...(def.discloseErrors === undefined ? {} : { discloseErrors: def.discloseErrors }),
     parseInput: (raw) => parseToolInput(def, raw),
     async run({ input, actor }) {
-      return def.execute({ input: await parseToolInput(def, input), actor });
+      const parsed = await parseToolInput(def, input);
+      return isDeferred(def) ? new Deferral(parsed) : def.execute({ input: parsed, actor });
     },
   };
 }
 
+const isDeferred = <TInput extends StandardSchemaV1>(
+  def: InProcessToolDef<TInput> | DeferredToolDef<TInput>,
+): def is DeferredToolDef<TInput> => 'defer' in def && def.defer === true;
+
 /** The input parse `run` makes, alone — also what an agent eval holds this tool's double to. */
 async function parseToolInput<TInput extends StandardSchemaV1>(
-  def: InProcessToolDef<TInput>,
+  def: Pick<InProcessToolDef<TInput>, 'name' | 'input'>,
   raw: unknown,
 ): Promise<InferOutput<TInput>> {
   const parsed = await validateAsync(def.input, raw);

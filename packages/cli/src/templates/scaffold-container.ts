@@ -29,7 +29,8 @@ const dockerfile = (
 # from the context rather than listed, so a workspace glob added later is not a lockfile the frozen
 # install refuses. \`bunfig.toml\` survives because its \`[install]\` section is input to the install,
 # and so does a \`.tgz\`: a \`file:\` tarball dependency (a vendored or private package) is resolved
-# from the file itself, and without it the frozen install cannot find what the lockfile names.
+# from the file itself, and without it the frozen install cannot find what the lockfile names. A
+# \`.patch\` (\`bun patch\`) is named in package.json and read the same way.
 # The tag names the series for the reader; the digest is what builds — a tag is a pointer its
 # publisher can move. Dependabot's docker ecosystem moves the digest together with the tag.
 # The digest is \`oven/bun:1.5.0-alpine\`'s, the patch the framework that wrote this file was
@@ -37,7 +38,7 @@ const dockerfile = (
 FROM oven/bun:1.5-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS manifests
 WORKDIR /app
 COPY . .
-RUN find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' -delete \\
+RUN find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' ! -name '*.patch' -delete \\
  && find . -type d -empty -delete
 
 # ---------- deps: runtime dependencies only, cached on the lockfile and the manifests ----------

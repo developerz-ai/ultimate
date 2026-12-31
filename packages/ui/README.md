@@ -260,7 +260,7 @@ table — and every series has a dash and a marker as well as a colour (`chart-1
 | Component | Renders | Use for |
 |---|---|---|
 | `LineChart` / `AreaChart` | multi-series line on a 1-2-5 axis (filled for `AreaChart`, `stacked` bands); `null` is a gap; `at` puts irregular samples at their true x | a trend over keys |
-| `BarChart` | signed bars below a real zero line, an optional stacked second series, or n series side by side (`keys` + `series`) | a count per key |
+| `BarChart` | signed bars below a real zero line, an optional stacked second series, or n series (`keys` + `series`), side by side or `stacked` in one bar | a count per key, or its parts |
 | `DonutChart` | ring segments, a centre figure, a legend with value and share | parts of a whole |
 | `Gauge` | a 270° `meter` dial; `thresholds` pick the tone, `target` is a tick, `null` reads "no data" | one value against its max |
 | `HeatStrip` | rows of status cells, each one element named by its whole reading, shaped by its tone, a link when it has a page | uptime, checks per bucket |

@@ -8,8 +8,9 @@
 // stdout is the WIRE. Anything logged there corrupts the protocol, so diagnostics go to
 // stderr and this file never calls `console.log`.
 
-import { finiteCount } from '@ultimat3/core';
+import { finiteCount, isJsonObject } from '@ultimat3/core';
 import { McpBodyTooLargeError } from './errors-transport';
+import { answerIn, requestedVersion } from './protocol-era';
 import type { McpCaller } from './registry';
 import type { McpServer } from './server';
 import type { StdioFrame } from './stdio-lines';
@@ -103,6 +104,8 @@ function stdioDispatch(
       freed = resolve;
     });
   let failure: { readonly thrown: unknown } | undefined;
+  /** What `initialize` settled on: one client per process, so the connection remembers it. */
+  let revision: string | undefined;
   // Every frame goes through ONE chain, so two answers finishing together never interleave bytes.
   let tail: Promise<void> = Promise.resolve();
   const send = (frame: unknown): Promise<void> => {
@@ -122,7 +125,13 @@ function stdioDispatch(
       // `null` is a notification: nothing at all, or the peer sees a phantom reply. A cancelled
       // request gets no answer either — the spec's receiver rule; the peer has stopped waiting.
       if (response === null || controller.signal.aborted) return;
-      await send(response);
+      if (body.method === 'initialize' && isJsonObject(response.result)) {
+        const settled = response.result['protocolVersion'];
+        if (typeof settled === 'string') revision = settled;
+      }
+      // A request may name its own; over HTTP the header has to repeat it, so only here can it differ.
+      const named = requestedVersion(body);
+      await send(answerIn(typeof named === 'string' ? named : revision, response));
     })()
       .catch((thrown: unknown) => {
         failure ??= { thrown };

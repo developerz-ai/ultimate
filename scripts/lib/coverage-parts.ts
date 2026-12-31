@@ -14,7 +14,7 @@ import {
   parseLcov,
 } from '../../packages/cli/src/coverage-lcov';
 import { quoteArg } from '../../packages/cli/src/shell-quote';
-import { corpusHash } from '../../packages/cli/src/verify-shard';
+import { corpusHash, costBy } from '../../packages/cli/src/verify-shard';
 import { E2E_PATH_GLOBS } from '../../packages/cli/src/verify-tests';
 import { newestDocuments } from './coverage-attempts';
 import type { Finding } from './log';
@@ -63,19 +63,6 @@ const E2E = E2E_PATH_GLOBS.map((glob) => new Bun.Glob(glob));
 export const coverageFiles = (found: readonly string[]): readonly string[] =>
   found.filter((file) => !E2E.some((glob) => glob.match(file))).sort();
 
-/** What a file weighs: its measured ms, or the median of the unit's measured files. */
-function weigher(files: readonly string[], weights: Readonly<Record<string, number>>) {
-  const known = files
-    .map((file) => (Object.hasOwn(weights, file) ? weights[file] : undefined))
-    .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms) && ms >= 0)
-    .sort((a, b) => a - b);
-  const median = known.length === 0 ? 1 : (known[Math.floor(known.length / 2)] as number);
-  return (file: string): number => {
-    const ms = Object.hasOwn(weights, file) ? weights[file] : undefined;
-    return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : median;
-  };
-}
-
 /**
  * A unit's test files cut into parts by WEIGHT BAND: heaviest first, part 1 filled to its share of
  * the total, then part 2, and so on, so the last part is the many light files. Not
@@ -87,6 +74,10 @@ function weigher(files: readonly string[], weights: Readonly<Record<string, numb
  * a heavy suite does; dealt round the parts instead, two parts each hit half a file's functions.
  * Measured on `cli`, 2026-11-17, whole 7699/8083 functions: banded 7665 (−34), longest-first 7606
  * (−93). Lines fold exactly either way (61805 → 61809 / 61796 of 63978).
+ *
+ * A file weighs what `costBy` says, an unmeasured one the mean. 105 of `cli`'s files were four days old
+ * and unmeasured on 2026-12-29: at the median (0.5 s) they all fell in the last part, and they took
+ * 1.8 s each. That part ran 262 s beside 143 to 164 of its siblings, and most runs ended with it.
  */
 export function planParts(
   unit: string,
@@ -95,9 +86,11 @@ export function planParts(
   partMs: number = PART_MS,
 ): readonly UnitPart[] {
   const sorted = [...new Set(files)].sort();
-  const weightOf = weigher(sorted, weights);
+  const weightOf = costBy(sorted, weights);
   const total = sorted.reduce((sum, file) => sum + weightOf(file), 0);
-  const count = Math.max(1, Math.ceil(total / partMs));
+  // Never more parts than files: past that each file has its own already, and a weight no run took
+  // (a hand-edited or damaged duration) asked for an array of 1e303 of them.
+  const count = Math.max(1, Math.min(sorted.length, Math.ceil(total / partMs)));
   const bands: string[][] = Array.from({ length: count }, () => []);
   // A stable sort over the sorted list: equal weights keep path order, so one tree cuts one way.
   const order = [...sorted].sort((a, b) => weightOf(b) - weightOf(a));

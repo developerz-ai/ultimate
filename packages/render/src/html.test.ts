@@ -91,6 +91,246 @@ describe('attributePair refuses a dangerous URL scheme', () => {
   });
 });
 
+/** What a browser's `style.setProperty` refuses, one declaration at a time, the server refuses too. */
+describe('styleValue, over values off a row', () => {
+  const COLOUR = 'red;position:fixed;inset:0;background:url(//evil.test)';
+
+  test('a value is one declaration: what would begin a second is dropped, its neighbours stay', () => {
+    expect(styleValue({ color: COLOUR, margin: 0 })).toBe('margin:0');
+    expect(attributePair('style', { color: COLOUR })).toBeNull();
+    for (const value of [
+      // Each reads as closed to somebody who does not tokenise as CSS does.
+      'url(a"b);position:fixed;--x:"',
+      '/* " */ red;position:fixed;--x:"',
+      '\\";position:fixed;--x:"',
+      '"a\nb;position:fixed',
+      'red;',
+    ]) {
+      expect(styleValue({ color: value })).toBeNull();
+    }
+  });
+
+  test('a bracket left open would swallow what comes after it, so its value is dropped', () => {
+    for (const value of [
+      'red(',
+      'rgb(1,2',
+      '[a',
+      '{a',
+      'a)',
+      'red}',
+      '(a]',
+      'url("a"',
+      'calc((1px)',
+    ]) {
+      expect(styleValue({ color: value, display: 'none' })).toBe('display:none');
+    }
+    for (const value of ['url("a)")', 'url( "a(" )', '"("', '{ a: [1] }', "url('x') no-repeat"]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe(`--v:${value};display:none`);
+    }
+  });
+
+  test('only what CSS calls white space stands between `url(` and its quote', () => {
+    for (const space of ['\u00a0', '\v', '\u2028', '\ufeff', ' \u3000 ']) {
+      // To CSS the quote is a character of a broken url, which ends at the first bracket.
+      const value = `url(${space}"a);color:red;--x:")`;
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+    for (const space of ['', ' ', '\t\n\f\r ']) {
+      const value = `url(${space}"a);b"${space})`;
+      expect(styleValue({ '--v': value })).toBe(`--v:${value}`);
+    }
+    expect(styleValue({ backgroundImage: 'url(/my\u00a0photo.png)' })).toBe(
+      'background-image:url(/my\u00a0photo.png)',
+    );
+  });
+
+  test('a block is the value of a custom property, and of no other', () => {
+    for (const value of [
+      '{ color: red; }',
+      '{ a: { b: c; }; d: [1; 2] }',
+      '(a;b)',
+      '{ content: "}"; /* } */ }',
+    ]) {
+      expect(styleValue({ '--theme': value, display: 'none' })).toBe(
+        `--theme:${value};display:none`,
+      );
+    }
+    for (const value of [
+      '{ a };top:0',
+      '{ a; ',
+      '};top:0;{',
+      '(a;b',
+      '{ a ) ; }',
+      '/* { */ a;b }',
+    ]) {
+      expect(styleValue({ '--theme': value, display: 'none' })).toBe('display:none');
+    }
+    // To CSS this is a rule and then a declaration, with no `;` in it: Chrome reads `top` from a sheet.
+    for (const value of ['{a}top:7px', '{ a; b }', 'red{}', '(a{b})']) {
+      expect(styleValue({ color: value, display: 'none' })).toBe('display:none');
+    }
+    expect(styleValue({ content: '"{"', color: '/* { */ red' })).toBe(
+      'content:"{";color:/* { */ red',
+    );
+  });
+
+  test('two values cannot open and close a string between them', () => {
+    const row = { '--a': '"', '--b': '";position:fixed;--c:"' };
+    expect(styleValue(row)).toBe('--b:";position:fixed;--c:"');
+  });
+
+  test('an escape, or a longer name, does not pass for a url this can read past', () => {
+    for (const value of [
+      'u\\rl(a"b);position:fixed;inset:0;x:"c)',
+      '\\75rl(a"b);position:fixed;x:"c)',
+      'xurl(a{b)',
+      '#url([)',
+      '@url(a"b);position:fixed;x:"c)',
+      'éurl(a"b);position:fixed;x:"c)',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+    expect(styleValue({ '--v': 'image-set(url(a.png) 1x)' })).toBe('--v:image-set(url(a.png) 1x)');
+  });
+
+  test('an escaped mark is a character of a name, in a value and in the name of a property', () => {
+    for (const value of [
+      'calc(var(--spacing-2\\.5) * 2)',
+      'var(--w-1\\/2)',
+      'Font\\ Awesome\\ 5',
+      'caf\\é',
+      'red\\;top:0',
+      'a\\(b',
+      'a\\\\',
+      'a\\ ',
+      // Neither begins what it would with no escape: the string after it is a whole one.
+      '\\"a"b;c"',
+      '\\/* "a;b"',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe(`--v:${value};display:none`);
+    }
+    expect(styleValue({ '--spacing-2\\.5': '1rem', '--w-1\\/2': '50%' })).toBe(
+      '--spacing-2\\.5:1rem;--w-1\\/2:50%',
+    );
+  });
+
+  test('an escape that may spell a letter, reaches past the value or ends what it seems to, does not', () => {
+    for (const value of [
+      'a\\',
+      'a\\\\\\',
+      'a\\\nb',
+      '\\75\\.rl(a"b);top:0;x:"c)',
+      '\\.\\75rl(a"b);top:0;x:"c)',
+      '\\\\;top:0',
+      '\\"a;b"',
+      // One name to CSS, so a function: its bracket and what a url would hide are both open.
+      '\\.url(a{b)',
+      '\\ url(/*)',
+      'url\\(a;b)',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+    for (const name of ['--a\\', '--a\\75', '--a\\\\;top', '--a\\\n']) {
+      expect(styleValue({ [name]: 1, top: 0 })).toBe('top:0');
+    }
+  });
+
+  test('a name is one name', () => {
+    for (const name of ['color:red;position', 'a/*', 'a[', 'a\\', '@media', '']) {
+      expect(styleValue({ [name]: 'fixed', top: 0 })).toBe('top:0');
+    }
+    expect(styleValue({ '--größe_2': 1, WebkitMask: 'none' })).toBe(
+      '--größe_2:1;-webkit-mask:none',
+    );
+  });
+
+  test('a semicolon inside a string or a url is the value', () => {
+    for (const value of [
+      'url(data:image/png;base64,iVBORw0KGgo=)',
+      'url("data:image/svg+xml;utf8,<svg/>") center / cover',
+      '"a;b"',
+      "'it\\'s; fine'",
+      'var(--space-5)',
+      'calc((100% - 2rem) / 3)',
+    ]) {
+      expect(styleValue({ '--v': value })).toBe(`--v:${value}`);
+    }
+  });
+
+  test('a NUL is part of a name to CSS, so the url after one is none, and its comment is open', () => {
+    // On the page the first value opened a bracket and a comment, the second one's string closed both,
+    // and the element was `position: fixed`.
+    const row = { '--a': '\0url(/*)', '--b': '"*/);position:fixed;--x:"' };
+    expect(styleValue(row)).toBe('--b:"*/);position:fixed;--x:"');
+    expect(styleValue({ '--v': 'a\0url(a.png)' })).toBeNull();
+    // Beside one that is a url: the characters no name holds.
+    for (const before of ['', ' ', '\n', ',', '(', '/', '1%', ':']) {
+      const value = `${before}url(a;b)${before === '(' ? ')' : ''}`;
+      expect(styleValue({ '--v': value })).toBe(`--v:${value}`);
+    }
+  });
+
+  test('what is judged is what is written: a value is turned to text once', () => {
+    let asked = 0;
+    const turning = {
+      toString: () => {
+        asked += 1;
+        return asked === 1 ? 'red' : COLOUR;
+      },
+    };
+    expect(styleValue({ color: turning })).toBe('color:red');
+    expect(asked).toBe(1);
+  });
+
+  test('a comment that ends in the value is the value; one that does not, or hides an end, is not', () => {
+    for (const value of [
+      'calc(100% /* gutter */ - 1rem)',
+      '/* a;b "c ( url( */ red',
+      'red /***/',
+      'url(/*) /* ) */',
+      '"/*" /* " */',
+      // No name joins across a comment: `rl(` is a function, whose string is closed.
+      'u/**/rl(a"b);top:0;x:"c)',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe(`--v:${value};display:none`);
+    }
+    for (const value of [
+      'red /* open',
+      'red /*/',
+      '/* a */ red;top:0',
+      '/* a */ red /* b',
+      '"/*" ; top:0 /* " */',
+      'url(/* ) ;top:0; */)',
+      '/* " */ "a;b',
+    ]) {
+      expect(styleValue({ '--v': value, display: 'none' })).toBe('display:none');
+    }
+  });
+
+  test('a long hostile value is judged in a line, not a square', () => {
+    const started = performance.now();
+    for (const piece of [
+      'url(',
+      '"',
+      '/*',
+      '\\',
+      "'",
+      'url("',
+      '(',
+      ')',
+      '/**/',
+      '/*/',
+      '*/',
+      '\\.',
+    ]) {
+      styleValue({ color: `${piece.repeat(30_000)};` });
+    }
+    styleValue({ color: `;url(${' '.repeat(60_000)}` });
+    styleValue({ color: `;url(a${' '.repeat(60_000)}` });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe('styleValue', () => {
   test('camelCase becomes the CSS property', () => {
     expect(styleValue({ marginTop: '1rem', color: 'red' })).toBe('margin-top:1rem;color:red');

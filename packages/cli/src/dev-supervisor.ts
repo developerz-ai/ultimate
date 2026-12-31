@@ -18,6 +18,7 @@ import {
   startDevChildWatch,
   supervisorPid,
 } from './dev-child-watch';
+import type { AheadClaim } from './dev-lock-ahead';
 import { clearLock } from './dev-lock-file';
 import { strangersLoopback } from './dev-loopback';
 import { devPortFor } from './dev-port';
@@ -190,6 +191,11 @@ export interface SuperviseDevInput {
    * child a SAVE asked for could not boot; absent, that child's exit code is the answer.
    */
   readonly nextSave?: (stopped: AbortSignal) => Promise<boolean>;
+  /**
+   * Takes the dev lock for this process before the first child is started, with that child's argv
+   * (`claimAhead`): the child is a second in loading, and nothing named an `x dev` until it had.
+   */
+  readonly claim?: (argv: readonly string[]) => Promise<AheadClaim | undefined>;
   /** Injected by the test; `freeDevPort` in production. */
   readonly pickPort?: () => number;
   readonly spawn?: (
@@ -266,7 +272,12 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
   process.on('SIGTERM', onTerm);
   process.on('exit', onExit);
   try {
+    // Under the handlers: a stop that finds the lock signals this process, and is heard.
+    const claimed = await input.claim?.(argv);
+    stateDir = claimed?.stateDir;
+    if (claimed?.clearedStale === true) writeErrorLine(msg('cli.dev.staleLock'));
     for (;;) {
+      if (stopping) return 0;
       const movable = picking && tries < PORT_TRIES;
       child = spawn([process.execPath, input.bin, ...argv], {
         ...input.env,
@@ -278,8 +289,9 @@ export async function superviseDev(input: SuperviseDevInput): Promise<number> {
       running = false;
       stateDir = child.stateDir?.() ?? stateDir;
       const lost = movable && code === DEV_PORT_TAKEN_EXIT_CODE;
-      // A stop that met the lost port: the child never served, so it ended as asked.
-      if (stopping) return lost ? 0 : code;
+      // A stop that met the lost port, or a child still loading (which only a signal ends, so its code
+      // is 143): neither ever served, so it ended as asked.
+      if (stopping) return lost || child.listening?.() === false ? 0 : code;
       if (lost) {
         tries += 1;
         argv = withPort(input.argv, pickPort());

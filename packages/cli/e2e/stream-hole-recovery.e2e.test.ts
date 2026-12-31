@@ -130,7 +130,7 @@ describe.skipIf(noBrowser)('stream · a soft visit when the page or the line mov
       await tab.evaluate(`(() => {
         const catchPromise = Promise.prototype.catch;
         Promise.prototype.catch = function (handler) {
-          if (typeof handler !== 'function' || !handler.toString().includes('the answer could not be shown')) {
+          if (typeof handler !== 'function' || !handler.toString().includes('.signal.aborted')) {
             return catchPromise.call(this, handler);
           }
           return catchPromise.call(this, (error) => {

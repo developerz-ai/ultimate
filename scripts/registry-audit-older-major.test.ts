@@ -66,12 +66,17 @@ describe('unit · registry-audit · a tree on an older major', () => {
     expect(finding?.fix).toStartWith('git switch main');
   });
 
-  test('the same major behind latest keeps its own fix: that tree may be the real release', async () => {
+  test('the same major behind latest pulls first: moving the tag back is a person’s call', async () => {
     const [finding] = await audit(
       '30.1.0',
       serve({ latest: '30.2.0' }, { '30.1.0': attested, '30.2.0': attested }),
     );
-    expect(finding?.fix).toStartWith('npm dist-tag add @ultimat3/core@30.1.0 latest ');
+    // What runs is the pull and the audit again; moving the tag is in the comment alone.
+    const [command, comment] = (finding?.fix ?? '').split('   # ');
+    expect(command).toBe(
+      'git switch main && git pull --ff-only && bun run scripts/registry-audit.ts --json',
+    );
+    expect(comment).toEndWith('npm dist-tag add @ultimat3/core@30.1.0 latest');
   });
 });
 

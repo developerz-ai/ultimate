@@ -31,6 +31,8 @@ export interface FrameworkStatement {
   readonly tables: readonly string[];
   readonly text: string;
   readonly target: Target;
+  /** An index built `concurrently`: alone, and in no transaction. */
+  readonly beside?: true;
 }
 
 /** `fillfactor=80, autovacuum_vacuum_threshold=20`, as the catalog and the DDL both spell a list. */
@@ -230,14 +232,28 @@ function tableOf(target: Target, { relations }: FrameworkCatalog): string | unde
  * after the catalog was read, or while this waited, left a good one. The migration lock keeps other
  * migrators out and no builder. One statement, so the look costs no round trip.
  */
-const dropInvalid = (index: string, table: string): string =>
+export const dropInvalid = (index: string, table: string): string =>
   `do $$ begin lock table ${table} in access exclusive mode; if exists (select 1 from pg_index where indexrelid = to_regclass('${index}') and not indisvalid) then drop index ${index}; end if; end $$`;
+
+/**
+ * 8 MB on disk, some 50,000 rows. From here on an index is built `concurrently`: a plain build stops
+ * every write to its table, about a second for each million rows. Not below, where it is over in
+ * milliseconds: a concurrent one waits for every statement the database is running, a dump too.
+ *
+ * Never the catalog's own count (`relpages`), which is as old as the last vacuum or analyze: 0 for a
+ * table that was filled since.
+ */
+export const LARGE_TABLE_BYTES = 8 * 1024 * 1024;
 
 export interface FrameworkPlanInput {
   readonly catalog: FrameworkCatalog;
   readonly stamped: boolean;
-  /** Statement texts this apply already ran: never planned twice, so an apply always ends. */
+  /** Statement texts this apply already ran, which are not planned again. */
   readonly ran: ReadonlySet<string>;
+  /** The tables this apply found past `LARGE_TABLE_BYTES`, asked when an index of one was due. */
+  readonly large?: ReadonlySet<string>;
+  /** No connection of the client's own: nothing may be built outside a transaction. */
+  readonly sessionless?: boolean;
 }
 
 /**
@@ -255,8 +271,21 @@ export interface FrameworkPlanInput {
  *  - a table that does not exist yet: its own `create` and what follows it on that table;
  *  - dropped indexes: with the index after them that replaces them, so no moment is without a
  *    unique rule. The drop is first, and its ACCESS EXCLUSIVE covers the build: no lock upgrade.
+ *
+ * On a large table the index of a step is built `beside` its writes instead, in a step of its own
+ * and before the drops it came with, which then go alone: the rule stands twice for a while.
  */
 export function nextSchemaStep(input: FrameworkPlanInput): readonly FrameworkStatement[] {
+  const step = lockedStep(input);
+  const build = step.at(-1);
+  if (build?.target.kind !== 'index' || input.sessionless === true) return step;
+  if (input.large?.has(build.target.table) !== true) return step;
+  const text = oneLine(build.text).replace(/ index /, ' index concurrently ');
+  // Sent and not there all the same: somebody else's by that name, which `if not exists` passes.
+  return input.ran.has(text) ? step : [{ ...build, text, beside: true }];
+}
+
+function lockedStep(input: FrameworkPlanInput): readonly FrameworkStatement[] {
   const { catalog } = input;
   const missing = FRAMEWORK_STATEMENTS.filter(
     ({ text, target }) => !input.ran.has(text) && !satisfied(target, catalog, input.stamped),

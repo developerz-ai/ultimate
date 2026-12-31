@@ -215,7 +215,7 @@ describe('SIGTERM stops claiming and lets running jobs finish', () => {
   });
 
   test('a job still running at deadline − margin is cancelled with X_DRAINING and handed back', async () => {
-    configureLifecycle({ deadlineMs: 300 });
+    configureLifecycle({ deadlineMs: 2_000 });
     const rec = recorded();
     const started = latch();
     let heardAfterMs: number | undefined;
@@ -246,8 +246,8 @@ describe('SIGTERM stops claiming and lets running jobs finish', () => {
     await time.settles(drain('SIGTERM'), 3_000);
 
     // Not at SIGTERM — the old behaviour, ~0 ms — but near the end of the budget, still inside it.
-    expect(heardAfterMs).toBeGreaterThanOrEqual(100);
-    expect(heardAfterMs).toBeLessThan(300);
+    expect(heardAfterMs).toBeGreaterThanOrEqual(700);
+    expect(heardAfterMs).toBeLessThan(2_000);
     if (!isUltimateError(reason)) expect.unreachable(`reason was ${String(reason)}`);
     expect(reason.code).toBe('X_DRAINING');
     // Handed back uncounted, claimable at once, never dead-lettered on its only attempt.

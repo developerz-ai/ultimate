@@ -95,6 +95,37 @@ describe('fakeSamlIdentityProvider', () => {
     });
   }
 
+  test('a user’s session end reaches the provider: honoured, and refused once it has passed', async () => {
+    const at = (iso: string) => new Date(iso);
+    const idp = await fakeSamlIdentityProvider({
+      audience: SP,
+      clock,
+      users: [
+        { nameId: 'u-ada', sessionNotOnOrAfter: at('2026-11-10T17:00:00.000Z') },
+        { nameId: 'u-late', sessionNotOnOrAfter: at('2026-11-10T08:00:00.000Z') },
+        { nameId: 'u-open' },
+      ],
+    });
+    const provider = samlIdentityProvider({
+      id: 'corp',
+      idp: parseSamlMetadata(idp.metadataXml),
+      spEntityId: SP,
+      trustEmail: false,
+      honourSessionEnd: true,
+    });
+    const endFor = async (nameId: string) => {
+      idp.signInAs(nameId);
+      const { location, state } = await provider.begin({ callbackUrl: ACS, clock });
+      const params = await idp.answer(location);
+      const replay = memoryTotpReplayGuard();
+      const identity = await provider.complete({ state, params, callbackUrl: ACS, clock, replay });
+      return identity.sessionEndsAt;
+    };
+    expect(await endFor('u-ada')).toEqual(at('2026-11-10T17:00:00.000Z'));
+    expect(await endFor('u-open')).toBeUndefined();
+    expect(await codeOf(endFor('u-late'))).toMatch(/^X_SAML_/);
+  });
+
   test('an unknown user is refused where it is named', async () => {
     const { idp } = await setup();
     expect(() => idp.signInAs('u-nobody')).toThrow(/u-nobody/);

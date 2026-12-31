@@ -10,6 +10,17 @@ export function textResult(text: string, isError = false): McpToolResult {
 }
 
 /**
+ * A result's blocks as MCP spells them. A `resource` block names a URI and carries no contents,
+ * which is a `resource_link`; an embedded `resource` with none is a frame a validating client
+ * refuses whole. `name` is required on a link, and the URI is the only name the block has.
+ */
+export function wireContent(blocks: readonly ContentBlock[]): readonly unknown[] {
+  return blocks.map((block) =>
+    block.type === 'resource' ? { ...block, type: 'resource_link', name: block.uri } : block,
+  );
+}
+
+/**
  * Compact JSON saves caller context on every result. An app's return value can be undefined or
  * throw during serialization, neither of which may escape as an invalid MCP frame.
  */

@@ -142,8 +142,20 @@ are both compile errors, `As of 2026-08`.
 `cache-first` and `isr`/`stream` `stale-while-revalidate`, so an online navigation got the HTML the old
 worker held, naming the old deploy's CSS and islands, until the visitor pressed Shift+F5.
 `offline: 'precache'` still precaches the document: precache decides what answers offline, not what
-answers while the network does. A per-route `strategy` can still ask for `cache-first` or
-`stale-while-revalidate`.
+answers while the network does.
+
+**A page that is the same for everybody can answer from its copy first**, `As of 33.5`:
+[`workerStrategy`](Routes-And-Render-Modes#workerstrategy--the-service-workers-copy-before-the-network)
+on the route, `'cache-first'` or `'stale-while-revalidate'`. For an installed app's start page it is the
+difference between opening at once on any network and waiting for the server.
+
+| On such a page | What happens |
+|---|---|
+| a visit | the copy, at once, online or not |
+| the browser's own request, sent while the worker starts (navigation preload) | not waited for. Its answer says whether there is a new release, which every open tab is told (`AppUpdateAvailable`); `stale-while-revalidate` keeps it for the next visit |
+| the client router's `refresh()`, after a write or a release | the server's page, never the copy. Offline, the copy |
+| a release | the new worker starts with copies of its own, so the page is the new one on the visit after |
+
 
 **Navigation preload**, `As of 2026-09`: on `activate` the worker enables
 `registration.navigationPreload`, so the browser sends a navigation's request while the worker is
@@ -305,9 +317,9 @@ From `app.config.ts` plus **one** source icon (SVG or >=1024px PNG). **Emitted a
 
 | Generated | Detail |
 |---|---|
-| `manifest.webmanifest` | the DEFAULT locale's: `lang` is `defaultLocale` (was a hardcoded `en` until 22.3.3), `start_url` `/`, `id` `pwa.id` or `/`, theme + background from `pwa.colors` |
-| `/<locale>/manifest.webmanifest` | one per other routed locale, `As of 22.3.3`: its own `lang`, `start_url: '/en/'`, the SAME `id` (one installed app), its text and its shortcut URLs in that locale. Each document links its own locale's manifest |
-| Icons | 192/256/384/512 + maskable variants + `apple-touch-icon` |
+| `manifest.webmanifest` | the DEFAULT locale's: `lang` is `defaultLocale` (was a hardcoded `en` until 22.3.3), `start_url` `pwa.startUrl` or `/`, `scope` `pwa.scope` or `/`, `id` `pwa.id` or `/`, theme + background from `pwa.colors` |
+| `/<locale>/manifest.webmanifest` | one per other routed locale, `As of 22.3.3`: its own `lang`, its own `start_url` and `scope`: yours in that locale, `/en/panel` for a `startUrl` of `/panel` and `/en/` with none set. The SAME `id` (one installed app), its text and its shortcut URLs in that locale. Each document links its own locale's manifest |
+| Icons | 48 to 512 px, maskable and monochrome variants + `apple-touch-icon`; those of a purpose in `pwa.icons` are yours instead |
 | Favicons | `.ico` + SVG |
 | `description`, `categories`, `shortcuts`, `screenshots` | from `pwa.*`, `As of 22.3.3` — below |
 
@@ -316,6 +328,13 @@ From `app.config.ts` plus **one** source icon (SVG or >=1024px PNG). **Emitted a
 pwa: {
   enabled: true, name: 'Acme', offline: { fallback: '/offline' }, colors: { … },
   id: '/',                                     // default: '/'
+  startUrl: '/panel',                          // what the installed app opens; en gets /en/panel. Default: '/'
+  scope: '/',                                  // the pages it shows in its own window. Default: '/'
+  icons: [                                     // drawn by you, per purpose; any other is generated
+    { src: '/assets/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/assets/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/assets/icon-round-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
   description: { 'es-co': '…', en: '…' },
   categories: ['business', 'productivity'],
   shortcuts: [{                                // url: the DEFAULT locale's path; en gets /en/panel
@@ -329,10 +348,17 @@ pwa: {
 }
 ```
 
-`defineConfig` refuses a relative `id`, shortcut `url` or screenshot `src` — a browser drops those
-in silence. A record missing a locale falls back to the default locale's entry.
+`defineConfig` refuses a relative `id`, `startUrl`, `scope`, icon `src`, shortcut `url` or screenshot `src`, and a
+`startUrl` outside `scope`: a browser drops those in silence. A record missing a locale falls back to the default locale's entry.
 
-A screenshot or shortcut-icon `src` under `/assets/` is a file in `apps/web/site/assets/`, and the
+**Your own icons**, `As of 33.5`. One square shrunk to every size suits most apps. Draw your own where it does
+not: a launcher that cuts a circle wants the ground up to the edge and the mark well inside, one that cuts
+nothing wants the corners drawn. `pwa.icons` replaces the generated icons **of the purposes it names**, whole,
+and leaves the rest. The `any` icons must include 192x192 and 512x512, which browsers ask for before they offer
+to install: a `pwa.icons` that leaves the manifest without them is `X_PWA_ICON_MISSING`. `apps/web/site/icon.png` is still what the
+`apple-touch-icon` links are made from. `id` keeps an installed app the same app when `startUrl` changes.
+
+An icon, screenshot or shortcut-icon `src` under `/assets/` is a file in `apps/web/site/assets/`, and the
 manifest names its **content-hashed** URL (`/assets/pwa/wide-es-co.1a2b3c4d.png`), exactly as
 `asset()` does in a page — the site serves an asset only there (`As of 22.4`). A missing file is
 `X_ASSET_MISSING` at boot; any other `src` is published as written.

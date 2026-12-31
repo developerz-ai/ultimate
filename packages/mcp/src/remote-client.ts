@@ -5,15 +5,20 @@
  * to in the legacy handshake (`initialize`, `Mcp-Session-Id`, re-initialized once on a 404).
  */
 
-import { finiteCount, isJsonObject, isUltimateError, tryUseContext } from '@ultimat3/core';
+import { finiteCount, isJsonObject, isUltimateError, logger, tryUseContext } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { outboundResponse } from '@ultimat3/core/outbound';
+import { contentRefusal, eraRefusal, headersRefused, statedErrorCode } from './remote-era';
 import type { McpRemoteFailure } from './remote-errors';
 import { McpRemoteAuthRequiredError, McpRemoteRefusedError } from './remote-errors';
+import { paramHeaderValues } from './remote-headers';
+import type { RemoteToolList } from './remote-list';
+import { listRemoteTools } from './remote-list';
 import type { Listener } from './remote-listen';
 import { openListener } from './remote-listen';
 import {
   modernRequest,
+  parseJson,
   readNotifications,
   readRpcAnswer,
   resourceMetadataOf,
@@ -86,7 +91,6 @@ const DEFAULT_DEADLINE_MS = 30_000;
 const DEFAULT_LISTEN_MS = 300_000;
 const MODERN = MCP_MODERN_VERSIONS[0];
 const LEGACY = MCP_LEGACY_VERSIONS[0];
-const MAX_TOOL_PAGES = 50;
 
 export function mcpClient(options: McpClientOptions): McpClient {
   const state: { era?: 'modern' | 'legacy'; session?: string | null; next: number } = { next: 1 };
@@ -97,6 +101,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
       : finiteCount('mcpClient', 'maxBytes', options.maxBytes, 1);
   /** The open `GET` stream; `'unsupported'` once the server answered it 405, `'closed'` after close(). */
   let listener: Listener | 'unsupported' | 'closed' | undefined;
+  /**
+   * Each listed tool's `x-mcp-header` parameters: what a modern call to it owes in headers. The LAST
+   * whole list's and no more: names are the remote's to choose, so an older list's would pile up.
+   */
+  let owed: RemoteToolList['owed'] = new Map();
   /** The one handshake in flight: concurrent calls that need a session share it, never race two. */
   let negotiating: Promise<void> | undefined;
   const refused = (
@@ -110,6 +119,17 @@ export function mcpClient(options: McpClientOptions): McpClient {
       url: options.url,
       reason,
       failure,
+      ...(status === undefined ? {} : { status }),
+      ...(sourceError === undefined ? {} : { sourceError }),
+    });
+
+  const rpcRefusal = (reason: string, rpcCode: number, status?: number, sourceError?: unknown) =>
+    new McpRemoteRefusedError({
+      server: options.name,
+      url: options.url,
+      reason,
+      failure: 'rpc',
+      rpcCode,
       ...(status === undefined ? {} : { status }),
       ...(sourceError === undefined ? {} : { sourceError }),
     });
@@ -166,7 +186,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
       });
     }
     if (!answer.ok) {
-      throw refused(`answered HTTP ${String(answer.status)}`, 'status', answer.status);
+      const status = answer.status;
+      const code = status === 400 ? statedErrorCode(parseJson(await answer.text())) : undefined;
+      if (code === undefined) throw refused(`answered HTTP ${String(status)}`, 'status', status);
+      const said = `answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`;
+      throw rpcRefusal(said, code, status);
     }
     return {
       headers: answer.headers,
@@ -190,7 +214,10 @@ export function mcpClient(options: McpClientOptions): McpClient {
       headers = { 'mcp-protocol-version': LEGACY };
       if (typeof state.session === 'string') headers['mcp-session-id'] = state.session;
     } else {
-      ({ body, headers } = modernRequest(MODERN, id, method, params));
+      const { name, arguments: args } = params;
+      const marks = method === 'tools/call' ? owed.get(String(name)) : undefined;
+      const values = paramHeaderValues(marks ?? [], isJsonObject(args) ? args : {});
+      ({ body, headers } = modernRequest(MODERN, id, method, params, values));
     }
     const answer = await post(body, headers, signal);
     heard(answer.type, answer.text);
@@ -201,14 +228,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
     const error = message['error'];
     if (isJsonObject(error)) {
       const code = typeof error['code'] === 'number' ? error['code'] : 0;
-      throw new McpRemoteRefusedError({
-        server: options.name,
-        url: options.url,
-        reason: `answered ${method} with JSON-RPC error ${String(code)}`,
-        failure: 'rpc',
-        rpcCode: code,
-        sourceError: error,
-      });
+      throw rpcRefusal(
+        `answered ${method} with JSON-RPC error ${String(code)}`,
+        code,
+        undefined,
+        error,
+      );
     }
     if (!isJsonObject(message['result'])) {
       throw refused(`answered ${method} with no result`, 'malformed');
@@ -366,27 +391,15 @@ export function mcpClient(options: McpClientOptions): McpClient {
   return {
     name: options.name,
     url: options.url,
-    async listTools(listOptions = {}) {
-      const tools: RemoteTool[] = [];
-      let cursor: string | undefined;
-      // Paged; bounded so a server that loops its cursor cannot hold the boot forever — and a list
-      // still unfinished at the bound is refused, never handed back as if it were whole.
-      for (let page = 0; page < MAX_TOOL_PAGES; page += 1) {
-        const result = await call(
-          'tools/list',
-          cursor === undefined ? {} : { cursor },
-          listOptions.signal,
-        );
-        for (const tool of Array.isArray(result['tools']) ? result['tools'] : []) {
-          if (isJsonObject(tool) && typeof tool['name'] === 'string') tools.push(remoteTool(tool));
-        }
-        cursor = typeof result['nextCursor'] === 'string' ? result['nextCursor'] : undefined;
-        if (cursor === undefined) return tools;
-      }
-      throw refused(
-        `paged past ${String(MAX_TOOL_PAGES)} tools/list pages without an end`,
-        'malformed',
-      );
+    async listTools({ signal } = {}) {
+      const listed = await listRemoteTools({
+        server: options.name,
+        page: (cursor) => call('tools/list', cursor === undefined ? {} : { cursor }, signal),
+        modern: () => state.era === 'modern',
+        refused,
+      });
+      owed = listed.owed;
+      return listed.tools;
     },
     close() {
       if (typeof listener === 'object') listener.close();
@@ -395,10 +408,18 @@ export function mcpClient(options: McpClientOptions): McpClient {
     async callTool(tool, args, callOptions = {}) {
       const { signal } = callOptions;
       const sent: { id?: number } = {};
+      // As JSON once, for every send and for the headers: a value that writes itself (`toJSON`) is
+      // mirrored as written, and what the caller changes meanwhile is in neither.
+      const written = JSON.stringify({ name: tool, arguments: args });
+      const params = JSON.parse(written) as Record<string, unknown>;
       try {
-        const result = await call('tools/call', { name: tool, arguments: args }, signal, sent);
+        const result = await call('tools/call', params, signal, sent);
         return { isError: result['isError'] === true, text: resultText(result) };
       } catch (error) {
+        // The list this client has is not the server's: a lock is held to the new one, not to a retry.
+        if (error instanceof McpRemoteRefusedError && headersRefused(error)) {
+          options.onToolsChanged?.();
+        }
         // Only an abort that interrupted a request already sent is news to the server.
         if (signal?.aborted === true && state.era === 'legacy' && sent.id !== undefined) {
           cancelled(tool, sent.id);
@@ -418,48 +439,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
       params: { requestId },
     };
     post(notice, headers, undefined).catch((error: unknown) => {
-      tryUseContext()?.logger.warn('mcp.remote.cancel_unsent', {
+      (tryUseContext()?.logger ?? logger).warn('mcp.remote.cancel_unsent', {
         server: options.name,
         tool,
         code: isUltimateError(error) ? error.code : 'unknown',
       });
     });
   }
-}
-
-function remoteTool(raw: Record<string, unknown>): RemoteTool {
-  const annotations = isJsonObject(raw['annotations']) ? raw['annotations'] : {};
-  return {
-    name: String(raw['name']),
-    description: typeof raw['description'] === 'string' ? raw['description'] : '',
-    inputSchema: isJsonObject(raw['inputSchema']) ? raw['inputSchema'] : { type: 'object' },
-    readOnlyHint: annotations['readOnlyHint'] === true,
-  };
-}
-
-/**
- * Whether a first modern request was refused for its ERA — the 400/404/405 a legacy server gives an
- * unknown shape, a body that is no answer, or the codes for an unknown version, method or request —
- * rather than for its content. Only then is the legacy handshake tried; a modern server's own
- * failure (`-32603`, a 503) and a refusal of the moment (429, 408, 403) are that failure.
- */
-const ERA_RPC_CODES: ReadonlySet<number> = new Set([-32022, -32601, -32600, -32602]);
-const ERA_STATUSES: ReadonlySet<number> = new Set([400, 404, 405]);
-
-/** A `-32602` (invalid params) to a call other than discovery: it may be about the call alone. */
-function contentRefusal(error: McpRemoteRefusedError, method: string): boolean {
-  return (
-    method !== 'server/discover' &&
-    error.meta?.['failure'] === 'rpc' &&
-    error.meta?.['rpcCode'] === -32602
-  );
-}
-
-function eraRefusal(error: McpRemoteRefusedError): boolean {
-  const failure = error.meta?.['failure'];
-  const status = error.meta?.['status'];
-  const code = error.meta?.['rpcCode'];
-  if (failure === 'malformed') return true;
-  if (failure === 'status') return typeof status === 'number' && ERA_STATUSES.has(status);
-  return failure === 'rpc' && typeof code === 'number' && ERA_RPC_CODES.has(code);
 }

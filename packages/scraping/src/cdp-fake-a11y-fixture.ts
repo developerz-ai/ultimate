@@ -4,7 +4,7 @@
 // Node ids are minted per `querySelectorAll` and looked up on the way back, as the real protocol
 // addresses nodes. A frame is found the way Chrome 157 answers (measured 2026-11-15).
 
-import type { CdpSessionLike } from './cdp-port';
+import type { CdpBrowserSessionLike } from './cdp-port';
 import type { AxNode } from './target';
 
 export type AxBySelector = Readonly<Record<string, readonly AxNode[]>>;
@@ -56,7 +56,8 @@ export function fakeAxSession(
   pageUrl: () => string,
   frames: readonly FakeAxFrame[],
   onDetach: () => void,
-): CdpSessionLike {
+  on: CdpBrowserSessionLike['on'],
+): CdpBrowserSessionLike {
   const byNodeId = new Map<number, AxNode>();
   // The page's document is node 1; a frame's is the id `DOM.pushNodesByBackendIdsToFrontend` minted.
   const scopeOf = (nodeId: number | undefined): AxBySelector =>
@@ -105,6 +106,7 @@ export function fakeAxSession(
     },
   };
   return {
+    on,
     send: (method, params) =>
       Promise.resolve(
         (Object.hasOwn(answers, method) ? answers[method] : undefined)?.(params) ?? {},

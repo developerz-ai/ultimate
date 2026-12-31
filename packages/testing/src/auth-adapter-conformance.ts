@@ -11,6 +11,7 @@ import { AUTH_ADAPTER_RACE_CHECKS } from './auth-adapter-conformance-races';
 import { AUTH_ADAPTER_SESSION_CHECKS } from './auth-adapter-conformance-sessions';
 import type { AuthAdapterCheck, AuthAdapterSubject } from './auth-adapter-conformance-support';
 import { AUTH_ADAPTER_USER_CHECKS } from './auth-adapter-conformance-users';
+import { holdTo } from './conformance-rule';
 import type { SharedExamples } from './shared-examples';
 import { sharedExamples } from './shared-examples';
 
@@ -25,12 +26,16 @@ export const AUTH_ADAPTER_CHECKS: readonly AuthAdapterCheck[] = [
   ...AUTH_ADAPTER_RACE_CHECKS,
 ];
 
+const SUITE = {
+  name: 'authAdapterConformance',
+  examples: 'an auth adapter',
+  subject: 'auth adapter',
+};
+
 export const authAdapterConformance: SharedExamples<
   AuthAdapterSubject | Promise<AuthAdapterSubject>
-> = sharedExamples('an auth adapter', (subject) => {
+> = sharedExamples(SUITE.examples, (subject) => {
   for (const check of AUTH_ADAPTER_CHECKS) {
-    test(check.name, async () => {
-      await check.run(await subject());
-    });
+    test(check.name, () => holdTo(SUITE, check, subject));
   }
 });

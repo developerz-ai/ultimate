@@ -4,8 +4,9 @@
 // row is also read as an older build wrote it, with the label and the flat list alone.
 
 import { describe, expect, test } from 'bun:test';
+import { agentActor } from '@ultimat3/core';
 import type { Policy } from '@ultimat3/policy';
-import { allow, and, can, deny, evaluate, not, or, testActor } from '@ultimat3/policy';
+import { allow, and, can, deny, evaluate, not, or, signedIn, testActor } from '@ultimat3/policy';
 import type { ManifestSources } from './build';
 import { buildManifest } from './build';
 import { diffManifest } from './diff';
@@ -164,42 +165,76 @@ describe('a policy that moved', () => {
 
 describe('the verdict against the rules themselves', () => {
   const NAMES = ['a:x', 'b:x', 'c:x'] as const;
+  type Name = (typeof NAMES)[number] | 'signed-in';
+  const clause = (name: Name): Policy => (name === 'signed-in' ? signedIn() : can(name));
   /** Every rule of up to two clauses over the pool, each permission asked for at most once. */
-  const rules = (pool: readonly (typeof NAMES)[number][], depth: number): readonly Policy[] => {
-    const plain = [allow('public'), deny('closed (now), later'), ...pool.map((name) => can(name))];
+  const rules = (pool: readonly Name[], depth: number): readonly Policy[] => {
+    const plain = [allow('public'), deny('closed (now), later'), ...pool.map(clause)];
     if (depth === 0) return plain;
     const joined = pool.flatMap((name) => {
       const rest = pool.filter((other) => other > name);
       return rules(rest, depth - 1).flatMap((rule) => [
-        and(can(name), rule),
-        or(can(name), rule),
-        and(can(name), not(rule)),
+        and(clause(name), rule),
+        or(clause(name), rule),
+        and(clause(name), not(rule)),
       ]);
     });
     return [...plain, ...joined];
   };
-  const holders = [0, 1, 2, 3, 4, 5, 6, 7].map((mask) =>
-    testActor('u', { permissions: NAMES.filter((_, bit) => (mask & (1 << bit)) !== 0) }),
-  );
+  /** Every set of the permissions, held by a person and by an api key: `signedIn()` tells them apart. */
+  const holders = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((mask) => {
+    const permissions = NAMES.filter((_, bit) => (mask & (1 << bit)) !== 0);
+    return [
+      testActor('u', { permissions }).actor,
+      agentActor({ id: 'key', permissions, scopes: permissions }),
+    ];
+  });
   const passes = (rule: Policy): readonly boolean[] =>
-    holders.map(({ actor }) => evaluate(rule, { input: {}, actor }).allowed);
+    holders.map((actor) => evaluate(rule, { input: {}, actor }).allowed);
 
-  test('says of every pair of rules what evaluating both for every caller says', () => {
-    const all = rules(NAMES, 2).map((rule) => ({ rule, passed: passes(rule) }));
-    expect(all.length).toBeGreaterThan(50);
-    for (const from of all) {
-      for (const to of all) {
-        if (from.rule.label === to.rule.label) continue;
-        const kinds = diffPolicy('o', action('o', from.rule), action('o', to.rule));
-        const refused = from.passed.some((passed, i) => passed && to.passed[i] === false);
-        const served = to.passed.some((passed, i) => passed && from.passed[i] === false);
-        const expected = [...(refused ? ['breaking'] : []), ...(served ? ['additive'] : [])];
-        expect(
-          kinds.map((change) => change.kind),
-          `${from.rule.label} -> ${to.rule.label}`,
-        ).toEqual(expected.length === 0 ? ['internal'] : (expected as never));
+  test.each([
+    ['permissions alone', NAMES],
+    ['signedIn() among them', ['a:x', 'b:x', 'signed-in']],
+  ] as const)(
+    'says of every pair of rules what evaluating both for every caller says: %s',
+    (_n, pool) => {
+      const all = rules(pool, 2).map((rule) => ({ rule, passed: passes(rule) }));
+      expect(all.length).toBeGreaterThan(50);
+      for (const from of all) {
+        for (const to of all) {
+          if (from.rule.label === to.rule.label) continue;
+          const kinds = diffPolicy('o', action('o', from.rule), action('o', to.rule));
+          const refused = from.passed.some((passed, i) => passed && to.passed[i] === false);
+          const served = to.passed.some((passed, i) => passed && from.passed[i] === false);
+          const expected = [...(refused ? ['breaking'] : []), ...(served ? ['additive'] : [])];
+          expect(
+            kinds.map((change) => change.kind),
+            `${from.rule.label} -> ${to.rule.label}`,
+          ).toEqual(expected.length === 0 ? ['internal'] : (expected as never));
+        }
       }
-    }
+    },
+  );
+});
+
+describe('signedIn(), which names no permission', () => {
+  const line = (from: Policy, to: Policy) => {
+    const { before, after } = moved(from, to);
+    return diffManifest(before, after).changes.filter((one) => one.path.startsWith('actions.'));
+  };
+
+  test('is not the allow() its label and empty list would read back as', () => {
+    expect(line(allow('public'), signedIn())).toMatchObject([
+      { kind: 'breaking', path: 'actions.operation.policy' },
+    ]);
+    expect(line(signedIn(), allow('public'))).toMatchObject([{ kind: 'additive' }]);
+    expect(line(signedIn(), signedIn())).toEqual([]);
+  });
+
+  test('against a permission, each lets in somebody the other refuses', () => {
+    expect(line(read, signedIn()).map((one) => one.kind)).toEqual(['breaking', 'additive']);
+    expect(line(read, or(read, signedIn())).map((one) => one.kind)).toEqual(['additive']);
+    expect(line(signedIn(), and(signedIn(), read)).map((one) => one.kind)).toEqual(['breaking']);
   });
 });
 
@@ -285,6 +320,8 @@ describe('the tree in the file', () => {
     expect(policyTreeFact(read)).toEqual({});
     expect(policyTreeFact(allow('public'))).toEqual({});
     expect(policyTreeFact(deny('closed'))).toEqual({});
+    // The one plain rule they do not say: beside its label the list is empty, as an `allow()`'s is.
+    expect(policyTreeFact(signedIn())).toEqual({ policyTree: 'signed-in' });
     expect(policyTreeFact(or(read, and(manage, not(admin)), deny('no'), allow('x')))).toEqual({
       policyTree: {
         or: ['org:read', { and: ['connector:manage', { not: 'org:admin' }] }, false, true],

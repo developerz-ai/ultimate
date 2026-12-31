@@ -4,7 +4,7 @@
 
 import type { Logger } from '@ultimat3/core';
 import { failureStack, hasPublicCause, isUltimateError, stringField } from '@ultimat3/core';
-import { declaredStatusFor, statusFor } from '@ultimat3/http';
+import { declaredStatusFor, errorLogLevel, statusFor } from '@ultimat3/http';
 
 /**
  * What may be shown. `code` is absent for an uncoded throw — a foreign `.message` is the server's
@@ -107,7 +107,8 @@ function framesOf(error: unknown): string | null {
  * The withheld half, logged as FACTS ONLY — the code, the error's name, and its frames. Never the
  * message and never the cause: the logger redacts by field NAME, not by content, so a pg
  * `Key (email)=(ceo@corp.com)` logged as text reached the logs whole. What identifies the failure
- * is the code and where it was thrown, both of which survive this.
+ * is the code and where it was thrown, both of which survive this. At `error`, save the 503 an app
+ * refuses on purpose (`routineRefusal`): `warn`, by http's one rule.
  */
 function withheld(
   error: unknown,
@@ -116,7 +117,8 @@ function withheld(
   code: string | undefined,
   fix: string | undefined,
 ): DisclosedFailure {
-  logger?.error('ai.failure.withheld', {
+  const level = code === undefined ? 'error' : errorLogLevel(statusFor(code), error);
+  logger?.[level]('ai.failure.withheld', {
     where,
     code: code ?? 'uncoded',
     // `name`, read structurally: what kind of throw it was (`Error`, `TypeError`, a driver's own).

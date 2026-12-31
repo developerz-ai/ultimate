@@ -78,6 +78,27 @@ describe('generateWebManifest', () => {
     );
   });
 
+  // A browser compares the two as addresses: resolved, and of the scope the pathname alone.
+  test.each([
+    ['/deck?x=1#top', '/deck/today'],
+    ['/deck', '/deck?from=home'],
+    ['/a/../deck', '/deck/today'],
+  ])('a start_url is judged as a browser judges it: scope %s holds %s', (scope, startUrl) => {
+    const { manifest } = generateWebManifest({ ...base, scope, startUrl });
+    expect([manifest.scope, manifest.start_url]).toEqual([scope, startUrl]);
+  });
+
+  test.each([
+    ['/deck', '/deck/../admin'],
+    ['/', '//elsewhere.test/'],
+    ['/', 'http://x.invalid/deck'],
+    ['http://x.invalid/', '/deck'],
+  ])('and scope %s does not hold %s, whatever it begins with', (scope, startUrl) => {
+    expect(() => generateWebManifest({ ...base, scope, startUrl })).toThrow(
+      PwaManifestInvalidError,
+    );
+  });
+
   test('rejects a scheme with no resolved tokens', () => {
     expect(() =>
       generateWebManifest({

@@ -9,14 +9,23 @@ import {
   logger,
   renderThrowable,
   type Scheduler,
+  stringField,
 } from '@ultimat3/core';
 import type { BunSqlDriver } from './bun-sql';
 import { DbError, driverError } from './errors';
 import { assertListenChannel, type DbSubscription, listenUnsupported } from './listen';
+import { listenProof, PROOF_MS } from './listen-proof';
 import { unrefSchedule } from './pool-timer';
+import type { SqlFragment } from './sql';
 
 const REDIAL_BASE_MS = 1_000;
 const REDIAL_MAX_MS = 30_000;
+/** How long the driver has to establish a session itself after it lost a connection. */
+export const DRIVER_REDIAL_MS = 10_000;
+
+/** What the driver closed for being idle: every quiet pool does it, and no session ends by it. */
+export const isIdleClose = (error: unknown): boolean =>
+  stringField(error, 'code') === 'ERR_POSTGRES_IDLE_TIMEOUT';
 
 type Session = Awaited<ReturnType<NonNullable<BunSqlDriver['listen']>>>;
 
@@ -34,6 +43,14 @@ export interface PoolListeners {
    * for as long as the replaced pool has work to finish.
    */
   move(): void;
+  /**
+   * The driver lost a connection of the pool in force, and does not say whose. It re-dials a session
+   * once and then repeats `LISTEN` on that connection for good, so one that reached a demoted primary
+   * is refused there until the process ends. Sessions that show no life for `DRIVER_REDIAL_MS`, a
+   * notification of this client's own among it (`listen-proof.ts`), are dialled from here, each
+   * attempt a new connection, at `redial`'s pace. A quiet one that hears it is left as it is.
+   */
+  lost(): void;
   /** `close()` ended every session, and the client is done with them. */
   drop(): void;
 }
@@ -45,8 +62,10 @@ interface Held {
   session: Session | undefined;
   /** The session `move` is leaving, still delivering until the new one is established. */
   leaving: Session | undefined;
-  /** Moved by each redial: a dial the next retirement overtook is nobody's. */
+  /** Moved by each redial. Whoever awaits for an entry may act on it only while this is the same. */
   dial: number;
+  /** A connection was lost since this session was established or last heard. */
+  silent: boolean;
   cancelRetry: () => void;
   ended: boolean;
   /**
@@ -54,14 +73,49 @@ interface Held {
    * line when it opens, one when a dial lands (`db.listen.redialed`, with the count), never a line
    * per attempt; a refusal with a different cause logs again, naming the one it ends.
    */
-  readonly refusals: FailureStreak;
+  readonly refusals: Pick<FailureStreak, 'passed' | 'failed'>;
 }
 
+const heldFor = (
+  channel: string,
+  onNotify: Held['onNotify'],
+  onListening: Held['onListening'],
+  refusals: Held['refusals'],
+): Held => ({
+  channel,
+  onNotify,
+  onListening,
+  session: undefined,
+  leaving: undefined,
+  dial: 0,
+  silent: false,
+  cancelRetry: () => undefined,
+  ended: false,
+  refusals,
+});
+
+/**
+ * Whether `entry` is still the asker's when its answer is in: neither ended nor dialled again by
+ * another. Not so, the session it holds by then is somebody else's, and one just opened is nobody's.
+ */
+const claim = (entry: Held): (() => boolean) => {
+  const { dial } = entry;
+  return () => !entry.ended && entry.dial === dial;
+};
+
+/** The proof's own session is nobody's subscription: what it met is told by the others' lines. */
+const UNTOLD: Held['refusals'] = { passed: () => undefined, failed: () => false };
+
+/** `send` runs a statement on the pool. Without it no quiet session is proven, and a loss dials it again. */
 export function poolListeners(
   currentPool: () => Pick<BunSqlDriver, 'listen'>,
   schedule: Scheduler = unrefSchedule,
+  send?: (statement: SqlFragment) => Promise<unknown>,
 ): PoolListeners {
   const held = new Set<Held>();
+  const proof = send === undefined ? undefined : listenProof(send, schedule);
+  /** The proof's session: held with the others, so it moves, ends and is dialled where they are. */
+  let proving: Held | undefined;
 
   /** Best-effort, the rule `releaseReserved` states: the session may be gone with its pool. */
   const end = (session: Session): Promise<void> =>
@@ -72,7 +126,17 @@ export function poolListeners(
   const dialOn = (entry: Held): Promise<Session> => {
     const pool = currentPool();
     if (pool.listen === undefined) throw listenUnsupported('this Bun.SQL');
-    return pool.listen(entry.channel, entry.onNotify, entry.onListening);
+    return pool.listen(
+      entry.channel,
+      (payload) => {
+        entry.silent = false;
+        entry.onNotify(payload);
+      },
+      () => {
+        entry.silent = false;
+        entry.onListening?.();
+      },
+    );
   };
 
   function redialOne(entry: Held, attempt: number): void {
@@ -81,25 +145,14 @@ export function poolListeners(
     // Once per retirement, not per refused attempt: each cue sends a probe.
     if (attempt === 1) entry.onListening?.();
     entry.dial += 1;
-    const dial = entry.dial;
-    const overtaken = (): boolean => entry.ended || dial !== entry.dial;
+    const isMine = claim(entry);
     entry.cancelRetry();
     entry.session = undefined;
     // `async` so a pool that cannot be built (`currentPool` throws) lands in the retry too.
     void (async () => dialOn(entry))().then(
-      (session) => {
-        if (overtaken()) {
-          void end(session);
-          return;
-        }
-        entry.session = session;
-        entry.refusals.passed();
-        const { leaving } = entry;
-        entry.leaving = undefined;
-        if (leaving !== undefined) void end(leaving);
-      },
+      (session) => install(entry, session, isMine()),
       (error: unknown) => {
-        if (overtaken()) return;
+        if (!isMine()) return;
         entry.refusals.failed(error, { attempt });
         // Equal jitter: a fleet that lost its database together must not re-dial it together.
         const wait = backoffDelay({
@@ -113,36 +166,108 @@ export function poolListeners(
     );
   }
 
+  /** The one place a session becomes an entry's, so a caller's first is proven however it was dialled. */
+  function install(entry: Held, session: Session, isMine: boolean): void {
+    if (!isMine) {
+      void end(session);
+      return;
+    }
+    entry.session = session;
+    entry.refusals.passed();
+    const { leaving } = entry;
+    entry.leaving = undefined;
+    if (leaving !== undefined) void end(leaving);
+    prove();
+  }
+
+  async function release(entry: Held): Promise<void> {
+    entry.ended = true;
+    entry.cancelRetry();
+    held.delete(entry);
+    for (const session of [entry.session, entry.leaving]) {
+      if (session !== undefined) await end(session);
+    }
+  }
+
+  /** Once a caller's session stands, so the driver puts this one on its connection. */
+  function prove(): void {
+    if (proof === undefined || proving !== undefined) return;
+    proving = heldFor(proof.channel, proof.heard, undefined, UNTOLD);
+    held.add(proving);
+    redialOne(proving, 1);
+  }
+
+  /** With no caller's session left there is nothing to prove, and a connection to give back. */
+  async function stopProving(): Promise<void> {
+    const last = proving;
+    if (last === undefined || held.size > 1) return;
+    proving = undefined;
+    await release(last);
+  }
+
+  /** The timer of a loss, or the question it led to. */
+  let watching: (() => void) | undefined;
+  let losses = 0;
+
+  function watch(): void {
+    const wait = proof === undefined ? DRIVER_REDIAL_MS : DRIVER_REDIAL_MS - PROOF_MS;
+    watching ??= schedule(() => void judge(), wait);
+  }
+
+  const quiet = (): readonly Held[] =>
+    [...held].filter(({ silent, session }) => silent && session !== undefined);
+
+  async function judge(): Promise<void> {
+    const asked = losses;
+    const verdict = quiet().length === 0 ? 'heard' : ((await proof?.ask()) ?? 'silent');
+    watching = undefined;
+    // The driver established them again by itself, or somebody spoke.
+    if (quiet().length === 0) return;
+    if (verdict === 'silent') return takeOver();
+    // Another connection was lost since it was asked, or it never was: the question stands.
+    if (verdict === 'unsent' || losses !== asked) return watch();
+    for (const entry of held) entry.silent = false;
+  }
+
+  /**
+   * Every session, not the silent ones: one driver holds them on ONE connection, and dials another
+   * only when the last of them has ended. A dial still under way is on that connection too, so it is
+   * overtaken like the rest: the session it lands with is ended (`install`), and nobody's.
+   */
+  async function takeOver(): Promise<void> {
+    const taken = [...held].map((entry) => {
+      entry.dial += 1;
+      entry.cancelRetry();
+      return { entry, isMine: claim(entry) };
+    });
+    const sessions = taken.flatMap(({ entry }) => entry.session ?? []);
+    for (const { entry } of taken) entry.session = undefined;
+    await Promise.all(sessions.map(end));
+    for (const { entry, isMine } of taken) if (isMine()) redialOne(entry, 1);
+  }
+
   return {
     async listen(channel, onNotify, onListening) {
       assertListenChannel(channel);
-      const entry: Held = {
-        channel,
-        onNotify,
-        onListening,
-        session: undefined,
-        leaving: undefined,
-        dial: 0,
-        cancelRetry: () => undefined,
-        ended: false,
-        refusals: failureStreak({
-          event: 'db.listen.redial_failed',
-          recoveredEvent: 'db.listen.redialed',
-          level: 'warn',
-          fields: { channel },
-        }),
-      };
+      const refusals = failureStreak({
+        event: 'db.listen.redial_failed',
+        recoveredEvent: 'db.listen.redialed',
+        level: 'warn',
+        fields: { channel },
+      });
+      const entry = heldFor(channel, onNotify, onListening, refusals);
+      const isMine = claim(entry);
       held.add(entry);
       try {
         // The driver's own session, never a pin out of the pool: a reserved connection holds the
         // LISTEN and surfaces no notification, and it would cost the pool a slot for good.
         const session = await dialOn(entry);
-        if (entry.dial === 0 && !entry.ended) entry.session = session;
-        else void end(session);
+        install(entry, session, isMine());
       } catch (error) {
         // A retirement mid-dial already took this subscription over: its redial is the answer.
         if (entry.dial === 0) {
           held.delete(entry);
+          await stopProving();
           if (error instanceof DbError) throw error;
           throw driverError(`LISTEN ${channel}`, error);
         }
@@ -150,14 +275,7 @@ export function poolListeners(
       let ended: Promise<void> | undefined;
       return {
         unlisten: () => {
-          ended ??= (async () => {
-            entry.ended = true;
-            entry.cancelRetry();
-            held.delete(entry);
-            for (const session of [entry.session, entry.leaving]) {
-              if (session !== undefined) await end(session);
-            }
-          })();
+          ended ??= release(entry).then(stopProving);
           return ended;
         },
       };
@@ -171,12 +289,23 @@ export function poolListeners(
         redialOne(entry, 1);
       }
     },
+    lost() {
+      // With no session yet, the dial under way is this file's own and has its own retry.
+      const listening = [...held].filter(({ session }) => session !== undefined);
+      if (listening.length === 0) return;
+      for (const entry of listening) entry.silent = true;
+      losses += 1;
+      watch();
+    },
     drop() {
+      watching?.();
+      watching = undefined;
       for (const entry of held) {
         entry.ended = true;
         entry.cancelRetry();
       }
       held.clear();
+      proving = undefined;
     },
   };
 }

@@ -140,8 +140,13 @@ export interface TierInvalidation {
 
 export interface CacheTier {
   readonly name: TierName;
-  get<T>(key: string): Promise<CacheEntry<T> | undefined>;
-  set<T>(key: string, value: T, options?: CacheSetOptions): Promise<void>;
+  /**
+   * `tags` are the ones the reader declares, a guess at the entry's own: a tier that has to ask
+   * whether those still stand asks beside the read. They decide nothing, and a tier may ignore them.
+   */
+  get<T>(key: string, tags?: readonly CacheTag[]): Promise<CacheEntry<T> | undefined>;
+  /** `fence` is this tier's own sample from before the load, where the value came of one. */
+  set<T>(key: string, value: T, options?: CacheSetOptions, fence?: TierFence): Promise<void>;
   del(key: string): Promise<void>;
   invalidateTags(tags: readonly CacheTag[]): Promise<TierInvalidation>;
   /**
@@ -252,7 +257,11 @@ export function cacheStack(
     },
   });
 
-  /** Take back what a fence refused mid-ladder: half a stale ladder is still a stale read. */
+  /**
+   * Take back what a fence refused mid-ladder: half a stale ladder is still a stale read. By key, not
+   * by what is under it: a value another replica put there since goes too, which costs one load. To
+   * spare it, Redis would have to compare and delete in one step, a script on every refused fill.
+   */
   const rollback = async (written: readonly CacheTier[], key: string): Promise<void> => {
     for (const tier of [...written].reverse()) {
       await bestEffort(tier.name, 'del', key, () => tier.del(key));
@@ -288,7 +297,7 @@ export function cacheStack(
       let refused = false;
       await bestEffort(tier.name, 'set', key, async () => {
         try {
-          await tier.set(key, value, resolved);
+          await tier.set(key, value, resolved, fences?.get(tier));
         } catch (error) {
           refused = true;
           throw error;
@@ -321,7 +330,7 @@ export function cacheStack(
     for (let i = 0; i < ordered.length; i += 1) {
       const tier = ordered[i];
       if (tier === undefined) continue;
-      const hit = await bestEffort(tier.name, 'get', key, () => tier.get<T>(key));
+      const hit = await bestEffort(tier.name, 'get', key, () => tier.get<T>(key, setOptions?.tags));
       // Every rung asked is one `cache.hit`/`cache.miss` — a refused `get` and an expired entry
       // are misses, as the read sees them.
       if (hit === undefined) {

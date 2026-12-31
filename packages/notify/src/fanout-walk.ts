@@ -21,6 +21,8 @@ export interface Walk<Params> {
   readonly event: NotifyEvent<Params>;
   readonly audience: readonly Recipient[];
   readonly ctx: Ctx;
+  /** The org this run's rows are kept for (`tenant-key.ts`); absent for `tenant: 'none'`. */
+  readonly tenant: string | undefined;
   /** The job run's id, which every retry of it keeps — what names this run's digest appends. */
   readonly runId: string;
   readonly step: StepApi;

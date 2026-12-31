@@ -303,7 +303,10 @@ every display (`symbol`, `code`, `narrowSymbol`) and `accounting`, held by
 | Out of contract | `display: 'name'` (`1,234.56 US dollars`): the name is a plural phrase, not a mark. Ask for the amount and render the name beside the field |
 
 Every refusal is `X_MONEY_INPUT_INVALID` (422), whose cause names the character: re-prompt
-the person, never round or guess. An amount too large to hold is one of them (`As of 2026-12-24`;
+the person, never round or guess. The `cause` is English in every locale; `amountRefusal(error)`
+answers `{ reason, values }`, and `` t(`money.refused.${reason}`, values) `` is the sentence for the
+person, shipped in `en`, `es`, `pt-BR` and `ro` (`As of 2026-12`; the reasons:
+[`@ultimat3/money`](https://github.com/developerz-ai/ultimate/tree/main/packages/money#reading-what-a-person-typed)). An amount too large to hold is one of them (`As of 2026-12-24`;
 it was `X_MONEY_NOT_INTEGER`).
 
 **An input's value** is `formatMoneyDecimal(amount, locale)`: `19.99`, `19,99`, no symbol and no

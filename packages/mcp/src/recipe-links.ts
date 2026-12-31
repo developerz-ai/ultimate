@@ -3,7 +3,7 @@
 // the union of them, and the render drops — and logs — a link built at a throw site that names none.
 // With no `recipes:` anywhere in the process nothing is judged: the prefix is not claimed yet.
 
-import { listErrorCodes, tryUseContext } from '@ultimat3/core';
+import { listErrorCodes, logger, tryUseContext } from '@ultimat3/core';
 import { McpRecipeUnknownError } from './recipe-errors';
 import { recipeNameOf } from './recipes';
 
@@ -20,7 +20,7 @@ export const servedRecipes = (): ReadonlySet<string> => SERVED;
 export function screenRecipeLink(docs: string, code: string): string | undefined {
   const name = recipeNameOf(docs);
   if (name === undefined || SERVED.size === 0 || SERVED.has(name)) return docs;
-  tryUseContext()?.logger.warn('mcp.recipe.link-dropped', { code, uri: docs });
+  (tryUseContext()?.logger ?? logger).warn('mcp.recipe.link-dropped', { code, uri: docs });
   return undefined;
 }
 

@@ -6,7 +6,7 @@
 // `handle.run(...)` and not `executeJob`: this package owns the fan-out, and `execute.ts` already
 // owns what a driver does with the outcome. A `-fixture.ts` file is excluded from the tarball.
 
-import type { Ctx, FrozenClock } from '@ultimat3/core';
+import type { Actor, Ctx, FrozenClock } from '@ultimat3/core';
 import { assert, ctxOf, frozenClock } from '@ultimat3/core';
 import type { JobHandle, StepStore } from '@ultimat3/jobs';
 import { isStepSuspension, memoryStepStore, stepRunner } from '@ultimat3/jobs';
@@ -95,10 +95,17 @@ const MAX_ATTEMPTS = 20;
  * a second first attempt.
  */
 export function driver<P = TestParams>(
-  options: { store?: StepStore; runId?: string; signal?: AbortSignal | undefined } = {},
+  options: {
+    store?: StepStore;
+    runId?: string;
+    signal?: AbortSignal | undefined;
+    /** Whom the run acts as: `executeJob` puts the notifier's org on it. */
+    actor?: Actor;
+  } = {},
 ): Driver<P> {
   const clock = frozenClock(START);
-  const ctx = ctxOf({ clock, signal: options.signal });
+  const { actor, signal } = options;
+  const ctx = ctxOf({ clock, signal, ...(actor === undefined ? {} : { actor }) });
   const store = options.store ?? memoryStepStore();
   const runId = options.runId ?? RUN_ID;
   let attempts = 0;

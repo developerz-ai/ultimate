@@ -181,20 +181,33 @@ if (fence.isValid()) await tier.set(key, value, { tags });
 **That fence is this process's; the Redis tier keeps a second one for the fleet.** A bust another
 replica ran reaches this process only when the broadcast does, and a lost broadcast means never —
 so the fill would publish the pre-write rows into the *shared* tier and every replica would promote
-them. `redisTier` implements `CacheTier.fence`: a bust writes a leased generation
-(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`) **before** it reads its buckets, `stack.read` samples the
-generations its tags watch before `load()`, and re-reads them after the tier's `SET`.
+them. `redisTier` implements `CacheTier.fence`: a tag has leased generations
+(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`), random tokens that a bust replaces, an entity's in one step,
+**before** it does anything else. `stack.read` samples the ones its tags watch before `load()`, beginning
+any that is missing, and re-reads them after the tier's `SET`.
 
 | Verdict | Means | The fill |
 |---|---|---|
 | `valid` | nothing the tags match moved | stands |
-| `busted` | a generation moved — proof the value is stale | withdrawn from every tier written so far |
-| `unprovable` | Redis could not be asked, the load outlived the 60s proof window, or a joiner brought a tag nobody sampled | that tier alone is left unwritten; nearer tiers keep the value |
+| `busted` | a generation is another one now | withdrawn from every tier written so far |
+| `unprovable` | Redis could not be asked, a generation is gone (its lease ran out, or the server evicted it), or a joiner brought a tag nobody sampled | that tier alone is left unwritten; nearer tiers keep the value |
 
-Cost, `As of 2026-10`: one pipelined round trip before each `load()` and one after the `SET` (one
-`GET` for a collection tag, two for a row tag), two `SET`s per busted tag. Plain commands, no
-script. Tag busts only — a `stack.drop(key)` or `stack.write(key)` fences other fills in this process
-alone.
+**An entry in Redis is an answer only while the generations of its own tags are there and the same**
+(`As of 33.5`). It carries the ones it was built under, so it is a miss from the moment a bust begins,
+though its value is still there: it goes into no other cached query's entry and no other replica's LRU.
+It stays one if the process that ran the bust died before it deleted anything. A generation that is
+lost makes a miss too, never an old value, so an evicting server costs loads and nothing else. The
+tags a reader passes to `tier.get(key, tags)` decide nothing: they save a round trip where they are the
+entry's own. A tagged entry that 33.4 wrote carries none and is loaded once more. Only a tier with
+`buildId: null`, or a deploy with no build id, meets one.
+
+Cost, `As of 33.5`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
+trip where a generation has to be begun, one script per busted entity, run twice where a
+bust names several. A hit reads the generations of its tags with one `MGET` per entity beside its value,
+in the round trip it already makes: it adds about 0.1 ms for 100 row tags and 2 ms for 1,000. Tags of the
+entry that the read did not name cost a second round trip. An entry grows by about 60 bytes a row tag. Redis holds one small key for each row tag and two for
+each entity, two minutes longer than the last entry under it. Tag busts only: a `stack.drop(key)` or
+`stack.write(key)` fences other fills in this process alone.
 
 **A `stack.write()` is fenced the same way** (`As of 2026-12`). A tag bust, a `drop` or a later write
 of the key that lands while its `set` is on the wire wins: the written value is taken back from every
@@ -328,6 +341,11 @@ the index a row bust never *reads*, so the retry the error asks for still finds 
 re-checked (`ZSCORE`) after, because a bust that landed in between would otherwise leave a row
 nothing can reach by tag. A collection bust leaves its members in the ROW buckets it never read;
 the prune and the lease bound them, and a later bust's `UNLINK` of a dead key is a no-op.
+
+**The LRU's budget covers the bookkeeping too** (`As of 33.5`). `lruTier({ maxBytes })`, default 64 MiB,
+bounds the keys and values, and as much again (1 MiB at least) for what holding them costs: about 480 bytes an entry,
+100 more for a collection tag and 600 for a row tag. Counted by their text alone, a million cached
+"no such row" answers were 64 MiB on paper and over a gigabyte of process.
 
 **A value is capped too**: `redisTier({ maxValueBytes })`, default `DEFAULT_REDIS_MAX_VALUE_BYTES`
 (1 MiB) of encoded UTF-8, refused with `X_CACHE_TOO_LARGE` before any bucket is joined — the LRU's

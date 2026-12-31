@@ -54,10 +54,15 @@ configureHttp({
 ```
 
 One registration, read once by whatever process starts the web role — the same seam
-`configureAuthenticator(authenticate, { credentialTtlMs? })` is. `credentialTtlMs` is what a
+`configureAuthenticator(authenticate, { credentialTtlMs?, reauthFailureLimitMs? })` is. `credentialTtlMs` is what a
 resolved identity is worth on a connection that carries no further request (the `sync` node's
 websocket re-asks after it; omitted, five minutes) — the credential's lifetime is the
-authenticator's fact, so it is declared beside the function, never as a second authenticator. The
+authenticator's fact, so it is declared beside the function, never as a second authenticator.
+`reauthFailureLimitMs` is how long such a connection outlives an authenticator that only throws or never
+answers (omitted, for as long as that lasts): past it the page is told to dial again, not that it is signed
+out. At or under `credentialTtlMs` (or its five minutes) it is refused, `X_INVARIANT`: it counts from the
+last answer, which is that old when the next is asked for, so the first failure would close every socket.
+Three times the lifetime leaves room for a failure that passes. The
 authenticator answers "nobody" with `null` — or with a session refusal it throws (`X_UNAUTHENTICATED`,
 `X_SESSION_EXPIRED`: core's `isSessionRefusal`), which the `auth` stage reads as the same anonymous
 actor, so a stale cookie still reaches sign-in and a required route answers it the no-cookie `401`. Any
@@ -142,7 +147,7 @@ What the lifecycle refuses on the caller's behalf, `As of 2026-08`:
 | a handler silent for longer than Bun's 10 s idle default | ANSWERED: `start()` hands `Bun.serve` an `idleTimeout` of `socketIdleTimeoutSeconds(requestTimeoutMs)` — `ceil(ms / 1000) + 2` s, `0` (off) for no deadline or one past Bun's 255 s ceiling — so the socket outlives the deadline. `As of 27.16.0`: Bun's default cut every such request at ~10–12 s, a 502 behind a proxy, whatever `requestTimeoutMs` said |
 | a budget above `2_147_483_647` ms | no timer holds it: `requestTimeoutMs` past it is `X_CONFIG_INVALID`, and an `x-request-timeout-ms` past it is ignored — it used to arm a ~1 ms timer |
 | the caller going away mid-request | `ctx.signal` aborts on the inbound `Request.signal` too, so a closed tab unwinds cooperative work instead of holding its pool slot for the rest of the budget. Both halves are one signal — the caller's abort is forwarded into the deadline's controller, first abort wins with its own reason — and `requestTimeoutMs: 0` still delivers the caller's . A handler that rejects with that hang-up (the signal's own uncoded reason, or an `AbortError` raised for it) is answered `X_ABORTED` (499): logged at `info`, handed to `hooks.onError` as the coded error, never reported to the error monitor and never a 5xx in the request metric. Any other throw after a hang-up is still a 500 |
-| a fault after the response left (a streamed body's producer) | `reportLateFault(error, ctx?)` records it exactly as the `error-map` stage would — the monitor for a 5xx, `hooks.onError`, the one log line — once per request; `false`, and nothing recorded, when no pipeline request is behind the context — a hang-up included. A caller's hang-up (the context's signal aborted with an uncoded reason, the throw that reason or an `AbortError`) is not a fault: it records nothing and leaves the one report unspent. `@ultimat3/action`'s streamed answer is the caller |
+| a fault after the response left (a streamed body's producer) | `reportLateFault(error, ctx?)` records it exactly as the `error-map` stage would — the monitor for a fault, `hooks.onError`, the one log line — once per request; `false`, and nothing recorded, when no pipeline request is behind the context — a hang-up included. A caller's hang-up (the context's signal aborted with an uncoded reason, the throw that reason or an `AbortError`) is not a fault: it records nothing and leaves the one report unspent. `@ultimat3/action`'s streamed answer is the caller |
 | an unclassified 500's `code` outside dev | `X_INTERNAL` in `code`, `type` and the error page unless the throwable's code has the framework's shape (`X_…`): a driver's SQLSTATE or `ENOENT` is the server's business, like its message (`callerCode`) |
 | a request while the process is draining | SERVED, with `connection: close` so the client's next request lands on another pod, `As of 2026-09-23` — refusing it failed 598 of 7,690 requests across one helm upgrade on kind, every one on a kept-alive connection inside the readiness grace. Only a STOPPED process (resources closed) answers `X_DRAINING` (503) + `retry-after` |
 | SIGTERM | `/readyz` answers 503 at once, the listener stays open for `drain.readinessGraceMs` (core; 5000 ms outside development/test, 0 inside), then closes and the drain runs. Pass `httpServer({ …, drain: appConfig.drain })` so `app.config.ts`'s value is the one applied; omitted, core's default holds and a `configureLifecycle({ readinessGraceMs })` stands |
@@ -723,6 +728,13 @@ does not serve (`X_CONTRACT_DRIFT`, 404).
 ## Supporting exports
 
 `As of 2026-11-02`.
+
+What a refusal is to an operator. One rule: the log line, the monitor and `@ultimat3/action`'s keyed runs ask it.
+
+| Name | What |
+|---|---|
+| `routineRefusal(error)` | marks a refusal made on purpose and returns it. Throw the result |
+| `errorLogLevel(status, error?)` | `error`, `warn` or `info`. `error` is what the monitor hears of |
 
 Types of `objectResponse`.
 

@@ -13,6 +13,7 @@ import {
   SQL_NOTIFY_DELIVERIES_TABLE,
   SQL_NOTIFY_SETTLE,
 } from './ledger-pg';
+import { PURGE_BATCH, PURGE_MAX_BATCHES } from './purge-batches';
 
 const AT = new Date('2026-08-24T09:00:00Z');
 const claim: DeliveryClaim = {
@@ -52,6 +53,7 @@ describe('unit · postgres delivery ledger', () => {
       AT,
       answer.claimId,
       new Date(AT.getTime() - 60_000),
+      ...[null, null, null],
     ]);
     expect(calls).toHaveLength(1);
 
@@ -78,14 +80,10 @@ describe('unit · postgres delivery ledger', () => {
   });
 
   test('the claim statement refuses to re-claim a `sent` row, in the statement itself', () => {
-    // The `where` on the `do update` is the whole guarantee: without it the upsert would bump
+    // The `where` on the `update` is the whole guarantee: without it the upsert would bump
     // `attempts` on a completed delivery and hand the caller a row back.
-    expect(SQL_NOTIFY_CLAIM).toContain("where x_notify_deliveries.status <> 'sent'");
     expect(SQL_NOTIFY_CLAIM).toContain(
-      "and (x_notify_deliveries.status <> 'sending' or x_notify_deliveries.at < $7)",
-    );
-    expect(SQL_NOTIFY_CLAIM).toContain(
-      "on conflict (notifier, key, channel, coalesce(recipient, ''))",
+      "status <> 'sent' and (status <> 'sending' or at < $7::timestamptz)",
     );
   });
 
@@ -103,7 +101,16 @@ describe('unit · postgres delivery ledger', () => {
     const ledger = postgresDeliveryLedger({ executor: executorOf([[{ key: 'k' }], []], calls) });
     expect(await ledger.settle(claim, 'sent', AT, 'id-1')).toBe(true);
     expect(calls[0]?.sql).toBe(SQL_NOTIFY_SETTLE);
-    expect(calls[0]?.params).toEqual(['post.liked', 'like:p1', 'ana', 'email', 'sent', AT, 'id-1']);
+    expect(calls[0]?.params).toEqual([
+      'post.liked',
+      'like:p1',
+      'ana',
+      'email',
+      'sent',
+      AT,
+      'id-1',
+      ...[null, null],
+    ]);
     // Scoped by all four columns, so settling one channel never touches another's row.
     expect(SQL_NOTIFY_SETTLE).toContain("coalesce(recipient, '') = coalesce($3, '')");
     expect(SQL_NOTIFY_SETTLE).toContain("claim_id = $7::uuid and status = 'sending'");
@@ -149,7 +156,7 @@ describe('unit · delivery retention', () => {
     });
     await ledger.purgeExpired(AT.getTime());
     expect(SQL_NOTIFY_DELIVERIES_PURGE).toContain('at < $1');
-    expect(calls[0]?.params).toEqual([new Date(AT.getTime() - 60_000)]);
+    expect(calls[0]?.params).toEqual([new Date(AT.getTime() - 60_000), PURGE_BATCH]);
   });
 
   test('the window defaults to 24h and is readable, so a caller can copy it', () => {
@@ -158,14 +165,25 @@ describe('unit · delivery retention', () => {
     expect(ledger.windowMs).toBe(DEFAULT_DELIVERY_WINDOW_MS);
   });
 
-  // The statement the store RUNS carries `returning`, and the exported constant deliberately does
-  // not — a caller pasting it into psql wants the delete, and the count is this store's business.
-  // Without it `rows.length` is zero on every sweep while the delete succeeds.
+  // Without `returning`, `rows.length` is zero on every sweep while the delete succeeds.
   test('the count is read off returned rows, not off an unreturning delete', async () => {
     const calls: Call[] = [];
     const ledger = postgresDeliveryLedger({ executor: executorOf([[{ key: 'a' }]], calls) });
     expect(await ledger.purgeExpired(AT.getTime())).toBe(1);
     expect(calls[0]?.sql).toContain('returning');
+  });
+
+  test('a backlog is deleted batch by batch, and what a pass leaves is the next one’s', async () => {
+    const full = Array.from({ length: PURGE_BATCH }, () => ({ gone: 1 }));
+    const calls: Call[] = [];
+    const some = postgresDeliveryLedger({
+      executor: executorOf([full, full, [{ gone: 1 }]], calls),
+    });
+    expect(await some.purgeExpired(AT.getTime())).toBe(PURGE_BATCH * 2 + 1);
+    expect(calls).toHaveLength(3);
+    const endless = Array.from({ length: PURGE_MAX_BATCHES + 1 }, () => full);
+    const more = postgresDeliveryLedger({ executor: executorOf(endless, []) });
+    expect(await more.purgeExpired(AT.getTime())).toBe(PURGE_BATCH * PURGE_MAX_BATCHES);
   });
 
   test('a window that is not a positive finite number is refused at construction', () => {

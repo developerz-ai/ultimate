@@ -17,7 +17,7 @@ const verification = (identifier: string, issuedAt: Date, tokenHash: string): Au
   createdAt: issuedAt,
 });
 
-const apiKey = (id: string, owner: string, createdAt: string): AuthApiKeyRecord => ({
+const apiKey = (id: string, owner: string | null, createdAt: string): AuthApiKeyRecord => ({
   id,
   prefix: `ult_dev_${id}`,
   keyHash: 'hash',
@@ -166,8 +166,8 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
     },
   },
   {
-    // `name` and `listApiKeysByOrg` are optional on the seam: an adapter written before them is
-    // refused per call (`X_NOT_IMPLEMENTED`), so nothing here is asked of it at all.
+    // `name` and `listApiKeysByOrg` are optional on the seam: an adapter written before
+    // them is refused per call (`X_NOT_IMPLEMENTED`), so nothing here is asked of it at all.
     name: 'an org’s keys are paged newest first, named, ended ones included, no hash and no other org',
     async run({ adapter, clock }) {
       if (adapter.listApiKeysByOrg === undefined) return;

@@ -42,31 +42,53 @@ const STUB = 2;
 export interface BarExtent {
   readonly min: number;
   readonly max: number;
+  /** What a value is multiplied by to be placed, `min` and `max` having been. Absent: 1 (`unitOf`). */
+  readonly unit?: number;
 }
 
-const positive = (value: number | null | undefined): number =>
-  Math.max(0, finiteOrNull(value) ?? 0);
+/**
+ * One factor for a whole chart, where a sum or a span of its values would pass the largest number there
+ * is. A power of two: it rounds nothing, so the bars keep their proportions.
+ */
+const unitOf = (values: readonly (number | null | undefined)[]): number =>
+  values.some((value) => Math.abs(finiteOrNull(value) ?? 0) > 1e300) ? 2 ** -64 : 1;
 
-/** Folds `also` (reference values) into a range, keeping it non-empty. */
-function widened(min: number, max: number, also: readonly number[]): BarExtent {
-  const lo = Math.min(min, ...also);
-  const hi = Math.max(max, ...also);
-  return hi === lo ? { min: lo, max: lo + 1 } : { min: lo, max: hi };
+/** A value as it is placed; `null` is unknown. */
+function placed(given: number | null | undefined, unit: number): number | null {
+  const value = finiteOrNull(given);
+  return value === null ? null : value * unit;
 }
+
+const positive = (value: number | null | undefined, unit: number): number =>
+  Math.max(0, placed(value, unit) ?? 0);
+
+/** Folds `also` (reference values) into a range already placed, keeping it non-empty. */
+function widened(min: number, max: number, also: readonly number[], unit: number): BarExtent {
+  const lo = Math.min(min, ...also.map((value) => value * unit));
+  const hi = Math.max(max, ...also.map((value) => value * unit));
+  return { min: lo, max: hi === lo ? lo + 1 : hi, ...(unit === 1 ? {} : { unit }) };
+}
+
+/** The ends of the axis as the chart says them, in the values' own size. */
+export const axisOf = ({ min, max, unit = 1 }: BarExtent): BarExtent => ({
+  min: min / unit,
+  max: max / unit,
+});
 
 /**
  * The lowest and highest point — a stack's whole height — always including zero, and any
  * reference value in `also`, so a target above every bar is still on the plot.
  */
 export function barExtent(points: readonly ChartPoint[], also: readonly number[] = []): BarExtent {
+  const unit = unitOf([...points.flatMap((point) => [point.value, point.secondary]), ...also]);
   let min = 0;
   let max = 0;
   for (const point of points) {
-    const value = finiteOrNull(point.value);
+    const value = placed(point.value, unit);
     if (value !== null && value < 0) min = Math.min(min, value);
-    max = Math.max(max, positive(value) + positive(point.secondary));
+    max = Math.max(max, positive(point.value, unit) + positive(point.secondary, unit));
   }
-  return widened(min, max, also);
+  return widened(min, max, also, unit);
 }
 
 /** The same over an n-series chart's every value. */
@@ -74,27 +96,55 @@ export function seriesExtent(
   series: readonly ChartSeries[],
   also: readonly number[] = [],
 ): BarExtent {
+  const unit = unitOf([...series.flatMap((one) => one.values), ...also]);
   let min = 0;
   let max = 0;
   for (const one of series) {
     for (const raw of one.values) {
-      const value = finiteOrNull(raw);
+      const value = placed(raw, unit);
       if (value === null) continue;
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
   }
-  return widened(min, max, also);
+  return widened(min, max, also, unit);
 }
+
+/** The same over a stack: per key the gains above zero and the losses below it, each summed. */
+export function stackedExtent(
+  series: readonly ChartSeries[],
+  also: readonly number[] = [],
+): BarExtent {
+  const unit = unitOf([...series.flatMap((one) => one.values), ...also]);
+  let min = 0;
+  let max = 0;
+  const count = Math.max(0, ...series.map((one) => one.values.length));
+  for (let k = 0; k < count; k += 1) {
+    let up = 0;
+    let down = 0;
+    for (const one of series) {
+      const value = placed(one.values[k], unit) ?? 0;
+      if (value < 0) down += value;
+      else up += value;
+    }
+    min = Math.min(min, down);
+    max = Math.max(max, up);
+  }
+  return widened(min, max, also, unit);
+}
+
+/** The y of a value already placed: one of the plot's own, or a stack's sum of them. */
+const placedY = (at: number, { min, max }: BarExtent): number =>
+  BAR_CHART.top + ((max - at) / (max - min)) * BAR_CHART.plot;
 
 /** The y of `value` in the plot. */
 export function valueY(value: number, extent: BarExtent): number {
-  return BAR_CHART.top + ((extent.max - value) / (extent.max - extent.min)) * BAR_CHART.plot;
+  return placedY(value * (extent.unit ?? 1), extent);
 }
 
 /** The y of the zero line — the plot's floor for an all-positive chart. */
 export function zeroY(extent: BarExtent): number {
-  return valueY(0, extent);
+  return placedY(0, extent);
 }
 
 /** The y of a grid line at `step` of the plot height (1 = the top line). */
@@ -112,7 +162,7 @@ function slots(count: number): { readonly width: number; readonly gap: number } 
 /** A bar from zero to `value` at `x`: up for a positive, down for a negative, a stub for zero. */
 function barAt(x: number, width: number, value: number, extent: BarExtent): BarRect {
   const zero = zeroY(extent);
-  const height = Math.max(STUB, Math.abs(valueY(value, extent) - zero));
+  const height = Math.max(STUB, Math.abs(placedY(value, extent) - zero));
   return { x, y: value < 0 ? zero : zero - height, width, height };
 }
 
@@ -123,7 +173,7 @@ export function barRects(
 ): readonly (BarRect | null)[] {
   const { width, gap } = slots(points.length);
   return points.map((point, index) => {
-    const value = finiteOrNull(point.value);
+    const value = placed(point.value, extent.unit ?? 1);
     return value === null ? null : barAt(index * (width + gap), width, value, extent);
   });
 }
@@ -137,11 +187,12 @@ export function secondaryRects(
   extent: BarExtent = barExtent(points),
 ): readonly (BarRect | null)[] {
   const { width, gap } = slots(points.length);
+  const unit = extent.unit ?? 1;
   return points.map((point, index) => {
-    const value = positive(point.secondary);
+    const value = positive(point.secondary, unit);
     if (value === 0) return null;
-    const base = valueY(positive(point.value), extent);
-    const top = valueY(positive(point.value) + value, extent);
+    const base = placedY(positive(point.value, unit), extent);
+    const top = placedY(positive(point.value, unit) + value, extent);
     return { x: index * (width + gap), y: top, width, height: base - top };
   });
 }
@@ -160,9 +211,43 @@ export function groupedBarRects(
   const width = (slot.width - inner * (series.length - 1)) / Math.max(series.length, 1);
   return series.map((one, s) =>
     Array.from({ length: keyCount }, (_, k) => {
-      const value = finiteOrNull(one.values[k]);
+      const value = placed(one.values[k], extent.unit ?? 1);
       const x = k * (slot.width + slot.gap) + s * (width + inner);
       return value === null ? null : barAt(x, width, value, extent);
+    }),
+  );
+}
+
+/**
+ * n series over shared keys in ONE bar per key, each segment on the ones before it: gains stack up
+ * from zero, losses down. `[series][key]`. `null` where there is nothing to draw: a gap, which adds
+ * nothing to what sits above it (the table names it), and a zero, but for a key whose known values
+ * are all zero: that is one stub, on its first series, so it does not read as unknown.
+ */
+export function stackedBarRects(
+  keyCount: number,
+  series: readonly ChartSeries[],
+  extent: BarExtent = stackedExtent(series),
+): readonly (readonly (BarRect | null)[])[] {
+  const { width, gap } = slots(keyCount);
+  const stacks = Array.from({ length: keyCount }, () => ({ up: 0, down: 0 }));
+  // Per key, the series that draws the stub: the first known one, where no known value is a size.
+  const stub = stacks.map((_, k) =>
+    series.some((one) => finiteOrNull(one.values[k]))
+      ? -1
+      : series.findIndex((one) => finiteOrNull(one.values[k]) !== null),
+  );
+  return series.map((one, s) =>
+    stacks.map((stack, k) => {
+      const value = placed(one.values[k], extent.unit ?? 1);
+      const x = k * (width + gap);
+      if (value === null) return null;
+      if (value === 0) return stub[k] === s ? barAt(x, width, 0, extent) : null;
+      const side = value < 0 ? 'down' : 'up';
+      const from = placedY(stack[side], extent);
+      stack[side] += value;
+      const to = placedY(stack[side], extent);
+      return { x, y: Math.min(from, to), width, height: Math.abs(from - to) };
     }),
   );
 }

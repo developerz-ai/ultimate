@@ -141,7 +141,7 @@ describe('unit · health-doc · the brief matches the ordered machine definition
       '--json tagName,isDraft,publishedAt`',
       '--json tagName,isDraft,publishedAt,url`',
     ],
-    ['command suffix', 'git rev-parse origin/main` |', 'git rev-parse origin/main --short` |'],
+    ['command suffix', 'origin refs/heads/main` |', 'origin refs/heads/main --tags` |'],
   ])('rejects command drift: %s', (_name, from, to) => {
     const altered = replaceOnce(brief, from, to);
     expect(() => assertBrief(altered)).toThrow();

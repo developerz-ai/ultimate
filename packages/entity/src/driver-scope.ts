@@ -2,12 +2,12 @@
 // the capability check, the plan a store is handed (soft delete folded in, `select` and `cursor`
 // taken out) and the scope check on every row a store hands back.
 
-import { driverRowOutOfScope, driverUnsupported } from './driver-errors';
+import { driverNoneUnsupported, driverRowOutOfScope, driverUnsupported } from './driver-errors';
 import type { DriverCapability, DriverDefinition, DriverRepo } from './driver-kit-types';
 import { outOfScope, structuralPredicates } from './driver-rows';
 import type { RawFor } from './driver-write-scope';
 import { type EntityCore, SOFT_DELETE_COLUMN } from './entity';
-import { isGroup, orMembers, viaValue } from './predicate-node';
+import { isGroup, isHopOp, orMembers, viaValue } from './predicate-node';
 import type { Tx } from './repo';
 import type { Predicate, QueryPlan } from './tenancy';
 
@@ -35,8 +35,8 @@ const treeOps = (where: readonly Predicate[], found = new Set<string>()): Readon
       // `or` or a `via` under it is.
       if (predicate.op === 'or') found.add('or');
       treeOps(orMembers(predicate), found);
-    } else if (predicate.op === 'via') {
-      found.add('via');
+    } else if (isHopOp(predicate.op)) {
+      found.add(predicate.op);
       treeOps(viaValue(predicate).where, found);
     }
   }
@@ -74,6 +74,9 @@ export const driverScope = <Row>(
       const nodes = treeOps(plan.where);
       if (nodes.has('or')) need(operation, 'predicate:or');
       if (nodes.has('via')) need(operation, 'predicate:via');
+      if (nodes.has('none')) {
+        throw driverNoneUnsupported(definition.name, entity.$name, operation);
+      }
       const hidden =
         entity.$softDelete && !includeDeleted
           ? [{ column: SOFT_DELETE_COLUMN, op: 'is-null' as const }]

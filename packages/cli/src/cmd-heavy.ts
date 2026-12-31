@@ -4,7 +4,6 @@
 
 import { REDACTED } from '@ultimat3/core';
 import { heavySpec } from './cmd-heavy-spec';
-import { heavyStatus } from './cmd-heavy-status';
 import type { CliCommand, CommandContext } from './command';
 import { MissingPositionalError } from './errors';
 import { readIntFlag } from './flag-number';
@@ -186,5 +185,11 @@ async function runKnown(ctx: CommandContext, limitMs: number): Promise<CommandRe
 
 export const heavyCommand: CliCommand = {
   spec: heavySpec,
-  run: (ctx) => (ctx.args.subcommand === 'run' ? runHeavy(ctx) : heavyStatus(ctx)),
+  async run(ctx) {
+    if (ctx.args.subcommand === 'run') return runHeavy(ctx);
+    // Loaded by the one that prints it: `run` stays resident beside the command it holds a place for,
+    // and the status reads the gate's floor, with every package the gate reads behind it.
+    const { heavyStatus } = await import('./cmd-heavy-status');
+    return heavyStatus(ctx);
+  },
 };

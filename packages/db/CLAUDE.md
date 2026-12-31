@@ -14,7 +14,7 @@ Tier 1 — it imports `@ultimat3/core` and nothing else. That placement is load-
 | SQLSTATE | one reader, `sqlState()` (`sqlstate.ts`). Never read `error.code` for a SQLSTATE |
 | Reading a caught value | `renderThrowable()` from core (`checkDb` backs `/readyz`) |
 | Errors | subclass `DbError`; never `throw new Error` in source. A test simulating a database failure throws `dbUnavailable()`; one simulating the caller's body failing throws a bare `Error` on purpose |
-| New code | `bun run new-error-code <CODE> --package db --title '…' --fix '…'` writes `DB_OWNED_ERROR_CODES`, `DB_ERROR_TITLES` and the wiki row; then pin it in `errors.test.ts`. Constructors live where imports allow (`migration-errors.ts`, `invariant-errors.ts`, `drift-errors.ts`, `dump-drift.ts`); `src/index.ts` re-exports all |
+| New code | `bun run new-error-code <CODE> --package db --title '…' --fix '…'` writes `DB_OWNED_ERROR_CODES`, `DB_ERROR_TITLES` and the wiki row; then pin it in `errors.test.ts`. Constructors live where imports allow (`*-errors.ts`, `dump-drift.ts`); `src/index.ts` re-exports all |
 | A value ambient across an `await` | `asyncContext<T>(subject)` from core — never `new AsyncLocalStorage`. Three scopes: `transaction.ts`, `attribution.ts`, `expected-loop.ts` |
 | Exports | explicit in `src/index.ts`; no `export *` |
 | Keyset | `keyset.ts`; SQL `keyset-seek.ts`; null tags `keyset-position.ts` (entity's) |
@@ -58,14 +58,14 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`pool-gauge.ts` derives `db_pool_*` from DEMAND** (`Bun.SQL` publishes no occupancy); `client.ts`
   is the one counter. Full rule: `docs/history/db.md`.
 - **`client.ts` connects, holds the client and the ambient `db()`**, and opens no socket at import;
-  `pool-profile.ts`, `connection-url.ts`, `bun-sql.ts`, `pool-reserve.ts`, `db-health.ts` (`checkDb`),
-  `statement-funnel.ts` (`sendOn`/`runOn`), `copy-in.ts`, `pool-gate.ts`, `pool-sweep.ts`, `pool-retire.ts`,
-  `pool-listeners.ts` and `pool-timer.ts` hold the rest.
+  `pool-*.ts`, `connection-url.ts`, `bun-sql.ts`, `db-health.ts` (`checkDb`), `statement-funnel.ts`
+  (`sendOn`/`runOn`) and `copy-in.ts` hold the rest.
 - **`statement-cancel.ts` cancels a POOLED `select` in flight when the ambient `ctx.signal` aborts** (`57014` on the server; `X_ABORTED`, or the coded reason itself). Never a write, never a pin, never a statement sent after the abort. README.
 - **`prepared-reads.ts`: a framed read in one flush**, always `READ ONLY`, every value bound; any doubt is three messages. Full rule: `docs/history/db.md`.
 - **`pool-gate.ts` is the one count of `max`** (`takeSlot`/`freeSlot`), per pool; a wait past `acquireTimeoutMs` is `X_DB_POOL_EXHAUSTED`. Full rule: `docs/history/db.md`.
 - **`pool-sweep.ts`: an unanswered statement retires the pool**, pooled or pinned; age is ticks that fired, never a clock. Full rule: `docs/history/db.md`.
-- **`pool-pins.ts`: a pin is swept against ITS bound**; after a miss it sends nothing. Same file. **`pool-listeners.ts` holds `client.listen`** and re-dials every session on a retirement, with backoff.
+- **`pool-pins.ts`: a pin is swept against ITS bound**; after a miss it sends nothing. Same file. **`pool-listeners.ts` holds `client.listen`**, re-dialled on a retirement or a lost connection.
+- **`pool-failover.ts`: a write a standby refused (`25006`) replaces the pool**, every 5 s at most; a replica's pool never.
 - **`pooler.ts` owns the pooler**: `postgresClient({ env })` is the one reader; everything after asks `client.pooler`. Never a detection. `pooler.live.test.ts`.
 - **`idleInTransactionMs` is sent beside `statement_timeout`**; a pooler refusing it is `X_DB_POOLER_OPTIONS_REFUSED`. Full rule: `docs/history/db.md`.
 - **`libpq-options.ts` merges the framework's `options` into the operator's**: the framework wins
@@ -89,8 +89,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   allocation; the guard is `subscribed('db.statement')`), a scope not a parameter, innermost pair wins; the funnels stamp it on both settle paths.
   `@ultimat3/entity`'s `postgresRepo` is the one producer.
 - **`statement-shape.ts`**: `statementFingerprint(event)` (`entity.op` when attributed, else collapsed
-  text) and `statementKind(text)` off `statementVerb(text)`. Read by `x dev`'s ledger and
-  `@ultimat3/testing`'s `statements` fixture. It counts nothing.
+  text) and `statementKind(text)` off `statementVerb(text)`. It counts nothing.
 - **`statement-span.ts`**: `withStatementSpan` wraps the send alone — `db.<verb>`, kind `client`,
   core's `SEMCONV` attributes only. **Opened for every statement**, subscriber or not.
 - **`slow-statement-log.ts`** — `db.statement` subscriber; the runtime installs it.
@@ -157,6 +156,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   `X_APPEND_ONLY_TRIGGER_MISSING` (`drift-append-only.ts`).
 - **A foreign key is `alter table … add constraint`** after every table statement (`foreign-key-plan.ts`); a table drop's bucket runs first, children-first (`drop-order.ts`). Full rule: `docs/history/db.md`.
 - **`same-tenant.ts`**: `sameTenant` is `foreignKeysOf`'s composite; `withSameTenantIndexes` opens `generateMigration` and `snapshotOf`, idempotent; `set null (a)` is one spelling. Why: `docs/history/db.md` (2026-11-02).
+- **A replaced unique index takes its foreign keys along** in ONE `do` block (`index-under-key.ts`, `key-swap.ts`): re-added while both stand, a key takes the older.
 - **The deferred step holds keys too** (`concurrent-plan.ts`, phases in `stepStatements`; `down` reversed).
 - **Lifecycle triggers are one list per table** (`generate-triggers.ts`: `declaredTriggers`,
   `triggerPlan`, `recordTriggers`): `history` → `ultimate_history` + `ultimate_history_guard`
@@ -251,8 +251,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   table.
 
 ```bash
-bun test                      # from packages/db
-bun run typecheck
+bun test   # from packages/db
 ```
 
 Gotchas:

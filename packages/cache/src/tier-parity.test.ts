@@ -104,8 +104,9 @@ describe('an oversized value is refused on EVERY bounded rung', () => {
     });
     await expect(refused).rejects.toThrow(CacheTooLargeError);
     await expect(refused).rejects.toMatchObject({ code: 'X_CACHE_TOO_LARGE' });
-    // Refused before any bucket is joined: nothing left behind to bust.
-    expect(client.sent).toEqual([]);
+    // Refused before any bucket is joined: nothing left behind to bust. The generation it was to be
+    // built under is the tag's, and ends on its own lease.
+    expect(client.sent.filter(([, key]) => key?.includes(':g:') !== true)).toEqual([]);
   });
 
   test('the shared tier counts UTF-8 bytes, not UTF-16 code units', async () => {

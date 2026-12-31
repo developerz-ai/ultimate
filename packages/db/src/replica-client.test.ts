@@ -10,6 +10,7 @@ import { canCopyIn } from './copy-in';
 import { driverError } from './errors';
 import { type RecordingClient, recordingClient } from './fake';
 import { reservableOver } from './fake-reservable-fixture';
+import { isExpectedStandby } from './pool-failover';
 import { replicatedClient } from './replica-client';
 import { withReplicaReads } from './replica-scope';
 import { sql } from './sql';
@@ -34,6 +35,19 @@ function fakeClock(): Clock & { advance(ms: number): void } {
     },
   };
 }
+
+describe('which client may be a standby', () => {
+  test('the replica, and not one that is the primary as well: its refused write is a failover', () => {
+    const { primary, replica } = pair();
+    replicatedClient(primary, replica);
+    expect([primary, replica].map(isExpectedStandby)).toEqual([false, true]);
+    replicatedClient(primary, primary);
+    expect(isExpectedStandby(primary)).toBe(false);
+    // Promoted, and paired again as what it is now.
+    replicatedClient(replica, replica);
+    expect(isExpectedStandby(replica)).toBe(false);
+  });
+});
 
 describe('read-your-writes', () => {
   test('a read after a write in the same scope is the primary`s, never the replica`s', async () => {

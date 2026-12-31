@@ -20,7 +20,8 @@
 import type { Logger, SleepClock } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import { authFailed, promptUnanswered, scrapeSessionExpired } from './error-throws';
-import type { ScrapePage } from './page';
+import type { RunPage, ScrapePage } from './page';
+import { asRunPage } from './page-over-target';
 import type { ScrapeSecrets } from './secrets';
 import {
   recordVersion,
@@ -81,13 +82,13 @@ export interface ScrapeAuth<I> {
    * Drives the browser through the login. Runs ONLY when there is no valid session — never on
    * every run, and never as a retry of a refused credential.
    */
-  login(context: AuthContext<I>): Promise<void>;
+  login(context: AuthContext<I> & RunPage): Promise<void>;
   /**
    * The cheap probe: is the restored session still good? Site knowledge, so the author declares
    * it and the framework decides what to do with the answer. Omitted means a restored session is
    * trusted until something else fails.
    */
-  validate?(context: AuthContext<I>): Promise<boolean>;
+  validate?(context: AuthContext<I> & RunPage): Promise<boolean>;
   /** Where sessions live. Omitted means no reuse at all — every run logs in. */
   readonly store?: ScrapeSessionStore | undefined;
   /**
@@ -299,10 +300,10 @@ export interface EnsureAuthInput<I> extends AuthPlanInput<I> {
 export async function ensureAuthenticated<I>(args: EnsureAuthInput<I>): Promise<boolean> {
   const auth = args.auth;
   if (auth === undefined) return false;
-  const context: AuthContext<I> = {
+  const context: AuthContext<I> & RunPage = {
     input: args.input,
     runId: args.runId,
-    page: args.page,
+    page: asRunPage(args.page, 'session'),
     secrets: args.secrets,
     prompt: args.prompt,
   };
@@ -322,7 +323,8 @@ export async function ensureAuthenticated<I>(args: EnsureAuthInput<I>): Promise<
 
 /**
  * After a login: keep what it produced. A 2FA code somebody typed is worth exactly this. Answers
- * the `version` it wrote — the record this run now owns, for a later burn to compare against.
+ * the `version` it wrote — the record this run now owns, for a later burn to compare against — or
+ * `undefined` when it kept nothing.
  */
 export async function persistSession<I>(
   plan: AuthPlanInput<I>,
@@ -331,6 +333,16 @@ export async function persistSession<I>(
   const store = plan.auth?.store;
   if (store === undefined) return undefined;
   const snapshot = await page.session();
+  // Chrome's own error page: what the login led to never loaded, and the site's `localStorage`,
+  // where the token often is, cannot be read from there. Kept without it, the next run would
+  // restore half a login. Not kept, it logs in again. Asked after the read, which waits for the
+  // tab: right after a failed load the address is still the one before it.
+  if (page.url().startsWith('chrome-error:')) {
+    plan.logger.warn('scrape.session.unsaved', {
+      reason: 'the last page of the login never loaded',
+    });
+    return undefined;
+  }
   const version = crypto.randomUUID();
   await store.save({
     ...snapshot,

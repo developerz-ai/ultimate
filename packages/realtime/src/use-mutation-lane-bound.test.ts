@@ -7,12 +7,15 @@ import { rescope } from '@ultimat3/core';
 import { pageHarness, resetPage } from './hooks-fixture';
 import { fakeIndexedDb } from './idb-fake-fixture';
 import { openLocalStore, scopeKey } from './local-store-idb';
+import { standInNavigator } from './navigator-fixture';
 import { OUTBOX_KEY } from './outbox-slot';
 import { localOutbox } from './page-outbox';
 import type { LocalTx } from './record-tx';
 import { LANE_WAIT_MS, type MutatorLike, useMutation } from './use-mutation';
 
 const realFetch = globalThis.fetch;
+/** Undoes this test's stand-in for the browser's `navigator`; nothing, where it made none. */
+let putBack = (): void => undefined;
 
 /** Microtasks only: the IndexedDB fake commits on them, and a fake clock holds every timer. */
 const settle = async (): Promise<void> => {
@@ -28,7 +31,7 @@ afterEach(async () => {
   await settle();
   jest.useRealTimers();
   globalThis.fetch = realFetch;
-  Reflect.deleteProperty(globalThis, 'navigator');
+  putBack();
   resetPage();
   rescope(null);
 });
@@ -83,7 +86,7 @@ describe('the lane never holds a write off the disk', () => {
     expect(posted).toHaveLength(1);
 
     const navigator = { onLine: false };
-    Reflect.set(globalThis, 'navigator', navigator);
+    putBack = standInNavigator(navigator);
     let answered: unknown = 'pending';
     void like({ postId: 'p1', liked: false }).then((output) => {
       answered = output;

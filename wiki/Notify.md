@@ -51,6 +51,13 @@ one in-app row, and a digest holding the first comment. Nothing warns: a repeat 
 enqueue was one. The check to make: a digest whose `group` names everything its `key` names holds one
 event at most.
 
+Two orgs may answer one `key` (`week:52`) when `tenant` names the org: each has its own delivery and its
+own inbox row (`As of 2026-12`). A digest window is the person's, across their orgs: name the org in
+`group` for one each. Each event goes to the address its own run had (`recipient.to`): a window with
+two addresses in it is two deliveries. A ledger or inbox you wrote yourself gets the
+org as `claim.tenant` / `write.tenant`, and has to keep the two apart. Under `tenant: 'none'`, put the
+org in the `key`.
+
 ## The stores
 
 `notifyStores: { ledger, inbox, digest, preferences }` in `export const runtime = { … }` (`apps/<app>/runtime.ts`), installed once by the boot, whole-object replacement (a test: `installNotifyStores` from `@ultimat3/notify/adapter`):
@@ -58,7 +65,7 @@ event at most.
 | Store | Default | Postgres |
 |---|---|---|
 | `ledger` — the delivery claim | in-memory (one process is genuinely deduped) | `postgresDeliveryLedger({ executor, windowMs })` — `windowMs` never shorter than your idempotency window |
-| `preferences` — the gate | allow all | yours: **the gate ships, what it reads never does** — your taxonomy, your quiet hours. One method, `allowsMany({ recipients, notifier, channel, event, ctx })`, asked once per chunk of at most `NOTIFY_CHUNK_SIZE` (500) recipients per channel: answer the ids that may be reached. An omitted id is suppressed on that channel only |
+| `preferences` — the gate | allow all | yours: **the gate ships, what it reads never does** — your taxonomy, your quiet hours. One method, `allowsMany({ recipients, notifier, channel, event, ctx })`, asked once per chunk of at most `NOTIFY_CHUNK_SIZE` (500) recipients per channel: answer the ids that may be reached. An omitted id is suppressed on that channel only. When a digest window closes it is asked once for each event held in it, with that `event` and the `ctx` of its org, as `if` and `unless` are. `ctx.actor` is the worker's, never whoever caused the event: put their id in the `params` |
 | `inbox` | none — `X_NOTIFY_STORE_MISSING` | `postgresInboxStore({ executor })` |
 | `digest` | none — `X_NOTIFY_STORE_MISSING` | `postgresDigestStore({ executor })` — one window per slot across replicas; `memoryDigestStore()` for one process |
 
@@ -116,7 +123,7 @@ export const loginCodeSms = smsChannel<{ code: string }>({
 | prove yours | `behavesLike(smsTransportConformance, () => yours)`; a transport calls `assertSmsNumber(to)` first, and the suite checks it does |
 | the body | the catalog key, rendered in `recipient.locale`, else the app's fallback |
 | the number | `numberOf(recipient)`, default `recipient.to`, E.164. Not E.164 → `X_NOTIFY_SMS_NUMBER_INVALID` (terminal; the number is never in the cause). None → skipped, logged `notify.address_missing` |
-| retries | `smsIdempotencyKey(notifier, key, channel, recipient)` is the same on every attempt |
+| retries | `smsIdempotencyKey(notifier, dedupeKey, channel, recipient)` is the same on every attempt; `dedupeKey` is the event's key and org, or the digest's window. A channel of your own finds it beside `event` |
 
 ## Push
 

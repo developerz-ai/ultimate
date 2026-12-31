@@ -18,7 +18,7 @@ import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { RowUpdate } from './patch-increment';
 import { assertFinitePageSize, DEFAULT_PAGE_SIZE } from './plan';
-import { nodePredicate, type PredicateNode, type ScopedNode } from './predicate-node';
+import { nodePredicate, type PredicateTree, type ScopedNode } from './predicate-node';
 import { settledWhere } from './predicate-screen';
 import { preloaded, type RelatedTables } from './preload';
 import { type PreloadOptions, type PreloadRelation, preloadsWith } from './preload-ceiling';
@@ -89,7 +89,7 @@ export interface ReadBuilder<Row, S extends SealedKeySet = NoSealedKeys>
    * hop's subselect runs under its target's tenant and soft delete as a read of it would. A leaf is
    * `andWhere`'s three arguments as an object; at most `MAX_PREDICATE_DEPTH` levels deep.
    */
-  andWhereNode(node: PredicateNode<Row> | ScopedNode): ReadBuilder<Row, S>;
+  andWhereNode(node: PredicateTree<Row> | ScopedNode): ReadBuilder<Row, S>;
   /**
    * Full-text search over the entity's generated `tsvector` — every `.searchable()` column at
    * once, one GIN index, one predicate. `posts.where({ orgId }).search(input.q).limit(20).page()`.

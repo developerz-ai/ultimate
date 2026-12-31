@@ -178,13 +178,15 @@ export class FakeElement extends EventTarget {
     return at === this.ownerDocument.documentElement;
   }
 
-  /** A `src` script or a stylesheet link inserted into the live document "loads". */
+  /** A `src` script or a stylesheet link inserted into the live document "loads"; one named `stalled` never settles. */
   private loaded(): void {
     if (!this.connected) return;
     if (this.tagName === 'SCRIPT')
       this.ownerDocument.ran.push(this.getAttribute('src') ?? this.text);
     if (this.tagName === 'SCRIPT' || this.tagName === 'LINK') {
-      const failed = (this.getAttribute('src') ?? this.getAttribute('href') ?? '').includes('fail');
+      const from = this.getAttribute('src') ?? this.getAttribute('href') ?? '';
+      if (from.includes('stalled')) return;
+      const failed = from.includes('fail');
       queueMicrotask(() => (failed ? this.onerror?.() : this.onload?.()));
     }
   }

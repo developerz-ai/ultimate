@@ -6,9 +6,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
-import type { AuthAdapter, PasskeyCredential } from './adapter';
+import type { AuthAdapter, AuthSession, PasskeyCredential } from './adapter';
 import { issueApiKey } from './api-keys';
 import { postgresAuthAdapter } from './builtin-adapter';
+import { refusal } from './live-database-fixture';
 import { memoryAuthAdapter } from './memory-adapter';
 import { countUnsealedMfaSecrets, saveTotpSecret } from './mfa-secret';
 import { AUTH_TABLES } from './tables';
@@ -168,6 +169,90 @@ describe.each(ADAPTERS)('%s', (_name, make) => {
     expect(await adapter.replacePasswordHash?.(ADA, 'h1', 'h2')).toBe(true);
     expect(await adapter.replacePasswordHash?.(ADA, 'h1', 'h3')).toBe(false);
     expect((await adapter.findUserById(ADA))?.passwordHash).toBe('h2');
+  });
+
+  test('a second factor is written, codes and all, only over the one that was read', async () => {
+    const adapter = await make();
+    const first = { mfaSecret: 'x1.first', recoveryCodeHashes: ['a', 'b'] };
+    const second = { mfaSecret: 'x1.second', recoveryCodeHashes: ['c'] };
+    const none = { mfaSecret: null, recoveryCodeHashes: [] };
+    await adapter.updateUser(ADA, none);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.other', first)).toBeNull();
+    expect(await adapter.replaceSecondFactor?.(ADA, null, first)).toMatchObject({
+      id: ADA,
+      ...first,
+    });
+    // Read before that write: nothing of it lands, and the codes are still the first one's.
+    expect(await adapter.replaceSecondFactor?.(ADA, null, second)).toBeNull();
+    expect(await adapter.findUserById(ADA)).toMatchObject(first);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.first', second)).toMatchObject(second);
+    expect(await adapter.replaceSecondFactor?.(ADA, 'x1.second', none)).toMatchObject(none);
+    expect(await adapter.replaceSecondFactor?.(crypto.randomUUID(), null, first)).toBeNull();
+  });
+
+  test('and ends every session of the user in the same step, but for the one that goes on', async () => {
+    const adapter = await make();
+    const at = new Date('2026-01-01T00:00:00.000Z');
+    const session = (id: string, userId: string): AuthSession => ({
+      id,
+      userId,
+      tokenHash: `hash-${id}`,
+      createdAt: at,
+      absoluteExpiresAt: new Date('2026-01-31T00:00:00.000Z'),
+      lastSeenAt: at,
+      ip: '203.0.113.1',
+      userAgent: null,
+      mfaSatisfied: false,
+    });
+    const live = async (userId: string) =>
+      (await adapter.listSessions(userId)).map(({ id }) => id).sort();
+    const factor = (name: string) => ({ mfaSecret: name, recoveryCodeHashes: [`${name}-code`] });
+    for (const id of ['mine', 'other']) await adapter.createSession(session(id, ADA));
+    await adapter.createSession(session('hers', GRACE));
+    await adapter.updateUser(ADA, { mfaSecret: null, recoveryCodeHashes: [] });
+
+    const to = { ...session('next', ADA), mfaSatisfied: true };
+    // Not the session of that user, none at all, or not the factor that was read: nothing is written.
+    for (const [expected, from] of [
+      [null, 'hers'],
+      [null, 'gone'],
+      ['x1.other', 'mine'],
+    ] as const) {
+      expect(
+        await adapter.replaceSecondFactor?.(ADA, expected, factor('no'), { from, to }),
+      ).toBeNull();
+    }
+    expect((await adapter.findUserById(ADA))?.mfaSecret).toBeNull();
+    expect([await live(ADA), await live(GRACE)]).toEqual([['mine', 'other'], ['hers']]);
+
+    // Shown in place of a phone, a recovery code has to be there still when it is taken.
+    await adapter.updateUser(ADA, { recoveryCodeHashes: ['held'] });
+    const without = { from: 'mine', to, spends: 'gone' };
+    expect(await adapter.replaceSecondFactor?.(ADA, null, factor('no'), without)).toBeNull();
+    expect(await adapter.findUserById(ADA)).toMatchObject({
+      mfaSecret: null,
+      recoveryCodeHashes: ['held'],
+    });
+    expect(await live(ADA)).toEqual(['mine', 'other']);
+
+    const first = factor('x1.first');
+    // An id somebody else's session has: their row is the primary key's, and stands.
+    const theirs = { from: 'mine', to: { ...to, id: 'hers' } };
+    const taken = Promise.resolve(adapter.replaceSecondFactor?.(ADA, null, first, theirs));
+    expect(await refusal(taken)).toMatch(/^X_(AUTH_WRITE_FAILED|DB_UNIQUE_VIOLATION)$/);
+    expect((await adapter.getSession('hers'))?.userId).toBe(GRACE);
+    expect((await adapter.findUserById(ADA))?.mfaSecret).toBeNull();
+    expect([await live(ADA), await live(GRACE)]).toEqual([['mine', 'other'], ['hers']]);
+    expect(
+      await adapter.replaceSecondFactor?.(ADA, null, first, { from: 'mine', to, spends: 'held' }),
+    ).toMatchObject(first);
+    expect(await live(ADA)).toEqual(['next']);
+    expect(await adapter.getSession('next')).toEqual(to);
+    // With nobody to go on, none does. Somebody else's are no part of it.
+    expect(
+      await adapter.replaceSecondFactor?.(ADA, 'x1.first', factor('x1.second')),
+    ).not.toBeNull();
+    expect([await live(ADA), await live(GRACE)]).toEqual([[], ['hers']]);
   });
 
   test('a patch decided for one org is not written once the account is in another', async () => {

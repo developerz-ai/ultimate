@@ -38,7 +38,11 @@ export interface CdpShotDriverOptions {
   readonly dialScreen?: Omit<DialScreen, 'owns'> | undefined;
   /** Test seams: the two ways a connection comes to exist, so no test needs a browser. */
   readonly launch?:
-    | ((executable: string, timeoutMs: number) => Promise<LaunchedBrowser>)
+    | ((
+        executable: string,
+        timeoutMs: number,
+        onlyHosts: readonly string[],
+      ) => Promise<LaunchedBrowser>)
     | undefined;
   readonly connect?: ((endpoint: string, timeoutMs: number) => Promise<CdpConnection>) | undefined;
   readonly fetchJson?: ((url: string, timeoutMs: number) => Promise<unknown>) | undefined;
@@ -87,7 +91,9 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
   const viewport = options.viewport ?? DEFAULT_SHOT_VIEWPORT;
   const launch =
     options.launch ??
-    ((executable: string, timeoutMs: number) => launchChrome({ executable, timeoutMs }));
+    // The browser's own resolver holds the list too: interception never sees a WebSocket.
+    ((executable: string, timeoutMs: number, onlyHosts: readonly string[]) =>
+      launchChrome({ executable, timeoutMs, onlyHosts }));
   const connect =
     options.connect ??
     ((endpoint: string, timeoutMs: number) => cdpConnect({ endpoint, timeoutMs }));
@@ -95,6 +101,7 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
   /** The browser half of a session: its connection, and how to end it. */
   const browser = async (
     timeoutMs: number,
+    onlyHosts: readonly string[],
   ): Promise<{ connection: CdpConnection; end: () => Promise<void> }> => {
     if (options.cdpUrl !== undefined) {
       const endpoint = await socketUrl(
@@ -116,7 +123,7 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
     if (options.executablePath === undefined) {
       throw new CdpBrowserMissingError({ tried: CHROME_CANDIDATES });
     }
-    const launched = await launch(options.executablePath, timeoutMs);
+    const launched = await launch(options.executablePath, timeoutMs, onlyHosts);
     // Awaited by `close` below: `x shot` exits right after its last picture, and a reap still
     // running then is a Chrome child left behind and a profile directory it re-creates.
     return { connection: launched.connection, end: () => launched.close() };
@@ -125,7 +132,7 @@ export function cdpShotDriver(options: CdpShotDriverOptions): ShotDriver {
   return {
     name: CDP_SHOT_DRIVER,
     async open(init: ShotSessionInit): Promise<ShotSession> {
-      const { connection, end } = await browser(init.timeoutMs);
+      const { connection, end } = await browser(init.timeoutMs, init.rules.allowHosts);
       let closed = false;
       let stopWatch: () => void = () => undefined;
       const close = async (): Promise<void> => {

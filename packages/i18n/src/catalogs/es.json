@@ -90,6 +90,19 @@
     "outOfRange": "Introduce un valor entre {min} y {max}",
     "mismatch": "Los valores no coinciden"
   },
+  "money": {
+    "refused": {
+      "notText": "Escribe el importe como texto.",
+      "noDigits": "Este importe no tiene ninguna cifra.",
+      "unexpectedMark": "“{mark}” no forma parte de un importe aquí.",
+      "repeatedDecimalMark": "“{mark}” aparece dos veces. Va una sola vez, antes de los decimales.",
+      "groupAfterDecimalMark": "“{mark}” separa los miles y no puede ir después del separador decimal.",
+      "misplacedGroupMark": "“{mark}” separa los miles y no está donde acaban los miles.",
+      "secondSign": "“{mark}” es un signo de más: los paréntesis ya hacen negativo este importe.",
+      "tooManyDecimals": "Cifras después del separador decimal: {digits}. El máximo para este importe en {currency}: {places}.",
+      "tooLarge": "Este importe es demasiado grande."
+    }
+  },
   "auth": {
     "signIn": {
       "title": "Iniciar sesión",
@@ -237,6 +250,7 @@
       "row-missing": "Ninguna fila tiene ese id.",
       "secret-required": "Hace falta un valor: esta columna está sellada y no tiene valor por defecto.",
       "action-not-applicable": "Esta acción no se aplica a la fila en su estado actual.",
+      "amount-minor-units": "Este importe llegó en unidades mínimas, como lo envía un formulario abierto antes de una actualización, y no es un número entero de ellas. No se guardó nada: escríbelo como lo muestra ahora esta casilla, por ejemplo {sample}.",
       "row-out-of-scope": "Con este cambio la fila quedaría fuera de las que esta cuenta puede ver.",
       "batch-not-offered": "Esta acción no se ejecuta sobre una selección de filas.",
       "row-changed": "Alguien cambió esta fila después de que la abrieras. Tus valores se conservan sobre la fila actual: revísalos y guarda de nuevo."

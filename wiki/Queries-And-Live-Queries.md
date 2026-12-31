@@ -305,8 +305,15 @@ environment (`packages/query/src/live-collation.ts`).
 | append `.collate('C')` to the `text()` column's existing declaration — `name: text({ max: 40 })` becomes `name: text({ max: 40 }).collate('C')`, its bound and modifiers kept — then `x db gen "<table> name collate C"` | an in-place `alter column … collate "C"`; every read of that column orders by code point, not only the live one ([Code-point collation](Entities-And-Migrations#code-point-collation)) |
 | order the live read by a key the entity already declares that both readers order alike — a timestamp, a number, a uuid, or a `collate('C')` text: `.orderBy('postedAt')`. The refusal names the best one the entity has, or, when it has none, says to declare one (`createdAt: timestamp().defaultNow()`) | none when reusing a declared key. A new key on a stored entity needs a migration. The text column can still be filtered on. The only fix for `enumerated()`, `url()`, `tz()`, `locale()`: they have no `.collate()` |
 
-Not warned: a relation no entity declares (it has no kinds), and a text primary key reached only as
+Not refused: a relation no entity declares (it has no kinds), and a text primary key reached only as
 the automatic `id` tiebreak.
+
+**A text range is said, not refused**, `As of 33.5`. `gt`, `gte`, `lt` and `lte` on such a column, in a live
+query's `sql` or in the `scoped()` policy it is read under, have the same two orders: `name > 'B'` leaves
+`apple` out in Postgres and takes it in on a live change. A changed row can then be shown to a subscriber
+the next read leaves it out for. The process logs `query.live.range_collation` once per query and column,
+with the edit: the same `.collate('C')`, or `eq` and `in`, which both read alike. Fix one in a policy first:
+there it decides who sees the row. A refusal is planned for the next major.
 
 A page is served `order by <declared keys>, "id" asc`, and so is a live window — `As of 2026-08`,
 the initial window, the matcher's patch positions and the read a reconnect falls back to are one
@@ -503,7 +510,7 @@ Fifty *counts* collapse neither way — one `count()` per row is fifty different
 | on a miss, with `DATABASE_REPLICA_URL` set and a tag declared | the **primary**, once per miss | the entry is kept until its tag is busted: a standby still replaying that write would refill it with the old row |
 | on a miss, with `ttlMs` and no tag | the replica | it promises its `ttlMs` and nothing else |
 | on a miss, after the request already read those rows | the page it preloaded, while no process has busted the tag since; else the database again, as for what it read by itself (its memo) | they may be from before the bust that emptied the entry, and what is stored is served to everyone |
-| inside another cached query | the tier every process shares, then the database; with no such tier, this process's own | its own copy, or the request's, may be from before a bust it has not heard of, and the outer entry would serve that to everyone (`As of 2026-12`) |
+| inside another cached query | the tier every process shares, then the database; with no such tier, this process's own | its own copy, or the request's, may be from before a bust it has not heard of, and the outer entry would serve that to everyone (`As of 2026-12`). An entry in the shared tier that a bust has already begun to clear is a miss (`As of 33.5`) |
 
 Inside a transaction a cached query costs a statement: when the cached answer is good enough, read it
 before the transaction opens. With a replica, the primary serves the misses of tagged queries, one

@@ -27,7 +27,7 @@ export const MAX_GROUPS = 1000;
  * key no caller can look up again — the result would be a map that only ever answers `undefined`.
  * `money` is two physical columns, which is not one value to group by at all.
  */
-const GROUPABLE: ReadonlySet<ColumnKind> = new Set<ColumnKind>([
+export const GROUPABLE_KINDS: ReadonlySet<ColumnKind> = new Set<ColumnKind>([
   'uuid',
   'text',
   'char',
@@ -38,7 +38,7 @@ const GROUPABLE: ReadonlySet<ColumnKind> = new Set<ColumnKind>([
 
 const groupableColumns = <Row>(entity: EntityCore<Row>): readonly string[] =>
   Object.entries(entity.$columns)
-    .filter(([, column]) => GROUPABLE.has(column.$meta.kind))
+    .filter(([, column]) => GROUPABLE_KINDS.has(column.$meta.kind))
     .map(([property]) => property);
 
 /**
@@ -99,7 +99,7 @@ export const groupColumnOf = <Row>(
       `no column "${property}" on ${entity.$name} — pick from: ${Object.keys(entity.$columns).join(', ')}`,
     );
   }
-  if (!GROUPABLE.has(column.$meta.kind)) {
+  if (!GROUPABLE_KINDS.has(column.$meta.kind)) {
     throw notGroupable(
       entity,
       operation,
@@ -123,7 +123,11 @@ export const groupValue = (column: AnyColumn, value: unknown): unknown =>
  * Ties: numbers and bigints numerically, everything else by its text, `null` last. Numeric by the
  * column's KIND: a `bigint()` value is decimal text, and compared as text 10 came before 9.
  */
-const byValue = (kind: ColumnKind | undefined, left: unknown, right: unknown): number => {
+export const byGroupValue = (
+  kind: ColumnKind | undefined,
+  left: unknown,
+  right: unknown,
+): number => {
   if (left === null) return right === null ? 0 : 1;
   if (right === null) return -1;
   const numeric = numericOrder(kind !== undefined && DECIMAL_TEXT.has(kind), left, right);
@@ -149,6 +153,6 @@ export const countsFrom = <Row>(
   if (groups.length > MAX_GROUPS) throw tooManyGroups(entity, operation, property);
   const kind = columnFor(entity.$columns, property)?.$meta.kind;
   return new Map(
-    [...groups].sort((left, right) => right[1] - left[1] || byValue(kind, left[0], right[0])),
+    [...groups].sort((left, right) => right[1] - left[1] || byGroupValue(kind, left[0], right[0])),
   );
 };

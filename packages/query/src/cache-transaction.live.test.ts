@@ -49,6 +49,13 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
     await client.execute(raw(`insert into ${TABLE} values ('pro', 10)`));
   });
 
+  // The savepoint case COMMITS 20 and leaves it cached: run first, it was the price the other one
+  // read back, and its cold pass was a warm one. Each starts at 10, with nothing held.
+  beforeEach(async () => {
+    await client.execute(raw(`update ${TABLE} set price = 10 where id = 'pro'`));
+    await invalidateTags([tag('plan')]);
+  });
+
   afterAll(async () => {
     setDbClient(undefined);
     await client.execute(raw(`drop table if exists ${TABLE}`));

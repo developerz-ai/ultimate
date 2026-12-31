@@ -39,11 +39,18 @@ Tier 1. Tagged caching + THE invalidation graph.
 - **The Redis tier keeps a second fence, for the FLEET** (`CacheTier.fence`, `tier-fence.ts`,
   `redis-fence.ts`): a bust `SET`s a leased generation BEFORE it reads its buckets; `stack.read`
   samples before `load()` and asks AFTER the tier's `set`. `busted` withdraws the whole fill,
-  `unprovable` (Redis unreachable, past `FENCE_PROOF_WINDOW_MS`, an unsampled joiner tag) skips
-  that tier only. Plain `SET`/`GET`, never a script — so `redis-fence.test.ts` proves it on the
-  fake. Tags only; `drop`/`write` by key still fence one process. **`stack.write` takes both fences
-  itself** (`write-race.test.ts`): `fill` re-asks after the LAST rung, and awaits the fleet sample only at
-  the tier that has one.
+  `unprovable` (Redis unreachable, a generation lost, an unsampled joiner tag) skips
+  that tier only. `redis-fence.test.ts` proves it on the fake. Tags only; `drop`/`write` by key still
+  fence one process. **`stack.write` takes both fences itself** (`write-race.test.ts`): `fill` re-asks
+  after the LAST rung, and awaits the fleet sample only at the tier that has one.
+- **An entry is a hit only while every generation of ITS tags is there and the same** (`g`, `since`,
+  `redis-fence.ts`). A fill begins the ones that are missing (`openGenerations`), a bust replaces them
+  first, an entity's in ONE script and several entities' TWICE: moved one after the other, once, either
+  order let a fill keep old rows under a new stamp. One that is gone is a miss. So no sweep, delete or
+  lease is needed for it to hold: those are memory, and what a 33.4 pod reads. All of them are asked, beside the `GET`; never one for the others.
+  `g` is by KEY, never recomputed from `t`: `parseTag` reads `shop:post` as a row. `set`
+  with no `fence` samples as of now, never for a fence whose sample was refused.
+  `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.
 - **A refused `set` in `fill` is followed by a `del` in that tier.** `LruCache.set` called
   directly still leaves the entry it refused to replace.
 - One graph. `graph.ts` exports functions over module state and **no constructor**; no second registry.
@@ -130,7 +137,7 @@ Tier 1. Tagged caching + THE invalidation graph.
   new mark. A built-in no tag carries (`Error`, `RegExp`) warns once per kind (`cache.value.lossy`).
 - **`CacheTier.set` REJECTS, never throws synchronously** — `lruTier`/`memoTier` are
   `async` for that alone.
-- **A bust has no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset
+- **A bust deletes with no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset
   cursor: a concurrent prune of a read tie group, or a re-write re-scoring a read tie member, shifts
   an offset past live keys. `ZSCAN` returns every member present for the whole scan (the fake's
   `ZSCAN` keeps exactly that guarantee and nothing stronger). **Sweep BEFORE delete** (`As of
@@ -141,14 +148,14 @@ Tier 1. Tagged caching + THE invalidation graph.
   (`roundTrips` in the fixture counts them).
 - **A `set` joins its buckets BEFORE it writes the value, and re-checks membership after**; only a
   literal `null` from `ZSCORE` counts as busted-in-the-air (`lostMembership`).
-- **Every command the tier sends names ONE key** (the lease `EVAL` included), and bucket keys carry
-  a `{entity}` hash tag — slot-local on Redis Cluster and Dragonfly by construction.
-- **Every tag set carries a lease that only grows** — `REDIS_TAG_LEASE_SCRIPT`, the tier's one
-  script (`GT` alone leaves a fresh bucket immortal).
+- **Every command names ONE key, or one entity's generations** (`MGET`, `EVAL`); buckets and
+  generations carry a `{entity}` hash tag — slot-local on Redis Cluster and Dragonfly by construction.
+- **Every tag set carries a lease that only grows** — `REDIS_TAG_LEASE_SCRIPT`, a script
+  (`GT` alone leaves a fresh bucket immortal).
 - **`redisTier({ maxValueBytes })`, default 1 MiB of encoded UTF-8, is `X_CACHE_TOO_LARGE`** —
   checked after encoding, before any bucket is joined; the LRU's `maxBytes`, on the shared rung.
 - **The fake holds plain commands as state and never runs Lua** (`redis-fake-fixture.ts`): values,
-  sorted sets, `UNLINK`. An `EVAL` other than the lease script throws. Every claim about what a
+  sorted sets, `UNLINK`. An `EVAL` other than the tier's two scripts throws. Every claim about what a
   script DOES belongs in `redis.live.test.ts`.
 - **The build is in the VALUE key only** (`valueKeyOf`; `APP_VERSION`, then `+` the `BUILD_ID` as booted,
   whichever there are), the tag buckets, index and fence are every build's (`namespaceFor`, always
@@ -217,7 +224,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `fence.ts` | the invalidation fence a fill (here or in `query`) checks before it publishes |
 | `tier-leading.ts` | which fence each in-flight load holds, and whether a reader may join it |
 | `tier-fence.ts` | `TierFence`/`FenceVerdict`, and how a fill samples and asks a shared tier's fence |
-| `redis-fence.ts` | the leased generation keys a bust writes and a fill watches |
+| `redis-fence.ts` | the leased generation keys a fill begins and a bust replaces, and whether an entry still stands by its own |
 | `redis-buckets.ts` | the tag → keys sorted-set layout: join + prune + lease, paged read, `UNLINK`, sweep |
 | `set-options.ts` | how two callers' `CacheSetOptions` combine, and the `null`-load TTL |
 | `tier-failures.ts` | `bestEffort()`, and the `cache.tier_failure` event for each refusal it absorbs |
@@ -227,7 +234,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `memo-per-request.ts` | `memoPerRequest(fn, key)`: the same store for a plain function; straight through outside a ctx; `.forget(...args)` drops one entry and its bytes |
 | `approx-bytes.ts` | `approxBytes`: a held value's cost from a bounded sample (8 elements, 32 members, depth 6, 512 nodes) — the memo charges every query read, so never a serialisation |
 | `byte-length.ts` | `utf8ByteLength`: UTF-8 length counted off code units, no `TextEncoder` copy |
-| `lru.ts` | byte-budgeted LRU (linked list + map + tag index) |
+| `lru.ts` | byte-budgeted LRU (linked list + map + tag index); the bookkeeping per entry and tag has the budget again, 1 MiB at least (`overheadOf`), or a million `null`s were 64 MiB on paper and 1 GiB of process |
 | `value-codec.ts` | the one value encoding every tier stores and decodes |
 | `redis.ts` | the shared tier over core's `redisClient()` (`@ultimat3/core/redis`, never `Bun.redis`), the build in each value's key, the value budget, the write/bust order |
 | `redis-pubsub.ts` | `redisPubSub`/`redisPubSubAt`: invalidations between replicas over Redis pub/sub, resubscribe on every connect, each command bounded, a refused resubscribe retried on a backoff |

@@ -81,6 +81,13 @@ permissions:
   contents: read
 
 env:
+  # A fetch that moves under 50 kB/s for 20 s is given up on, and `actions/checkout` asks again. git
+  # waits for ever by default: one run in ten had a job stand 81 to 449 s in a silent fetch, where a
+  # checkout takes 3 to 6 (220 runs, 2026-12-22 to 29). The commit is 35 MB, so at that speed no job
+  # here would end in its time either. The same in every workflow that checks out
+  # (`scripts/ci-workflow-stalled-fetch.test.ts`).
+  GIT_HTTP_LOW_SPEED_LIMIT: '50000'
+  GIT_HTTP_LOW_SPEED_TIME: '20'
   # Deterministic tests: frozen clock, seeded RNG, sealed network (scripts/test-setup.ts).
   ULTIMATE_TEST_SEED: '20260101'
   # A browser IS present on `ubuntu-latest`, so an e2e suite that skips for want of one here is a
@@ -400,7 +407,7 @@ jobs:
   #   unit-N    `unit`, `contract`, `job`: ~1,150 s of four-core work, ~164 s on each of seven. A
   #             shard is dealt on the COMMITTED per-file wall ms its row names (`timings`;
   #             `--shard i/n --timings <it>`): every file, heaviest first (ties by path), to the
-  #             lightest shard so far; a file the weights do not know costs their median. A pure
+  #             lightest shard so far; a file the weights do not know costs their mean. A pure
   #             function of (sorted files, weights, n), so 2/7 is the same files on every runner
   #             and locally with the same flags. Runners differ more than shards do, by up to a
   #             third off the mean, so the count is sized for the slowest runner of seven. Refresh
@@ -1814,7 +1821,7 @@ jobs:
           age=$(($(date +%s) - $(date -d "$measured" +%s)))
           echo "scripts/lib/ci/test-weights.json was measured $((age / 86400)) d $((age % 86400 / 3600)) h ago"
           if [ "$age" -gt $((21 * 86400)) ]; then
-            echo "::error title=Test weights are over 21 days old::The shards are dealt on what the test files took then, and every file since weighs the median. fix: for run in \$(gh run list -R developerz-ai/ultimate -w ci.yml -b main -s success -L 20 --json databaseId --jq '.[].databaseId'); do gh run download \"\$run\" -R developerz-ai/ultimate -p 'verify-part-unit-*' -p 'test-timings-*' -D \".x/ci-run/\$run\"; done; bun run scripts/test-weights.ts .x/ci-run/*   # a run that reused a pull request's has no parts and is passed over; then UNIT_SECONDS (scripts/lib/coverage-schedule.ts) from the same runs' packages logs"
+            echo "::error title=Test weights are over 21 days old::The shards are dealt on what the test files took then, and every file since weighs their mean. fix: for run in \$(gh run list -R developerz-ai/ultimate -w ci.yml -b main -s success -L 20 --json databaseId --jq '.[].databaseId'); do gh run download \"\$run\" -R developerz-ai/ultimate -p 'verify-part-unit-*' -p 'test-timings-*' -D \".x/ci-run/\$run\"; done; bun run scripts/test-weights.ts .x/ci-run/*   # a run that reused a pull request's has no parts and is passed over; then UNIT_SECONDS (scripts/lib/coverage-schedule.ts) from the same runs' packages logs"
             exit 1
           fi
 

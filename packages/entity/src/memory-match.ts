@@ -26,7 +26,7 @@ import { likeMatches } from './like';
 import { type InList, inListOf, type PassLists } from './memory-in-list';
 import { DECIMAL_TEXT, numericOrder } from './numeric-compare';
 import { operatorUnknown } from './operator';
-import { orMembers, predicateNodeInvalid } from './predicate-node';
+import { isHop, orMembers, predicateNodeInvalid } from './predicate-node';
 import { operandFor } from './predicate-operand';
 import type { Predicate } from './tenancy';
 import { isTextContains, textContainsMatches } from './text-contains';
@@ -209,9 +209,28 @@ const operandOf = <Row>(
   return read;
 };
 
+/** A `none` hop the memory driver has answered: the `in` a row must NOT hold (`memory-via.ts`). */
+class AnsweredNone {
+  constructor(readonly found: Predicate) {}
+}
+
+export const answeredNone = (found: Predicate): Predicate => ({
+  column: found.column,
+  op: 'none',
+  value: new AnsweredNone(found),
+});
+
+const noneOf = (asked: Predicate): Predicate | undefined =>
+  asked.value instanceof AnsweredNone ? asked.value.found : undefined;
+
 const readOperands = <Row>(entity: EntityCore<Row>, asked: Predicate, pass: Pass): void => {
   // Neither has an operand to read: a search is refused by the first row, a hop is answered before.
   if (asked.op === 'matches' || asked.op === 'via') return;
+  if (asked.op === 'none') {
+    const found = noneOf(asked);
+    if (found !== undefined) readOperands(entity, found, pass);
+    return;
+  }
   if (asked.op === 'or' || asked.op === 'and') {
     for (const member of orMembers(asked)) readOperands(entity, member, pass);
     return;
@@ -253,8 +272,14 @@ const judged = <Row>(
   }
   // A hop needs the target's rows, which one row does not carry: the memory driver resolves it to
   // an `in` list first (`memory-via.ts`), and a store held in process cannot answer one at all.
-  if (asked.op === 'via') {
-    throw predicateNodeInvalid(entity.$name, 'a via hop cannot be judged row by row in process');
+  // Answered first, a `none` is the `in` its row must not hold — and a NULL is in no list.
+  const found = noneOf(asked);
+  if (found !== undefined) return !judged(entity, row, found, pass);
+  if (isHop(asked)) {
+    throw predicateNodeInvalid(
+      entity.$name,
+      `a ${asked.op} hop cannot be judged row by row in process`,
+    );
   }
   // The column's declared kind, resolved once — `price.minor` included, which is the path a money
   // predicate and a money sort key both name.

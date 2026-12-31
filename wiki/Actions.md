@@ -417,7 +417,7 @@ export const load = async () => {
 | `null` on a `static` or `isr` page, and the server log says so (`action.form-key.shared-document`) | one document for every visitor. The form works, unprotected; make the page `ssr`. Never bake a row id into such a page instead: every visitor would send the same one |
 | leave the key out of a form a person sends twice on purpose from one page ("+1", "add another") | the same content within 10 seconds is a copy, and writes nothing |
 | **upgrade in one deploy, add the field in the next** | a pod still on the release before refuses the hidden field as undeclared (`X_INPUT_INVALID`), and the visitor cannot see why. The same after a rollback |
-| not covered: an answer that sets a cookie or a header of its own (sign-in, sign-up, sign-out), a `download`, a landing on another origin | landing there again would not say all the first answer said. The copy waits its turn, then runs. For a sign-up, a unique column is still what refuses the second |
+| not covered: an answer that sets a cookie or a header of its own (sign-in, sign-up, sign-out), a `download`, a landing on another origin | landing there again would not say all the first answer said. The copy waits its turn, then runs. For a sign-up, a unique column is still what refuses the second. Where the first renewed the session (an accepted invite), the copy finds it over and the person is signed out: [Known Gaps](Known-Gaps) |
 | not covered either: a landing with a `#fragment`, a query member named as a credential or a signature (`token`, `x-sig`), at any depth (`?next=/reset?token=…`) | the address rests in `x_idempotency` for a day. A secret in the PATH (`/reset/abc`) or under an innocent name (`?code=abc`) is not recognised, and does rest there: do not land on one |
 | a copy writes no `audit` record and spends no rate limit or meter | nothing was attempted. At most 4 copies of one post wait in a process; the rest run as if they had no key, so a flood meets the limit |
 | several web processes: nothing to do with a database | the boot installs the Postgres store whatever `configureIdempotency` says. `configureIdempotency({ scope: 'shared' })` makes a boot without one an error (`X_IDEMPOTENCY_NOT_SHARED`); `x new` leaves it as a comment in `apps/web/server.ts`. With no database each process keeps its own records, and a copy that reaches another one runs |
@@ -633,7 +633,7 @@ export const likePost = mutator({
 | `X_IDEMPOTENCY_CONFLICT` | key reused with a different payload, or still in flight: the problem document's `meta.reason` says `payload-mismatch` or `in-flight` | send a fresh `Idempotency-Key`, or retry after the first settles |
 | `X_IDEMPOTENT_REPLAY_REDACTED` | a replay of an answer whose secret-named field (`isRedactedKey`, or a `Secret`) was stored as `[redacted]` — the first call ran, its answer is not kept in plaintext (409) | read the effect with a query; a new `Idempotency-Key` runs the call again |
 | `X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE` | a keyed handler's answer holds a value JSON has no form for (a `bigint`), so no retry could replay it. The handler ran, and a retry replays this refusal | return JSON from `handle`: `String(id)` for a `bigint`, then send a fresh `Idempotency-Key` |
-| `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key` |
+| `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key`. A check that may refuse before anything is done goes in [`idempotencyRelease`](#retry-a-pre-effect-refusal), which frees the key |
 | `X_IDEMPOTENCY_RESERVATION_LOST` | an idempotent action inside a transaction outlived the request deadline and a retry took its key; its transaction rolls back (409) | resend with the same `Idempotency-Key` |
 | `X_ACTION_ERRORS_INVALID` | an `errors:` entry is not `X_SCREAMING_SNAKE`, has no registered 4xx status, or repeats | `defineError({ code, status })` first and import it, then list it once |
 | `X_ERROR_UNDECLARED` | a test or dev run threw a 4xx code outside `errors:`, or `.contract()`'s scan found one | add `'<CODE>'` to `errors:`, or stop throwing it there |
@@ -671,6 +671,36 @@ export const PostNotFound = defineError<string>({
 
 A code with no status answers 500 and hides its cause from the caller; `offSocket: true` declares a
 code no response carries. `guards/error-declared.ts` refuses a handwritten `UltimateError` subclass.
+
+### A refusal on purpose: `routineRefusal()`
+
+A breaker is open, a partner is closed for an hour: the write is refused before anything was done, and
+the caller is told when to come back. Say so where you throw it. `As of 33.5`.
+
+```ts
+import { defineError } from '@ultimat3/core/page';
+import { routineRefusal } from '@ultimat3/http';
+
+const PartnerClosed = defineError<{ readonly retryAfterSeconds: number }>({
+  code: 'X_PARTNER_CLOSED',
+  title: 'the partner takes nothing right now',
+  status: 503,
+  cause: 'the breaker for this partner is open, so nothing was sent',
+  fix: 'send the request again after Retry-After',
+  meta: ({ retryAfterSeconds }) => ({ retryAfterSeconds }),
+});
+
+// in handle:
+throw routineRefusal(new PartnerClosed({ retryAfterSeconds: 30 }));
+```
+
+| A 503 with `meta.retryAfterSeconds` | As thrown | Through `routineRefusal()` |
+|---|---|---|
+| answer | 503 and `Retry-After: 30` | the same |
+| log line | `error` | `warn` |
+| error monitor | one event | the same |
+
+With no `retryAfterSeconds`, or with any other 5xx, the mark changes nothing.
 
 ### Declared refusals (`errors:`)
 

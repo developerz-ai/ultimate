@@ -7,8 +7,12 @@
 // logger. The third is not, because pixels cannot be redacted after the fact.
 
 import type { Secret } from '@ultimat3/core';
-import { escapeHtml, renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
+import { renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
+import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
+import { cutAt } from './rings';
+import type { Needle } from './secret-spellings';
+import { needlesOf, stretchesOf } from './secret-spellings';
 
 export interface ScrapeSecrets {
   readonly names: readonly string[];
@@ -96,56 +100,6 @@ export const SECRET_PLACEHOLDER = '[redacted]';
 export const MIN_REDACTABLE_LENGTH = 4;
 
 /**
- * The SUBSET a serialiser escaped, each character spelt by core's one table — a page escapes fewer
- * characters than `escapeHtml` does (a browser's text serialiser leaves quotes alone), so the
- * spelling is the table applied to that serialiser's set, never a second table.
- */
-const escapeOnly = (value: string, chars: RegExp): string => value.replace(chars, escapeHtml);
-
-/**
- * Every spelling a page or a URL writes one value in. The raw value alone missed the case
- * `safeNetwork` exists for: a password in a query string arrives percent-encoded, or form-encoded
- * (`+` for a space, `'` and `(` escaped), and a server-rendered page writes it HTML-escaped — as
- * text (`&amp; &lt; &gt;`, what a browser's serialiser emits), as an attribute (`&amp; &quot;`),
- * or through a template that escapes all five (`&#39;` or `&#x27;` for the apostrophe).
- * Each spelling is at least as long as the value, so the length floor is decided on the value.
- */
-function spellingsOf(value: string): readonly string[] {
-  const text = escapeOnly(value, /[&<>]/g);
-  const attribute = escapeOnly(value, /[&"]/g);
-  const full = escapeOnly(value, /[&<>"]/g);
-  return [
-    value,
-    encodeURIComponent(value),
-    new URLSearchParams([['', value]]).toString().slice(1),
-    text,
-    attribute,
-    full.replaceAll("'", '&#39;'),
-    full.replaceAll("'", '&#x27;'),
-  ];
-}
-
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\/]/g;
-
-/**
- * One spelling as a pattern: literal throughout, except that the hex digits of a `%XX` escape
- * match in either case — `%2F` and `%2f` are the same byte, and clients emit both. The value's own
- * letters stay case-sensitive: `Hunter2` is not `hunter2`.
- */
-const spellingPattern = (spelling: string): RegExp =>
-  new RegExp(
-    spelling
-      .split(/(%[0-9A-Fa-f]{2})/)
-      .map((part, index) =>
-        index % 2 === 1
-          ? part.replace(/[A-Fa-f]/g, (digit) => `[${digit.toUpperCase()}${digit.toLowerCase()}]`)
-          : part.replace(REGEX_SPECIAL, '\\$&'),
-      )
-      .join(''),
-    'g',
-  );
-
-/**
  * Redaction BY VALUE, over the text this package hands back or persists. Name-based redaction only
  * catches a secret travelling under a name somebody remembered to list, and a password pasted into
  * a query string travels under none.
@@ -156,28 +110,50 @@ const spellingPattern = (spelling: string): RegExp =>
  * because the body is gone by the time anything else could. Three of those had NO caller until
  * 2026-08-24 while this header claimed all four.
  *
- * What is still NOT redacted, stated rather than implied: a URL in any other error's `cause` or
- * `meta` (`X_SCRAPE_HOST_BLOCKED`, `X_SCRAPE_FIXTURE_MISSING`), a value shorter than
+ * The error a run ends with is redacted where it leaves the run (`safe-failure.ts`). What is still
+ * NOT, stated rather than implied: an error the body caught and wrote down itself, a value shorter than
  * `MIN_REDACTABLE_LENGTH`, and pixels — which is why a secret TAINTS the page and captures are
  * refused outright.
  *
- * Every spelling of every value (`spellingsOf`), longest first, so a secret that contains another
- * one does not leave its tail behind.
+ * However a value is written (`secret-spellings.ts`), each looked for in the text as it was: a
+ * secret that contains another one, or begins inside it, does not leave its tail behind.
  */
 export function redactSecrets(text: string, secrets: ScrapeSecrets | undefined): string {
-  if (secrets === undefined) return text;
-  const learned = concealed.get(secrets);
-  if (secrets.names.length === 0 && (learned === undefined || learned.size === 0)) return text;
-  const values = [
-    ...new Set(
-      [...secrets.names.map((name) => revealSecret(secrets.get(name))), ...(learned ?? [])]
-        .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
-        .flatMap(spellingsOf),
-    ),
-  ].sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const value of values) out = out.replace(spellingPattern(value), SECRET_PLACEHOLDER);
-  return out;
+  return redactorOf(secrets)?.(text) ?? text;
+}
+
+/** `redactSecrets` for many texts of one bag, or nothing when that bag has no value to redact. */
+export function redactorOf(
+  secrets: ScrapeSecrets | undefined,
+): ((text: string) => string) | undefined {
+  if (secrets === undefined) return undefined;
+  const values = secrets.names.map((name) => revealSecret(secrets.get(name)));
+  const needles = [...new Set([...values, ...(concealed.get(secrets) ?? [])])]
+    .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
+    .flatMap((value) => needlesOf(value, MIN_REDACTABLE_LENGTH));
+  return needles.length === 0 ? undefined : (text) => replaced(text, needles);
+}
+
+/**
+ * `text` with one placeholder for each stretch the values cover, those that overlap taken as one.
+ * All are found before any is replaced: replaced one after another, the first hid the rest of a
+ * longer one. A text held to its cap may have been cut THROUGH a value, and what is left of it is no
+ * whole value to look for: so the beginning of one, at the cut, goes as well. The mark of a cut is
+ * looked through too: a page may write one itself.
+ */
+function replaced(text: string, needles: readonly Needle[]): string {
+  const cut = cutAt(text);
+  const stretches = [
+    ...stretchesOf(text, needles, false),
+    ...(cut === undefined ? [] : stretchesOf(text.slice(0, cut), needles, true)),
+  ];
+  let out = '';
+  let done = 0;
+  for (const { from, to } of stretches.sort((a, b) => a.from - b.from)) {
+    if (from >= done) out += text.slice(done, from) + SECRET_PLACEHOLDER;
+    done = Math.max(done, to);
+  }
+  return out + text.slice(done);
 }
 
 /**
@@ -186,39 +162,48 @@ export function redactSecrets(text: string, secrets: ScrapeSecrets | undefined):
  * happened yet cannot redact a line already recorded — so the pass belongs where the entries are
  * read, which is also the one place every driver shares.
  *
- * Each returns the entry UNCHANGED when nothing matched, so a run with no secrets declared pays
- * one comparison per entry and allocates nothing.
+ * Each returns the entry UNCHANGED when nothing matched, and the very list when a run has nothing
+ * to redact.
  */
+const redacted = <T>(
+  entries: readonly T[],
+  secrets: ScrapeSecrets | undefined,
+  ...fields: readonly (keyof T)[]
+): readonly T[] => {
+  const clean = redactorOf(secrets);
+  if (clean === undefined) return entries;
+  return entries.map((entry) => {
+    const safe = fields.flatMap((field) => {
+      const text = entry[field];
+      const next = typeof text === 'string' ? clean(text) : text;
+      return next === text ? [] : [[field, next]];
+    });
+    return safe.length === 0 ? entry : { ...entry, ...Object.fromEntries(safe) };
+  });
+};
+
 export const safeConsole = (
   lines: readonly ConsoleLine[],
   secrets: ScrapeSecrets | undefined,
-): readonly ConsoleLine[] =>
-  lines.map((line) => {
-    const text = redactSecrets(line.text, secrets);
-    return text === line.text ? line : { ...line, text };
-  });
+): readonly ConsoleLine[] => redacted(lines, secrets, 'text');
 
 /** A password pasted into a query string is the case name-based redaction cannot see at all. */
 export const safeNetwork = (
   entries: readonly NetworkEntry[],
   secrets: ScrapeSecrets | undefined,
-): readonly NetworkEntry[] =>
-  entries.map((entry) => {
-    const url = redactSecrets(entry.url, secrets);
-    return url === entry.url ? entry : { ...entry, url };
-  });
+): readonly NetworkEntry[] => redacted(entries, secrets, 'url');
 
 /** The stack too: a framework that prints the argument it threw on puts the value in both. */
 export const safePageErrors = (
   errors: readonly PageError[],
   secrets: ScrapeSecrets | undefined,
-): readonly PageError[] =>
-  errors.map((error) => {
-    const message = redactSecrets(error.message, secrets);
-    const stack = error.stack === undefined ? undefined : redactSecrets(error.stack, secrets);
-    if (message === error.message && stack === error.stack) return error;
-    return { ...error, message, ...(stack === undefined ? {} : { stack }) };
-  });
+): readonly PageError[] => redacted(errors, secrets, 'message', 'stack');
+
+/** A site that quotes the credential back at its visitor does it in an alert as well. */
+export const safeDialogs = (
+  dialogs: readonly PageDialog[],
+  secrets: ScrapeSecrets | undefined,
+): readonly PageDialog[] => redacted(dialogs, secrets, 'message');
 
 /** Where an `<input` tag opens. Its end is found by `inputTagEnd`, never by `[^>]*>`. */
 const INPUT_OPEN = /<input\b/gi;

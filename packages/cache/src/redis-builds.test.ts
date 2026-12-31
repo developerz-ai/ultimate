@@ -76,7 +76,7 @@ describe('two builds, one Redis', () => {
         get: (key) => client.get(key),
         set: (key, value) => client.set(key, value),
         send: async (command, args) => {
-          if (command === 'SET') {
+          if (command === 'SET' && args[0]?.endsWith(':feed') === true) {
             joined.resolve();
             await gate.promise;
           }

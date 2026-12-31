@@ -106,6 +106,8 @@ export interface NotifyPlan<Params> {
   /** Sorted by `waitMs` ascending, a tie in declaration order: the agenda the fan-out starts from. */
   readonly deliveries: readonly ResolvedDelivery<Params>[];
   keyFor(params: Params): string;
+  /** The org the run acts under; `undefined` for `tenant: 'none'`. */
+  tenantFor(params: Params): string | undefined;
   /** The notifier's `input`, for params read back out of a store or a step in their stored form. */
   parseParams(raw: unknown): Params;
   recipientsFor(args: RecipientArgs<Params>): Promise<readonly Recipient[]> | readonly Recipient[];

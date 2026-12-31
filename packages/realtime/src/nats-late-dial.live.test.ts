@@ -26,6 +26,19 @@ const waitFor = async (done: () => boolean, polls = 400): Promise<void> => {
   for (let poll = 0; poll < polls && !done(); poll += 1) await Bun.sleep(25);
 };
 
+/** Connected, however many dials that takes: a busy machine misses `DIAL_MS` on a healthy network. */
+const connected = async (bus: NatsTransport): Promise<void> => {
+  let refusal: unknown;
+  for (let dial = 0; dial < 60; dial += 1) {
+    try {
+      return await bus.connect();
+    } catch (error) {
+      refusal = error;
+    }
+  }
+  throw refusal;
+};
+
 const rig = async () => {
   const target = parseNatsUrl(url ?? '');
   const relay = await relayTo(target.host, target.port);
@@ -57,7 +70,7 @@ describe.skipIf(url === undefined)('live · nats · a dial that connects after i
   test('is closed: one client holds one connection, and a publish is delivered once', async () => {
     const { relay, bus, peer, stop } = await rig();
     try {
-      await bus.connect();
+      await connected(bus);
       const seen: string[] = [];
       const held = await subscribed({
         subscriber: bus,
@@ -78,6 +91,7 @@ describe.skipIf(url === undefined)('live · nats · a dial that connects after i
       await waitFor(() => bus.connected && reconnects > 0);
       // real-clock: the late INFOs are on the wire now; a socket nobody owns is open after them
       await Bun.sleep(DIAL_MS * 3);
+      await waitFor(() => relay.open === 1);
 
       expect(relay.open).toBe(1);
       expect(reconnects).toBe(1);
@@ -106,9 +120,11 @@ describe.skipIf(url === undefined)('live · nats · a dial that connects after i
       relay.release();
       // real-clock: long enough for the held INFO to complete the dial nobody waits on
       await Bun.sleep(DIAL_MS * 2);
+      await waitFor(() => relay.open === 0);
       expect(relay.open).toBe(0);
 
-      await bus.connect();
+      await connected(bus);
+      await waitFor(() => relay.open === 1);
       expect(relay.open).toBe(1);
     } finally {
       await stop();

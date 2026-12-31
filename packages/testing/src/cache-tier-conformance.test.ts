@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CacheTier } from '@ultimat3/cache';
 import { lruTier, memoTier } from '@ultimat3/cache';
-import { ctxOf, runWithContext } from '@ultimat3/core';
+import { ctxOf, frozenClock, runWithContext } from '@ultimat3/core';
 import { CACHE_TIER_CHECKS, cacheTierConformance } from './cache-tier-conformance';
 import { behavesLike } from './shared-examples';
 import { testName } from './test-types';
@@ -38,6 +38,36 @@ describe(testName('unit', 'a tier that breaks the contract fails conformance'), 
       await row.run(lruTier({ rng: () => 0 }));
     });
   });
+
+  test('a tier that never lets an entry go', async () => {
+    const forever = lruTier({ rng: () => 0, clock: frozenClock(0) });
+    const expiry = check('an entry is a hit until its ttl');
+    await inRequest(async () => {
+      await expect(expiry.run(forever)).rejects.toThrow();
+      const inner = lruTier({ rng: () => 0 });
+      const keepsLong: CacheTier = {
+        ...inner,
+        get: (key) => inner.get(key),
+        invalidateTags: (tags) => inner.invalidateTags(tags),
+        set: (key, value, options) =>
+          inner.set(key, value, {
+            ...options,
+            ...((options?.ttlMs ?? 0) > 1_000 ? { ttlMs: 1e12 } : {}),
+          }),
+      };
+      await expect(expiry.run(keepsLong)).rejects.toThrow();
+      // Nor one that keeps no long entry at all, which a miss at the end cannot tell from an expiry.
+      const dropsLong: CacheTier = {
+        ...inner,
+        set: async (key, value, options) => {
+          if ((options?.ttlMs ?? 0) <= 1_000) await inner.set(key, value, options);
+        },
+      };
+      await expect(expiry.run(dropsLong)).rejects.toThrow();
+      await expiry.run(lruTier({ rng: () => 0 }));
+      await expiry.run(memoTier());
+    });
+  }, 20_000);
 
   test('a tier that keeps the caller’s object by reference', async () => {
     const held = new Map<string, unknown>();

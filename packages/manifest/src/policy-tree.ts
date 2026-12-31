@@ -4,7 +4,8 @@
 // whether a change refuses someone.
 
 /**
- * A permission; `true` for `allow()` and `false` for `deny()`; or clauses joined. The condition a
+ * A permission; `true` for `allow()`, `false` for `deny()` and `'signed-in'` for `signedIn()`; or
+ * clauses joined. The condition a
  * `can()` may carry is code and is not here: two rules that differ only in it read the same.
  */
 export type PolicyTree =
@@ -14,9 +15,13 @@ export type PolicyTree =
   | { readonly or: readonly PolicyTree[] }
   | { readonly not: PolicyTree };
 
+/** `signedIn()`'s label. No permission is spelled so: each one is `resource:verb`. */
+const SIGNED_IN = 'signed-in';
+
 /** The fields of a `Policy` this reads, so every `Policy<I, R>` satisfies it whatever its arguments. */
 interface PolicyNode {
   readonly kind: string;
+  readonly label: string;
   readonly permissions: readonly string[];
   readonly children: readonly PolicyNode[];
 }
@@ -34,15 +39,20 @@ export interface PolicyBearing {
   /**
    * How those permissions are joined: `{ "or": ["org:read", "connector:manage"] }`, with `true` for
    * an `allow()` and `false` for a `deny()`. What the contract diff judges a moved policy on.
-   * Absent when `policy` and `permissions` say it already (one permission, or none), and in a file
-   * older than the field; `null` for a policy the app built without the framework's combinators.
+   * Absent in a file older than the field, and when the other two are read back as the rule: one
+   * permission, `allow()`, `deny()`. Only nearly always, since a label is text for people: an
+   * `allow('deny(x)')` reads back as the `deny` it is worded like, and a `deny()` whose reason holds
+   * a stray bracket as nothing. `null` for a policy the app built without the framework's combinators.
    */
   readonly policyTree?: PolicyTree | null;
 }
 
 /** `null` for a rule this package has no word for: a `Policy` an app wrote itself. */
 function treeOf(policy: PolicyNode): PolicyTree | null {
-  if (policy.kind === 'permission') return policy.permissions[0] ?? null;
+  if (policy.kind === 'permission') {
+    // The one that names no permission is a person signed in, `signedIn()`, known by its label.
+    return policy.permissions[0] ?? (policy.label === SIGNED_IN ? SIGNED_IN : null);
+  }
   if (policy.kind === 'allow') return true;
   if (policy.kind === 'deny') return false;
   const clauses = policy.children.map(treeOf);
@@ -60,7 +70,9 @@ function treeOf(policy: PolicyNode): PolicyTree | null {
 export function policyTreeFact(policy: PolicyNode | undefined): Pick<PolicyBearing, 'policyTree'> {
   if (policy === undefined) return {};
   const tree = treeOf(policy);
-  return typeof tree === 'string' || typeof tree === 'boolean' ? {} : { policyTree: tree };
+  // Beside its label and an empty list, `signedIn()` would read back as `allow()`.
+  const said = typeof tree === 'boolean' || (typeof tree === 'string' && tree !== SIGNED_IN);
+  return said ? {} : { policyTree: tree };
 }
 
 /** `fact`'s rule, or `undefined` when the file does not say it in a form that can be compared. */

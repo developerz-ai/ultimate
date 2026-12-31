@@ -14,9 +14,15 @@ export interface ProbeDatabaseEntropy {
   readonly pid?: number | undefined;
   /** Defaults to a fresh `crypto.randomUUID()`: two suites in one process differ by this. */
   readonly random?: string | undefined;
-  /** Defaults to `Date.now()`: the creation second the sweep ages a leftover by. */
+  /** Defaults to `probeNow()`: the creation second the sweep ages a leftover by. */
   readonly now?: number | undefined;
 }
+
+/**
+ * Now, by a clock no test stops. The test preload freezes `Date.now()`: read off that, every name held
+ * the same second, every leftover was nought minutes old, and no sweep under `bun test` dropped one.
+ */
+export const probeNow = (): number => performance.timeOrigin + performance.now();
 
 /** Lowercase `[a-z0-9_]`, starting with a letter or `_` — an identifier no statement must quote. */
 function identifierPrefix(prefix: string): string {
@@ -38,7 +44,7 @@ export function probeDatabaseName(prefix: string, entropy: ProbeDatabaseEntropy 
     .replace(/[^0-9a-f]/g, '')
     .slice(0, RANDOM_HEX)
     .padEnd(RANDOM_HEX, '0');
-  const seconds = Math.floor(Math.max(0, entropy.now ?? Date.now()) / 1000).toString(36);
+  const seconds = Math.floor(Math.max(0, entropy.now ?? probeNow()) / 1000).toString(36);
   const suffix = `_${String(pid)}_${seconds}_${hex}`;
   return `${identifierPrefix(prefix).slice(0, PROBE_DATABASE_NAME_MAX - suffix.length)}${suffix}`;
 }

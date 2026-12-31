@@ -3,7 +3,7 @@
 // declared where every other delivery is declared, rather than a table that fills itself.
 
 import type { NotifyChannel } from './channel';
-import { deliveryChannel } from './channel';
+import { deliveryChannel, eventTenant } from './channel';
 import { requireInbox } from './stores';
 
 export interface InAppChannelOptions {
@@ -17,7 +17,8 @@ export const IN_APP_CHANNEL = 'in-app';
 export function inAppChannel<Params = unknown>(
   options: InAppChannelOptions = {},
 ): NotifyChannel<Params> {
-  return deliveryChannel<Params>(options.name ?? IN_APP_CHANNEL, async ({ recipient, batch }) => {
+  return deliveryChannel<Params>(options.name ?? IN_APP_CHANNEL, async (args) => {
+    const { recipient, batch } = args;
     // Every event in the batch, not just the newest: a digest window over an inbox still owes the
     // reader one row per thing that happened. `add` is idempotent on (recipient, notifier, key),
     // so a replayed attempt writes nothing new and does not move an existing row's timestamps.
@@ -28,6 +29,7 @@ export function inAppChannel<Params = unknown>(
         key: entry.key,
         params: entry.params,
         createdAt: entry.at,
+        tenant: eventTenant(args, entry),
       });
     }
   });
