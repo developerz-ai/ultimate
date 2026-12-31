@@ -8,6 +8,7 @@
 
     "paths": {
       "@ultimat3/admin/adapter": ["./packages/admin/src/adapter.ts"],
+      "@ultimat3/admin/audit-retention": ["./packages/admin/src/audit-retention.ts"],
       "@ultimat3/admin/dev": ["./packages/admin/src/dev/index.ts"],
       "@ultimat3/admin/schema": ["./packages/admin/src/audit-schema.ts"],
       "@ultimat3/admin/error-groups": ["./packages/admin/src/error-groups.ts"],

@@ -5,3 +5,5 @@ CREATE INDEX x_admin_audit_actor_idx ON public.x_admin_audit USING btree (actor_
 CREATE INDEX x_admin_audit_at_idx ON public.x_admin_audit USING btree (at DESC, id DESC);
 
 CREATE INDEX x_admin_audit_entity_idx ON public.x_admin_audit USING btree (entity, entity_id, at DESC, id DESC);
+
+CREATE INDEX x_admin_audit_retention_idx ON public.x_admin_audit USING btree (actor_class, at, id);

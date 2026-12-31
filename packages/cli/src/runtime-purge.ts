@@ -21,6 +21,7 @@
 import type { PostgresIdempotencyStore } from '@ultimat3/action';
 import type { PostgresTotpReplayGuard } from '@ultimat3/auth';
 import { purgeAuthLimits } from '@ultimat3/auth';
+import type { AppConfig, PgExecutor } from '@ultimat3/core';
 import { failureFields, logger } from '@ultimat3/core';
 import type { PostgresRateLimitStore } from '@ultimat3/http';
 import type { EventBus, JobHandle, LeaseStore, PurgeInput, PurgeTarget } from '@ultimat3/jobs';
@@ -94,6 +95,7 @@ export interface RetentionStores {
    * among them.
    */
   readonly jobs: PurgeTarget;
+  readonly adminAudit?: PurgeTarget | undefined;
   /** Published outbox rows — `outboxPurgeTarget` at `jobs.outboxRetentionMs`. REQUIRED, as `jobs`. */
   readonly outbox: PurgeTarget;
   /**
@@ -191,6 +193,24 @@ const andSaySo = (last: PurgeTarget, leases: LeaseStore | undefined): PurgeTarge
 /** What this boot's sweep covers now, for a process that sweeps without the job; empty once it stopped. */
 export const sweepInstalled = (): readonly PurgeTarget[] => installed;
 
+/** Off by default, including the module load. Only the boot's own database is swept. */
+export async function auditRetentionTargetOf(
+  executor: PgExecutor,
+  config: AppConfig | undefined,
+): Promise<PurgeTarget | undefined> {
+  const policy = config?.admin;
+  if (
+    policy === undefined ||
+    (policy.auditRetentionMs === undefined &&
+      policy.humanAuditRetentionMs === undefined &&
+      policy.machineAuditRetentionMs === undefined)
+  ) {
+    return undefined;
+  }
+  const { adminAuditPurgeTarget } = await import('@ultimat3/admin/audit-retention');
+  return adminAuditPurgeTarget(executor, policy);
+}
+
 function retentionTargets(
   stores: RetentionStores,
   leases: LeaseStore | undefined,
@@ -226,6 +246,7 @@ function retentionTargets(
     ...notifyTargets(stores.inboxRetention ?? NO_INBOX_RETENTION),
     // Its own clock, and so no `nowMs`: every instant in that table is the database's.
     eventsPurgeTarget(stores.events),
+    ...own(stores.adminAudit),
     // Last: the two widest tables, batched, so every small sweep above has run before they spend
     // the pass. Either order is safe — the outbox sweep takes only PUBLISHED rows, and the `x_jobs`
     // sweep vetoes only a job whose outbox row is still unpublished.

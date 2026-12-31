@@ -40,7 +40,7 @@ import { inboxRetentionOf } from './runtime-notify-retention';
 import type { RuntimeOverrides } from './runtime-overrides';
 import { notifyStoresWithLedger, PORT_BINDINGS } from './runtime-port-bindings';
 import { installPorts, suppliedOr } from './runtime-ports';
-import { installRetentionSweep } from './runtime-purge';
+import { auditRetentionTargetOf, installRetentionSweep } from './runtime-purge';
 import { installAppWebPush, selectWebPush } from './runtime-push';
 import { type DevDbClient, type SchemaMode, startQueue } from './runtime-queue';
 import { realtimeConfigOf } from './runtime-realtime';
@@ -408,6 +408,7 @@ export async function startServices(
           events,
           ...jobsRetentionTargets(executor, config),
           inboxRetention: inboxRetentionOf(config),
+          adminAudit: await auditRetentionTargetOf(executor, config),
         },
         jobs.leases,
       ),

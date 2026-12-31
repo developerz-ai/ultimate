@@ -309,6 +309,11 @@ no migration, no screen loaded to install it. That subpath is their one import p
 them off the barrel. `x_error_groups` (`SQL_ERROR_GROUPS_TABLE`, `ERROR_GROUPS_TABLE`) rides the
 same subpath.
 
+As of 2026-12, the Postgres log is kept indefinitely by default. Set an
+[admin retention window](https://github.com/developerz-ai/ultimate/wiki/Configuration#admin)
+to let hourly `x.purge` expire rows in the boot database. Logs backed by another database,
+memory or a custom store, and copies in audit sinks, keep their own retention rules.
+
 **Error groups** (`As of 2026-11`). `@ultimat3/admin/error-groups` is the sink and its stores, and
 nothing else, because every role installs it: `errorGroupsSink({ store, onNewGroup?, ignore?,
 perMinute? })` is an `ErrorReporter` folding each report into its `errorFingerprint` group —

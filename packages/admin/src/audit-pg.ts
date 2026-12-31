@@ -27,15 +27,22 @@ const SUBJECT = 'postgresAuditLog';
 export const SQL_ADMIN_AUDIT_INSERT = `
 insert into x_admin_audit (
   id, at, request_id, actor_id, actor_roles, org_id,
-  operation, kind, entity, entity_id, permission, outcome, reason, diff
+  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class
 ) values (
   $1::uuid, $2::timestamptz, $3, $4, $5::jsonb, $6,
-  $7, $8, $9, $10, $11, $12, $13, $14::jsonb
+  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15
 )
 `;
 
 const COLUMNS =
   'id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff';
+
+function retentionClass(actor: AuditDraft['actor']): 'human' | 'machine' | null {
+  const kind = actor.onBehalfOf?.actorKind ?? actor.kind;
+  if (kind === 'user') return 'human';
+  if (kind === 'agent' || kind === 'service') return 'machine';
+  return null;
+}
 
 interface AuditRow {
   readonly id: string;
@@ -186,6 +193,7 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
             // `jsonText`, not `JSON.stringify`: a `money()` diff holds a bigint, which the
             // second throws on — after the write it describes has already happened.
             jsonText(entry.diff),
+            retentionClass(draft.actor),
           ],
         });
       }

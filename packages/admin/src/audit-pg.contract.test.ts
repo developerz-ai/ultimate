@@ -63,6 +63,34 @@ afterAll(async () => {
 });
 
 describe('contract · the Postgres audit log', () => {
+  test('stores retention class from the original actor, not the ID or operation kind', async () => {
+    const log = postgresAuditLog({ client });
+    const actor = { id: 'same-api-key-looking-id', roles: ['admin'] };
+    const cases = [
+      ['user', { ...actor, kind: 'user' }, 'human'],
+      ['agent', { ...actor, kind: 'agent' }, 'machine'],
+      ['service', { ...actor, kind: 'service' }, 'machine'],
+      ['anonymous', { ...actor, kind: 'anonymous' }, null],
+      ['missing', actor, null],
+      [
+        'impersonated',
+        { ...actor, kind: 'agent', onBehalfOf: { actorId: 'original', actorKind: 'user' } },
+        'human',
+      ],
+    ] as const satisfies readonly (readonly [string, AuditDraft['actor'], string | null])[];
+    for (const [label, draftActor, expected] of cases) {
+      const entry = await log.append(
+        draft({ actor: draftActor, requestId: `class-${label}`, entity: 'retention_class' }),
+      );
+      const rows = await client.query<{ actor_class: string | null }>({
+        text: 'select actor_class from x_admin_audit where id = $1::uuid',
+        values: [entry.id],
+      });
+      expect(rows).toEqual([{ actor_class: expected }]);
+      expect(entry.actor.id).toBe(actor.id);
+    }
+  });
+
   test(
     'entries survive a restart, and a row’s trail pages by keyset',
     async () => {
