@@ -7,6 +7,7 @@
 
 import type { SleepClock } from '@ultimat3/core';
 import type { ColorScheme } from './color-scheme';
+import { ownSite } from './dialogs';
 import { browserUnreachable, downloadTimeout, fixtureMissing, fixtureStale } from './error-throws';
 import { popupTimeout } from './error-throws-tabs';
 import { htmlAccessibility } from './html-a11y';
@@ -92,6 +93,7 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
    */
   const frameOverlays = new Map<string, Map<string, string>>();
   let page: PageRecording = init.start ?? EMPTY;
+  const site = ownSite(() => page.url);
   let armed: string | undefined;
   // The tab the last trigger opened, until `popup()` takes it.
   let opened: (() => ScrapeTarget) | undefined;
@@ -285,11 +287,14 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
     network: networkRing,
     pageErrors: pageErrorRing,
     dialogs: dialogs.ring,
-    answerDialogs: (answers) => dialogs.answer(answers, () => page.url),
+    answerDialogs(answers): void {
+      site.chosen();
+      dialogs.answer(answers, site.now);
+    },
     url: () => page.url,
     async goto(url: string, _options: GotoOptions): Promise<void> {
       opened = undefined;
-      await navigate(url);
+      await site.going(() => navigate(url));
     },
     content: (): Promise<string> => {
       live();

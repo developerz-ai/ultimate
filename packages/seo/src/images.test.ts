@@ -101,6 +101,9 @@ describe('responsiveImage', () => {
     }
     const ended = responsiveImage(INPUT, { widths: [640], urlFor: (_, w) => `,/i/${String(w)},` });
     expect(ended.img.srcset.split(', ')[0]).toBe('%2C/i/640%2C 640w');
+    // A browser drops the space around an address, in `src` as it did here.
+    const loose = responsiveImage(INPUT, { widths: [640], urlFor: () => ' /my img.jpg\n' });
+    expect(loose.img.srcset.split(', ')[0]).toBe('/my%20img.jpg 640w');
   });
 
   test('the no-srcset fallback is the LARGEST width, whatever order the caller gave', () => {

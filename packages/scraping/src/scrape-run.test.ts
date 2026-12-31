@@ -13,6 +13,7 @@ import type { ScrapeDriver } from './driver';
 import { resetScrapeDriver } from './driver';
 import { fakeBrowser } from './driver-fake';
 import { authFailed, blocked } from './error-throws';
+import { launcherIncomplete } from './error-throws-session';
 import { errorCode } from './failures';
 import type { ScrapePage } from './page';
 import type { ScrapeDefinition, ScrapeReport } from './scrape';
@@ -334,5 +335,30 @@ describe('unit · a driver written for 33.4, whose page has no tabs and no dialo
     );
     const one = ['X_SCRAPE_LAUNCHER_INCOMPLETE', [], 0];
     expect(seen).toEqual([...one, ...one, ...one]);
+  });
+
+  test('one that makes its page as it is asked for, and cannot: its session is closed', async () => {
+    const inner = fakeBrowser([{ url: URL_A, html: HTML }]);
+    let closed = 0;
+    const driver: ScrapeDriver = {
+      name: 'theirs',
+      async open(init) {
+        const session = await inner.open(init);
+        return {
+          ...session,
+          get page(): ScrapePage {
+            throw launcherIncomplete('theirs', ['newPage']);
+          },
+          close: async () => {
+            closed += 1;
+            await session.close();
+          },
+        };
+      },
+    };
+    await expect(
+      runScrape(define({ driver, run: async () => [] }), runArgs('org-1')),
+    ).rejects.toThrow('newPage');
+    expect(closed).toBe(1);
   });
 });

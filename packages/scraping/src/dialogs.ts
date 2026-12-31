@@ -92,6 +92,36 @@ export const answerFor = (
     : { answer: 'dismiss' };
 };
 
+export interface OwnSite {
+  /** The run chose its answers here. */
+  chosen(): void;
+  /** `go`, a `goto()` of the run's: a prompt of the page it lands on is asked while that still loads. */
+  going<T>(go: () => Promise<T>): Promise<T>;
+  now(): string;
+}
+
+/**
+ * Where the run took a tab itself, by `goto()` or by choosing its answers there. A page that leads the
+ * tab on to another site, by a link or by script, does not take what a prompt is told along.
+ */
+export function ownSite(url: () => string): OwnSite {
+  let at: string | undefined;
+  return {
+    chosen(): void {
+      at = url();
+    },
+    async going(go) {
+      at = undefined;
+      try {
+        return await go();
+      } finally {
+        at = url();
+      }
+    },
+    now: () => at ?? url(),
+  };
+}
+
 const DIALOG_TYPES: readonly DialogType[] = ['alert', 'confirm', 'prompt', 'beforeunload'];
 
 /** A type nobody knows is a question, so it gets a question's answer. */

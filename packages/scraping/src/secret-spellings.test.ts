@@ -177,6 +177,31 @@ describe('unit · a value is found however it was written', () => {
     expect(redactSecrets('Stra%c3%9Fe%2D1', secrets)).toBe('[redacted]');
   });
 
+  // The text was cut or joined inside another character: its bytes stood in for the value's last one.
+  test.each(['%80', '%BF%BF', '%C3', '%E6%BC', '%F0%9F%94', '%FF', '%zz', '%'])(
+    'a stray %p beside a value hides nothing of it',
+    (stray) => {
+      for (const value of ['café-42', 'caf\u00e9', 'pass漢', 'key-🔑']) {
+        const secrets = bagOf(value);
+        const written = encodeURIComponent(value);
+        for (const text of [
+          `${written}${stray}`,
+          `${stray}${written}`,
+          `${stray}${written}${stray}`,
+        ]) {
+          expect(redactSecrets(text, secrets)).toBe(text.replace(written, '[redacted]'));
+        }
+      }
+    },
+  );
+
+  test('a value of hex digits behind a percent sign, as it is and encoded', () => {
+    const secrets = bagOf('cafe-é-42');
+    for (const text of ['100%cafe-é-42', '100%cafe-%C3%A9-42', '100%cafe-%c3%a9-42']) {
+      expect(redactSecrets(text, secrets)).toBe('100%[redacted]');
+    }
+  });
+
   test('a text made to be read again and again is read once', () => {
     // Each of these made a pattern with a choice per character try 2^n ways to fail.
     const slashes = bagOf(`${'\\'.repeat(60)}x`);

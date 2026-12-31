@@ -183,7 +183,6 @@ export async function runScrape<I, Row>(
     throw thrown;
   });
   sessionProxy = session.proxy;
-  const page = asRunPage(session.page, driver.name);
   // The VERSION of the stored record this run is on — the one it found (restorable or not), or the
   // one it persisted after its own login. A burn or a tombstone on the way out compares against
   // it, so a record another run on the key saved meanwhile is not destroyed by this run's failure
@@ -193,6 +192,8 @@ export async function runScrape<I, Row>(
   let step: 'auth' | 'body' | 'extract' = 'body';
 
   try {
+    // In here: a driver of an app's own may read its page as late as this, and fail at it.
+    const page = asRunPage(session.page, driver.name);
     if (definition.auth !== undefined) {
       step = 'auth';
       const loggedIn = await withStepEvent(

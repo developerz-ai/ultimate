@@ -7,7 +7,7 @@ import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
 import { dialogAnswerer } from './cdp-dialogs';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { DialogType } from './dialogs';
-import { answerFor, resolveDialogAnswers } from './dialogs';
+import { answerFor, ownSite, resolveDialogAnswers } from './dialogs';
 import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
@@ -352,6 +352,65 @@ describe('unit · what a prompt is told is for the site the run is on', () => {
       'accept',
       'accept',
     ]);
+  });
+
+  // A login page that sends the tab on, or a link somebody else put there: `goto()` is the run's own word.
+  test.each(['browser', 'offline'])(
+    '%s: a page that leads on to another site leaves the text behind',
+    async (kind) => {
+      const asks = (url: string) => ({
+        url,
+        html: '<a id="on" href="https://ads.test/">on</a>',
+        dialogs: [{ type: 'prompt' as const, message: url }],
+      });
+      const recorded = [asks(HOME), asks('https://ads.test/')];
+      const browser = fakeCdpBrowser({
+        url: 'about:blank',
+        html: '<a id="on">on</a>',
+        routes: { '#on': { url: 'https://ads.test/', html: '' } },
+      });
+      const driver =
+        kind === 'browser'
+          ? localBrowser({ launcher: { launch: () => Promise.resolve(browser) } })
+          : fakeBrowser(recorded.map((page) => parseRecording(page)));
+      const { page } = await opened(driver.open({ ...init, rules: { allowHosts: ['*'] } }));
+      // The recorded pages ask as they load; the browser's is made to.
+      const ask = async (): Promise<string | undefined> => {
+        if (kind === 'browser') browser.emitPage('dialog', dialogOf('prompt', 'code?', []));
+        await told();
+        return page.dialogs().at(-1)?.answer;
+      };
+      page.answerDialogs(answers);
+      await page.goto(HOME);
+      expect(await ask()).toBe('accept');
+      await page.click('#on');
+      expect(await ask()).toBe('dismiss');
+      // Its own word again: called there, and by going there.
+      if (kind === 'browser') {
+        page.answerDialogs(answers);
+        expect(await ask()).toBe('accept');
+      }
+      await page.goto(HOME);
+      await page.goto('https://ads.test/');
+      expect(await ask()).toBe('accept');
+    },
+  );
+
+  test('asked while a goto() is on its way, the page it lands on is the run`s own', async () => {
+    let url = HOME;
+    const site = ownSite(() => url);
+    site.chosen();
+    url = 'https://ads.test/';
+    expect(site.now()).toBe(HOME);
+    await site
+      .going(async () => {
+        url = `${HOME}next`;
+        expect(site.now()).toBe(url);
+        await Promise.reject(new TypeError('timed out'));
+      })
+      .catch(() => undefined);
+    url = 'https://ads.test/';
+    expect(site.now()).toBe(`${HOME}next`);
   });
 
   test('offline too: a recorded tab of another site', async () => {

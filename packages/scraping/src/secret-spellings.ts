@@ -17,8 +17,9 @@ export interface Stretch {
 
 /** Escaped twice, by an address in an address or JSON in HTML, and one escape of the value's own. */
 const MOST_READINGS = 3;
+/** A `%` escape is one character's and no byte more: a stray one behind it hid the whole. */
 const ESCAPE =
-  /%[c-f][\da-f](?:%[89ab][\da-f])+|%[0-7][\da-f]|\+|&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos|nbsp);|\\(?:u[\da-f]{4}|["\\/bfnrt])/gi;
+  /%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-7](?:%[89ab][\da-f]){3}|%[0-7][\da-f]|\+|&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos|nbsp);|\\(?:u[\da-f]{4}|["\\/bfnrt])/gi;
 /** What is left of an escape that the text was cut in, a character of several bytes included. */
 const CUT_ESCAPE = /(?:(?:%[\da-f]{0,2}){1,4}|&[#\w]*|\\{1,3}(?:u[\da-f]{0,3})?)$/i;
 const NAMED: ReadonlyMap<string, string> = new Map([
@@ -92,16 +93,23 @@ function readOnce({ text, was }: Reading): Reading | undefined {
   };
 }
 
-function readings(text: string): readonly Reading[] {
+function readFrom(text: string): readonly Reading[] {
   const all: Reading[] = [];
-  // The digits of a `%2f` are the same in either case, in a value that holds one as well.
-  const folded = text.replace(/%[\da-f]{2}/gi, (said) => said.toUpperCase());
-  let next: Reading | undefined = { text: folded, was: (at) => at };
+  let next: Reading | undefined = { text, was: (at) => at };
   while (next !== undefined && all.length <= MOST_READINGS) {
     all.push(next);
     next = readOnce(next);
   }
   return all;
+}
+
+/**
+ * The digits of a `%2f` are the same in either case, in a value that holds one as well. And as it
+ * stands: `100%cafe-1` is no escape but a sign before the value `cafe-1`, whose letters keep theirs.
+ */
+function readings(text: string): readonly Reading[] {
+  const folded = text.replace(/%[\da-f]{2}/gi, (said) => said.toUpperCase());
+  return folded === text ? readFrom(text) : [...readFrom(text), ...readFrom(folded)];
 }
 
 /**

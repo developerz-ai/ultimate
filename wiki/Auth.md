@@ -125,7 +125,7 @@ somebody is: a mailed link says who reads that inbox today, and whoever got in m
 | `disableUser(auth, id, reason)` | first of all: ends every session and revokes the person's API keys. Nobody signs in to the account until it is enabled. Grants to OAuth clients go on: `oauth.revoke({ subject: id })` |
 | the calls in [the table above](#what-a-password-reset-ends-and-what-it-leaves) | end each credential a reset keeps, while the account is closed. A request already under way as you closed it may still store a passkey, a key or a provider link after that: look again before you open it |
 | `auth.adapter.updateUser(id, { passwordHash: null, mfaSecret: null, recoveryCodeHashes: [] })` | takes the password and the authenticator off. Once it is open the person sets a password by reset |
-| `enableUser(auth, id)` | opens it, and brings back no session and no key. It does not ask who disabled the account, nor why |
+| `enableUser(auth, id)` | opens it, and brings back no session and no key. It does not ask who disabled the account, nor why: an admin who closes it while you wait for proof is overruled by it. Keep the `user.disabledAt` your own `disableUser` answered, and open the account only while its row still has that one |
 
 ### Asking for a reset, without saying who has an account
 
@@ -311,9 +311,9 @@ on the account, its owner signs in with it and confirms the address. With none, 
    ```
 
 4. **The row must stay:** [closes the account](#giving-an-account-back), ends what whoever registered it left there,
-   and once the address is proven sets `emailVerifiedAt` and opens it. That stamp alone would leave a passkey, API
-   key, session, password or linked provider of theirs working. The next provider sign-in then links under the
-   rules above.
+   and once the address is proven sets `emailVerifiedAt` and opens it, if nobody else has closed it since. That
+   stamp alone would leave a passkey, API key, session, password or linked provider of theirs working. The next
+   provider sign-in then links under the rules above.
 
 ### An account an issuer made
 

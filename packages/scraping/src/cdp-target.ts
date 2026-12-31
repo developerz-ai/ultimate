@@ -30,6 +30,7 @@ import {
 } from './cdp-snapshot';
 import { type TabBook, tabBook } from './cdp-tab-book';
 import { type ColorScheme, colorSchemeFeatures } from './color-scheme';
+import { ownSite } from './dialogs';
 import { documentReplaced, saysDocumentReplaced } from './document-replaced';
 import { browserUnreachable, pageCrashed } from './error-throws';
 import { parseKeyChord } from './key-chord';
@@ -189,6 +190,7 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
   const pageErrors = boundedRing<PageError>();
   const crashed: { value: string | undefined } = { value: undefined };
   await arm(init, { network, console: console_, pageErrors, crashed });
+  const site = ownSite(() => init.page.url());
   let pendingStorage: SessionSnapshot | undefined;
 
   const originOf = (url: string): string => {
@@ -317,15 +319,20 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     // per-frame ring would hide a throw from an iframe behind whichever handle the caller held.
     pageErrors,
     dialogs: dialogs.ring,
-    answerDialogs: (answers) => dialogs.choose(answers, () => init.page.url()),
+    answerDialogs(answers): void {
+      site.chosen();
+      dialogs.choose(answers, site.now);
+    },
     url: () => init.page.url(),
     goto: (url: string, options: GotoOptions) =>
       untilStopped(
         () =>
-          guard('goto', async () => {
-            await init.page.goto(url, { timeout: options.timeoutMs });
-            await applyPendingStorage();
-          }),
+          guard('goto', () =>
+            site.going(async () => {
+              await init.page.goto(url, { timeout: options.timeoutMs });
+              await applyPendingStorage();
+            }),
+          ),
         options.signal,
       ),
     content: () => guard('content', () => init.page.content()),

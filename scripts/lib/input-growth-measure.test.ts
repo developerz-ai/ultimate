@@ -185,22 +185,25 @@ describe('how far it reads', () => {
     expect(longest()).toBeLessThan(35);
   });
 
-  test('and one the engine gives up on after a second, then answers at once', async () => {
-    // From half a millisecond at 16 characters straight to the end of the engine's patience at 22.
-    let gaveUp = false;
-    const cost = (n: number): number => {
-      if (gaveUp) return n;
-      const steps = 4 ** (n - 8);
-      gaveUp = steps > 1000 * STEPS_PER_MS;
-      return Math.min(steps, 1200 * STEPS_PER_MS);
-    };
-    const { run, clock } = counted(cost);
-    const forget = async (): Promise<void> => {
-      gaveUp = false;
-    };
-    const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock, forget });
-    expect(slow).toHaveLength(1);
-  });
+  // How long its patience is depends on the machine: a second here, under 380 ms on a CI runner.
+  test.each([1200, 370, 60])(
+    'and one the engine gives up after %d ms, then answers at once',
+    async (patience) => {
+      let gaveUp = false;
+      // Nothing at 16 characters and past all patience at 22.
+      const cost = (n: number): number => {
+        if (gaveUp || n < 20) return n;
+        gaveUp = true;
+        return patience * STEPS_PER_MS;
+      };
+      const { run, clock } = counted(cost);
+      const forget = async (): Promise<void> => {
+        gaveUp = false;
+      };
+      const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock, forget });
+      expect(slow).toHaveLength(1);
+    },
+  );
 
   // The engine's own: `Bun.shrink` is what makes it forget, and nothing but this says it still does.
   test('a real pattern it gives up, on the real clock', async () => {

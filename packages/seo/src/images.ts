@@ -218,10 +218,11 @@ function largestOf(widths: readonly number[]): number | undefined {
 /**
  * A URL as one `srcset` candidate. The list is cut at whitespace, and a comma at either end of a URL
  * is the list's own, so a file named `my photo.jpg` was a candidate no browser could read. Written
- * the way the browser sends them; `src`, which holds one URL, needs neither.
+ * the way the browser sends them; `src`, which holds one URL, needs neither. Around it a browser
+ * drops whitespace, so here it goes as well.
  */
 const candidateUrl = (url: string): string =>
-  url.replace(/\s/g, encodeURIComponent).replace(/^,|,$/g, '%2C');
+  url.trim().replace(/\s/g, encodeURIComponent).replace(/^,|,$/g, '%2C');
 
 export function srcsetFor(
   input: ImageInput,

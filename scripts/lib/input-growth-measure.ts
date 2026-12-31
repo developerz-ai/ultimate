@@ -53,12 +53,7 @@ const LOW_RUNGS = [16, 22, 31, 43, 60, 84, 118, 165, 231, 640] as const;
 const SHORT = 300;
 /** From one rung to the next a cube is 2.7, and what doubles per repeat 40 by its first millisecond. */
 const EXPLODES = 16;
-/**
- * After about a second of backtracking the engine gives a pattern up and runs it another way from
- * then on: asked again it answers at once, as if a pause had made the first reading dear. A pause of
- * the garbage collector in a gate's worker did read 410 ms, so the engine is made to forget first
- * (`forgetPatterns`), and what is hopeless then costs its second once more.
- */
+/** Slow beyond what a pause or a slow spell makes of a reader: one such round is enough. */
 const HOPELESS_MS = 400;
 const FORGETS_MS = 50;
 /** Then one longer reading, which finds a suspect wherever the work is done a character at a time. */
@@ -216,8 +211,8 @@ async function judge(
     if (ratio < LINEAR_CEILING) return undefined;
     growth = { shape, size, ms, ratio };
     if (!(await keepsGrowing(run, growth, limit, clock, between))) return undefined;
-    // An engine that gave the pattern up answers the next at once. Anything quicker is asked again: a
-    // reader that costs a lot can still be linear, and a slow spell multiplies what it costs.
+    // Anything quicker is asked again: a reader that costs a lot can still be linear, and a slow spell
+    // multiplies what it costs.
     if (ms > HOPELESS_MS) return growth;
   }
   return growth;
@@ -238,16 +233,31 @@ async function glance(run: Run, shape: Shape, size: number, clock: CpuClock): Pr
   return { shape, size, ms, ratio: over(ms, small) };
 }
 
-/** Whether a short text really costs many times one a little shorter, asked again from scratch. */
+/**
+ * Whether a short text really costs many times one a little shorter, asked again from scratch.
+ *
+ * After so many steps of backtracking the engine gives a pattern up and runs it another way from then
+ * on: asked again it answers at once, as if a pause had made the first reading dear. By its cost alone
+ * the two are not told apart: a pause in a gate's worker read 410 ms, and giving up a second on one
+ * machine and under 380 ms on another. So the engine is made to forget (`forgetPatterns`), and what it
+ * had given up is as dear as before.
+ */
 async function explodes(
   run: Run,
-  shape: Shape,
-  size: number,
+  { shape, size, ms: first, ratio: steep }: Glance,
   limit: number,
   clock: CpuClock,
+  forget: () => Promise<void>,
 ): Promise<Growth | undefined> {
   const ms = await least(run, shape, size, limit, clock);
-  if (ms < FLOOR_MS) return undefined;
+  if (ms < FLOOR_MS) {
+    if (first < BLOWN_MS) return undefined;
+    await forget();
+    const again = await once(run, shape.build(size), clock);
+    return again < first / 2
+      ? undefined
+      : { shape, size, ms: Math.min(first, again), ratio: steep };
+  }
   const ratio = over(ms, await least(run, shape, Math.ceil(size / LOW_STEP), limit, clock));
   return ratio < EXPLODES ? undefined : { shape, size, ms, ratio };
 }
@@ -270,13 +280,7 @@ async function climb(
     if (size >= SHORT) {
       if (ms > BLOWN_MS) growth = await judge(run, shape, size, limit, clock);
     } else if (ms > FLOOR_MS && ratio > EXPLODES) {
-      if (ms > HOPELESS_MS) {
-        await forget();
-        const again = await once(run, shape.build(size), clock);
-        // Half: one that was given up a little above the line may be a little below it now.
-        if (again > HOPELESS_MS / 2) return { shape, size, ms: Math.min(ms, again), ratio };
-      }
-      growth = await explodes(run, shape, size, limit, clock);
+      growth = await explodes(run, { shape, size, ms, ratio }, limit, clock, forget);
     }
     if (growth !== undefined) return growth;
   }
