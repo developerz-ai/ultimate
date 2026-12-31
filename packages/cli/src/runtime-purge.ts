@@ -207,8 +207,13 @@ export async function auditRetentionTargetOf(
   ) {
     return undefined;
   }
-  const { adminAuditPurgeTarget } = await import('@ultimat3/admin/audit-retention');
-  return adminAuditPurgeTarget(executor, policy);
+  const { adminAuditPurgeTarget, SQL_ADMIN_AUDIT_RETENTION_INDEX } = await import(
+    '@ultimat3/admin/audit-retention'
+  );
+  const target = adminAuditPurgeTarget(executor, policy);
+  // Pay the historical index build only when retention is enabled, before any sweep can run.
+  await executor.query(SQL_ADMIN_AUDIT_RETENTION_INDEX, []);
+  return target;
 }
 
 function retentionTargets(

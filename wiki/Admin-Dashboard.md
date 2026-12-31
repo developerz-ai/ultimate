@@ -193,9 +193,13 @@ to `defineConfig` and leave both other windows unset.
 | Agent (including API keys) or service | Machine |
 | Anonymous, missing kind, or legacy row | Unclassified, only the shared window applies |
 
-An impersonated call uses the original actor's kind, not the impersonated identity. The hourly
-`x.purge` deletes only rows strictly older than the applicable window on the boot database.
-It does not touch `x_audit`, other databases, memory or custom logs, or sink copies.
+An impersonated call uses the original actor's kind, not the impersonated identity. The opt-in
+retention target deletes only rows strictly older than the applicable window in `x_admin_audit`
+on the boot database, through hourly `x.purge` or the fallback sweep when workers or schedulers
+are absent. Enabling retention builds its class-and-age index before installing the target;
+an upgrade without retention does not build it.
+Custom logs writing to that same table are swept too. `x_audit`, other databases, memory logs,
+custom stores that do not write to `x_admin_audit` on the boot database, and sink copies are untouched.
 
 ## Errors
 

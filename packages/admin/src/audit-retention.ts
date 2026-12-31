@@ -6,6 +6,10 @@ import type { PurgeTarget } from '@ultimat3/jobs';
 import { countedBatch, purgeBatching, purgeInBatches } from '@ultimat3/jobs/adapter';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 
+/** Applied only before the boot installs an opted-in retention target, never on a plain upgrade. */
+export const SQL_ADMIN_AUDIT_RETENTION_INDEX =
+  'create index if not exists x_admin_audit_retention_idx on x_admin_audit (actor_class, at, id)';
+
 // Each class can seek in the retention index. A batch takes the oldest eligible rows across
 // classes, locking at most one batch per class so concurrent passes can skip contested rows.
 const SQL_PURGE = `

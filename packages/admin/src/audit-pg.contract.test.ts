@@ -77,6 +77,11 @@ describe('contract · the Postgres audit log', () => {
         { ...actor, kind: 'agent', onBehalfOf: { actorId: 'original', actorKind: 'user' } },
         'human',
       ],
+      [
+        'impersonated-agent',
+        { ...actor, kind: 'user', onBehalfOf: { actorId: 'original', actorKind: 'agent' } },
+        'machine',
+      ],
     ] as const satisfies readonly (readonly [string, AuditDraft['actor'], string | null])[];
     for (const [label, draftActor, expected] of cases) {
       const entry = await log.append(

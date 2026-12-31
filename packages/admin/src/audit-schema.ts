@@ -11,7 +11,7 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
 
 /**
  * Applied by the boot (`@ultimat3/cli`'s `FRAMEWORK_SCHEMA`), never by an app migration — the rule
- * every framework table follows. The log appends and reads; only opt-in `x.purge` deletes.
+ * every framework table follows. The log appends and reads; only the opt-in retention target deletes.
  *
  * **Read indexes.** `(entity, entity_id, at desc, id desc)` is the detail page's history card: one
  * row's trail, newest first, a keyset seek with no sort. `(at desc, id desc)` is the audit screen,
@@ -22,7 +22,7 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
  * **`diff` is what the admin already redacted.** A sealed column and a `sensitive` field reach it
  * as `[redacted]` (`crud-input.ts`'s `rowDiff`), so no plaintext is ever a value in this table.
  *
- * Retention seeks by class and age. The nullable addition leaves legacy rows unclassified.
+ * The nullable addition leaves legacy rows unclassified. The retention index is opt-in.
  */
 export const SQL_ADMIN_AUDIT_TABLE = `
 create table if not exists x_admin_audit (
@@ -53,5 +53,4 @@ create index if not exists x_admin_audit_actor_idx
 
 alter table x_admin_audit add column if not exists actor_class text;
 
-create index if not exists x_admin_audit_retention_idx on x_admin_audit (actor_class, at, id);
 `;

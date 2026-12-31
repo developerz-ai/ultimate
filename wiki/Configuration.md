@@ -622,9 +622,9 @@ An empty `spanId` means "no inbound decision" and every reader honours it: a syn
 
 ## `notify`
 
-Retention for `x_notify_inbox`, and **the only framework table whose window the framework refuses to
-pick for you.** Every other one holds bookkeeping whose job ends — an idempotency key, a rate-limit
-bucket, an auth challenge, a delivery claim — so a sweep is unambiguously right. An inbox row is a
+Retention for `x_notify_inbox`, whose window the framework leaves to the app, as it does for
+[`x_admin_audit`](#admin). Neither table expires rows by default. Bookkeeping such as an idempotency
+key, a rate-limit bucket, an auth challenge or a delivery claim has a finite job. An inbox row is a
 message a person has not read yet, and when that disappears is a product decision (axiom 8).
 
 | field | type | default | notes |
@@ -665,8 +665,9 @@ a slot that never digests again. Up to 50 batches of 1,000 rows per hourly pass.
 
 ## `admin`
 
-As of 2026-12, hourly `x.purge` applies these optional positive safe integer millisecond
-windows to `x_admin_audit` on the boot's Postgres database.
+As of 2026-12, the opt-in retention target applies these optional positive safe integer millisecond
+windows to `x_admin_audit` on the boot's Postgres database, through hourly `x.purge` or the fallback
+sweep without workers or schedulers. No `admin` settings means every audit row is kept.
 
 | field | default | applies to |
 |---|---|---|
