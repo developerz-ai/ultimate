@@ -8,7 +8,14 @@ import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { type EntityError, invariantViolated } from './errors';
 import { isOperator, operatorUnknown } from './operator';
-import { isGroup, isHop, orMembers, predicateNodeInvalid, viaValue } from './predicate-node';
+import {
+  assertDefined,
+  isGroup,
+  isHop,
+  orMembers,
+  predicateNodeInvalid,
+  viaValue,
+} from './predicate-node';
 import { settledOperand } from './predicate-operand';
 import { getEntity } from './registry';
 import { sealedFields } from './sealed';
@@ -154,7 +161,11 @@ const screenVia = <Row>(entity: EntityCore<Row>, predicate: Predicate, inNone: b
   named(source, predicate.column);
   named(target, targetColumn);
   const negated = inNone || predicate.op === 'none';
-  if (negated) assertOneKind(source, target, predicate);
+  if (negated) {
+    assertOneKind(source, target, predicate);
+    // Here as well as where a tree is written: `count({ where })` is handed one that is planned already.
+    assertDefined(source.$name, where);
+  }
   for (const column of leafColumns(where)) named(target, column);
   screenPredicates(target, where, negated);
 };

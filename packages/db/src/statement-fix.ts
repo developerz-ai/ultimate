@@ -41,11 +41,7 @@ export function statementFailedFix(code: string, message = ''): string {
     return `psql "$DATABASE_URL" -c "select pg_is_in_recovery()"   # t: this is a standby, so DATABASE_URL must lead to the primary (after a failover the pool moves by itself within seconds of the address); f: the statement ran in a read-only transaction, run it in a writing one`;
   }
   if (isServerGone(code)) {
-    const next =
-      code === '08007'
-        ? 'look at whether it landed before you run any of it again: a COMMIT may have'
-        : 'run it again: a transaction whole, a lone write after a look at whether it landed';
-    return `psql "$DATABASE_URL" -c "select pg_postmaster_start_time()"   # SQLSTATE ${code}: the server was stopping, starting or closed this session, and the statement is not at fault. Once this answers, ${next}`;
+    return `psql "$DATABASE_URL" -c "select pg_postmaster_start_time()"   # SQLSTATE ${code}: the server was stopping, starting or closed this session, and the statement is not at fault. Once this answers, run it again: a transaction whole, but a COMMIT and a write of its own only after a look at whether they landed`;
   }
   return `psql "$DATABASE_URL" -c "<the statement in cause>"   # SQLSTATE ${code} is the server's verdict on it: fix the SQL or the data it names, not the connection`;
 }

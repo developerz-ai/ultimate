@@ -172,6 +172,37 @@ describe('unit · two orgs under one notifier key', () => {
     expect(told).toEqual(['ana@a.example: org-a,org-d,org-e', 'ana@b.example: org-b']);
   });
 
+  // The store goes by the address, as a list of unsubscribed ones does. Asked with the address of the run
+  // that sends, it answered for the first org's, and the second's mail went where nobody wants it.
+  test.each([
+    ['ana@b.example', ['ana@a.example']],
+    ['ana@a.example', ['ana@b.example']],
+  ])('an opt-out of %s holds for that address alone', async (gone, reached) => {
+    const optedOut = new Set<string>();
+    installNotifyStores({
+      ledger: memoryDeliveryLedger(),
+      digest: memoryDigestStore(),
+      preferences: {
+        allowsMany: ({ recipients }) =>
+          recipients.filter(({ to }) => !optedOut.has(to ?? '')).map(({ id }) => id),
+      },
+    });
+    const told: string[] = [];
+    const mailer: Mailer<Week> = { send: async ({ to }) => void told.push(to) };
+    const handle = weekly(mailChannel<Week>({ mailer }), '15m');
+    const runs = ORGS.map((orgId) => ({
+      run: driver<Week>({ runId: orgId }),
+      payload: {
+        ...payloadOf(orgId),
+        recipients: [{ id: 'ana', to: `ana@${orgId.slice(-1)}.example` }],
+      },
+    }));
+    for (const { run, payload } of runs) await run.once(handle, payload);
+    optedOut.add(gone);
+    for (const { run, payload } of runs) await run.finish(handle, payload);
+    expect(told).toEqual(reached);
+  });
+
   // Muted while the window is open, so both events are in it. Whoever came first used to answer for
   // both: the quiet org's event went out, or the other org's was dropped with it.
   for (const first of ORGS) {

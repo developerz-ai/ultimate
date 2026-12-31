@@ -10,7 +10,7 @@ import type { StepOutput } from '@ultimat3/jobs';
 import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
-import type { EventGate } from './fanout-gate';
+import type { EventGate, HeldEvent } from './fanout-gate';
 import { allowedBy, allowedEvents, eventGate } from './fanout-gate';
 import type { Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, NOBODY } from './fanout-walk';
@@ -23,14 +23,6 @@ export interface DigestDelivery<Params> {
   readonly channel: NotifyChannel<Params>;
   readonly delivery: ResolvedDelivery<Params>;
   readonly wants: EventGate<Params>;
-}
-
-/**
- * An event as its window keeps it: with the address its OWN run had for the person, `null` for none. One
- * that 33.4 put there names no address, and goes where the run that sends reaches them.
- */
-interface Held<Params> extends NotifyEvent<Params> {
-  readonly to?: string | null;
 }
 
 /** One recipient's window this run owns, emptied into its `digest-drain:` step. */
@@ -98,7 +90,7 @@ export async function openDigest<Params>(input: DigestDelivery<Params>): Promise
     const ids = new Set(appended.ids);
     for (const { id, to } of chunk) {
       if (!ids.has(id)) continue;
-      const held: Held<Params> = { ...event, to: to ?? null };
+      const held: HeldEvent<Params> = { ...event, to: to ?? null };
       const bucket = await step.run(`digest:${channel.name}:${id}`, () =>
         digest.append({
           slot: slotFor(id),
@@ -180,7 +172,7 @@ async function flushDigest<Params>(
         suppressed: drained.length - allowed.size,
       };
       for (const { recipient, endsAt } of drained) {
-        const window: readonly Held<Params>[] | undefined = allowed.get(recipient);
+        const window = allowed.get(recipient);
         if (window === undefined) continue;
         const own = recipient.to ?? null;
         // One delivery an ADDRESS: another org's run may reach this person at one of its own, and what

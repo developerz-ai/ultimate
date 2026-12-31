@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
-import { fakeCdpBrowser } from './cdp-fake-fixture';
+import { fakeCdpBrowser, PAGE_SESSIONS } from './cdp-fake-fixture';
 import { fakeBrowserTarget } from './cdp-fake-target-fixture';
 import type { CdpBrowserLike, CdpFrameLike, CdpPageLike } from './cdp-port';
 import { stubCookieJar, stubPageVerbs } from './cdp-port-stubs-fixture';
@@ -115,7 +115,7 @@ describe('unit · the session opened for an accessibility read is always detache
     expect(await target.accessibility('#go', 25)).toEqual([
       { role: 'button', name: 'Go', ignored: false },
     ]);
-    expect(browser.sessions).toEqual({ created: 1, detached: 1 });
+    expect(browser.sessions).toEqual({ created: PAGE_SESSIONS + 1, detached: 1 });
   });
 
   test('a build whose answer does not parse is X_VALIDATION_FAILED, passed through, and detached', async () => {
@@ -135,6 +135,9 @@ describe('unit · the session opened for an accessibility read is always detache
         }),
     };
     const target = await targetOver(withSession);
+    // The page's own, let go at once for it hears no event.
+    expect(detached).toBe(PAGE_SESSIONS);
+    detached = 0;
     const thrown = await refusalOf(() => target.accessibility('#q', 25));
     // NOT re-labelled `X_SCRAPE_BROWSER_UNREACHABLE`: the browser answered, and attempt five
     // reads the same shape.

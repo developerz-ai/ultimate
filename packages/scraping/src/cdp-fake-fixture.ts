@@ -13,8 +13,8 @@ import { fakeAxSession } from './cdp-fake-a11y-fixture';
 import type { FakeBrowserTarget } from './cdp-fake-target-fixture';
 import { fakeBrowserTarget } from './cdp-fake-target-fixture';
 import type {
+  CdpBrowserSessionLike,
   CdpFrameLike,
-  CdpSessionLike,
   CompleteCdpBrowser,
   CompleteCdpPage,
   CompleteLauncher,
@@ -42,6 +42,9 @@ const clearedSelectorOf = (expression: string): string | undefined => {
   if (match?.[1] === undefined) return undefined;
   return JSON.parse(match[1]) as string;
 };
+
+/** The sessions a page keeps for as long as it is open: the one that hears its dialogs. */
+export const PAGE_SESSIONS = 1;
 
 export interface FakeCdpFrameInit {
   readonly url: string;
@@ -108,8 +111,11 @@ export interface FakeCdpBrowser
    * and the target reads it defensively either way.
    */
   emitPageError(payload: unknown): void;
-  /** Fire any other page event the library has: `dialog`, `popup`, `error`. */
-  emitPage(event: string, payload: unknown): void;
+  /**
+   * Fire any other page event the library has: `dialog`, `popup`, `error`. A dialog is told to the
+   * protocol's sessions as well, after the library as Chrome does, with the document it is `from`.
+   */
+  emitPage(event: string, payload: unknown, from?: string): void;
   /** Tabs closed one by one, of a browser still open: this page's own `close()`. */
   readonly pageClosed: boolean;
   readonly aborted: readonly string[];
@@ -135,7 +141,7 @@ export interface FakeCdpBrowser
    * engine, and a test asserts on WHAT was prepared and that it was prepared before `goto`.
    */
   readonly prepared: readonly string[];
-  /** How many raw CDP sessions were created and how many detached — a leak is a difference. */
+  /** How many raw CDP sessions were created and how many detached: past `PAGE_SESSIONS`, a leak. */
   readonly sessions: { readonly created: number; readonly detached: number };
 }
 
@@ -200,7 +206,8 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       outOfProcess: frame.outOfProcess === true,
     }),
   );
-  const cdpSession = (): CdpSessionLike =>
+  const sessionHandlers: Handlers = new Map();
+  const cdpSession = (): CdpBrowserSessionLike =>
     fakeAxSession(
       axBySelector,
       () => url,
@@ -208,6 +215,8 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
       () => {
         sessions.detached += 1;
       },
+      (event, handler) =>
+        sessionHandlers.set(event, [...(sessionHandlers.get(event) ?? []), handler]),
     );
 
   const documentOf = (read: () => string): FakeDocument => ({ html: read, typed: new Map() });
@@ -418,8 +427,11 @@ export function fakeCdpBrowser(init: FakeCdpPageInit): FakeCdpBrowser {
     emitPageError(payload: unknown): void {
       for (const handler of handlers.get('pageerror') ?? []) handler(payload);
     },
-    emitPage(event: string, payload: unknown): void {
+    emitPage(event: string, payload: unknown, from = url): void {
       for (const handler of handlers.get(event) ?? []) handler(payload);
+      if (event !== 'dialog') return;
+      for (const handler of sessionHandlers.get('Page.javascriptDialogOpening') ?? [])
+        handler({ url: from });
     },
     get pageClosed(): boolean {
       return pageClosed;

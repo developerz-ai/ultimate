@@ -172,7 +172,7 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
   const init = { ...given, ...completeSession(CDP_DRIVER, given.browser, given.page) };
   const network = boundedRing<NetworkEntry>();
   const dialogs = dialogAnswerer(init.clock, CDP_DRIVER);
-  dialogs.arm(init.page);
+  await dialogs.arm(init.page);
   const { page, clock } = init;
   const tabs = tabBook(page);
   const downloads = downloadCatcher({ page, clock, tabs, maxBytes: init.maxDownloadBytes });

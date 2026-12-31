@@ -323,7 +323,9 @@ Chrome delivers no input to a tab behind another, so a verb brings its own tab t
 **Every dialog is answered**, by this package or by a launcher that listens for them itself. An unanswered `alert()` holds the page until the watchdog fires, so one
 is accepted as it opens, a question gets no, and `page.answerDialogs()` says otherwise. A tab the site
 opened is answered through the browser's own session (`cdp-site-tabs.ts`): the library has no page for
-it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline.
+it until its document ran. `page.dialogs()` lists them, a recording's `dialogs` offline. The text of a
+`prompt` goes to a document of the site the run is on, never to a frame or a tab of another
+(`cdp-dialog-frames.ts`, `real-chrome.e2e.test.ts`).
 A launcher's own `dialog` listener keeps them until `answerDialogs()` removes it: one it leaves open holds the
 page, and it is listed with no `answer` (`dialogs.test.ts`).
 
@@ -512,7 +514,7 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `page.ts` / `page-over-target.ts` | the driver-blind vocabulary, implemented once |
 | `target.ts` / `driver.ts` | the two seams: what a driver answers, and what a session is |
 | `driver-cdp.ts` / `cdp-*.ts` | the real browser, over a structural CDP port |
-| `dialogs.ts` / `cdp-dialogs.ts` / `cdp-site-tabs.ts` / `cdp-popups.ts` | JavaScript dialogs and the tabs a site opens |
+| `dialogs.ts` / `cdp-dialogs.ts` / `cdp-dialog-frames.ts` / `cdp-site-tabs.ts` / `cdp-popups.ts` | JavaScript dialogs and the tabs a site opens |
 | `document-replaced.ts` | the moment between two documents: a read asked again, an act never |
 | `until-stopped.ts` | a navigation still loading when the run is stopped ends there; one made after the stop goes through |
 | `failure-level.ts` | how loud `scrape.failed` is: `failureLogLevels`, and a stopped run at `info` |

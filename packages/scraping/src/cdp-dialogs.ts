@@ -3,7 +3,9 @@
 
 import type { SleepClock } from '@ultimat3/core';
 import { readStringFrom } from './cdp-arm';
-import type { CdpPageLike } from './cdp-port';
+import type { DialogFrames } from './cdp-dialog-frames';
+import { dialogFrames } from './cdp-dialog-frames';
+import type { CompleteCdpPage } from './cdp-port';
 import type { DialogAnswer, DialogRing, PageDialog, ResolvedDialogAnswers } from './dialogs';
 import { answerFor, asDialogType, DEFAULT_DIALOG_ANSWERS } from './dialogs';
 import { launcherIncomplete } from './error-throws-session';
@@ -14,8 +16,8 @@ export interface DialogAnswerer {
   /** From now on, for every tab. `on`: where the tab is that the run chose on, asked at each dialog. */
   choose(answers: ResolvedDialogAnswers, on: () => string): void;
   /** Decides one dialog, of the document at `url`, and lists it. */
-  answer(type: string, message: string, url: string): DialogAnswer;
-  arm(page: CdpPageLike): void;
+  answer(type: string, message: string, url: string | undefined): DialogAnswer;
+  arm(page: CompleteCdpPage): Promise<void>;
 }
 
 /** The library's `Dialog`, read structurally: `accept(text?)` and `dismiss()`. */
@@ -38,6 +40,7 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
   let chosenOn = (): string => '';
   let chosen = false;
   let takeOver = (): void => undefined;
+  let frames: DialogFrames | undefined;
   const list = (type: string, message: string, answer?: PageDialog['answer']): void =>
     ring.push({
       type: asDialogType(type),
@@ -48,6 +51,9 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
   const answerer: DialogAnswerer = {
     ring,
     choose(next, on): void {
+      if (next.promptText !== undefined && frames === undefined) {
+        throw launcherIncomplete(driver, ['page.createCDPSession().on']);
+      }
       if (!chosen) takeOver();
       answers = next;
       chosenOn = on;
@@ -58,7 +64,7 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
       list(type, message, said.answer);
       return said;
     },
-    arm(page): void {
+    async arm(page): Promise<void> {
       const isShared = (): boolean => (page.listenerCount?.('dialog') ?? 1) > 1;
       const listen = (payload: unknown): void => {
         const dialog = asDialog(payload);
@@ -71,11 +77,19 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
           list(type, message);
           return;
         }
-        const { answer, promptText } = answerer.answer(type, message, page.url());
         // Caught, never floated: it rejects when the tab is gone or something else answered first.
-        (answer === 'dismiss' ? dialog.dismiss() : dialog.accept(promptText)).catch(
-          () => undefined,
-        );
+        const say = ({ answer, promptText }: DialogAnswer): void => {
+          (answer === 'dismiss' ? dialog.dismiss() : dialog.accept(promptText)).catch(
+            () => undefined,
+          );
+        };
+        if (type !== 'prompt' || answers.promptText === undefined || frames === undefined) {
+          say(answerer.answer(type, message, page.url()));
+          return;
+        }
+        // The page's own address is not enough here: a frame of another site inside it asks as well.
+        const decide = (url?: string): void => say(answerer.answer(type, message, url));
+        frames.asking().then(decide, () => decide());
       };
       page.on('dialog', listen);
       // The first handler to answer is the one that is heard, and a launcher's was there first: it
@@ -88,6 +102,7 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
         page.removeAllListeners('dialog');
         page.on('dialog', listen);
       };
+      frames = await dialogFrames(page);
     },
   };
   return answerer;

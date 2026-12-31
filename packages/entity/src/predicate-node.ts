@@ -191,7 +191,7 @@ const hopPredicate = (
  * too, where a `via` answers no row and says as much. In a list as well: the driver reads it there as
  * NULL, which is another question than the one its author asked. An empty list is that author's word.
  */
-const assertDefined = (entityName: string, where: readonly Predicate[]): void => {
+export const assertDefined = (entityName: string, where: readonly Predicate[]): void => {
   for (const predicate of where) {
     if (isGroup(predicate)) assertDefined(entityName, orMembers(predicate));
     else if (isHop(predicate)) assertDefined(entityName, viaValue(predicate).where);

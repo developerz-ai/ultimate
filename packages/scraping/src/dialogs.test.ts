@@ -7,7 +7,7 @@ import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
 import { dialogAnswerer } from './cdp-dialogs';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { DialogType } from './dialogs';
-import { resolveDialogAnswers } from './dialogs';
+import { answerFor, resolveDialogAnswers } from './dialogs';
 import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
@@ -55,10 +55,13 @@ const live = async (extra: Partial<SessionInit> = {}) => {
     }),
   );
   const answered: string[] = [];
-  const raise = (type: string, message = type): void =>
-    browser.emitPage('dialog', dialogOf(type, message, answered));
+  const raise = (type: string, message = type, from?: string): void =>
+    browser.emitPage('dialog', dialogOf(type, message, answered), from);
   return { browser, session, answered, raise };
 };
+
+/** A prompt that is told something waits for who asked, which takes the browser one answer. */
+const told = (): Promise<void> => Bun.sleep(0);
 
 describe('unit · the browser driver answers every dialog', () => {
   test('a secret told to a prompt refuses a picture, as one typed into a field does', async () => {
@@ -93,9 +96,11 @@ describe('unit · the browser driver answers every dialog', () => {
     session.page.answerDialogs({ confirm: 'accept', prompt: { accept: 'Ada' } });
     raise('confirm');
     raise('prompt');
+    await told();
     session.page.answerDialogs({ prompt: { accept: '' } });
     raise('confirm');
     raise('prompt');
+    await told();
     expect(answered).toEqual(['accept', 'accept Ada', 'dismiss', 'accept ']);
   });
 
@@ -228,8 +233,108 @@ describe('unit · the browser driver answers every dialog', () => {
 describe('unit · what a prompt is told is for the site the run is on', () => {
   const answers = { confirm: 'accept', prompt: { accept: 'Ada' } } as const;
 
-  test('a tab of another site is told no, and a question of it is answered as any', () => {
-    const { ring, answer, choose } = dialogAnswerer(noWaitClock, 'test');
+  // Chrome 159: an ad's frame inside the page called `prompt()`, and was handed the run's secret.
+  test('a frame of another site is told no, whatever site the page around it is of', async () => {
+    const { session, answered, raise } = await live();
+    session.page.answerDialogs(answers);
+    const asked = [
+      'https://ads.test/slot',
+      `${HOME}inner`,
+      'about:srcdoc',
+      'data:text/html,x',
+      HOME,
+    ];
+    for (const from of asked) {
+      raise('prompt', from, from);
+      await told();
+    }
+    raise('confirm', 'stay?', 'https://ads.test/slot');
+    expect(answered).toEqual([
+      'dismiss',
+      'accept Ada',
+      'dismiss',
+      'dismiss',
+      'accept Ada',
+      'accept',
+    ]);
+    expect(session.page.dialogs().map(({ answer }) => answer)).toEqual([
+      'dismiss',
+      'accept',
+      'dismiss',
+      'dismiss',
+      'accept',
+      'accept',
+    ]);
+  });
+
+  test.each([
+    ['refuses the session', () => Promise.reject(new TypeError('not allowed'))],
+    ['has one with no events', () => ({ send: async () => ({}), detach: async () => undefined })],
+  ])(
+    'a browser that %s: a run with a text for a prompt is refused, no other is',
+    async (_, open) => {
+      const browser = fakeCdpBrowser({ url: HOME, html: '' });
+      const page = { ...(await browser.newPage()), createCDPSession: async () => await open() };
+      const { page: run } = await opened(
+        localBrowser({
+          launcher: { launch: () => Promise.resolve({ ...browser, newPage: async () => page }) },
+        }).open(init),
+      );
+      run.answerDialogs({ confirm: 'accept', prompt: 'dismiss' });
+      const refused = await Promise.resolve()
+        .then(() => run.answerDialogs(answers))
+        .catch((error: unknown) => error);
+      expect(refused).toBeUltimateError('X_SCRAPE_LAUNCHER_INCOMPLETE');
+      expect(String(refused)).toContain('page.createCDPSession().on');
+    },
+  );
+
+  test('a browser that stops saying who asked: the prompt is told no', async () => {
+    const browser = fakeCdpBrowser({ url: HOME, html: '' });
+    const page = await browser.newPage();
+    let gone = false;
+    const session = {
+      ...(await page.createCDPSession?.()),
+      on: () => undefined,
+      send: async () => await (gone ? Promise.reject(new TypeError('closed')) : {}),
+      detach: async () => undefined,
+    };
+    const { page: run } = await opened(
+      localBrowser({
+        launcher: {
+          launch: () =>
+            Promise.resolve({
+              ...browser,
+              newPage: async () => ({ ...page, createCDPSession: async () => session }),
+            }),
+        },
+      }).open(init),
+    );
+    run.answerDialogs(answers);
+    const answered: string[] = [];
+    for (gone of [false, true]) {
+      browser.emitPage('dialog', dialogOf('prompt', 'name?', answered));
+      await told();
+    }
+    expect(answered).toEqual(['dismiss', 'dismiss']);
+  });
+
+  test('a document with no origin is of one site with itself alone', () => {
+    const { answer, choose } = dialogAnswerer(noWaitClock, 'test');
+    const page = 'data:text/html,<p>mine</p>';
+    choose(resolveDialogAnswers({ confirm: 'accept' }), () => page);
+    expect(answerFor('prompt', resolveDialogAnswers(answers), page, page).promptText).toBe('Ada');
+    for (const other of ['data:text/html,<p>theirs</p>', 'about:blank', undefined]) {
+      expect(answerFor('prompt', resolveDialogAnswers(answers), other, page)).toEqual({
+        answer: 'dismiss',
+      });
+    }
+    expect(answer('confirm', 'stay?', undefined)).toEqual({ answer: 'accept' });
+  });
+
+  test('a tab of another site is told no, and a question of it is answered as any', async () => {
+    const { ring, answer, choose, arm } = dialogAnswerer(noWaitClock, 'test');
+    await arm(await fakeCdpBrowser({ url: HOME, html: '' }).newPage());
     let on = HOME;
     choose(resolveDialogAnswers(answers), () => on);
     expect(answer('prompt', 'name?', `${HOME}account`)).toEqual({

@@ -93,42 +93,53 @@ export async function allowedBy<Params>(
   return chunk.filter((recipient) => ids.has(recipient.id));
 }
 
+/**
+ * An event as its window keeps it: with the address its OWN run had for the person, `null` for none. One
+ * that 33.4 put there names no address, and goes where the run that sends reaches them.
+ */
+export interface HeldEvent<Params> extends NotifyEvent<Params> {
+  readonly to?: string | null;
+}
+
 /** One person's closed window, oldest event first. */
 export interface ClosedWindow<Params> {
   readonly recipient: Recipient;
-  readonly events: readonly NotifyEvent<Params>[];
+  readonly events: readonly HeldEvent<Params>[];
 }
 
 /**
  * The preference gate over a chunk of closed windows: what is left of each, by recipient, and nobody
  * who has nothing left. One read for every EVENT in them, about the people who have it: a store may go
- * by what the event is about (a muted project), and an answer about one says nothing of the next.
+ * by what the event is about (a muted project), and an answer about one says nothing of the next. It is
+ * asked with the address that event goes to: an opt-out kept by address was read for another org's.
  */
 export async function allowedEvents<Params>(
   walk: Walk<Params>,
   channel: string,
   windows: readonly ClosedWindow<Params>[],
-): Promise<ReadonlyMap<Recipient, readonly NotifyEvent<Params>[]>> {
-  const about = new Map<string, { event: NotifyEvent<Params>; people: Set<Recipient> }>();
+): Promise<ReadonlyMap<Recipient, readonly HeldEvent<Params>[]>> {
+  const about = new Map<string, { event: NotifyEvent<Params>; people: Recipient[] }>();
   for (const { recipient, events } of windows) {
     for (const event of events) {
       const id = idOf(walk, event);
-      const one = about.get(id) ?? { event, people: new Set() };
-      one.people.add(recipient);
+      const one = about.get(id) ?? { event, people: [] };
+      const { to } = event;
+      one.people.push(to === undefined ? recipient : { ...recipient, to: to ?? undefined });
       about.set(id, one);
     }
   }
-  const allowed = new Map<string, ReadonlySet<Recipient>>();
+  const allowed = new Map<string, ReadonlySet<string>>();
   await mapBounded(
     [...about],
     async ([id, { event, people }]) => {
-      allowed.set(id, new Set(await allowedBy(walk, channel, [...people], event)));
+      const left = await allowedBy(walk, channel, people, event);
+      allowed.set(id, new Set(left.map((recipient) => recipient.id)));
     },
     { width: NOTIFY_DELIVERY_WIDTH },
   );
   return new Map(
     windows.flatMap(({ recipient, events }) => {
-      const left = events.filter((event) => allowed.get(idOf(walk, event))?.has(recipient));
+      const left = events.filter((event) => allowed.get(idOf(walk, event))?.has(recipient.id));
       return left.length === 0 ? [] : [[recipient, left] as const];
     }),
   );

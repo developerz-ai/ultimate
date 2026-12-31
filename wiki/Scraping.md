@@ -218,8 +218,9 @@ export const closeOtherSession = async (page: Required<ScrapePage>): Promise<rea
 ```
 
 `answerDialogs()` holds for every tab until the next call, and a row left out is the default again. The
-text of a `prompt` is for the site that the page it was called on shows: another tab, of another origin,
-that asks as well is told no. To answer that one, take it with `popup()` and call it there. A
+text of a `prompt` is for the site that the page it was called on shows: a tab of another origin that asks
+as well is told no, and so is a frame of one inside the page, as an ad is. To answer such a tab, take it
+with `popup()` and call it there. A
 launcher that listens for dialogs itself keeps answering them until the run calls it. From then on the
 run is the only one that does, and the launcher's listeners are removed; where they cannot be, the call
 is `X_SCRAPE_LAUNCHER_INCOMPLETE`. Before that they are

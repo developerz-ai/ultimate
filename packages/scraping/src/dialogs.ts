@@ -67,22 +67,27 @@ export interface DialogAnswer {
   readonly promptText?: string | undefined;
 }
 
-const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : url);
+/** A document with no origin of its own (`data:`, `file:`) is of one site with itself alone. */
+const siteOf = (url: string): string => {
+  const origin = URL.canParse(url) ? new URL(url).origin : 'null';
+  return origin === 'null' ? url : origin;
+};
 
 /**
  * The one decision both kinds of driver make. What a prompt is told is for the site the run is `on`,
- * where it chose the answers: a tab of another one, `asking` as well, is told no.
+ * where it chose the answers: a tab or a frame of another one, `asking` as well, is told no, and so
+ * is one the browser does not name.
  */
 export const answerFor = (
   type: DialogType,
   answers: ResolvedDialogAnswers,
-  asking: string,
+  asking: string | undefined,
   on: string,
 ): DialogAnswer => {
   if (type === 'alert') return { answer: 'accept' };
   const answer = answers[type];
   if (type !== 'prompt' || answer === 'dismiss') return { answer };
-  return originOf(asking) === originOf(on)
+  return asking !== undefined && siteOf(asking) === siteOf(on)
     ? { answer, promptText: answers.promptText }
     : { answer: 'dismiss' };
 };

@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { frameDocument } from './cdp-a11y-frame';
-import { fakeCdpBrowser } from './cdp-fake-fixture';
+import { fakeCdpBrowser, PAGE_SESSIONS } from './cdp-fake-fixture';
 import type { CdpSessionLike } from './cdp-port';
 import { cdpTarget } from './cdp-target';
 
@@ -45,7 +45,7 @@ describe('unit · a frame reads its own accessibility tree', () => {
     expect(await target.accessibility('#go', 5)).toEqual([
       { role: 'link', name: 'Parent', ignored: false },
     ]);
-    expect(browser.sessions.detached).toBe(browser.sessions.created);
+    expect(browser.sessions.created - browser.sessions.detached).toBe(PAGE_SESSIONS);
   });
 
   test('a frame in another process is X_SCRAPE_FRAME_OUT_OF_PROCESS, terminal, through guard()', async () => {
@@ -58,7 +58,7 @@ describe('unit · a frame reads its own accessibility tree', () => {
     expect(thrown.retry).toBe('terminal');
     expect(thrown.fix).toContain('--disable-site-isolation-trials');
     // The refusal path detaches the session too.
-    expect(browser.sessions.detached).toBe(browser.sessions.created);
+    expect(browser.sessions.created - browser.sessions.detached).toBe(PAGE_SESSIONS);
   });
 });
 

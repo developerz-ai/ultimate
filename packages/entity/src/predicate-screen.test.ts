@@ -57,3 +57,36 @@ describe('a part of a column', () => {
     expect(await db.quotes.andWhere('price.minor', 'gt', 5).count()).toBe(0);
   });
 });
+
+// A block list read for a person who came back undefined blocks nobody. `andWhereNode` refuses it where
+// the tree is written; a `where` handed over planned was counted, every row of it.
+describe('an undefined value under a planned none', () => {
+  const none = (value: unknown): readonly Predicate[] => [
+    {
+      column: 'id',
+      op: 'none',
+      value: {
+        entity: 'predicate_screen_quotes',
+        target: 'id',
+        where: [{ column: '$or', op: 'or', value: [{ column: 'id', op: 'eq', value }] }],
+      },
+    },
+  ];
+
+  test('is refused by both drivers, for a count as for a read', async () => {
+    const memory = memoryRepo(quotes);
+    const row = await memory.insert(quotes.$parse({ price: EUR, offer: EUR }));
+    // No client is installed: a refusal that reached the driver would be another code.
+    for (const repo of [memory, postgresRepo(quotes)]) {
+      for (const ask of [
+        () => repo.count({ where: none(undefined) }),
+        () => repo.findMany({ where: none(undefined) }),
+      ]) {
+        const refusal = (await ask().catch((error: unknown) => error)) as EntityError;
+        expect(refusal.code).toBe('X_ENTITY_PREDICATE_NODE_INVALID');
+        expect(refusal.cause).toContain('so every row would be answered');
+      }
+    }
+    expect(await memory.count({ where: none(row.id) })).toBe(0);
+  });
+});

@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock, structuredLogger } from '@ultimat3/core';
-import { fakeCdpLauncher } from './cdp-fake-fixture';
+import { fakeCdpLauncher, PAGE_SESSIONS } from './cdp-fake-fixture';
 import type { ScrapeDriver, ScrapeSession } from './driver';
 import { localBrowser } from './driver-cdp';
 import type { AxNode } from './target';
@@ -133,8 +133,10 @@ describe('unit · accessibility() is answered by the browser', () => {
       ]);
       expect(await session.page.accessibility('#nothing')).toEqual([]);
       // Every session this read opened was detached, refusal paths included.
-      expect(injected.browser.sessions.detached).toBe(injected.browser.sessions.created);
-      expect(injected.browser.sessions.created).toBe(3);
+      expect(injected.browser.sessions.created - injected.browser.sessions.detached).toBe(
+        PAGE_SESSIONS,
+      );
+      expect(injected.browser.sessions.created).toBe(PAGE_SESSIONS + 3);
     } finally {
       await session.close();
     }

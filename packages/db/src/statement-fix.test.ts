@@ -21,7 +21,7 @@ describe('the fix of X_DB_STATEMENT_FAILED', () => {
     expect(commandOf('25006')).toBe('psql "$DATABASE_URL" -c "select pg_is_in_recovery()"');
   });
 
-  test.each(['57P01', '57P02', '57P03', '08006', '08P01'])(
+  test.each(['57P01', '57P02', '57P03', '08006', '08007', '08P01'])(
     '%s is the server going away, never the statement',
     (state) => {
       expect(commandOf(state)).toBe('psql "$DATABASE_URL" -c "select pg_postmaster_start_time()"');
@@ -29,10 +29,12 @@ describe('the fix of X_DB_STATEMENT_FAILED', () => {
     },
   );
 
-  test('08007 is an outcome nobody knows: a look comes first, for a whole transaction too', () => {
-    expect(commandOf('08007')).toBe('psql "$DATABASE_URL" -c "select pg_postmaster_start_time()"');
-    expect(statementFailedFix('08007')).toContain('landed before you run any of it again');
-    expect(statementFailedFix('08007')).not.toContain('a transaction whole');
+  // The connection may go once the server has committed and before its answer is here. Told to run the
+  // transaction again, somebody was charged twice.
+  test.each(['57P01', '08006', '08007', '08P01'])('%s at a COMMIT: a look comes first', (state) => {
+    expect(statementFailedFix(state)).toContain(
+      'a COMMIT and a write of its own only after a look at whether they landed',
+    );
   });
 
   test.each(['42601', '22P02', '57P04', '57P05'])(

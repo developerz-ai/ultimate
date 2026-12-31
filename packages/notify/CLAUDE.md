@@ -125,7 +125,7 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
 | `fanout.ts` | the run body: audience, the agenda, delivery |
 | `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences; in a digest once per EVENT, under that event's org, never the opener's |
-| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share. An event is kept with the address its OWN run had (`Held.to`), and a flush is one delivery an address: the opener's is another org's, and not for this one's news |
+| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share. An event is kept with the address its OWN run had (`HeldEvent.to`), the preferences are asked with it, and a flush is one delivery an address: the opener's is another org's, and not for this one's news |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |

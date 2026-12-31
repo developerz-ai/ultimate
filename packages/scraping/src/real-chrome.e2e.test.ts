@@ -2,18 +2,21 @@
 // offline answers what the browser answers (`html-pages-fixture.ts`, the tables `html-query.test.ts`
 // and `html-a11y.test.ts` hold the offline reads to), and which requests are a top-level document
 // (`cdp-arm.ts`), the ones robots.txt is asked about. And one no offline page has: a tab a site
-// opened that alerts as it loads (`cdp-site-tabs.ts`). Skips with no Chrome, refuses to under
+// opened that alerts as it loads (`cdp-site-tabs.ts`), and a frame that asks for what the run tells its
+// own site (`cdp-dialog-frames.ts`). Skips with no Chrome, refuses to under
 // `E2E_BROWSER_REQUIRED=1`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { systemClock } from '@ultimat3/core/adapter';
 import { axNodesFor } from './cdp-a11y';
 import { armBrowser } from './cdp-arm';
+import { dialogAnswerer } from './cdp-dialogs';
 import type { LaunchedBrowser } from './cdp-launch';
 import { findChrome, launchFoundChrome } from './cdp-launch';
 import { LAUNCH_TEST_MS } from './cdp-launch-ready';
-import type { CdpBrowserLike, CdpBrowserSessionLike } from './cdp-port';
+import type { CdpBrowserLike, CdpBrowserSessionLike, CompleteCdpPage } from './cdp-port';
 import { parseSnapshots, snapshotExpression } from './cdp-snapshot';
+import { resolveDialogAnswers } from './dialogs';
 import { HTML_NAME_CASES, HTML_PAGE_CASES } from './html-pages-fixture';
 import { boundedRing } from './rings';
 
@@ -34,21 +37,30 @@ const HOME = `<!doctype html><a id="in" href="/private/list">in</a>
 /** What the tab that alerts asks for once its alert is answered. */
 const wentOn: string[] = [];
 
+/** What each frame that asked was told, by its host. */
+const heard: string[] = [];
+const htmlOf = (body: string): Response =>
+  new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+
 const answer = (request: Request): Response => {
-  const { pathname } = new URL(request.url);
+  const { hostname, pathname, port } = new URL(request.url);
   if (pathname === '/went-on') wentOn.push(pathname);
+  if (pathname.startsWith('/heard/')) heard.push(`${hostname} ${pathname.slice(7)}`);
+  if (pathname === '/ask') return htmlOf('<script>fetch("/heard/" + prompt("code?"))</script>');
+  // One frame at a time: a second prompt cancels the first, and takes the answer meant for it.
+  if (pathname.startsWith('/asks/')) {
+    return htmlOf(`<iframe src="http://${pathname.slice(6)}:${port}/ask"></iframe>`);
+  }
   if (pathname === '/hop') return Response.redirect('/hop/2', 302);
   if (pathname === '/hop/2') return Response.redirect('/private/landed', 302);
   if (pathname === '/shout') {
-    return new Response('<script>alert("from the tab"); fetch("/went-on")</script>', {
-      headers: { 'content-type': 'text/html' },
-    });
+    return htmlOf('<script>alert("from the tab"); fetch("/went-on")</script>');
   }
   const [, table, index] = pathname.split('/');
   const rows = table === 'case' ? HTML_PAGE_CASES : table === 'name' ? HTML_NAME_CASES : [];
   const html =
     rows[Number(index)]?.html ?? (pathname === '/' ? HOME : `<!doctype html><p>${pathname}</p>`);
-  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  return htmlOf(html);
 };
 
 describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
@@ -84,7 +96,7 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
         browser: {
           target: () => ({ createCDPSession: () => Promise.resolve(session) }),
         } as unknown as CdpBrowserLike,
-        rules: { allowHosts: ['127.0.0.1'] },
+        rules: { allowHosts: ['127.0.0.1', 'localhost'] },
         clock: systemClock,
         onDocument: (url) => documents.push(url.replace(origin, '')),
       },
@@ -156,10 +168,10 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
     return [...documents];
   };
 
-  const told = async (heard: readonly string[], last: string): Promise<void> => {
+  const told = async (lines: readonly string[], last: string): Promise<void> => {
     const until = performance.now() + CALL_MS;
-    while (!heard.includes(last)) {
-      if (performance.now() > until) expect.unreachable(`${last} never came: ${heard.join()}`);
+    while (!lines.includes(last)) {
+      if (performance.now() > until) expect.unreachable(`${last} never came: ${lines.join()}`);
       // real-clock: the answer is Chrome's own, over its pipe.
       await Bun.sleep(5);
     }
@@ -204,6 +216,55 @@ describe.skipIf(chrome === undefined && !required)('in a real Chrome', () => {
       // Its own script goes on behind the alert, and so does the page it shares a renderer with.
       await told(wentOn, '/went-on');
       expect(await evaluate('1 + 1')).toBe(2);
+    },
+    TEST_MS,
+  );
+
+  // What `cdp-dialog-frames.ts` rests on is Chrome's: every session of a page is told of a dialog, with
+  // the frame it is from, and one session is answered in order.
+  test(
+    'a prompt of the run`s own site is told its text, and one of a frame of another is told no',
+    async () => {
+      const { connection } = browser ?? expect.unreachable('Chrome never started');
+      const hear = (event: string, session: string, handler: (payload: unknown) => void) =>
+        connection.on(event, (payload, from) => {
+          if (from === session) handler(payload);
+        });
+      const handle = (accept: boolean, promptText?: string) =>
+        call('Page.handleJavaScriptDialog', { accept, promptText }, tab);
+      // As puppeteer's page is: its dialogs off a session of its own, and no word of whose they are.
+      const page = {
+        url: () => `${origin}/asks/`,
+        on: (_event: string, listener: (payload: unknown) => void) =>
+          hear('Page.javascriptDialogOpening', tab, (payload) => {
+            const { type, message } = payload as { type: string; message: string };
+            listener({
+              type,
+              message,
+              accept: (text?: string) => handle(true, text),
+              dismiss: () => handle(false),
+            });
+          }),
+        createCDPSession: async () => {
+          const { targetInfo } = await call('Target.getTargetInfo', {}, tab);
+          const { targetId } = targetInfo as { targetId: string };
+          const own = await call('Target.attachToTarget', { targetId, flatten: true });
+          const id = String(own['sessionId']);
+          return {
+            send: (method: string, params?: Record<string, unknown>) => call(method, params, id),
+            on: (event: string, handler: (payload: unknown) => void) => hear(event, id, handler),
+            detach: () => Promise.resolve(),
+          };
+        },
+      } as unknown as CompleteCdpPage;
+      const { arm, choose, ring } = dialogAnswerer(systemClock, 'test');
+      await arm(page);
+      choose(resolveDialogAnswers({ prompt: { accept: 'Ada' } }), page.url);
+      await goto('/asks/127.0.0.1');
+      await told(heard, '127.0.0.1 Ada');
+      await goto('/asks/localhost');
+      await told(heard, 'localhost null');
+      expect(ring.entries().map((each) => each.answer)).toEqual(['accept', 'dismiss']);
     },
     TEST_MS,
   );
