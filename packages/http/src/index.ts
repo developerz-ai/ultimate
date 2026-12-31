@@ -55,9 +55,9 @@ export { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
 export type { Deadline } from './deadline';
 export { resolveTimeoutMs, startDeadline } from './deadline';
 export type { ErrorFacts, ProblemDocument } from './error-facts';
-export { factsOf, problemTypeFor, renderErrorLines, toProblem } from './error-facts';
+export { factsOf, problemTypeFor, renderErrorLines, retryAfterOf, toProblem } from './error-facts';
 /** One rule for what a refusal is to an operator, and the mark an app puts on one it means. */
-export { errorLogLevel, isRefusedForNow, routineRefusal } from './error-log-level';
+export { errorLogLevel, routineRefusal } from './error-log-level';
 export { ERROR_STATUS } from './error-map';
 export type { ErrorPageInput } from './error-page';
 export { ERROR_PAGE_LINKS, renderErrorPage } from './error-page';
@@ -197,7 +197,6 @@ export {
   textResponse,
   withHeaders,
 } from './response';
-export { retryAfterOf } from './retry-after';
 export { canonicalPath } from './route-path';
 export type {
   HttpMethod,

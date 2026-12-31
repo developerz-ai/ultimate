@@ -138,6 +138,28 @@ describe('the pool beside it met a demoted primary', () => {
     expect([early[0]?.(), early[0]?.(), seen.closed]).toEqual([true, false, 2]);
   });
 
+  test('close waits for the reads still under way on connections it moved off', async () => {
+    const drained = Promise.withResolvers<void>();
+    const { seen, open } = fakePool();
+    const reads = readsOn(() => {
+      const pool = open();
+      const closed = pool.close.bind(pool);
+      return { ...pool, close: (options) => closed(options).then(() => drained.promise) };
+    });
+    await warm(reads, read);
+    await reads.readFramed<unknown>(SETTINGS, read, inThree);
+    reads.moveOff();
+    // No read opened others since, so there is no pool in force to wait for.
+    let closed = false;
+    const closing = reads.close().then(() => {
+      closed = true;
+    });
+    await Bun.sleep(0);
+    expect([closed, seen.opened, seen.closed]).toEqual([false, 1, 1]);
+    drained.resolve();
+    await closing;
+  });
+
   test('one that opened nothing has nothing to close', () => {
     const { seen, open } = fakePool();
     readsOn(open).moveOff();

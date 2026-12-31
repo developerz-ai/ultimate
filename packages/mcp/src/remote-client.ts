@@ -124,13 +124,14 @@ export function mcpClient(options: McpClientOptions): McpClient {
       ...(sourceError === undefined ? {} : { sourceError }),
     });
 
-  const rpcRefusal = (reason: string, rpcCode: number, sourceError?: unknown) =>
+  const rpcRefusal = (reason: string, rpcCode: number, status?: number, sourceError?: unknown) =>
     new McpRemoteRefusedError({
       server: options.name,
       url: options.url,
       reason,
       failure: 'rpc',
       rpcCode,
+      ...(status === undefined ? {} : { status }),
       ...(sourceError === undefined ? {} : { sourceError }),
     });
 
@@ -187,9 +188,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
     }
     if (!answer.ok) {
       const status = answer.status;
-      const code = status === 400 ? statedErrorCode(parseJson(await answer.text())) : undefined;
+      const code =
+        status === 400 ? statedErrorCode(parseJson(await answer.text()), body['id']) : undefined;
       if (code === undefined) throw refused(`answered HTTP ${String(status)}`, 'status', status);
-      throw rpcRefusal(`answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`, code);
+      const said = `answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`;
+      throw rpcRefusal(said, code, status);
     }
     return {
       headers: answer.headers,
@@ -213,9 +216,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
       headers = { 'mcp-protocol-version': LEGACY };
       if (typeof state.session === 'string') headers['mcp-session-id'] = state.session;
     } else {
-      const args = params['arguments'];
+      // As the body will say it: a value that writes itself (`toJSON`) is mirrored as written, and
+      // one the caller changes while the token is fetched is the same in both.
+      const written = JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
+      const args = written['arguments'];
       const values = paramHeaderValues(sent?.owed ?? [], isJsonObject(args) ? args : {});
-      ({ body, headers } = modernRequest(MODERN, id, method, params, values));
+      ({ body, headers } = modernRequest(MODERN, id, method, written, values));
     }
     const answer = await post(body, headers, signal);
     heard(answer.type, answer.text);
@@ -226,7 +232,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
     const error = message['error'];
     if (isJsonObject(error)) {
       const code = typeof error['code'] === 'number' ? error['code'] : 0;
-      throw rpcRefusal(`answered ${method} with JSON-RPC error ${String(code)}`, code, error);
+      throw rpcRefusal(
+        `answered ${method} with JSON-RPC error ${String(code)}`,
+        code,
+        undefined,
+        error,
+      );
     }
     if (!isJsonObject(message['result'])) {
       throw refused(`answered ${method} with no result`, 'malformed');

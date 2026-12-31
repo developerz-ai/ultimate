@@ -9,9 +9,15 @@ import { topic } from './channel';
 import { InProcessTransport } from './fanout';
 import type { NatsClient } from './nats-client';
 import { FakeNatsBroker } from './nats-fake';
-import { assertBucket, assertServerVersion, kvGet, kvLast, kvWrite } from './nats-jetstream';
+import {
+  assertBucket,
+  assertServerVersion,
+  ensureKvBucket,
+  kvGet,
+  kvLast,
+  kvWrite,
+} from './nats-jetstream';
 import { decodeToken, encodeToken, NatsKvSet } from './nats-kv';
-import { ensureKvBucket } from './nats-kv-bucket';
 import { PresenceRegistry } from './presence';
 
 const BUCKET = 'x-test';

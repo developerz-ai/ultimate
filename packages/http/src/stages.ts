@@ -16,7 +16,7 @@ import { type HttpConfig, stripBasePath } from './config';
 import { elapsedMs, type RequestContext } from './context';
 import { corsHeaders, preflight } from './cors';
 import { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
-import { callerCode } from './error-facts';
+import { callerCode, retryAfterOf } from './error-facts';
 import { errorPageResponse } from './error-page';
 import {
   bodyInvalid,
@@ -52,7 +52,6 @@ import {
 import type { UltimateRequest } from './request';
 import { noteHandlerTimings, requestTimings, serverTimingValue } from './request-timings';
 import { addVary, applySecurityHeaders, problem, redirect } from './response';
-import { retryAfterOf } from './retry-after';
 import { canonicalPath } from './route-path';
 import {
   type MatchResult,
@@ -325,9 +324,11 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
 
     'error-map': async (request, ctx) => {
       const error = ctx.error;
+      // Capture even an absent delay: a getter must not disagree between logging and the header.
+      const delay = { seconds: retryAfterOf(error) };
       // Reported, handed to the app's `onError` and logged in `fault-report.ts`: one recording,
       // shared with a fault that arrives after the response left (`reportLateFault`).
-      const facts = recordFault(hooks, error, ctx);
+      const facts = recordFault(hooks, error, ctx, delay);
       // Every dev disclosure below — the overlay, an unclassified 5xx's own text in the problem
       // document — is for THIS machine (`callerLocality`): a LAN peer on `x dev --host`, or a relay
       // in front of a loopback socket, is answered as a production visitor is.
@@ -363,7 +364,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
         facts.code === 'X_RATE_LIMITED' && (ctx.rateLimit?.retryAfterSeconds ?? 0) > 0
           ? ctx.rateLimit?.retryAfterSeconds
           : undefined;
-      const seconds = decided ?? retryAfterOf(error);
+      const seconds = decided ?? delay.seconds;
       const retryAfter = seconds === undefined ? {} : { 'retry-after': String(seconds) };
       // One sniff, two documents: a browser is never handed a problem document, and an agent is
       // never handed a page. Which of the two a browser gets is the ENVIRONMENT — the overlay

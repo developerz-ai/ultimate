@@ -52,16 +52,7 @@ export interface DeliveryRecord extends DeliveryClaim {
  * is a notification nobody retries. `retryAfterMs` is what is left of the holder's window.
  */
 export type DeliveryClaimAnswer =
-  | {
-      readonly outcome: 'owned';
-      readonly claimId: string;
-      /**
-       * A claim that named no org held this delivery before, now or at an earlier attempt: 33.4's, which
-       * may have handed it to a provider under a key with no org in it. WHOSE it was it does not say, so the
-       * fan-out heeds it for a run 33.4 began, and no other. Left out by a ledger that cannot tell.
-       */
-      readonly orgless?: boolean | undefined;
-    }
+  | { readonly outcome: 'owned'; readonly claimId: string }
   | { readonly outcome: 'sent' }
   | { readonly outcome: 'held'; readonly retryAfterMs: number };
 
@@ -112,13 +103,6 @@ export interface MemoryDeliveryLedgerOptions {
   readonly reclaimAfterMs?: number | undefined;
 }
 
-/** A row as the memory ledger keeps it: `claim_id` and `orgless` beside what it answers. */
-interface Held {
-  readonly record: DeliveryRecord;
-  readonly claimId: string;
-  readonly orgless: boolean;
-}
-
 export const DEFAULT_MAX_DELIVERY_RECORDS = 10_000;
 
 export interface MemoryDeliveryLedger extends DeliveryLedger {
@@ -153,7 +137,7 @@ export function memoryDeliveryLedger(
     options.reclaimAfterMs ?? DEFAULT_DELIVERY_RECLAIM_MS,
     1,
   );
-  const rows = new Map<string, Held>();
+  const rows = new Map<string, { readonly record: DeliveryRecord; readonly claimId: string }>();
   let dropped = 0;
 
   const evict = (): void => {
@@ -168,7 +152,7 @@ export function memoryDeliveryLedger(
   // Delete, then set: `Map.set` on a key it holds keeps the key's OLD place, so the row just
   // re-claimed `sending` (or just settled `sent`) stayed first in line for `evict` — and a row
   // evicted mid-flight is a claim the next attempt never sees: a concurrent second send.
-  const put = (id: string, row: Held): void => {
+  const put = (id: string, row: { readonly record: DeliveryRecord; readonly claimId: string }) => {
     rows.delete(id);
     rows.set(id, row);
   };
@@ -192,8 +176,7 @@ export function memoryDeliveryLedger(
     },
     claim(claim, at) {
       const id = placeOf(claim);
-      const before = rows.get(id);
-      const existing = before?.record;
+      const existing = rows.get(id)?.record;
       if (existing?.status === 'sent') return Promise.resolve({ outcome: 'sent' });
       const reclaimAt = (existing?.at.getTime() ?? 0) + reclaimAfterMs;
       if (existing?.status === 'sending' && at.getTime() <= reclaimAt) {
@@ -204,15 +187,15 @@ export function memoryDeliveryLedger(
       const record: DeliveryRecord = {
         ...claim,
         ...existing,
+        // Not by the spreads: a run with no org says so as `undefined`, which would take the claimer's.
+        tenant: existing?.tenant ?? claim.tenant,
         status: 'sending',
         attempts: (existing?.attempts ?? 0) + 1,
         at,
       };
-      const orgless =
-        before !== undefined && (before.orgless || before.record.tenant === undefined);
-      put(id, { record, claimId, orgless });
+      put(id, { record, claimId });
       evict();
-      return Promise.resolve({ outcome: 'owned', claimId, orgless });
+      return Promise.resolve({ outcome: 'owned', claimId });
     },
     settle(claim, status, at, claimId) {
       const id = placeOf(claim);
@@ -222,7 +205,7 @@ export function memoryDeliveryLedger(
       if (existing?.claimId !== claimId || existing.record.status !== 'sending') {
         return Promise.resolve(false);
       }
-      put(id, { ...existing, record: { ...existing.record, status, at } });
+      put(id, { claimId, record: { ...existing.record, status, at } });
       return Promise.resolve(true);
     },
     find(claim) {

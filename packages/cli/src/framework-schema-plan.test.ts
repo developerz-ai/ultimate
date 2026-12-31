@@ -8,7 +8,6 @@ import { applyFrameworkSchema, frameworkTableNames } from './framework-schema';
 import {
   FRAMEWORK_STATEMENTS,
   type FrameworkCatalog,
-  LARGE_TABLE_PAGES,
   nextSchemaStep,
   readFrameworkCatalog,
   targetOf,
@@ -85,6 +84,18 @@ describe('unit · nextSchemaStep', () => {
     ).toEqual([{ kind: 'column', table: 'x_jobs', name: 'progress' }]);
   });
 
+  test('an existing admin audit table gets the nullable class without a retention index', async () => {
+    const drop = 'alter table x_admin_audit drop column actor_class';
+    const add = 'alter table x_admin_audit add column actor_class text';
+    expect(await planAfter(drop)).toEqual([
+      { kind: 'column', table: 'x_admin_audit', name: 'actor_class' },
+    ]);
+    expect(await planAfter(drop, add)).toEqual([]);
+    expect(
+      await client.query(raw("select to_regclass('x_admin_audit_retention_idx') as name")),
+    ).toEqual([{ name: null }]);
+  });
+
   test('a missing table comes back whole, with the indexes and columns that follow it', async () => {
     const own = FRAMEWORK_STATEMENTS.map(({ target }) => target).filter(
       (target) =>
@@ -121,8 +132,6 @@ describe('unit · nextSchemaStep', () => {
     ).toEqual([{ kind: 'drop-index', name: 'x_jobs_name_tenant_idempotency_live_idx' }]);
   });
 
-  const large = (table: string) =>
-    `update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = '${table}'`;
   const rename =
     'alter index x_jobs_name_tenant_idempotency_live_idx rename to x_jobs_name_idempotency_live_idx';
 
@@ -130,10 +139,10 @@ describe('unit · nextSchemaStep', () => {
     const planned = async (ddl: string, sessionless = false) => {
       await client.execute(raw('begin'));
       try {
-        for (const statement of [ddl, large('x_jobs')]) await client.execute(raw(statement));
+        await client.execute(raw(ddl));
         const catalog = await readFrameworkCatalog(client);
         return [NONE, new Set([built])].map((ran) =>
-          nextSchemaStep({ catalog, stamped: true, ran, sessionless }),
+          nextSchemaStep({ catalog, stamped: true, ran, large: new Set(['x_jobs']), sessionless }),
         );
       } finally {
         await client.execute(raw('rollback'));
@@ -157,7 +166,6 @@ describe('unit · nextSchemaStep', () => {
     expect(
       await planAfter(
         rename,
-        large('x_jobs'),
         'create index x_jobs_name_tenant_idempotency_live_idx on x_jobs (name)',
       ),
     ).toEqual([{ kind: 'drop-index', name: 'x_jobs_name_idempotency_live_idx' }]);

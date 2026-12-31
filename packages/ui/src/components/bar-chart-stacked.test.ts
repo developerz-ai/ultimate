@@ -7,6 +7,7 @@ import { FRAMEWORK_CATALOG } from '@ultimat3/i18n';
 import { UI_KEYS } from '../i18n-keys';
 import { BarChart } from './BarChart';
 import {
+  axisOf,
   BAR_CHART,
   type BarRect,
   barRects,
@@ -164,10 +165,33 @@ describe('unit · values at the end of what a number holds', () => {
     }
   });
 
-  test('a reference past it is a line in the plot of the bars, whose axis it still widens', () => {
+  test('the bars keep their proportions there: twice the value is twice the height', () => {
+    const heights = (rects: readonly (BarRect | null)[]) => rects.map((rect) => rect?.height ?? 0);
+    for (const value of [1, 1e300, 2 ** 1022, MAX / 2]) {
+      const series = [one('a', value), one('b', 2 * value)];
+      for (const rects of [
+        groupedBarRects(1, series).flat(),
+        stackedBarRects(1, series).flat(),
+        barRects([
+          { key: 'a', value },
+          { key: 'b', value: 2 * value },
+        ]),
+      ]) {
+        const [small = 0, large = 0] = heights(rects);
+        expect(large / small).toBeCloseTo(2);
+      }
+    }
+  });
+
+  test('a reference past it widens the plot for all: its line is at an end, the bars are where they were', () => {
     const extent = stackedExtent([one('a', 1), one('b', -1)], [MAX, -MAX]);
-    expect(Number.isFinite(extent.max - extent.min)).toBe(true);
+    expect(valueY(MAX, extent)).toBeCloseTo(BAR_CHART.top);
+    expect(valueY(-MAX, extent)).toBeCloseTo(FLOOR);
     expect(valueY(1, extent)).toBeCloseTo(zeroY(extent));
+    expect(axisOf(extent)).toEqual({ min: -MAX, max: MAX });
+    // An ordinary chart has no factor, and one written as 33.4 took it is read as that.
+    expect(stackedExtent([one('a', 3)])).toEqual({ min: 0, max: 3 });
+    expect(valueY(3, { min: 0, max: 3 })).toBe(BAR_CHART.top);
   });
 });
 

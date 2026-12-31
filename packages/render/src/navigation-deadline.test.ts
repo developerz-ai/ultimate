@@ -14,7 +14,7 @@ import {
 } from './navigation-controller-fixture';
 import { NAVIGATION_TIMEOUT_MS, withinDeadline } from './navigation-deadline';
 import { h, htmlAnswer, settle } from './navigation-dom-fixture';
-import { NAVIGATION_ERROR_EVENT } from './navigation-rules';
+import { NAVIGATED_EVENT, NAVIGATION_ERROR_EVENT } from './navigation-rules';
 
 afterEach(stopRouter);
 
@@ -197,6 +197,140 @@ describe('a page script that never answers', () => {
     await settle();
     expect(doc.title).toBe('C');
     expect(win.assigned).toEqual([]);
+  });
+});
+
+describe('two navigations at once: a page whose scripts are still loading, and a newer one', () => {
+  const real = globalThis.setTimeout;
+  afterEach(() => {
+    globalThis.setTimeout = real;
+  });
+  /** `/b`: a slow script in its head, and what follows it there and in its body. */
+  const slowPage = () => {
+    const doc = page('B', {}, [h('script', { src: '/third.js' }), h('script', {}, 'needsBoot()')]);
+    doc.head.append(h('script', { src: '/stalled.js' }), h('script', { src: '/second.js' }));
+    return doc;
+  };
+  const AFTER = ['/second.js', '/third.js', 'needsBoot()'];
+  /** A tab on `/b`, its slow script on the way, and `answer`: that script's own arrival. */
+  const onSlowPage = async (routes: Record<string, Handler>) => {
+    const deadline = heldDeadlines(globalThis);
+    const opened = tab({ '/b': () => htmlAnswer('page:B', slowPage()), ...routes });
+    // The deadline this test holds is the script's: a request keeps its own.
+    opened.win.setTimeout = (fn, ms) => real(fn, ms) as unknown as number;
+    const landed: string[] = [];
+    opened.doc.addEventListener(NAVIGATED_EVENT, (event) => {
+      landed.push(new URL((event as CustomEvent<{ url: string }>).detail.url).pathname);
+    });
+    click(opened.win, 'to-b');
+    await settle();
+    expect(opened.doc.title).toBe('B');
+    const slow = opened.doc.head.querySelector('script[src="/stalled.js"]');
+    const answer = async (): Promise<void> => {
+      (slow as unknown as { onload?: () => void }).onload?.();
+      await settle();
+    };
+    return { ...opened, deadline, landed, answer };
+  };
+  const ranOf = (doc: { ran: string[] }) => doc.ran.filter((one) => AFTER.includes(one));
+
+  test('the newer one landed: nothing more of the older page runs, and its landing is not told', async () => {
+    const withSecond = page('C');
+    withSecond.head.append(h('script', { src: '/second.js' }));
+    const { win, doc, landed, answer } = await onSlowPage({
+      '/c': () => htmlAnswer('page:C', page('C')),
+      '/slow': () => htmlAnswer('page:D', withSecond),
+    });
+    click(win, 'to-c');
+    await settle();
+    expect(doc.title).toBe('C');
+    await answer();
+    expect(ranOf(doc)).toEqual([]);
+    expect(landed).toEqual(['/c']);
+    // Never placed, so never counted as run: the page that names it next still gets it.
+    click(win, 'to-slow');
+    await settle();
+    expect(ranOf(doc)).toEqual(['/second.js']);
+  });
+
+  test('the newer one stayed (a 204): the page on screen gets the rest of its scripts', async () => {
+    const { win, doc, landed, answer } = await onSlowPage({
+      '/c': () => new Response(null, { status: 204 }),
+    });
+    click(win, 'to-c');
+    await settle();
+    await answer();
+    expect(ranOf(doc)).toEqual(AFTER);
+    expect(landed).toEqual(['/b']);
+  });
+
+  test('the newer one stayed, and the script never answers: the page on screen is loaded for real', async () => {
+    const { win, doc, deadline } = await onSlowPage({
+      '/c': () => new Response(null, { status: 204 }),
+    });
+    click(win, 'to-c');
+    await settle();
+    deadline.expire();
+    await settle();
+    expect(win.assigned).toEqual(['https://app.test/b']);
+    expect(ranOf(doc)).toEqual([]);
+  });
+
+  test.each([
+    ['stays', () => new Response(null, { status: 204 }), ['https://app.test/b']],
+    ['lands', () => htmlAnswer('page:C', page('C')), []],
+  ] as const)(
+    'given up while the newer one is on its way, which then %s',
+    async (_then, answerOf, assigned) => {
+      let release = (): void => {};
+      const held = new Promise<Response>((resolve) => {
+        release = () => resolve(answerOf());
+      });
+      const { win, deadline } = await onSlowPage({ '/c': () => held });
+      click(win, 'to-c');
+      await settle();
+      deadline.expire();
+      await settle();
+      // The visitor's own click is not taken over by the page they are leaving.
+      expect(win.assigned).toEqual([]);
+      release();
+      await settle();
+      expect(win.assigned).toEqual([...assigned]);
+    },
+  );
+
+  test('a tab the browser is already loading elsewhere is left to it', async () => {
+    const { win, deadline } = await onSlowPage({
+      '/c': () =>
+        htmlAnswer('page:skew', page('Refused'), {
+          status: 409,
+          headers: { 'x-ultimate-build': 'b9' },
+        }),
+    });
+    click(win, 'to-c');
+    await settle();
+    expect(win.assigned).toEqual(['https://app.test/c']);
+    deadline.expire();
+    await settle();
+    expect(win.assigned).toEqual(['https://app.test/c']);
+  });
+
+  test('a modal closed while its scripts load places no more of them', async () => {
+    const asModal = slowPage();
+    asModal.head.append(h('meta', { name: 'ultimate-presentation', content: 'modal' }));
+    const { win, doc } = tab({ '/b': () => htmlAnswer('modal:B', asModal) });
+    click(win, 'to-b');
+    await settle();
+    const dialog = doc.querySelector('dialog');
+    const slow = doc.head.querySelector('script[src="/stalled.js"]');
+    fire(dialog as unknown as EventTarget, 'cancel', dialog);
+    await settle();
+    expect(doc.querySelector('dialog')).toBeNull();
+    const before = [...doc.ran];
+    (slow as unknown as { onload?: () => void }).onload?.();
+    await settle();
+    expect(doc.ran).toEqual(before);
+    expect(doc.head.querySelector('script[src="/second.js"]')).toBeNull();
   });
 });
 

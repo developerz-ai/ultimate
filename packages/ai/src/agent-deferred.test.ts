@@ -55,6 +55,67 @@ describe('a deferred call parks the run', () => {
     expect(AI_ERROR_RETRY.X_AGENT_PARKED).toBe('terminal');
   });
 
+  // What `execute` would have been given: a person approves what the schema read, default
+  // and all, and never sees a key it dropped.
+  test('the call carries the arguments its `input` parsed; the handle, what the model wrote', async () => {
+    const { seen } = model({ call: 'approve', input: { count: 2, admin: true } }, ANSWER);
+    const approve = inProcessTool({
+      name: 'approve',
+      description: 'Ask for approval.',
+      input: t.object({ count: t.number, note: t.string.default('none') }),
+      defer: true,
+    });
+    const events: AgentCheckpoint[] = [];
+    const writer = declare({
+      tools: [approve],
+      onCheckpoint: (event) => {
+        events.push(structuredClone(event));
+        // The hook's own copy: what it does to the call is not on the error either.
+        for (const call of event.pending ?? []) Reflect.set(call.input, 'count', 99);
+      },
+    });
+    const { pending, transcript } = await park(writer);
+    const parsed = { id: 'call-1', name: 'approve', input: { count: 2, note: 'none' } };
+    expect(pending).toEqual([parsed]);
+    expect(events.map((event) => event.pending)).toEqual([[parsed]]);
+    const asked = JSON.stringify(transcript.messages[1]);
+    expect(asked).toContain('"input":{"count":2,"admin":true}');
+    const toolResults = [{ toolUseId: 'call-1', content: 'Yes.' }];
+    await writer.continue(INPUT, { transcript: stored(transcript), toolResults }, { ctx: ctx() });
+    expect(JSON.stringify(seen[1]?.messages[1])).toBe(asked);
+  });
+
+  // A schema may make of the arguments what neither a copy nor a stored row holds. The turn is paid
+  // for by then, so that ends in a park too, with `pending` as the JSON the app stores.
+  test.each([
+    [
+      'a URL, a date and a function',
+      { link: new URL('https://a.test/x'), at: new Date(0), ask: () => 'x' },
+      { link: 'https://a.test/x', at: '1970-01-01T00:00:00.000Z' },
+    ],
+    ['a bigint, which JSON cannot write', { count: 2n }, { count: 2 }],
+    ['no object', 'two', { count: 2 }],
+  ])('a schema that parses to %s parks as any other', async (_, value, input) => {
+    const Count = t.object({ count: t.number });
+    const parsing = { ...Count['~standard'], validate: () => ({ value }) };
+    const approve = inProcessTool({
+      name: 'approve',
+      description: 'Ask for approval.',
+      input: { ...Count, '~standard': parsing },
+      defer: true,
+    });
+    for (const hooked of [false, true]) {
+      model({ call: 'approve', input: { count: 2 } });
+      const events: AgentCheckpoint[] = [];
+      const onCheckpoint = (event: AgentCheckpoint) => void events.push(event);
+      const { pending } = await park(
+        declare({ tools: [approve], ...(hooked ? { onCheckpoint } : {}) }),
+      );
+      expect(pending).toStrictEqual([{ id: 'call-1', name: 'approve', input }]);
+      expect(events.map((event) => event.pending)).toEqual(hooked ? [pending] : []);
+    }
+  });
+
   test('the answer goes back as that call’s result, behind the same bytes', async () => {
     const { seen } = model(READ, ASK, ANSWER);
     const writer = declare();

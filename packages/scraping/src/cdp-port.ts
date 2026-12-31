@@ -147,7 +147,10 @@ export interface CdpPageLike {
    * own. OPTIONAL and not checked at open: without it this driver is the only listener it knows of.
    */
   listenerCount?(event: string): number;
-  /** OPTIONAL and not checked at open: how a run that chose its answers becomes the only one. */
+  /**
+   * How a run that chose its answers becomes the only one to answer. OPTIONAL and not checked at
+   * open: `answerDialogs()` refuses without it, and only where a launcher answers dialogs too.
+   */
   removeAllListeners?(event: string): unknown;
   /** OPTIONAL, checked at open, for `setOfflineMode`'s reason. */
   readonly keyboard?: CdpKeyboardLike | undefined;

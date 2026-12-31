@@ -143,6 +143,13 @@ describe('a run chains only on one that carried the same tables', () => {
     }
   });
 
+  test('a change that names no tables leaves what its run said of them', () => {
+    const gaps = read(before);
+    gaps.observe(change(2, 'r1', 2));
+    const next = { producer: 'r2', sent: 0, from: formatLsn(2) };
+    expect(gaps.heard({ ...next, carries: before })).toBe(false);
+  });
+
   test('a node that joined in the middle of a run learns of its tables from the count', () => {
     for (const [carries, gap] of [
       [before, false],
@@ -152,6 +159,24 @@ describe('a run chains only on one that carried the same tables', () => {
       gaps.observe(change(4, 'r1', 4));
       gaps.heard({ producer: 'r1', sent: 4, through: formatLsn(5), beat: true, carries: before });
       expect(gaps.heard({ producer: 'r2', ...resumed, carries })).toBe(gap);
+    }
+  });
+
+  // Two processes, two connections: the bus orders the words of each, and not of one behind the other's.
+  test('a goodbye that comes after the next run has begun does not give its tables back', () => {
+    for (const late of [
+      (gaps: SeqGapDetector) => gaps.handOver({ ...goodbye, carries: before }),
+      (gaps: SeqGapDetector) =>
+        gaps.heard({ producer: 'r1', sent: 1, through: formatLsn(5), carries: before }),
+    ]) {
+      const gaps = read(before);
+      expect(gaps.heard({ producer: 'r2', ...resumed, carries: after })).toBe(true);
+      const confirmed = { producer: 'r2', sent: 0, through: formatLsn(8), beat: true };
+      expect(gaps.heard({ ...confirmed, carries: after })).toBe(false);
+      expect(late(gaps)).toBe(false);
+      // What was written to the table `r2` did not carry, up to 8, was published by nobody.
+      const third = { producer: 'r3', sent: 0, from: formatLsn(8) };
+      expect(gaps.heard({ ...third, carries: before })).toBe(true);
     }
   });
 

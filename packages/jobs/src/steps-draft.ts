@@ -10,10 +10,11 @@ import type { StepWrites } from './steps-write';
 export interface Draft<D> {
   /** What an earlier attempt put down, as JSON leaves it. */
   readonly kept: D | undefined;
-  /** Put down before the first effect; once. */
+  /** Put down before an effect, and again as each has had its answer. */
   keep(draft: D): Promise<void>;
 }
 
+/** Its name is the caller's to claim (`StepRunner.claim`). */
 export type DraftStep = <D, T>(
   name: string,
   fn: (draft: Draft<D>) => Promise<T>,
@@ -28,7 +29,6 @@ export function draftStep(
     name: string,
     fn: (draft: Draft<D>) => Promise<T>,
   ): Promise<StepOutput<T>> => {
-    core.claim(name);
     const existing = await core.load(name);
     if (existing?.status === 'completed') {
       core.replayed(name);

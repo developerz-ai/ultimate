@@ -575,7 +575,7 @@ An operand is read by the column's kind, once for both drivers (`predicate-opera
 `andWhereNode(node)` (`As of 2026-11`) adds one predicate TREE to a chain, AND-ed with the rest —
 the one way to say `or`, an `and` inside it, or a relation hop. One statement either way.
 
-| Node (`PredicateNode<Row>`) | Compiles to |
+| Node (`PredicateTree<Row>`: a `PredicateNode`, or one with a `none` in it) | Compiles to |
 |---|---|
 | `{ column, op, value? }` | a leaf, exactly `andWhere(column, op, value)` |
 | `{ or: [...] }` | `( … or … )`; `[]` is `1 = 0` |
@@ -627,9 +627,16 @@ await db.posts
   row whose own `column` is NULL has no related row, so it is answered. An `undefined` anywhere in its
   `where`, in a list too, is refused in a read as well: it matches no row there, so every row here
   would be answered. So is one between two columns of different kinds, and in memory one into an entity
-  no `database()` call gave the driver: neither ever finds a row. A write whose `none` no row can match is `X_WRITE_UNFILTERED` (`none-blind.ts`): a
-  value the column cannot hold, a list of nothing else, an empty list, at any depth. A read takes the
-  empty list as its author's word, "excludes nobody".
+  no `database()` call gave the driver: neither ever finds a row.
+- **An `updateAll()` or `deleteAll()` takes a short list inside a `none`** (`none-blind.ts`): `eq`, `in`,
+  `gte`, `lte` with values a row written with them is found by, `is-null` where the column is nullable,
+  `is-not-null`; one condition a column, and none on `target` or a soft delete, which the hop compares
+  itself. The values are `uuid()`, `text()`, `enumerated()`, `tz()`, `locale()`, `url()`, `integer()`,
+  `bigint()`, `decimal()`, `boolean()`, `timestamp()` and `date()` ones, and none the column stores as
+  another: `HTTPS://…` in a `url()`, microseconds in a `timestamp()`. A group or a hop inside it, a
+  `none` under a `via` and every other operator is `X_WRITE_UNFILTERED`: a `none` that can find no row
+  spares none, and no guard can prove of any filter that it can. Read the rows first, then write by
+  key. A read takes every form, an empty list too.
 - `entity` is a registered entity NAME; `column`, `target` and every inner column must be declared
   and not sealed; at most `MAX_PREDICATE_DEPTH` (4) levels. Each refusal is
   `X_ENTITY_PREDICATE_NODE_INVALID`, on the chain line.
@@ -979,7 +986,7 @@ await db.accounts.lockKeys(['acct:' + from, 'acct:' + to], async (tx) => { /* �
 | `latestBy(group, { order, direction? })` | one row per group, ties to the primary key, groups ordered `null` last; past `MAX_LATEST_GROUPS` refused, never truncated; `orderBy()`/`limit()`/`after()` on the same chain refused. `Repo.latestBy?` is optional: without it (a hand-written repository, a custom store) paged `findMany` reads are folded — correct, never one statement. `preload(rel, { perParent: n })` reads n per parent in one `LATERAL` |
 | `countBy(col, { where })` · `aggregate({ name: { fn, column?, where? } })` | one statement on Postgres and memory; at most `MAX_MEASURES`; `sum`/`avg` decimal text, money a `MoneyValue`, never a float. A `defineDriver` store composes them from the capabilities it declares (`aggregate:countBy`, `aggregate:<fn>`): several store calls, the same answer |
 | `aggregateBy(columns, measures, { bucket? })` | `aggregate`'s measures once per group (`As of 2026-12`): `countBy`'s kinds plus `date()` and `'<amount>.currency'`; `bucket` is `series`' `{ on, unit, timeZone }`, and with one the columns may be `[]`. Ordered by bucket, then the columns in the order given, `null` last; past 1000 groups refused; a measure named as a group column is refused. `Repo.aggregateBy?` is optional: without it (a hand-written repository, a custom store) `X_AGGREGATE_UNSUPPORTED` |
-| `{ fn: 'countDistinct', column }` | a measure of both calls: a column's different values, NULL being none, for the kinds `countBy` takes. A `defineDriver` store answers it from `aggregate:countBy` |
+| `{ fn: 'countDistinct', column }` | a measure of both calls: a column's different values, NULL being none, for the kinds `countBy` takes. `MeasureInput` and not `MeasureFn`, which stays what a repository was written for: one without `aggregateBy` (a hand-written one, a `defineDriver` store) is never handed it, and the chain counts the groups of its `countBy`, at most 1000 |
 | `andWhere(col, 'contains', term)` on `text()`/`char()` | case-insensitive substring (`ilike`, the term bound and escaped). Served by a trigram index only — declare `indexes: [{ on: ['<col>'], using: 'gin', operatorClass: 'gin_trgm_ops' }]` (`trigramDeclaration(col)`); the plan sweep reports one without it. On a `.collate('C')` column a term with a letter past ASCII is matched as `(col collate "default") ilike`, since `C` folds ASCII alone; the index that serves it adds `expression: '<col> collate "default"'` |
 | `indexes:` key parts | four optional fields beside `on`, each absent by default so no existing index name or schema hash moves (`declared-index-keys.ts`, refused at `entity()` with `X_INVARIANT_VIOLATED`): `expression: 'lower(email)'` — the ONE key is that SQL over physical columns, `on` names the columns it reads (a concurrent `refreshView` refuses it as its unique key); `orders: ['desc', null]` — a direction per key, btree only, never beside `order`; `include: ['title']` — INCLUDE payload, btree only; `operatorClass: 'gin_trgm_ops'` — needs `using: 'gin'`. A foreign-key index another index already leads with is not emitted (since 32.0.0: an existing app's next `x db gen` drops it, `drop index concurrently`) and is listed on `RegistryEntry.coveredIndexes` (`CoveredIndex`: the index and the one that covers it; `coveredImplicitIndexes`, `tenant-index.ts`) |
 | `lockKeys(keys, fn)` | `lockKey`'s tenancy and hashing per key, deduped, sorted, at most `MAX_LOCK_KEYS` (64), one transaction; `X_LOCK_UNSUPPORTED` for a repository without it |

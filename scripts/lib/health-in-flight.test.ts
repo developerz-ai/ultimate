@@ -38,7 +38,10 @@ const world = async (
 const RELEASE = { ...GOING, displayTitle: 'chore: release 3.1.0 (#2)' };
 const PUSH = { ...GOING, displayTitle: 'docs: say when a release is cut (#3)' };
 const ended = (run: object, conclusion: string) => ({ ...run, conclusion, status: 'completed' });
-const publishing = async () => ({ tagCommit: SHA, runs: [GOING] });
+const publishing = async (tag = 'v3.1.0') => ({
+  tagCommit: SHA,
+  runs: [{ ...GOING, headBranch: tag }],
+});
 const awaitingTag =
   (...ciRuns: readonly object[]) =>
   async () => ({
@@ -55,7 +58,7 @@ describe('unit · health · a run gh has no conclusion for has not ended', () =>
   test('a publish, a demo deploy and a weekly run still going are no failure', async () => {
     const runs = [{ ...GOING, event: 'workflow_run' }];
     const row = await world({
-      'last-tag-published': publishing,
+      'last-tag-published': () => publishing(),
       'demo-shipped': async () => ({ runs }),
       bench: async () => ({ runs }),
     });
@@ -117,12 +120,22 @@ describe('unit · health · a release on its way to npm', () => {
 
   test('tagged, release.yml still running: no verdict, and it says who publishes', async () => {
     const row = await world({
-      'last-tag-published': publishing,
+      'last-tag-published': () => publishing(),
       'npm-serves-tree': async () => behind(true),
     });
 
     expect(row('npm-serves-tree')?.verdict).toBe('unverdicted');
     expect(row('npm-serves-tree')?.reason).toContain('release.yml is still publishing');
+  });
+
+  test('it publishes a newer tag, not the release this checkout stamps: unhealthy', async () => {
+    const row = await world({
+      'last-tag-published': () => publishing('v3.2.0'),
+      'npm-serves-tree': async () => behind(true),
+    });
+
+    expect(row('last-tag-published')?.verdict).toBe('unverdicted');
+    expect(row('npm-serves-tree')?.verdict).toBe('unhealthy');
   });
 
   test('nothing is running: npm lacks the release, and that is unhealthy, each code once', async () => {
@@ -144,7 +157,7 @@ describe('unit · health · a release on its way to npm', () => {
 
   test('a package npm never had is not on its way, though a publish is running', async () => {
     const row = await world({
-      'last-tag-published': publishing,
+      'last-tag-published': () => publishing(),
       'npm-serves-tree': async () => behind(true, 'absent'),
     });
 
@@ -224,6 +237,12 @@ describe('unit · health · the demo deploy that is judged', () => {
 
   test('a skip of a commit nothing shipped is judged, and an older success does not hide it', () => {
     const runs = [run('skipped', `deploy ${SHA}`), run('success', 'deploy another')];
+    expect(demoRunToJudge(runs)).toBe(runs[0]);
+  });
+
+  test('a run by hand of the same commit is no push that shipped it', () => {
+    const byHand = { ...run('success', `deploy ${SHA}`), event: 'workflow_dispatch' };
+    const runs = [run('skipped', `deploy ${SHA}`), byHand];
     expect(demoRunToJudge(runs)).toBe(runs[0]);
   });
 });

@@ -12,6 +12,7 @@ import { type Migration, migrate, rollback } from './migrate';
 import { AT, tableOf, textColumn } from './rolling-fixture';
 import { raw } from './sql';
 import { sqlState } from './sqlstate';
+import { statementsOf } from './statement-split';
 
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
@@ -114,4 +115,107 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
       expect(key).toEqual({ index: 'posts_a_key', valid: true });
     }, 60_000);
   }
+
+  // Neither is in any record: what the database calls a key, and which of two indexes it stands on.
+  test.each([
+    [
+      'of a name a hand gave it',
+      'alter table tags rename constraint tags_c_fkey to fk_legacy',
+      'id',
+    ],
+    [
+      'made before its column was the primary key',
+      'alter table posts drop constraint posts_pkey, add constraint posts_pkey primary key (a)',
+      'a',
+    ],
+  ])('a key %s moves, and back', async (_name, byHand, key) => {
+    await client.execute(raw('drop table if exists tags, posts, x_migrations'));
+    const standing = async () =>
+      (
+        await client.query<{ readonly name: string; readonly index: string; readonly ok: boolean }>(
+          raw(
+            `select conname as name, conindid::regclass::text as index, convalidated as ok from pg_constraint where contype = 'f'`,
+          ),
+        )
+      )[0];
+    const init = generateMigration({ entities: [posts(OLD), tags], name: 'init', now: AT });
+    await migrate({ migrations: [init], client, appVersion: 'test' });
+    await client.execute(raw(byHand));
+    const before = await standing();
+    expect(before?.index).toBe('posts_a_key');
+    const wide = { ...OLD, name: 'posts_a_wide_key', include: ['z'] };
+    const at = (index: IndexDescriptionLike) => ({ ...posts(index), primaryKey: [key] });
+    const change = generateMigration({
+      entities: [at(wide), tags],
+      current: snapshotOf([at(OLD), tags]),
+      name: 'wide',
+      now: new Date(AT.getTime() + 60_000),
+    });
+    const shipped = [init, change, ...(change.followUp === undefined ? [] : [change.followUp])];
+    await migrate({ migrations: shipped, client, appVersion: 'test' });
+    // Off the old index a key takes the older of what is left: the primary key's, where it has one.
+    const index = key === 'a' ? 'posts_pkey' : 'posts_a_wide_key';
+    expect(await standing()).toEqual({ name: before?.name ?? '', index, ok: true });
+    await rollback({ migrations: shipped, client, steps: shipped.length - 1 });
+    expect(await standing()).toMatchObject({ name: before?.name ?? '', ok: true });
+  });
+
+  // Added by hand over rows that break it, for the new ones alone: to validate it is to be refused.
+  describe.each([
+    ['on the primary key’s index', 'a', 'posts_pkey'],
+    ['on the index that leaves', 'id', 'posts_a_key'],
+  ])('a key left NOT VALID by hand, %s, stays so', (_name, key, index) => {
+    const at = (each: IndexDescriptionLike) => ({ ...posts(each), primaryKey: [key] });
+    const legacy = { name: 'legacy', index, ok: false, said: 'since 2019' };
+    const keys = async () => {
+      const rows = await client.query<{ readonly name: string }>(
+        raw(
+          `select conname as name, conindid::regclass::text as index, convalidated as ok, obj_description(oid, 'pg_constraint') as said from pg_constraint where contype = 'f' order by conname`,
+        ),
+      );
+      return Object.fromEntries(rows.map((row) => [row.name, row]));
+    };
+
+    test.each([
+      ['in one go', 0],
+      ['when the step stopped before its last statement and ran again', 1],
+    ])('%s, and back', async (_how, unsent) => {
+      await client.execute(raw('drop table if exists tags, old_tags, posts, x_migrations'));
+      const entities = [at(OLD), tags];
+      const init = generateMigration({ entities, name: 'init', now: AT });
+      await migrate({ migrations: [init], client, appVersion: 'test' });
+      for (const statement of [
+        'create table old_tags (c text)',
+        `insert into old_tags values ('gone')`,
+        'alter table old_tags add constraint legacy foreign key (c) references posts (a) not valid',
+        `comment on constraint legacy on old_tags is 'since 2019'`,
+        `comment on constraint tags_c_fkey on tags is 'ours'`,
+      ]) {
+        await client.execute(raw(statement));
+      }
+      const before = await keys();
+      expect(before['legacy']).toEqual(legacy);
+      const change = generateMigration({
+        entities: [at({ ...OLD, include: ['z'] }), tags],
+        current: snapshotOf(entities),
+        name: 'wide',
+        now: new Date(AT.getTime() + 60_000),
+      });
+      // What a migrator that was killed there leaves behind, its ledger without the step.
+      const sent = statementsOf(change.up);
+      for (const one of unsent === 0 ? [] : sent.slice(0, -unsent)) await client.execute(raw(one));
+      if (unsent > 0) expect((await keys())['tags_c_fkey']).toMatchObject({ ok: key === 'a' });
+
+      const shipped = [init, change];
+      await migrate({ migrations: shipped, client, appVersion: 'test' });
+      expect(await keys()).toEqual(before);
+      const orphan = await client.execute(raw(`insert into old_tags values ('nobody')`)).then(
+        () => 'taken',
+        (error: unknown) => sqlState(error),
+      );
+      expect(orphan).toBe('23503');
+      await rollback({ migrations: shipped, client, steps: 1 });
+      expect(await keys()).toEqual(before);
+    });
+  });
 });

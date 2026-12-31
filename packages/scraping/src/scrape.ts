@@ -9,7 +9,7 @@
 // the account. So this file is a FACTORY over `job()`, and a scrape inherits `.enqueue()`, the
 // worker's cancellation, the dead-letter path, `x jobs show` and its manifest row for free.
 
-import type { Ctx, HostRule, SleepClock } from '@ultimat3/core';
+import type { Ctx, HostRule, LogLevel, SleepClock } from '@ultimat3/core';
 import { assert } from '@ultimat3/core';
 import type {
   JobCompleted,
@@ -31,7 +31,6 @@ import type { ScrapeDriver } from './driver';
 import { yieldHistoryMissing } from './error-throws';
 import type { YieldExpectation, YieldHistory } from './expect';
 import { maxDropFraction } from './expect';
-import type { FailureLevels } from './failure-level';
 import type { ScrapeHttp } from './http';
 import type { ScrapePage } from './page';
 import type { RecoveryHook } from './recover';
@@ -45,7 +44,7 @@ import { takeFailedUsage } from './usage';
 export interface ScrapeRunArgs<I> {
   readonly input: I;
   /** Driver-blind. The same body runs on a browser, on a recording and on a string of HTML. */
-  readonly page: ScrapePage;
+  readonly page: Required<ScrapePage>;
   /**
    * The same session, over HTTP. Drive the browser through login and navigation, then pull the
    * bulk off the site's own JSON endpoints: the cookies, headers, proxy, host allow list, rate
@@ -102,12 +101,6 @@ export interface ScrapeDefinition<I, Row> {
   readonly expect?: YieldExpectation | undefined;
   readonly history?: YieldHistory | undefined;
   readonly artifacts?: ScrapeArtifacts | undefined;
-  /**
-   * The level of the run's one failure line (`scrape.failed`), by code: a rejected password is the
-   * customer's to fix, `{ X_SCRAPE_AUTH_FAILED: 'warn' }`. A code with no row is `'error'`, and a
-   * run that was stopped, not failed, is `'info'` whatever is written here.
-   */
-  readonly failureLevels?: FailureLevels | undefined;
   /** NAMES, never values. */
   readonly secrets?: readonly string[] | undefined;
   readonly recover?: RecoveryHook | undefined;
@@ -137,6 +130,11 @@ export interface ScrapeDefinition<I, Row> {
     | ((input: I, ctx: Ctx) => string | undefined | Promise<string | undefined>)
     | undefined;
   readonly retry?: RetryPolicy | undefined;
+  /** Overrides for `scrape.failed` only, by code; the default is `error`. A run that was stopped, not
+   * failed, is `info` whatever is written here. */
+  readonly failureLogLevels?:
+    | Readonly<Partial<Record<string, Exclude<LogLevel, 'silent'>>>>
+    | undefined;
   /** Per attempt, whole-run. `'5m'`, `'1h30m'` or ms. */
   readonly timeout?: string | number | undefined;
   /** Per browser operation, default 30 s. The same grammar as `timeout`: `'30s'`, `'1m30s'` or ms. */

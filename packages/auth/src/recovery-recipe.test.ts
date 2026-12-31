@@ -4,7 +4,8 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { frozenClock, isUltimateError } from '@ultimat3/core';
-import { pgliteClient, raw, sql } from '@ultimat3/db';
+import * as dbPackage from '@ultimat3/db';
+import { outsideTransaction, pgliteClient, raw, setDbClient } from '@ultimat3/db';
 import { issueApiKey, verifyApiKey } from './api-keys';
 import { type Auth, authenticate, defineAuth, login } from './auth';
 import { FAST_PARAMS, PASSWORD } from './auth-fixture';
@@ -84,7 +85,7 @@ const recipe = (): Recipe => {
     'dbPackage',
     `${body}\nreturn { closeAndProve, reopen };`,
   );
-  return build(authPackage, { db: () => postgres, sql });
+  return build(authPackage, dbPackage);
 };
 
 const signInMail = defineVerificationPurpose({
@@ -117,9 +118,13 @@ const statements = async (sql: string): Promise<void> => {
 };
 let before: readonly OAuthProvider[];
 beforeAll(async () => {
+  setDbClient(postgres);
   for (const entry of AUTH_TABLES) await statements(entry);
 }, PGLITE_BOOT_MS);
-afterAll(() => postgres.close());
+afterAll(async () => {
+  setDbClient(undefined);
+  await postgres.close();
+});
 beforeEach(() => {
   before = registeredOAuthProviders();
   registerOAuthProvider(MAKER);
@@ -348,16 +353,40 @@ test('an admin who disables the account wins: before it is closed, while it is, 
   await enableUser(auth, id);
   expect(await close()).toBe(true);
   const list = adapter.listPasskeys.bind(adapter);
+  let disabling: Promise<unknown> | undefined;
   Reflect.set(adapter, 'listPasskeys', async (of: string) => {
     Reflect.set(adapter, 'listPasskeys', list);
-    await disable();
+    // On a connection of the admin's own: it waits for the account, and writes after this.
+    disabling = outsideTransaction(disable);
     return await list(of);
   });
-  expect(await reopen(auth, id, closedAt)).toBe(false);
-  expect(await now()).toMatchObject({ disabledAt: closedAt, passwordHash });
+  expect(await reopen(auth, id, closedAt)).toBe(true);
+  await (disabling ?? expect.unreachable('the recipe looked for no passkey'));
+  expect(await now()).toMatchObject({ disabledAt: closedAt, passwordHash: null });
 
   await enableUser(auth, id);
   expect(await close()).toBe(true);
   expect(await reopen(auth, id, closedAt)).toBe(true);
   expect(await now()).toMatchObject({ disabledAt: null, passwordHash: null });
+});
+
+test('an admin who opened it meanwhile: a late reopen ends nothing the person has since', async () => {
+  const clock = frozenClock('2026-12-25T12:00:00.000Z');
+  const adapter = postgresAuthAdapter(postgres, clock);
+  const auth = defineAuth({ adapter, clock });
+  const [id, passwordHash] = [crypto.randomUUID(), 'their-own'];
+  const row = { id, email: `${id}@example.com`, passwordHash, orgId: ORG, roles: [] };
+  await adapter.createUser({ ...row, createdAt: clock.now() });
+  const { closeAndProve, reopen } = recipe();
+  const [closedAt, mail] = [clock.now(), { send: async () => {} }];
+  expect(await closeAndProve(auth, mail, id, closedAt, (token) => token)).toBe(true);
+
+  await enableUser(auth, id);
+  const { token } = await createSession(auth.sessions, { userId: id });
+  const key = issueApiKey({ env: 'dev', scopes: ['posts:read'], userId: id, clock });
+  await adapter.putApiKey(key.record);
+  expect(await reopen(auth, id, closedAt)).toBe(false);
+  expect((await authenticate(auth, token)).id).toBe(id);
+  expect((await verifyApiKey(adapter, key.plaintext, clock)).owner?.id).toBe(id);
+  expect((await adapter.findUserById(id))?.passwordHash).toBe(passwordHash);
 });

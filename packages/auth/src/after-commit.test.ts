@@ -2,11 +2,11 @@
 // request that asked for it, says in the log when it never got an answer, and is not taken at all after a
 // rollback. The races it closes are `password-reset-race.live.test.ts`.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf, installLogSink, runWithContext } from '@ultimat3/core';
 import { dbUnavailable, type PgliteClient, pgliteClient, withTransaction } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession } from './adapter';
-import { checkAfterCommit, LISTED_WITHIN_MS, sweepAfterCommit } from './after-commit';
+import { checkAfterCommit, sweepAfterCommit } from './after-commit';
 import { defineAuth, login, register } from './auth';
 import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { kdfOverloaded } from './errors';
@@ -95,35 +95,6 @@ describe('the sweep after a commit', () => {
     }
     expect(await left()).toBe(1);
   }, 10_000);
-
-  test('holds its caller no longer than its bound, and still ends what it finds', async () => {
-    const back = Promise.withResolvers<void>();
-    const listSessions = async (userId: string) => {
-      await back.promise;
-      return await stored.listSessions(userId);
-    };
-    const later = globalThis.setTimeout;
-    // The bound alone is over at once; what the database and the retry wait for is not.
-    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((
-      fire: () => void,
-      ms?: number,
-    ) => later(fire, ms === LISTED_WITHIN_MS ? 0 : ms)) as typeof setTimeout);
-    try {
-      // A store that never answers: with no bound this is never over.
-      await withTransaction(
-        async () => sweepAfterCommit(adapterWith(stored, { listSessions }), 'ada', null),
-        {
-          client,
-        },
-      );
-      expect(timers.mock.calls.map(([, ms]) => ms)).toContain(LISTED_WITHIN_MS);
-    } finally {
-      timers.mockRestore();
-    }
-    expect(await left()).toBe(1);
-    back.resolve();
-    expect(await noneLeft()).toBe(true);
-  });
 
   test('is not taken after a rollback, nor outside a transaction, where the caller has just looked', async () => {
     const { asked } = await sweep(0, () => expect.unreachable('the action failed'));

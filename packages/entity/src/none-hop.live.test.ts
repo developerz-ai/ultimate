@@ -17,7 +17,7 @@ import { text, timestamp, uuid } from './columns';
 import { database, memoryDriver } from './database';
 import { entity } from './entity';
 import { postgresDriver } from './pg-driver';
-import type { PredicateNode } from './predicate-node';
+import type { PredicateTree } from './predicate-node';
 import { clearRegistry } from './registry';
 
 const adminUrl = Bun.env['TEST_DATABASE_URL'];
@@ -103,7 +103,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop', () => {
     setDbClient(undefined);
   });
 
-  type InvoiceNode = PredicateNode<typeof invoices.$row>;
+  type InvoiceNode = PredicateTree<typeof invoices.$row>;
   const labels = async (node: InvoiceNode, expected: readonly string[]): Promise<void> => {
     for (const db of [memory, postgres]) {
       const chain = () => db.invoices.andWhereNode(node);

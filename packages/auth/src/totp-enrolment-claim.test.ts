@@ -231,6 +231,48 @@ describe('two enrolments of one account at once', () => {
     }
   });
 
+  test('a session that ran out is given no new life: not as it is read, nor as it is written over', async () => {
+    const { auth, adapter, clock, id, enter, phone, confirm } = await claimWorld();
+    const { idleTtlMs } = auth.sessions.policy;
+    const idle = await enter(HOME);
+    clock.advance(idleTtlMs);
+    // The request was let in before it ran out, and carries the actor it was given then.
+    expect((await caught(() => confirm(idle.actor, phone())))?.code).toBe('X_UNAUTHENTICATED');
+
+    const { actor } = await enter(HOME);
+    const mine = phone();
+    // As long in the queue for the check before the write.
+    const slow: Auth = {
+      ...auth,
+      totpReplay: {
+        ...auth.totpReplay,
+        claim: async () => {
+          clock.advance(idleTtlMs);
+          return true;
+        },
+      },
+    };
+    const attempt = () =>
+      confirmTotpEnrolment(slow, { actor, secret: mine.secret, code: mine.code() });
+    expect((await caught(attempt))?.code).toBe('X_UNAUTHENTICATED');
+    expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
+  });
+
+  test('the cookie ends with the session, however long a listener took', async () => {
+    const { clock, enter, phone, confirm } = await claimWorld();
+    const { actor, session } = await enter(HOME);
+    const release = onSessionEvent(({ kind }) => {
+      if (kind === 'rotated') clock.advance(20_000);
+    });
+    try {
+      const { cookie } = unwrap(await confirm(actor, phone()));
+      const left = (session.absoluteExpiresAt.getTime() - clock.now().getTime()) / 1000;
+      expect(cookie).toContain(`Max-Age=${left}`);
+    } finally {
+      release();
+    }
+  });
+
   test('a listener that fails is told again, and fails no enrolment that is written', async () => {
     const { auth, enter, phone, confirm } = await claimWorld();
     const [here, there] = [await enter(HOME), await enter(AWAY)];

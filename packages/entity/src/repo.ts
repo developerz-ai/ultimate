@@ -232,7 +232,8 @@ export interface Repo<T = unknown> {
    * `aggregates`' measures once per group, in ONE statement: `group by` the columns of `spec.by`
    * and, with `spec.bucket`, a bucket of time. One object per group that holds rows, over exactly
    * the rows `count(args)` counts; past `MAX_GROUPS` groups refused, never truncated. Optional: the
-   * typed handle answers `X_AGGREGATE_UNSUPPORTED` for a repository without it.
+   * typed handle answers `X_AGGREGATE_UNSUPPORTED` for a repository without it. With it, `aggregates`
+   * too is handed `'countDistinct'`, which is no `MeasureFn`: a repository without it never is.
    */
   aggregateBy?(
     spec: AggregateBySpec,

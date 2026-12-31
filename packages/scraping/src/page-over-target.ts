@@ -265,8 +265,14 @@ async function guardNavigation(url: string, ctx: PageContext): Promise<void> {
   await ctx.robots?.assertAllowed(url);
 }
 
-export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): ScrapePage =>
+export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required<ScrapePage> =>
   pageOver(target, ctx, { tainted: false });
+
+/**
+ * A driver's page as a run is handed it. Every one is `pageOverTarget()`'s, or made from it, so it
+ * has the verbs `ScrapePage` leaves optional.
+ */
+export const asRunPage = (page: ScrapePage): Required<ScrapePage> => page as Required<ScrapePage>;
 
 /** `close()` answers the same promise twice and swallows its failure: a tab that is gone is closed. */
 function tabOver(target: ScrapeTarget, ctx: PageContext, state: PageState): ScrapeTab {
@@ -279,7 +285,7 @@ function tabOver(target: ScrapeTarget, ctx: PageContext, state: PageState): Scra
   return { ...pageOver(target, ctx, state), close, [Symbol.asyncDispose]: close };
 }
 
-function pageOver(target: ScrapeTarget, ctx: PageContext, state: PageState): ScrapePage {
+function pageOver(target: ScrapeTarget, ctx: PageContext, state: PageState): Required<ScrapePage> {
   const frame = frameOver(() => Promise.resolve(target), ctx, state, target.url());
   // The page-level verbs hold their target rather than resolving it, so they skip `watched()` —
   // and a minutes-long capture or cookie read then looked like a dead browser to the watchdog.

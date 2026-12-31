@@ -117,12 +117,13 @@ export interface AgentCheckpoint {
    * What THIS turn added to the transcript: the assistant message (text, tool calls and their
    * arguments) and the user message answering it (tool results or the correction), exactly as the
    * next request sends them — already redacted, truncated and with a failure's cause withheld. For
-   * an app that shows a run live; no answer turn is among them, `.run()` returns that one.
+   * an app that shows a run live; no answer turn is among them, `.run()` returns that one. A copy,
+   * always set by `agent()`; optional so that an event an app builds in its own test still compiles.
    */
-  readonly appended: readonly AiMessage[];
+  readonly appended?: readonly AiMessage[];
   /**
-   * Set when this turn PARKED the run: the calls of deferred tools it waits on. The handle then
-   * continues with `toolResults`, and no further turn is bought.
+   * Set when this turn PARKED the run: the calls of deferred tools it waits on, arguments parsed. The
+   * handle then continues with `toolResults`, and no further turn is bought.
    */
   readonly pending?: readonly LlmToolCall[];
 }

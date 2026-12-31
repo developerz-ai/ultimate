@@ -18,6 +18,7 @@ import { billedCall } from './billed';
 import type { ModelId } from './models';
 import type { GenerateResult, StopReason, StreamChunk, TokenUsage } from './provider';
 import { isTruncated } from './provider';
+import { SCHEMA_MISS } from './wire';
 
 /** A tool call whose arguments could not be read. Never the text: it is the model's, unscreened. */
 export interface MalformedToolCall {
@@ -91,10 +92,11 @@ export function assertToolArguments(turn: {
   // endpoint ended it with.
   if (cutsACall(turn.stopReason)) return;
   // A reason nobody knows is not truncation. A turn that is whole was read as a stop; one that is
-  // not — arguments that do not parse — or one the endpoint itself called an `error`, is refused
+  // not — arguments that do not parse — or one the endpoint itself called no answer, is refused
   // by name, with its bill, instead of being guessed at.
   const unknown = turn.unknownFinish;
-  if (unknown !== undefined && (turn.malformed.length > 0 || unknown.toLowerCase() === 'error')) {
+  const noAnswer = unknown?.toLowerCase() === 'error' || unknown === SCHEMA_MISS;
+  if (unknown !== undefined && (turn.malformed.length > 0 || noAnswer)) {
     throw new AiProviderUnexpectedError({
       provider: turn.provider,
       model: turn.model,

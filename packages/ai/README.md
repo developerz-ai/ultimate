@@ -595,8 +595,8 @@ cut), for a live view or a table of your own.
 
 `inProcessTool({ name, description, input, defer: true })` has no `execute`. A call to it ends the run
 as `X_AGENT_PARKED`: the turn's other calls ran, and nothing is left waiting in this process.
-`parkedOf(error)` → `{ transcript, pending: [{ id, name, input }] }`, plain JSON to store; when the
-answer arrives, `agent.continue(input, { transcript, toolResults: [{ toolUseId: id, content }] })`.
+`parkedOf(error)` → `{ transcript, pending: [{ id, name, input }] }`, plain JSON to store, `input` as the
+tool's schema parsed it; when the answer arrives, `agent.continue(input, { transcript, toolResults: [{ toolUseId: id, content }] })`.
 One answer per pending call, all at once; any other id is `X_AGENT_TRANSCRIPT_INVALID` before a
 provider is asked. The transcript is signed and re-sent byte for byte. A plain call parks too and
 keeps no handle: use `.run()`, or read `pending` in `onCheckpoint`.

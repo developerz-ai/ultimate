@@ -9,6 +9,7 @@ import type { DialogType } from './dialogs';
 import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
+import { asRunPage } from './page-over-target';
 import { parseRecording } from './recording';
 import { MAX_PAGE_ERROR_CHARS } from './rings';
 import { secretBag } from './secrets';
@@ -37,11 +38,20 @@ const dialogOf = (type: string, message: string, answered: string[]) => ({
   },
 });
 
+/** A session with its page as `runScrape` hands it to a body. */
+const opened = async (session: Promise<ScrapeSession>) => {
+  const open = await session;
+  return { ...open, page: asRunPage(open.page) };
+};
+
 const live = async (extra: Partial<SessionInit> = {}) => {
   const browser = fakeCdpBrowser({ url: HOME, html: '<p id="p">hi</p>' });
-  const session = await localBrowser({
-    launcher: { launch: () => Promise.resolve(browser) },
-  }).open({ ...init, ...extra });
+  const session = await opened(
+    localBrowser({ launcher: { launch: () => Promise.resolve(browser) } }).open({
+      ...init,
+      ...extra,
+    }),
+  );
   const answered: string[] = [];
   const raise = (type: string, message = type): void =>
     browser.emitPage('dialog', dialogOf(type, message, answered));
@@ -106,9 +116,9 @@ describe('unit · the browser driver answers every dialog', () => {
     page.on('dialog', (dialog) => {
       (dialog as { dismiss(): Promise<void> }).dismiss().catch(() => undefined);
     });
-    const session = await localBrowser({
-      launcher: { launch: () => Promise.resolve(browser) },
-    }).open(init);
+    const session = await opened(
+      localBrowser({ launcher: { launch: () => Promise.resolve(browser) } }).open(init),
+    );
     const heard: string[] = [];
     const ask = (): void => {
       let handled = false;
@@ -139,6 +149,26 @@ describe('unit · the browser driver answers every dialog', () => {
       'dismiss',
       'accept',
     ]);
+  });
+
+  test('a launcher whose handler cannot be removed: the run is refused, and it goes on answering', async () => {
+    const browser = fakeCdpBrowser({ url: HOME, html: '' });
+    const { removeAllListeners: _none, ...page } = await browser.newPage();
+    const heard: string[] = [];
+    page.on('dialog', () => heard.push('theirs'));
+    const { page: run } = await opened(
+      localBrowser({
+        launcher: { launch: () => Promise.resolve({ ...browser, newPage: async () => page }) },
+      }).open(init),
+    );
+    const refused = await Promise.resolve()
+      .then(() => run.answerDialogs({ confirm: 'accept' }))
+      .catch((error: unknown) => error);
+    expect(refused).toBeUltimateError('X_SCRAPE_LAUNCHER_INCOMPLETE');
+    expect(String(refused)).toContain('page.removeAllListeners');
+    browser.emitPage('dialog', dialogOf('confirm', 'pay?', heard));
+    expect(heard).toEqual(['theirs']);
+    expect(run.dialogs().map(({ answer }) => answer)).toEqual([undefined]);
   });
 
   test('a dialog that is gone when the answer arrives is no failure of the run', async () => {
@@ -194,17 +224,19 @@ describe('unit · the browser driver answers every dialog', () => {
 });
 
 describe('unit · the offline drivers list the dialogs a recording holds', () => {
-  const open = (): Promise<ScrapeSession> =>
-    fakeBrowser([
-      parseRecording({
-        url: HOME,
-        html: '<button id="go">Go</button><button id="other">Other</button>',
-        dialogs: [
-          { type: 'alert', message: 'session already open' },
-          { type: 'confirm', message: 'close the other one?', on: '#go' },
-        ],
-      }),
-    ]).open(init);
+  const open = () =>
+    opened(
+      fakeBrowser([
+        parseRecording({
+          url: HOME,
+          html: '<button id="go">Go</button><button id="other">Other</button>',
+          dialogs: [
+            { type: 'alert', message: 'session already open' },
+            { type: 'confirm', message: 'close the other one?', on: '#go' },
+          ],
+        }),
+      ]).open(init),
+    );
 
   test('one on load, one on the click it names, answered by the same rule', async () => {
     const { page } = await open();

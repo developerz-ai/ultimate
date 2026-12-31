@@ -40,6 +40,8 @@ export function listenProof(
           resolve(verdict);
         };
         const cancel = schedule(() => answer(sent ? 'silent' : 'unsent'), PROOF_MS);
+        // Whichever question it answers, one that was sent late among them: it came in now, on the
+        // session that is asked about.
         heard = () => answer('heard');
         // The command, as `announceSchemaChange` sends it: `pg_notify` is a function, whose EXECUTE a
         // role may lack, and its refusal is no verdict, so a dead session stayed dead. Spliced

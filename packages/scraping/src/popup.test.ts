@@ -6,12 +6,12 @@ import { describe, expect, test } from 'bun:test';
 import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
 import type { FakeCdpBrowser } from './cdp-fake-fixture';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
-import { MAX_HELD_POPUPS } from './cdp-popups';
-import type { ScrapeSession, SessionInit } from './driver';
+import type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
 import { errorCode } from './failures';
-import { pageOverTarget } from './page-over-target';
+import type { ScrapePage } from './page';
+import { asRunPage, pageOverTarget } from './page-over-target';
 import { parseRecording } from './recording';
 import type { ScrapeTarget } from './target';
 
@@ -36,8 +36,18 @@ const codeOf = (promise: Promise<unknown>): Promise<string | undefined> =>
     (thrown: unknown) => errorCode(thrown) ?? String(thrown),
   );
 
+/** A session with its page as `runScrape` hands it to a body. */
+interface OpenSession extends ScrapeSession {
+  readonly page: Required<ScrapePage>;
+}
+
+const opened = async (session: Promise<ScrapeSession>): Promise<OpenSession> => {
+  const open = await session;
+  return { ...open, page: asRunPage(open.page) };
+};
+
 interface Site {
-  readonly session: ScrapeSession;
+  readonly session: OpenSession;
   /** What the click on the order's link does to the browser. */
   readonly opensOrder: () => Promise<void>;
 }
@@ -45,9 +55,12 @@ interface Site {
 const live = async (extra: Partial<SessionInit> = {}) => {
   const browser = fakeCdpBrowser({ url: HOME, html: HOME_HTML });
   const tabs: FakeCdpBrowser[] = [];
-  const session = await localBrowser({
-    launcher: { launch: () => Promise.resolve(browser) },
-  }).open({ ...init, ...extra });
+  const session = await opened(
+    localBrowser({ launcher: { launch: () => Promise.resolve(browser) } }).open({
+      ...init,
+      ...extra,
+    }),
+  );
   const open = async (url: string): Promise<FakeCdpBrowser> => {
     const tab = fakeCdpBrowser({ url, html: ORDER_HTML });
     tabs.push(tab);
@@ -63,10 +76,12 @@ const sites: Readonly<Record<string, () => Promise<Site>>> = {
     return { session, opensOrder: async () => void (await open(ORDER)) };
   },
   fake: async () => ({
-    session: await fakeBrowser([
-      { url: HOME, html: HOME_HTML, popups: { '#print': '/order/1' } },
-      { url: ORDER, html: ORDER_HTML },
-    ]).open(init),
+    session: await opened(
+      fakeBrowser([
+        { url: HOME, html: HOME_HTML, popups: { '#print': '/order/1' } },
+        { url: ORDER, html: ORDER_HTML },
+      ]).open(init),
+    ),
     opensOrder: () => Promise.resolve(),
   }),
 };
@@ -146,12 +161,6 @@ describe('unit · popup() on the browser driver alone', () => {
       'https://shop.test/a',
       'https://shop.test/b',
     ]);
-  });
-
-  test('a site that opens tabs without end holds the newest few', async () => {
-    const { session, open } = await live();
-    for (let i = 0; i <= MAX_HELD_POPUPS; i += 1) await open(`https://shop.test/${String(i)}`);
-    expect((await session.page.popup()).url()).toBe('https://shop.test/1');
   });
 
   test('the opener is brought back to the front before it is clicked, and only then', async () => {
@@ -238,10 +247,11 @@ describe('unit · a recorded popup, offline', () => {
       html: ORDER_HTML,
       dialogs: [{ type: 'alert', message: 'your session ends soon' }],
     });
-    const { page } = await fakeBrowser([
-      { url: HOME, html: HOME_HTML, popups: { '#print': '/order/1' } },
-      said,
-    ]).open(init);
+    const { page } = await opened(
+      fakeBrowser([{ url: HOME, html: HOME_HTML, popups: { '#print': '/order/1' } }, said]).open(
+        init,
+      ),
+    );
     await page.goto(HOME);
     await page.click('#print');
     expect(page.dialogs().map(({ message }) => message)).toEqual(['your session ends soon']);
@@ -263,6 +273,26 @@ describe('unit · a recorded popup, offline', () => {
 });
 
 describe('unit · a target written before the port had tabs and dialogs', () => {
+  test('a page without them is still a page, and a driver that hands one still runs', async () => {
+    const driver: ScrapeDriver = {
+      name: 'theirs',
+      async open(given) {
+        const session = await fakeBrowser([{ url: HOME, html: HOME_HTML }]).open(given);
+        const {
+          popup: _p,
+          answerDialogs: _a,
+          dialogs: _d,
+          dialogsDropped: _n,
+          ...page
+        } = asRunPage(session.page);
+        return { ...session, page };
+      },
+    };
+    const { page } = await driver.open(init);
+    await page.goto(HOME);
+    expect([await page.text('h1'), page.popup]).toEqual(['Orders', undefined]);
+  });
+
   test('lists no dialog, and refuses the two verbs by name', async () => {
     const page = pageOverTarget({ driver: 'theirs', url: () => HOME } as unknown as ScrapeTarget, {
       clock: noWaitClock,

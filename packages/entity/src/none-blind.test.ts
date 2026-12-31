@@ -1,11 +1,22 @@
-// The guard of a `none` hop on the memory driver, over every generated case: a filter no related row
-// can match excludes nobody, so a write is refused and never reaches every row, and `undefined` is
-// refused in a read too. Postgres beside it: `none-blind.live.test.ts`.
+// A `none` hop on the memory driver, over every generated case: a read answers each, and a write takes
+// the few forms whose own values are a row the hop finds. `undefined` is refused in both. Postgres
+// beside it: `none-blind.live.test.ts`.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
+import { text, timestamp, uuid } from './columns';
 import { database, memoryDriver } from './database';
-import { CASES, LIKES, noneBlindEntities, POSTS, seed } from './none-blind-fixture';
+import { entity } from './entity';
+import {
+  CASES,
+  LEAVES,
+  LIKES,
+  noneBlindEntities,
+  POSTS,
+  seed,
+  spelledCases,
+  spelledEntity,
+} from './none-blind-fixture';
 import { clearRegistry } from './registry';
 
 const { posts, likes } = noneBlindEntities();
@@ -24,7 +35,7 @@ const refusalOf = async (work: () => Promise<unknown>) => {
   }
 };
 
-describe('a none hop that can find no row', () => {
+describe('every form of a none hop', () => {
   test.each(CASES.map((one) => [one.name, one] as const))('%s', async (_name, one) => {
     const chain = () => db.posts.andWhereNode(one.node);
     expect((await refusalOf(() => chain().count()))?.code).toBe(one.read);
@@ -58,8 +69,6 @@ describe('a none hop into an entity the driver was not given', () => {
         ],
       },
     ],
-    ['past a via', { via: samePost, where: [{ none: toLikes, where: [] }] }],
-    ['a via under a none', { none: samePost, where: [{ via: toLikes, where: [] }] }],
   ])('%s: refused in a read and in a write, and no row is touched', async (_name, node) => {
     await alone.posts.andWhere('id', 'is-not-null').deleteAll();
     await alone.posts.insertAll(POSTS);
@@ -78,99 +87,123 @@ describe('a none hop into an entity the driver was not given', () => {
     expect(await alone.posts.count()).toBe(POSTS.length);
   });
 
+  // A write of these two is refused before a driver is asked (`none-blind.ts`).
+  test.each([
+    ['past a via', { via: samePost, where: [{ none: toLikes, where: [] }] }],
+    ['a via under a none', { none: samePost, where: [{ via: toLikes, where: [] }] }],
+  ])('%s: refused in a read', async (_name, node) => {
+    const refused = await refusalOf(() => alone.posts.andWhereNode(node as never).count());
+    expect(refused?.code).toBe('X_ENTITY_PREDICATE_NODE_INVALID');
+    expect(refused?.fix).toContain(likes.$name);
+  });
+
   test('a via into one answers no row, as it did', async () => {
     expect(await alone.posts.andWhereNode({ via: toLikes, where: [] } as never).count()).toBe(0);
   });
 });
 
-describe('the refusal', () => {
+describe('what a write takes finds a row that can be written down', () => {
+  const liked = { column: 'id', entity: likes.$name, target: 'postId' };
+  const [first] = LIKES;
+  const [post] = POSTS;
+  if (first === undefined || post === undefined) expect.unreachable('the fixture has no rows');
+  /** A like that passes none of the leaves, but for the one column its value is put in. */
+  const nobody = '00000000-0000-7000-8000-000000000999';
+  const unlike = { ...first, userId: nobody, low: 9, high: 9, absent: 'x', present: null };
+  const rowsOf = (leaf: Readonly<Record<string, unknown>>): readonly unknown[] =>
+    leaf['op'] === 'is-null'
+      ? [null]
+      : leaf['op'] === 'is-not-null'
+        ? ['x']
+        : Array.isArray(leaf['value'])
+          ? leaf['value']
+          : [leaf['value']];
+
+  test.each(LEAVES.named.map((leaf) => [Bun.inspect(leaf, { compact: true }), leaf] as const))(
+    '%s: the post whose like holds the value is spared, and no other',
+    async (_name, leaf) => {
+      for (const value of rowsOf(leaf)) {
+        await seed(db);
+        await db.likes.andWhere('id', 'is-not-null').deleteAll();
+        const blind = { none: liked, where: [leaf] } as never;
+        await db.likes.insert(unlike);
+        expect(await db.posts.andWhereNode(blind).count()).toBe(POSTS.length);
+        await db.likes
+          .where({ id: unlike.id })
+          .updateAll({ [String(leaf['column'])]: value } as never);
+        expect(await db.posts.andWhereNode(blind).deleteAll()).toBe(POSTS.length - 1);
+        expect((await db.posts.limit(9).all()).map((row) => row.id)).toEqual([post.id]);
+      }
+    },
+  );
+});
+
+describe('a write over a none that may find no row', () => {
   const none = { column: 'id', entity: likes.$name, target: 'postId' } as const;
-  const same = { column: 'id', entity: posts.$name, target: 'id' } as const;
-  const REST = `db.${posts.$name}.where(…)`;
+  const ME = LIKES[0]?.userId;
+  const OTHER = LIKES[3]?.userId;
   const refused = async (node: unknown) => {
     const error = await refusalOf(() => db.posts.andWhereNode(node as never).deleteAll());
+    expect(await db.posts.count()).toBe(POSTS.length);
     return error ?? expect.unreachable('the write went through');
   };
-  /** The fix as it says to be used: its `where(…)` is `chain`, the author's without the hop. */
-  const paste = (
-    fix: string,
-    value: unknown,
-    chain: unknown = db.posts,
-  ): { deleteAll(): Promise<number> } => {
-    const [call = ''] = fix.split('   # ');
-    expect(call).toStartWith(REST);
-    return new Function('chain', 'value', `return chain${call.slice(REST.length)}`)(chain, value);
-  };
 
-  test('one value: its fix is the call the author wrote, and runs with one the column holds', async () => {
-    const { cause, fix } = await refused({
-      none,
-      where: [{ column: 'userId', op: 'eq', value: 'me' }],
-    });
-    expect(cause).toContain(`${likes.$name}.userId`);
-    expect(cause).toContain('no uuid column');
-    expect(await paste(fix, LIKES[0]?.userId).deleteAll()).toBe(1);
+  test.each([
+    // Each holds alone, and together no row passes them.
+    ['eq and neq of one value', 'userId', 'eq', ME, 'neq', ME],
+    ['eq of two values', 'userId', 'eq', ME, 'eq', OTHER],
+    ['a range that is empty', 'low', 'gte', 9, 'lte', 3],
+    ['a value, and the NULL of the same column', 'absent', 'eq', 'x', 'is-null', undefined],
+  ])('%s is refused, whichever comes first', async (_name, column, op, value, other, second) => {
+    const pair = [
+      { column, op, value },
+      { column, op: other, value: second },
+    ];
+    for (const where of [pair, pair.toReversed()]) {
+      expect((await refused({ none, where })).code).toBe('X_WRITE_UNFILTERED');
+    }
   });
 
-  test('the fix is a part of the chain, whose other filters it keeps', async () => {
-    const one = () => db.posts.where({ title: 'post 1' });
-    const blind = { none, where: [{ column: 'userId', op: 'eq', value: 'me' }] };
+  test('a second condition on what the hop and the read compare themselves', async () => {
+    const trashed = entity('none_blind_trashed', {
+      columns: { id: uuid().primaryKey(), postId: uuid(), deletedAt: timestamp().nullable() },
+    });
+    const both = database({ posts, trashed }, { driver: memoryDriver() });
+    await both.posts.insertAll(POSTS);
+    const hop = { column: 'id', entity: trashed.$name, target: 'postId' };
+    for (const leaf of [
+      { column: 'deletedAt', op: 'is-not-null' },
+      { column: 'postId', op: 'eq', value: POSTS[1]?.id },
+    ]) {
+      const chain = () => both.posts.andWhereNode({ none: hop, where: [leaf] } as never);
+      const refusal = await refusalOf(() => chain().deleteAll());
+      expect(refusal?.code).toBe('X_WRITE_UNFILTERED');
+      expect(refusal?.cause).toContain(`${trashed.$name}.${leaf.column} is compared twice`);
+      expect(await chain().count()).toBe(POSTS.length);
+    }
+  });
+
+  test('the fix spells no part of the tree, so it drops none', async () => {
+    const or = [
+      { column: 'userId', op: 'in', value: ['me'] },
+      { column: 'kind', op: 'eq', value: 'spam' },
+    ];
+    const { cause, fix } = await refused({ none, where: [{ or }] });
+    expect(cause).toContain(`an \`or\` over ${likes.$name}`);
+    const [call = '', said = ''] = fix.split('   # ');
+    // A read, of the chain as it was written: what is pasted writes nothing.
+    expect(call).toBe(`db.${posts.$name}.where(…).all()`);
+    expect(said).toContain('the whole refused chain, its none hop too');
+    expect(said).toContain(`db.${posts.$name}.where({ id }).deleteAll()`);
+  });
+
+  test('an update is told of an update', async () => {
+    const node = { none, where: [{ column: 'userId', op: 'in', value: [] }] };
     const refusal = await refusalOf(() =>
-      one()
-        .andWhereNode(blind as never)
-        .deleteAll(),
+      db.posts.andWhereNode(node as never).updateAll({ title: 'moved' }),
     );
-    const { fix } = refusal ?? expect.unreachable('the write went through');
-    // Post 4 is the one with no like of ME's: a call that starts from `db` deletes it.
-    expect(fix).toContain('the rest of the refused chain, kept');
-    expect(await paste(fix, LIKES[0]?.userId, one()).deleteAll()).toBe(0);
-  });
-
-  test('a list: the same, past the via it stands under', async () => {
-    const { cause, fix } = await refused({
-      via: same,
-      where: [{ none, where: [{ column: 'userId', op: 'in', value: ['me'] }] }],
-    });
-    expect(cause).toContain(`${likes.$name}.userId`);
-    expect(await paste(fix, [LIKES[0]?.userId]).deleteAll()).toBe(1);
-  });
-
-  test('an empty list says it is one, and that the hop can be left out', async () => {
-    const { cause, fix } = await refused({
-      none,
-      where: [{ column: 'userId', op: 'in', value: [] }],
-    });
-    expect(cause).toContain('an empty list');
-    expect(fix).toContain('leave the none hop out');
-  });
-
-  test('three hops down, the fix still pastes as the write its author meant', async () => {
-    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
-    const { cause, fix } = await refused({
-      none,
-      where: [
-        {
-          none: sameLike,
-          where: [{ none: sameLike, where: [{ column: 'userId', op: 'eq', value: 'me' }] }],
-        },
-      ],
-    });
-    expect(cause).toContain(`${likes.$name}.userId`);
-    // Read outwards: likes that are not ME's, then the rest, then the one post with none of those.
-    expect(await paste(fix, LIKES[0]?.userId).deleteAll()).toBe(1);
-  });
-
-  test('a hop with no filter that finds itself is refused, and says so', async () => {
-    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
-    const { cause } = await refused({ none, where: [{ none: sameLike, where: [] }] });
-    expect(cause).toContain(`every row of ${likes.$name} finds itself`);
-  });
-
-  test('beside a real leaf too: a hop that spares nobody is refused whatever else bounds it', async () => {
-    const sameLike = { column: 'id', entity: likes.$name, target: 'id' } as const;
-    const nobody = { none: sameLike, where: [{ column: 'userId', op: 'in', value: [] }] };
-    const real = { column: 'kind', op: 'eq', value: 'spam' };
-    await refused({ none, where: [{ none: sameLike, where: [nobody, real] }] });
+    expect(refusal?.cause).toContain('an empty list');
+    expect(refusal?.fix).toContain('.updateAll(patch)');
   });
 
   test('a value of the caller is in neither line', async () => {
@@ -178,6 +211,57 @@ describe('the refusal', () => {
       none,
       where: [{ column: 'userId', op: 'in', value: ['private-words'] }],
     });
+    expect(cause).toContain(`${likes.$name}.userId`);
     expect(cause + fix).not.toContain('private-words');
   });
+});
+
+describe('a column no builder of the package declares alone', () => {
+  const hop = (entityName: string, column: string, value: unknown): never =>
+    ({
+      none: { column: 'id', entity: entityName, target: 'id' },
+      where: [{ column, op: 'eq', value }],
+    }) as never;
+
+  test('a parser that stores another value than it is given is refused by what it stores', async () => {
+    const trimmed = entity('none_blind_trimmed', {
+      columns: {
+        id: uuid().primaryKey(),
+        word: { ...text(), $parse: (value: unknown) => String(value).trim() },
+      },
+    });
+    const all = database({ trimmed }, { driver: memoryDriver() });
+    const spared = async (value: string) => {
+      const row = await all.trimmed.insert({ id: crypto.randomUUID(), word: value });
+      const chain = all.trimmed.andWhereNode(hop(trimmed.$name, 'word', value));
+      const answer = await refusalOf(() => chain.deleteAll());
+      expect(await all.trimmed.where({ id: row.id }).count()).toBe(1);
+      return answer;
+    };
+    expect(await spared('a')).toBeUndefined();
+    const refusal = await spared(' a ');
+    expect(refusal?.code).toBe('X_WRITE_UNFILTERED');
+    expect(refusal?.cause).toContain('does not hold as it is written');
+  });
+
+  test('a sealed column is in no hop, one that is looked up by its value included', async () => {
+    const sealed = entity('none_blind_sealed', {
+      columns: {
+        id: uuid().primaryKey(),
+        secret: text().sealed().nullable(),
+        phone: text().sealed({ lookup: true }).nullable(),
+      },
+    });
+    const all = database({ posts, sealed }, { driver: memoryDriver() });
+    for (const column of ['secret', 'phone']) {
+      const chain = () => all.posts.andWhereNode(hop(sealed.$name, column, 'words'));
+      expect((await refusalOf(() => chain().deleteAll()))?.code).toBe(
+        'X_ENTITY_PREDICATE_NODE_INVALID',
+      );
+    }
+  });
+});
+
+describe('a row written with a value a write takes is found by it', () => {
+  spelledCases(spelledEntity(), () => memoryDriver());
 });

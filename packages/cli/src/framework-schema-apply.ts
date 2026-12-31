@@ -25,12 +25,14 @@ import {
   MIGRATION_LOCK_WAIT_MS,
   raw,
   setLocal,
+  sql,
   withMigrationLock,
   withTransaction,
 } from '@ultimat3/db';
 import {
   dropInvalid,
   type FrameworkStatement,
+  LARGE_TABLE_BYTES,
   missingIndexes,
   nextSchemaStep,
   readFrameworkCatalog,
@@ -96,6 +98,8 @@ type SchemaStep = Omit<FrameworkStatement, 'target'> & Partial<Pick<FrameworkSta
 interface Apply {
   readonly mine: StampEntry;
   readonly ran: Set<string>;
+  /** The tables found large, whose indexes are built beside their writes. */
+  readonly large: Set<string>;
   /** Behind a transaction pooler, where nothing outlives its transaction: every step is one. */
   readonly sessionless: boolean;
 }
@@ -103,12 +107,12 @@ interface Apply {
 /** What is left to do, read without locking a framework table. Empty: the schema is current. */
 async function pendingStep(
   client: DbClient,
-  { mine, ran, sessionless }: Apply,
+  { mine, ran, large, sessionless }: Apply,
 ): Promise<readonly SchemaStep[]> {
   const stamp = await readStamp(client);
   const stamped = stampIsMine(stamp, mine);
   const catalog = await readFrameworkCatalog(client);
-  const step = nextSchemaStep({ catalog, stamped, ran, sessionless });
+  const step = nextSchemaStep({ catalog, stamped, ran, large, sessionless });
   if (step.length > 0 || stamped) return step;
   // Once per apply: two migrators of different builds each find the other's stamp newest, and would
   // go on correcting it for as long as both ran. Either order lists both builds, which is enough.
@@ -128,14 +132,23 @@ interface Met {
   error?: unknown;
 }
 
-async function send(on: DbClient, { pkg, tables, text }: SchemaStep, met: Met): Promise<void> {
+/** `ask`, with what it met kept beside the refusal of its step. */
+async function meeting<T>(
+  { pkg, tables }: SchemaStep,
+  met: Met,
+  ask: () => Promise<T>,
+): Promise<T> {
   try {
-    await on.execute(raw(text));
+    return await ask();
   } catch (error) {
     met.error = error;
     throw new FrameworkSchemaFailedError({ pkg, tables, cause: error });
   }
 }
+
+const send = async (on: DbClient, step: SchemaStep, met: Met): Promise<void> => {
+  await meeting(step, met, () => on.execute(raw(step.text)));
+};
 
 /** `undefined` once `work` is done; the step it lost for a lock. Any other refusal is thrown. */
 async function losing(work: (met: Met) => Promise<void>): Promise<LostStep | undefined> {
@@ -175,6 +188,11 @@ const runStep = (client: DbClient, apply: Apply): Promise<LostStep | undefined> 
           const step = await pendingStep(tx, apply);
           // What was next is done by now, and what comes after it takes no transaction.
           if (step.some(({ beside }) => beside)) return [];
+          const large = await largeTable(tx, step.at(-1), apply, met);
+          if (large !== undefined) {
+            apply.large.add(large);
+            return [];
+          }
           for (const statement of step) await send(tx, statement, met);
           return step;
         },
@@ -187,6 +205,25 @@ const runStep = (client: DbClient, apply: Apply): Promise<LostStep | undefined> 
       await Bun.sleep(MIGRATION_LOCK_POLL_MS);
     }
   });
+
+/**
+ * The table of the index a step ends with, where a plain build of it would stop its writes for long.
+ * Asked here and not in the catalog read: `pg_relation_size` waits for whoever holds the table, which
+ * the build after it does too and the read of a current schema must not.
+ */
+async function largeTable(
+  tx: DbClient,
+  build: SchemaStep | undefined,
+  { large, sessionless }: Apply,
+  met: Met,
+): Promise<string | undefined> {
+  if (build?.target?.kind !== 'index' || sessionless) return undefined;
+  const { table } = build.target;
+  if (large.has(table)) return undefined;
+  const size = sql`select pg_relation_size(to_regclass(${table})) >= ${LARGE_TABLE_BYTES} as large`;
+  const row = await meeting(build, met, () => tx.one<{ readonly large: boolean | null }>(size));
+  return row?.large === true ? table : undefined;
+}
 
 /** Whether `tx` has the migration lock, until it ends. The last time it is refused by the server. */
 async function migrationLocked(tx: DbClient, isLast: boolean): Promise<boolean> {
@@ -294,7 +331,7 @@ export async function applyLockedSchema(
   );
   const sleep = options.sleep ?? Bun.sleep;
   const sessionless = (client as Partial<PostgresClient>).pooler === 'transaction';
-  const apply: Apply = { mine, ran: new Set(), sessionless };
+  const apply: Apply = { mine, ran: new Set(), large: new Set(), sessionless };
   if ((await pendingStep(client, apply)).length === 0) return;
   await warnLostIndexes(client, mine);
   // By statement: a drop that worked is no reason to give the build after it all its tries again.

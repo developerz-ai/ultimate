@@ -17,11 +17,22 @@ import { quoteArg } from './shell-quote';
  * problem, and removing it is what a reader can actually do.
  */
 export class DevLockUnreadableError extends UltimateError {
-  constructor(input: { readonly path: string; readonly stateDir: string }) {
+  constructor(input: {
+    readonly path: string;
+    readonly stateDir: string;
+    /** The lock was read, and names another machine: why nobody can say here whether it is held. */
+    readonly unasked?: string;
+  }) {
     super({
       code: 'X_DEV_LOCK_UNREADABLE',
-      cause: `${input.path} could not be parsed as a dev lock and could not be removed, so x dev cannot tell whether another process owns ${input.stateDir}`,
-      fix: `rm ${quoteArg(input.path)}   # then re-run x dev`,
+      cause:
+        input.unasked === undefined
+          ? `${input.path} could not be parsed as a dev lock and could not be removed, so x dev cannot tell whether another process owns ${input.stateDir}`
+          : `${input.path} names an x dev that is not of this machine, and whether it still runs cannot be asked here (${input.unasked})`,
+      fix:
+        input.unasked === undefined
+          ? `rm ${quoteArg(input.path)}   # then re-run x dev`
+          : `cat ${quoteArg(input.path)}   # its host and its container: stop it there; it is gone: delete this file. Then run this again`,
       meta: { path: input.path, stateDir: input.stateDir },
     });
   }
@@ -48,16 +59,15 @@ export class DevStateUnwritableError extends UltimateError {
 }
 
 /**
- * Another claim, judgement or clear of the same lock has not ended: each takes milliseconds, so its
- * process was stopped half way. Never gone around: once it goes on, it takes a claim made meanwhile
- * for a stale one. Nothing says which process it is, only where to look.
+ * Somebody has the folder and no lock says who: it was stopped in the instant between the two, or
+ * its lock was deleted by hand. Nothing says which process it is, only where to look.
  */
-export class DevClaimBusyError extends UltimateError {
+export class DevHeldUnnamedError extends UltimateError {
   constructor(input: { readonly stateDir: string; readonly path: string }) {
     super({
       code: 'X_DEV_ALREADY_RUNNING',
-      cause: `another x dev or x stop is in the middle of taking or clearing the dev lock of ${input.stateDir} and does not go on — a process that was stopped there, most often in a paused container over this folder`,
-      fix: `docker ps --filter status=paused   # docker unpause the one that has this folder; none: fuser ${quoteArg(input.path)} names the process here. Then run this again`,
+      cause: `another x dev holds ${input.stateDir}, and the dev.lock there does not say which: the file was deleted under it, or its container was paused as it started`,
+      fix: `docker ps --filter status=paused   # docker unpause the one that has this folder; none: fuser ${quoteArg(input.path)} names the process here, end it. Then run this again`,
       meta: { stateDir: input.stateDir },
     });
   }

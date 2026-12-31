@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { type ClaimFiles, lockPath, parseLock, preflight } from './dev-lock';
+import { presenceHeld } from './dev-lock-presence';
 
 /** What a rival preflight reading `watched` would get at this instant. */
 const rivalView = (watched: string): string =>
@@ -65,8 +66,8 @@ describe('claim · the lock is never visible half-written', () => {
         expect(view === '<absent>' || parseLock(view) !== null).toBe(true);
       }
       expect(parseLock(fs.readFileSync(watched, 'utf8'))?.pid).toBe(process.pid);
-      // The lock, its presence and the guard of claims (`dev-lock-presence.ts`): no staging file.
-      expect(fs.readdirSync(dir).sort()).toEqual(['dev.lock', 'dev.lock.claim', 'dev.lock.held']);
+      // The lock and the file its holder has locked (`dev-lock-presence.ts`): no staging file.
+      expect(fs.readdirSync(dir).sort()).toEqual(['dev.lock', 'dev.lock.held']);
       claim.release();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -96,8 +97,9 @@ describe('claim · a link the filesystem refuses is X_DEV_STATE_UNWRITABLE', () 
       expect(coded.cause).toContain(dir);
       expect(coded.cause).toContain('EPERM');
       expect(coded.fix).toContain(`ls -ld ${dir}`);
-      // The staging file is removed even on this path; the guard of claims says nothing.
-      expect(fs.readdirSync(dir)).toEqual(['dev.lock.claim']);
+      // The staging file is removed even on this path, and the folder is held by nobody.
+      expect(fs.readdirSync(dir)).toEqual(['dev.lock.held']);
+      expect(await presenceHeld(dir)).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

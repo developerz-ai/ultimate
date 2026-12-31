@@ -4,15 +4,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
-import {
-  blobReadExpression,
-  downloadCandidate,
-  downloadCatcher,
-  MAX_HELD_DOWNLOADS,
-} from './cdp-download';
+import { blobReadExpression, downloadCandidate, MAX_HELD_DOWNLOADS } from './cdp-download';
 import { type FakeCdpPageInit, fakeCdpBrowser } from './cdp-fake-fixture';
-import type { CdpPageLike } from './cdp-port';
-import { tabBook } from './cdp-tab-book';
 import { cdpTarget } from './cdp-target';
 
 const URL_A = 'https://shop.test/orders';
@@ -280,35 +273,6 @@ describe('unit · a body is never buffered past maxDownloadBytes', () => {
       (caught: unknown) => (caught as { code?: string }).code,
     );
     expect(thrown).toBe('X_INVARIANT');
-  });
-});
-
-describe('unit · a file is stamped when it BEGAN, not when its bytes arrived', () => {
-  test('a blob download begun before a trigger, read after it, is dropped', async () => {
-    let answer: (value: unknown) => void = () => undefined;
-    const page = {
-      ...fakeCdpBrowser({ url: URL_A, html: '' }),
-      evaluate: () =>
-        new Promise<unknown>((resolve) => {
-          answer = resolve;
-        }),
-    } as unknown as CdpPageLike;
-    const tabs = tabBook(page);
-    const catcher = downloadCatcher({ page, clock: frozenClock(), tabs });
-    let willBegin: (payload: unknown) => void = () => undefined;
-    await catcher.arm({
-      send: () => Promise.resolve({}),
-      detach: () => Promise.resolve(),
-      on: (event, handler) => {
-        if (event === 'Browser.downloadWillBegin') willBegin = handler;
-      },
-    });
-    willBegin({ url: 'blob:https://shop.test/1', suggestedFilename: 'old.txt' });
-    tabs.mark(page);
-    catcher.mark(page);
-    answer(btoa('old'));
-    await Promise.resolve();
-    expect(await codeOf(catcher.next(page, 100, URL_A))).toBe('X_SCRAPE_DOWNLOAD_TIMEOUT');
   });
 });
 

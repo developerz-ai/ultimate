@@ -1,15 +1,11 @@
-// `flake-hunt-close.ts` end to end over a `gh` and a `bun test` of the test's: which issue is closed
-// and with what, a dry run that closes none, a test that left the tree, and every refused call told.
+// `flake-hunt-close.ts` end to end over a `gh` of the test's: which issue is closed and with what, a dry
+// run that closes none, nothing asked of the checkout, and every refused call told.
 
-import { afterAll, describe, expect, test } from 'bun:test';
-import { tempTrees } from '../packages/testing/src/temp-tree';
+import { describe, expect, test } from 'bun:test';
 import { closeQuiet } from './flake-hunt-close';
-import type { HuntSuite, RoundDoc } from './flake-hunt-round';
-import { HUNT_ROUNDS } from './flake-hunt-round';
+import type { RoundDoc } from './flake-hunt-round';
+import { HUNT_SUITES } from './flake-hunt-round';
 import type { RunResult } from './lib/run';
-
-const trees = tempTrees();
-afterAll(() => trees.dispose());
 
 const answer = (output = '', ok = true): RunResult => ({
   command: [],
@@ -20,18 +16,15 @@ const answer = (output = '', ok = true): RunResult => ({
   timedOut: false,
 });
 
-const FILE = 'packages/a.test.ts';
-const roundOf = (suite: HuntSuite, round: number, complete: boolean): RoundDoc => ({
-  ...{ suite, round, complete, seed: round, ok: true },
-  ...{ failures: [], findings: [], rerun: '', tail: '' },
-});
-/** One hunt whose first `count` rounds of `unit` were quiet, the others cut short: `gh` holds none here. */
-const hunted = (count: number): readonly RoundDoc[] => [
-  ...Array.from({ length: 16 }, (_, at) => roundOf('unit', at + 1, at < count)),
-  ...HUNT_ROUNDS.map((round) => roundOf('live', round, false)),
-];
-const quiet = hunted(16);
+/** Sixteen quiet orders of each suite: this hunt's own rounds, for `gh` holds no older ones here. */
+const quiet: readonly RoundDoc[] = HUNT_SUITES.flatMap((suite) =>
+  Array.from({ length: 16 }, (_, at) => ({
+    ...{ suite, seed: at + 1, round: at + 1, ok: true, complete: true },
+    ...{ failures: [], findings: [], rerun: '', tail: '' },
+  })),
+);
 const BOT = { login: 'github-actions', __typename: 'Bot' };
+const TITLE = 'flake: packages/a.test.ts > a > adds';
 
 /** GitHub with the issues `titles`, numbered from 1; `refuse` is a piece of the call it turns down. */
 const github = (titles: readonly string[], refuse = 'nothing', author: object = BOT) => {
@@ -45,183 +38,90 @@ const github = (titles: readonly string[], refuse = 'nothing', author: object = 
     }
     if (args[1] === 'graphql') {
       const issue = {
-        state: 'OPEN',
-        createdAt: '2026-11-01T00:00:00Z',
-        body: '| unit | 1 | 9 |',
-        author,
-        editor: null,
+        ...{ state: 'OPEN', createdAt: '2026-11-01T00:00:00Z', author, editor: null },
         labels: { nodes: [{ name: 'flake-hunt' }] },
         comments: { totalCount: 0, nodes: [] },
       };
       return answer(JSON.stringify({ data: { repository: { issue } } }));
     }
-    // `commits`: every file but the one a nested run printed was once in the tree.
-    if (args[0] === 'api') return answer(call.includes('path=apps/') ? '0' : '1');
     wrote.push(call);
     return answer();
   };
   return { wrote, gh };
 };
 
-/** A tree holding `FILE`, whose tests `bun` lists as `names`; undefined is a file that did not load. */
-const judge = async (
+const judge = (
   gh: ReturnType<typeof github>['gh'],
-  over: { names?: readonly string[] | undefined; rounds?: readonly RoundDoc[]; dryRun?: boolean },
+  over: { rounds?: readonly RoundDoc[]; dryRun?: boolean } = {},
 ) => {
-  const root = await trees.make('flake-hunt-close-');
-  await Bun.write(`${root}/${FILE}`, "test('adds', () => {}); if (url) test('asks', () => {});");
-  const { names = ['a > adds'], rounds = quiet, dryRun = false } = over;
-  const bun = async (args: readonly string[]): Promise<RunResult> => {
-    const report = args.find((one) => one.startsWith('--reporter-outfile='))?.split('=')[1] ?? '';
-    const cases = names.map((name) => `<testcase name="${name.replaceAll('>', '&gt;')}" />`);
-    if (!('names' in over) || over.names !== undefined) {
-      const head = `<testsuites name="bun test" tests="${cases.length}" failures="0">`;
-      await Bun.write(report, `${head}${cases.join('')}</testsuites>\n`);
-    }
-    return answer('', false);
-  };
-  // The suite's clock is frozen before these dates.
+  const { rounds = quiet, dryRun = false } = over;
+  // No tree at all: which commit is checked out says nothing about the test.
   const now = Date.parse('2026-12-30T00:00:00Z');
-  return closeQuiet({ root, rounds, dryRun, gh, bun, now });
+  return closeQuiet({ root: '/nowhere', rounds, dryRun, gh, now });
 };
 
 describe('unit · flake-hunt · close', () => {
-  const title = `flake: ${FILE} > a > adds`;
-
   test('a quiet issue is closed by its number, with the comment that says why', async () => {
-    const { wrote, gh } = github([title]);
-    const done = await judge(gh, {});
+    const { wrote, gh } = github([TITLE]);
+    const done = await judge(gh);
 
-    expect(done).toEqual({ closed: [`closed #1: ${title}`], kept: [], findings: [] });
+    expect(done).toEqual({ closed: [`closed #1: ${TITLE}`], kept: [], findings: [] });
     expect(wrote).toHaveLength(1);
-    expect(wrote[0]).toStartWith('issue close 1 --comment This last failed on 2026-11-01.');
-    expect(wrote[0]).toContain('16 rounds of `unit`');
+    expect(wrote[0]).toStartWith('issue close 1 --comment Since 2026-11-01 each suite ran');
   });
 
-  test('a round of this very hunt that never arrived: no quiet test is closed over it', async () => {
-    const { wrote, gh } = github([title]);
+  test('a round of this very hunt that never arrived: nothing is closed over it', async () => {
+    const { wrote, gh } = github([TITLE]);
     const rounds = quiet.filter((one) => one.suite !== 'live' || one.round !== 2);
     const done = await judge(gh, { rounds });
 
-    expect(done.kept[0]).toContain('of which not every round could be read');
+    expect(done.kept).toEqual([`#1 0 of 16 quiet rounds since 2026-12-30: ${TITLE}`]);
+    expect(wrote).toEqual([]);
+  });
+
+  // Its file may be in the tree of `main` all the same: the checkout is older, or by hand.
+  test('a test that is not in the checkout waits like any other', async () => {
+    const { wrote, gh } = github([TITLE]);
+    const done = await judge(gh, { rounds: quiet.filter((one) => one.round <= 4) });
+
+    expect(done.kept).toEqual([`#1 4 of 16 quiet rounds since 2026-11-01: ${TITLE}`]);
     expect(wrote).toEqual([]);
   });
 
   test('a dry run says so and writes nothing', async () => {
-    const { wrote, gh } = github([title]);
+    const { wrote, gh } = github([TITLE]);
     const done = await judge(gh, { dryRun: true });
 
-    expect(done.closed[0]).toStartWith(`would close #1: ${title}`);
+    expect(done.closed[0]).toStartWith(`would close #1: ${TITLE}`);
     expect(wrote).toEqual([]);
   });
 
   test('an issue a person opened stays, and the reason is told', async () => {
-    const { wrote, gh } = github([title], 'nothing', { login: 'someone', __typename: 'User' });
-    const done = await judge(gh, {});
+    const { wrote, gh } = github([TITLE], 'nothing', { login: 'someone', __typename: 'User' });
+    const done = await judge(gh);
 
-    expect(done.kept).toEqual([`#1 someone wrote in it: ${title}`]);
+    expect(done.kept).toEqual([`#1 someone wrote in it: ${TITLE}`]);
     expect(wrote).toEqual([]);
   });
 
   test('no open issue asks nothing more', async () => {
     const { gh } = github([], 'run list');
-    expect(await judge(gh, {})).toEqual({ closed: [], kept: [], findings: [] });
+    expect(await judge(gh)).toEqual({ closed: [], kept: [], findings: [] });
   });
-});
-
-describe('unit · flake-hunt · close · what is said while it judges', () => {
-  test('a person who writes while the file is loaded keeps the issue', async () => {
-    const title = `flake: ${FILE} > a > adds`;
-    const quietly = github([title]);
-    const person = github([title], 'nothing', { login: 'someone', __typename: 'User' });
-    let reads = 0;
-    const done = await judge((args) => {
-      if (args[1] === 'graphql') reads += 1;
-      return (reads > 1 ? person : quietly).gh(args);
-    }, {});
-    expect(done.kept).toEqual([`#1 someone wrote in it: ${title}`]);
-    expect([...quietly.wrote, ...person.wrote]).toEqual([]);
-  });
-});
-
-describe('unit · flake-hunt · close · a test that left the tree', () => {
-  const one = hunted(1);
-  const last = async (title: string): Promise<string> => {
-    const { wrote, gh } = github([title]);
-    const done = await judge(gh, { rounds: one });
-    return wrote[0] ?? done.kept[0] ?? '';
-  };
-
-  test('its file deleted: closed without the wait, and the comment says so', async () => {
-    expect(await last('flake: packages/gone.test.ts > a > adds')).toContain(
-      'issue close 1 --comment The repository holds no `packages/gone.test.ts` any more',
-    );
-  });
-
-  test.each([
-    ['its file does not list it', `flake: ${FILE} > a > subtracts`, ['a > adds']],
-    ['its file did not load', `flake: ${FILE} > a > subtracts`, undefined],
-    ['a nested run printed the file', 'flake: apps/web/x.test.ts > a > adds', ['a > adds']],
-    ['its path leaves the tree', 'flake: ../x.test.ts > a > adds', ['a > adds']],
-    ['it names no file', 'flake: unit run red with no failing test named', ['a > adds']],
-  ])('%s: that is no proof, so the bound decides', async (_why, title, names) => {
-    const { wrote, gh } = github([title]);
-    const done = await judge(gh, { rounds: one, names });
-
-    expect(done.kept).toEqual([`#1 1 of 16 quiet rounds of unit: ${title}`]);
-    expect(wrote).toEqual([]);
-  });
-
-  const MAY = `\`${FILE}\` lists no test of this name: it may have been renamed or deleted.`;
-  test.each([
-    ['its file does not list it', `flake: ${FILE} > a > subtracts`, ['a > adds'], true],
-    ['its file lists it', `flake: ${FILE} > a > adds`, ['a > adds'], false],
-    ['its file did not load', `flake: ${FILE} > a > subtracts`, undefined, false],
-    ['a failure outside of any test', `flake: ${FILE} > (unnamed)`, ['a > adds'], false],
-    // The test of `asks` is registered only where a service is up, and none is where the names are asked.
-    ['its name is in the source all the same', `flake: ${FILE} > a > asks`, ['a > adds'], false],
-    [
-      'a value only the round knew was cut from the name',
-      `flake: ${FILE} > a > sends [redacted] on`,
-      ['a > sends it on'],
-      false,
-    ],
-    [
-      'a title cut at GitHub’s length',
-      `${`flake: ${FILE} > ${'x'.repeat(400)}`.slice(0, 239)}…`,
-      ['x'.repeat(400)],
-      false,
-    ],
-  ])(
-    'quiet, and %s: closed, and the comment supposes only what it may',
-    async (_why, title, names, may) => {
-      const { wrote, gh } = github([title]);
-      await judge(gh, { names });
-
-      expect(wrote).toHaveLength(1);
-      expect(wrote[0]).toContain('16 rounds of `unit`');
-      expect(wrote[0]?.includes(MAY)).toBe(may);
-    },
-  );
 });
 
 describe('unit · flake-hunt · close · a call GitHub refused', () => {
-  const titles = ['flake: packages/gone.test.ts > a > b', `flake: ${FILE} > a > adds`];
+  const titles = ['flake: packages/b.test.ts > a > b', TITLE];
 
   test.each([
     ['issue list', 'list the open flake-hunt issues', []],
-    // Nothing is quiet while the hunts before this one are unknown: the deleted file's alone closes.
-    ['run list', 'list the hunts of main', ['issue close 1']],
-    [
-      '/commits',
-      'ask for the commits of packages/gone.test.ts',
-      ['issue close 1', 'issue close 2'],
-    ],
+    // Nothing is quiet while the hunts before this one are unknown.
+    ['run list', 'list the hunts of main', []],
     ['number=1', 'read #1', ['issue close 2']],
     ['issue close 1', 'close #1', ['issue close 2']],
   ])('`%s` is a finding, and the other issues are still judged', async (call, what, closed) => {
     const { wrote, gh } = github(titles, call);
-    const done = await judge(gh, {});
+    const done = await judge(gh);
 
     expect(done.findings.map((one) => [one.code, one.cause, one.fix, one.at])).toEqual([
       [

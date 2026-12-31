@@ -19,16 +19,14 @@ import { finiteOption, isUltimateError, renderThrowable } from '@ultimat3/core';
 import {
   connect,
   DebugEvents,
-  ErrorCode,
   Events,
   headers,
   Match,
   type Msg,
   type MsgHdrs,
   type NatsConnection,
-  NatsError,
 } from 'nats';
-import { TransportForbiddenError, TransportUnavailableError } from './errors';
+import { TransportUnavailableError } from './errors';
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   type NatsClient,
@@ -74,14 +72,12 @@ const headerBytes = (map: NatsHeaders | undefined): number => {
   return bytes;
 };
 
-/** The URL is never echoed back — it carries the credentials. */
-const refusalAt = (target: NatsTarget, reason: string) => ({
-  transport: 'nats',
-  reason: `${target.host}:${target.port} — ${reason}`,
-});
-
 const unavailable = (target: NatsTarget, reason: string): TransportUnavailableError =>
-  new TransportUnavailableError(refusalAt(target, reason));
+  new TransportUnavailableError({
+    transport: 'nats',
+    // The URL is never echoed back — it carries the credentials.
+    reason: `${target.host}:${target.port} — ${reason}`,
+  });
 
 /**
  * The caught value as text, for the `reason` that becomes an `X_TRANSPORT_UNAVAILABLE`. Core's
@@ -211,11 +207,7 @@ class LibNatsClient implements NatsClient {
       });
       return messageOf(reply);
     } catch (error) {
-      const reason = `${subject} did not answer: ${describe(error)}`;
-      if (error instanceof NatsError && error.code === ErrorCode.PermissionsViolation) {
-        throw new TransportForbiddenError(refusalAt(this.#target, reason));
-      }
-      throw unavailable(this.#target, reason);
+      throw unavailable(this.#target, `${subject} did not answer: ${describe(error)}`);
     }
   }
 

@@ -28,9 +28,3 @@ export const message = (
 
 export const json = (subject: string, body: unknown): NatsMessage =>
   message(subject, encoder.encode(JSON.stringify(body)), STATUS_OK, new Map());
-
-/** The whole seconds a `Nats-TTL` asks for, none when the write has none, `invalid` as the server judges it. */
-export function messageTtlSeconds(header: string | undefined): number | 'invalid' | undefined {
-  if (header === undefined) return undefined;
-  return /^[1-9]\d*$/.test(header) ? Number(header) : 'invalid';
-}

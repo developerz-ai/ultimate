@@ -56,6 +56,10 @@ describe('unit · what an import that resolves to no file likely meant', () => {
   test('a file is never told to import itself', async () => {
     const referrer = join(await slice(), 'app/invoice/actions/archive.ts');
     expect(nearestModule('./archiv', referrer)).toBeUndefined();
+    const index = join(await slice(), 'app/invoice/rates/index.ts');
+    expect(nearestModule('../rate', index)).toBeUndefined();
+    expect(nearestModule('./rates', index)).toBeUndefined();
+    expect(nearestModule('./dayly', index)).toBe('./daily');
   });
 
   test('the finding`s fix is still the line that shows the import, and says what to write', async () => {

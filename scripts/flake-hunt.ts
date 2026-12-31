@@ -2,7 +2,7 @@
 
 // The weekly flake hunt's three commands: `run` one shuffled round of a suite under a recorded seed,
 // `file` the rounds' failures as one GitHub issue per test, and `close` the issues whose test has gone
-// quiet or gone (`flake-hunt-close.ts`). `.github/workflows/flake-hunt.yml` runs all three; never a
+// quiet (`flake-hunt-close.ts`). `.github/workflows/flake-hunt.yml` runs all three; never a
 // gate step — a red run is a lead to read, not a merge to block.
 //
 //   bun run scripts/flake-hunt.ts run --suite unit|live [--seed N] [--round N] [--json]
@@ -13,7 +13,6 @@ import { renderFixShellArg } from '../packages/core/src/error-render';
 import { closeQuiet } from './flake-hunt-close';
 import type { Gh } from './flake-hunt-file';
 import { fileIssues, issuesFor } from './flake-hunt-file';
-import type { BunTest } from './flake-hunt-registered';
 import type { HuntSuite, RoundDoc, Runner } from './flake-hunt-round';
 import { HUNT_SUITES, huntRound, isSeed, randomSeed, roundFrom } from './flake-hunt-round';
 import { QUIET_ROUNDS } from './flake-hunt-verdict';
@@ -98,7 +97,7 @@ async function closeCommand(
   paths: readonly string[],
   dryRun: boolean,
   root: string,
-  deps: { readonly gh?: Gh; readonly bun?: BunTest },
+  deps: { readonly gh?: Gh },
 ): Promise<ScriptResult> {
   const { rounds, unreadable } = await readRounds(paths);
   // Which test failed in a round nobody can read is unknown: it may be the one about to be closed.
@@ -130,7 +129,7 @@ const integerFlag = (raw: string | undefined, name: string): number | undefined 
 export async function flakeHunt(
   argv: readonly string[],
   root: string,
-  deps: { readonly runner?: Runner; readonly gh?: Gh; readonly bun?: BunTest } = {},
+  deps: { readonly runner?: Runner; readonly gh?: Gh } = {},
 ): Promise<ScriptResult> {
   // Named, so a mistyped `--dry-run` is refused and never closes an issue.
   const args = parseScriptArgs(argv, {

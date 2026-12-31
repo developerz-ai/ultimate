@@ -2,6 +2,7 @@
 // `initialize` handshake before it — as opposed to what it says about the call. Pure reads of a
 // refusal; `remote-client.ts` holds the era and acts on them.
 
+import { isJsonObject } from '@ultimat3/core';
 import type { McpRemoteRefusedError } from './remote-errors';
 import { HEADER_MISMATCH, INVALID_PARAMS } from './wire';
 
@@ -32,21 +33,23 @@ export function contentRefusal(error: McpRemoteRefusedError, method: string): bo
   );
 }
 
-/** `HeaderMismatch`: a modern server, saying the request's headers are not the ones it owes. */
+/**
+ * `HeaderMismatch`: a modern server, saying the request's headers are not the ones it owes. As a 400
+ * only, which says nothing ran: the call is sent again on it, and in a 200 the number is the tool's.
+ */
 export const headersRefused = (error: McpRemoteRefusedError): boolean =>
-  error.meta?.['rpcCode'] === HEADER_MISMATCH;
+  error.meta?.['status'] === 400 && error.meta?.['rpcCode'] === HEADER_MISMATCH;
 
 /**
  * The code a 400's body states, where it says more than the status — `-32020` to `-32099`, the range
  * the specification keeps for a modern server's own errors, which the revision asks a client to read
  * before it takes a 400 for a legacy server; and `-32602`, which may be about the call alone
- * (`contentRefusal`). Any other body says nothing, and the status stands.
+ * (`contentRefusal`). Any other body says nothing, and the status stands: one that names another
+ * request's `id` too. None, or `null`, is JSON-RPC's "it could not be read", and is this request's.
  */
-export function statedErrorCode(body: unknown): number | undefined {
-  const error =
-    typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
-  const code =
-    typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+export function statedErrorCode(body: unknown, id: unknown): number | undefined {
+  if (!isJsonObject(body) || (body['id'] ?? id) !== id) return undefined;
+  const code = isJsonObject(body['error']) ? body['error']['code'] : undefined;
   if (typeof code !== 'number') return undefined;
   return code === INVALID_PARAMS || (code <= -32_020 && code >= -32_099) ? code : undefined;
 }

@@ -106,6 +106,8 @@ describe('tree arithmetic', () => {
     expect(find('Alpha', 'aa')).toBe('Abacus');
     expect(find('Alpha', 'my fa')).toBe('My faults');
     expect(find('Alpha', 'ax')).toBeUndefined();
+    // Off the list, by a filter or a closed branch: there is nothing to look after, so from the first.
+    expect([find('gone', 'a'), find('gone', 'ab')]).toEqual(['Alpha', 'Abacus']);
   });
 
   test('a selected node’s ancestors are what must open for it to show', () => {

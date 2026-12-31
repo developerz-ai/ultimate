@@ -1,18 +1,18 @@
-// Single responsibility: the look each side of a race takes once ITS OWN write is committed, which inside
-// `withTransaction` is after the outermost COMMIT. A sign-in writes a session, then reads the account; a reset or
-// a disable writes the account, then ends the sessions it finds: whichever is second sees the first, with no lock
-// and nobody waiting. An enrolment holds the account instead, and seldom owes one (`second-factor-postgres.ts`).
+// Single responsibility: the look each side of a race takes once ITS OWN write is committed. A sign-in
+// writes a session, then reads the account; a reset or a disable writes the account, then ends the
+// sessions it finds. Both in that order, whichever is second sees the first: no lock, and nobody waits.
+// Inside `withTransaction` a write is committed by the outermost one, so the look is taken there again.
 
 import { asyncContext, isUltimateError, logger, retry, runToCompletion } from '@ultimat3/core';
-import { beforeAnswer, currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
-import type { AuthSession, SessionStore } from './adapter';
-import { announceSessionEvent, endSession } from './session-events';
+import { currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
+import type { AuthAdapter, AuthSession, AuthUser, SessionStore, UserPatch } from './adapter';
+import { announceSessionEvent, endSession, endUserSessions } from './session-events';
 
 /** A look that fails is a session nobody ended: a store away for a moment is asked again. */
 const AGAIN = { attempts: 4, base: 100, max: 2_000, jitter: 'full' } as const;
 
 const LOOKING = asyncContext<true>('a look after a commit');
-export const isTransaction = (client: DbClient): client is DbTx =>
+const isTransaction = (client: DbClient): client is DbTx =>
   'onCommit' in client && 'origin' in client;
 
 /**
@@ -22,22 +22,6 @@ export const isTransaction = (client: DbClient): client is DbTx =>
  */
 export const clientNow = (client: DbClient): DbClient =>
   LOOKING.get() === true && isTransaction(client) ? client.origin : client;
-
-const ROUTES = new WeakMap<object, () => DbClient>();
-/** What an adapter's next statement is sent on, said by the adapter itself. */
-export const writesOn = (adapter: object, client: () => DbClient): void => {
-  ROUTES.set(adapter, client);
-};
-
-/**
- * Whether what this adapter writes now is undone with an open transaction: `false` where nobody can say, a
- * store in memory or a wrapper of the app's own. That a transaction is open here is not the question: it may
- * be another client's, and then the write stands whatever becomes of it.
- */
-export const writesInTransaction = (adapter: object): boolean => {
-  const client = ROUTES.get(adapter)?.();
-  return client !== undefined && isTransaction(client);
-};
 
 /** `look`, asked again while the store is away. The request's end does not end it, and a failure is the log's. */
 async function insisted(userId: string, look: () => Promise<unknown>): Promise<void> {
@@ -53,21 +37,26 @@ async function insisted(userId: string, look: () => Promise<unknown>): Promise<v
   }
 }
 
-const taken = (userId: string, look: () => Promise<unknown>): Promise<void> =>
-  LOOKING.run(true, () => insisted(userId, look));
+/**
+ * `look` once the transaction open here has committed: at once, in the order asked for, and never after
+ * a rollback. Nothing with no transaction open, where the caller's own look came after its write. Nobody
+ * awaits it.
+ */
+function afterCommit(userId: string, look: () => Promise<unknown>): void {
+  currentTx()?.onCommit(() => {
+    void LOOKING.run(true, () => insisted(userId, look));
+  });
+}
 
-/** How long whoever made the change waits for a store that does not answer. The change itself is made. */
-export const LISTED_WITHIN_MS = 2_000;
-
-const atMost = async (ms: number, ended: Promise<unknown>): Promise<void> => {
-  const late = Promise.withResolvers<void>();
-  const timer = setTimeout(late.resolve, ms);
-  try {
-    await Promise.race([ended, late.promise]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
+/** The same for a write sent on `client`, and now where that is no transaction: it cannot fail the write. */
+export async function onceCommitted(
+  client: DbClient,
+  userId: string,
+  look: () => Promise<unknown>,
+): Promise<void> {
+  if (isTransaction(client)) afterCommit(userId, look);
+  else await insisted(userId, look);
+}
 
 /**
  * A look that waits for the open transaction, and the sessions of its user written there since: what a
@@ -119,55 +108,112 @@ export function checkAfterCommit(
   const here = wait(tx, { userId, ids, sweep: false });
   const kept = (one: string): boolean =>
     [...here].some((look) => look.sweep && look.userId === userId && look.ids.has(one));
-  // Nobody awaits it: it ends sessions it knows by id, whatever was opened since.
-  tx.onCommit(() => {
-    void taken(userId, async () => {
-      if (await check()) return;
-      for (const one of ids) if (!kept(one)) await endSession(store, { id: one, userId });
-    });
+  afterCommit(userId, async () => {
+    if (await check()) return;
+    for (const one of ids) if (!kept(one)) await endSession(store, { id: one, userId });
   });
+}
+
+/**
+ * What stands after a change that ended the user's sessions: `keepSessionId`, and what the transaction open here
+ * opens from now on (a reset that signs the person in). A sign-in of the same transaction looks again after the
+ * commit, and leaves these alone.
+ */
+export function standsAfter(userId: string, keepSessionId: string | null): ReadonlySet<string> {
+  const ids = new Set(keepSessionId === null ? [] : [keepSessionId]);
+  const tx = currentTx();
+  if (tx !== undefined) wait(tx, { userId, ids, sweep: true });
+  return ids;
 }
 
 /**
  * The second sweep of a change that ends a user's sessions, for one made inside a transaction: whoever
  * signed in while it was open saw the account as it was, and no sweep inside it can count on seeing
- * them. It ends what its first list finds, but for what this transaction opened after the change (a reset
- * that signs the person in) and `keepSessionId`.
- *
- * A list tells no session of the new password from one of the old, so it has to come first: the caller of
- * `withTransaction` is not answered before it is, and whoever is told that the password is new signs in
- * after it, on this server or another. Not covered: a sign-in with the new password by somebody who did not
- * wait to be told, and one after a store that gave no list in `LISTED_WITHIN_MS`. Either may have to be made
- * again. What was opened on the account as it was ends once a list is answered. A store that answers none of
- * `AGAIN`'s attempts leaves it live: that is the `auth.session.check_after_commit_failed` line, whose fix,
- * `revokeUserSessions(auth, userId, why)`, is then somebody's to run.
+ * them. It ends what its first statement finds, sent as the COMMIT is answered, but for what this
+ * transaction opened after the change (a reset that signs the person in) and `keepSessionId`: a sign-in
+ * with the new password comes after that statement.
  */
 export function sweepAfterCommit(
   store: Pick<SessionStore, 'listSessions' | 'deleteSession'>,
   userId: string,
   keepSessionId: string | null,
 ): void {
-  const tx = currentTx();
-  if (tx === undefined) return;
-  const ids = new Set(keepSessionId === null ? [] : [keepSessionId]);
-  wait(tx, { userId, ids, sweep: true });
-  beforeAnswer(async () => {
-    const listed = Promise.withResolvers<void>();
-    let found: readonly AuthSession[] | undefined;
-    const swept = taken(userId, async () => {
-      found ??= await store.listSessions(userId);
-      listed.resolve();
-      for (const session of found) if (!ids.has(session.id)) await endSession(store, session);
-    });
-    // The list and not the deletes, which know their sessions by id. Or the end of it all, with no list.
-    await atMost(LISTED_WITHIN_MS, Promise.race([listed.promise, swept]));
+  const ids = standsAfter(userId, keepSessionId);
+  let found: readonly AuthSession[] | undefined;
+  afterCommit(userId, async () => {
+    found ??= await store.listSessions(userId);
+    for (const session of found) if (!ids.has(session.id)) await endSession(store, session);
   });
 }
 
+/** What the one write does in the place of: with any of them replaced it would go past whoever replaced it. */
+const STOOD_IN_FOR = [
+  'updateUser',
+  'createSession',
+  'getSession',
+  'getSessionWithUser',
+  'listSessions',
+  'deleteSession',
+  'deleteOtherSessions',
+  'deleteSessionsForUser',
+] as const satisfies readonly (keyof AuthAdapter)[];
+
+type OneWrite = (
+  userId: string,
+  patch: UserPatch,
+  keepSessionId: string | null,
+) => Promise<{ readonly user: AuthUser; readonly sessionsRevoked: number } | null>;
+
+const ONE_WRITE = new WeakMap<object, { readonly write: OneWrite; readonly own: AuthAdapter }>();
+
+/** `adapter` can write a patch and end the sessions before it at once, while its members are `own`'s. */
+export const endsInOneWrite = (adapter: AuthAdapter, own: AuthAdapter, write: OneWrite): void =>
+  void ONE_WRITE.set(adapter, { own, write });
+
+/** Whoever keeps sessions elsewhere replaces these, or nothing would end there. One that only watches `createSession` does not. */
+const ENDS_SESSIONS = ['deleteSession', 'deleteOtherSessions', 'deleteSessionsForUser'] as const;
+
 /**
- * Says that every session of the user but `keepSessionId` is over, of a write that ended them itself. A listener
- * that fails is told again, and cannot fail the change, which is made: whoever made it still has to be told
- * what it answers.
+ * Which of them a subclass of ours replaces while `replaceSecondFactor` is still ours: that one ends the sessions
+ * it knows of, and there it knows of none.
+ */
+export function sessionsElsewhere(adapter: AuthAdapter): readonly string[] {
+  const own = ONE_WRITE.get(adapter)?.own;
+  if (own === undefined || adapter.replaceSecondFactor !== own.replaceSecondFactor) return [];
+  return ENDS_SESSIONS.filter((member) => adapter[member] !== own[member]);
+}
+
+/**
+ * `patch`, and the end of every session of the user but `keepSessionId`, said to whoever listens. In one write
+ * where the adapter is one of ours as it came: a crash leaves both or neither, and nobody has to look again. Any
+ * other (`swept`), a wrapper that keeps its sessions elsewhere or watches `updateUser` too, is asked member by
+ * member: the write, then the sweeps, here and after the commit. `null`: nobody of that id, nothing written.
+ */
+export async function writeEndingSessions(
+  adapter: AuthAdapter,
+  userId: string,
+  patch: UserPatch,
+  keepSessionId: string | null,
+): Promise<{ user: AuthUser; sessionsRevoked: number; swept: boolean } | null> {
+  const one = ONE_WRITE.get(adapter);
+  if (one !== undefined && STOOD_IN_FOR.every((member) => adapter[member] === one.own[member])) {
+    const ended = await one.write(userId, patch, keepSessionId);
+    if (ended === null) return null;
+    standsAfter(userId, keepSessionId);
+    await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
+    return { ...ended, swept: false };
+  }
+  const user = await adapter.updateUser(userId, patch);
+  if (user === null) return null;
+  // Said before the sweep: it may throw, and the caller commit all the same.
+  sweepAfterCommit(adapter, userId, keepSessionId);
+  const sessionsRevoked = await endUserSessions(adapter, userId, keepSessionId);
+  return { user, sessionsRevoked, swept: true };
+}
+
+/**
+ * Says that every session of the user but `keepSessionId` is over, of an enrolment that ended them itself. A
+ * listener that fails is told again, and cannot fail it: whoever enrolled still has to be shown their codes.
  */
 export const tellEnded = (userId: string, keepSessionId: string | null): Promise<void> =>
   insisted(userId, () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId }));

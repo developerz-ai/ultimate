@@ -63,6 +63,7 @@ export const dailyOrders = scrape({
 | `auth` / `prompt` | — | session lifecycle, and where an out-of-band code comes from — see [A session a service is built on](#a-session-a-service-is-built-on) |
 | `egress` | — | `(input, ctx) => string \| undefined`, sync or async: the proxy URL THIS run leaves through, looked up in the worker. Wins over the driver's `proxy` |
 | `onSettled` | — | how the run ended, told once: the `ScrapeReport` on `completed`, the `code` and the last attempt's `usage` otherwise — see [Usage](#usage) |
+| `failureLogLevels` | — | severity overrides by error code for `scrape.failed` only. See [Usage](#usage) |
 | `recover` | — | a function — see [Recovery](#recovery) |
 | `artifacts` | — | where a failed run's HTML is written: `{ storage: () => disk('artifacts') }` — a thunk, read per write |
 | `driver` | — | which browser. Absent uses the process's — `scrapeDriver` in `apps/<app>/runtime.ts` |
@@ -93,7 +94,7 @@ One interface, three drivers, no driver type in it.
 | `frame(nameOrSelector)` | re-resolves on every call; nothing hands out a stale handle |
 | `screenshot` | `{ fullPage }` or `{ clip }`, never both |
 | `pdf` | the print layout: `format` (`a4`, `letter`, …) or `widthMm` + `heightMm`, `marginMm`, `printBackground`, `preferCssPageSize`, `headerHtml` / `footerHtml`. Two sizes, half a size or a size beside `preferCssPageSize` is `X_SCRAPE_PDF_OPTIONS_INVALID` (422), before any driver |
-| `download({ timeout })` | the file the **last** click, key or navigation produced — the newest since it, older ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. A file from an earlier trigger, or one that landed after its own `download()` timed out, never answers a later one. Off the wire on the browser driver, never a download directory, capped at `maxDownloadBytes` — see [The port is complete](#the-port-is-complete) |
+| `download({ timeout })` | the file the **last** click, key or navigation produced — the newest since it, older ones cleared — or `X_SCRAPE_DOWNLOAD_TIMEOUT`. A file from an earlier trigger, or one that landed after its own `download()` timed out, never answers a later trigger's. Off the wire on the browser driver, never a download directory, capped at `maxDownloadBytes` — see [The port is complete](#the-port-is-complete) |
 | `popup({ timeout })` | [the tab](#tabs-a-site-opens) the last click, key or navigation opened, as a page of its own, or `X_SCRAPE_TIMEOUT` |
 | `answerDialogs(answers)` / `dialogs()` / `dialogsDropped()` | what an `alert`, `confirm` or `prompt` [is answered](#dialogs), and the ones there were |
 | `cookies` / `session` | the handoff to the HTTP leg, as a value you can inspect |
@@ -174,11 +175,11 @@ which is how to tell it from a browser that is gone.
 ```ts
 import type { ScrapePage } from '@ultimat3/scraping';
 
-export const exportStatement = async (page: ScrapePage) => {
+export const exportStatement = async (page: Required<ScrapePage>) => {
   await page.click('a.statement'); // target="_blank", or window.open()
   await using tab = await page.popup();
   await tab.click('#export');
-  return tab.download();
+  return await tab.download(); // awaited here: leaving the block closes the tab
 };
 ```
 
@@ -190,9 +191,13 @@ export const exportStatement = async (page: ScrapePage) => {
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
 | The page it came from | stays where it was. A verb on either tab brings that tab to the front first, because Chrome delivers no click to a tab behind another |
 | None opened | `X_SCRAPE_TIMEOUT`. A site that loads in the same tab opens none: read `page` |
+| In a helper of yours | `page: Required<ScrapePage>`, the type every run is handed. `ScrapePage` alone leaves `popup`, `answerDialogs`, `dialogs` and `dialogsDropped` optional, for a page of your own written before 33.5 |
 
-`download()` is the tab's own: the file its last click made, a tab that has closed since included. A file from a tab the run did not take is
-the opener's, so a `target="_blank"` link straight to a file is `page.click()`, then `page.download()`.
+`download()` is the tab's own, and one that has closed since still has its file. Of the files its last
+click made and that have arrived, it answers the one that began last, and none that began before that
+one after it: a click that makes two files may leave you with one. A file from a tab
+the run did not take is the opener's, so a `target="_blank"` link straight to a file is
+`page.click()`, then `page.download()`.
 The HTML kept when a run fails is the first page's.
 
 ### Dialogs
@@ -204,7 +209,7 @@ otherwise, and "leave this page?" is answered yes.
 ```ts
 import type { ScrapePage } from '@ultimat3/scraping';
 
-export const closeOtherSession = async (page: ScrapePage): Promise<readonly string[]> => {
+export const closeOtherSession = async (page: Required<ScrapePage>): Promise<readonly string[]> => {
   page.answerDialogs({ confirm: 'accept', prompt: { accept: 'Ada' } }); // before the click that asks
   await page.click('#close-other-session');
   return page.dialogs().map((dialog) => dialog.message); // redacted like html()
@@ -213,7 +218,8 @@ export const closeOtherSession = async (page: ScrapePage): Promise<readonly stri
 
 `answerDialogs()` holds for every tab until the next call, and a row left out is the default again. A
 launcher that listens for dialogs itself keeps answering them until the run calls it. From then on the
-run is the only one that does, and the launcher's listeners are removed. Before that they are
+run is the only one that does, and the launcher's listeners are removed; where they cannot be, the call
+is `X_SCRAPE_LAUNCHER_INCOMPLETE`. Before that they are
 listed with no `answer`, and one that only listens leaves the dialog open: call `answerDialogs({})`.
 
 ## Two transports, one session
@@ -239,7 +245,7 @@ Response bodies are counted **as they arrive**, capped at `DEFAULT_HTTP_MAX_BYTE
 
 **Neither browser driver rides Bun's WebSocket client** (`As of 2026-11-29`, #1410: under load it misread intact frames and dropped a live browser). `localBrowser` always launches with `pipe: true` — set after `options`, so `options: { pipe: false }` does not undo it. `remoteBrowser` dials the URL over its own socket and hands the launcher `connect({ ...options, transport })`; a launcher wrapping `puppeteer.connect` passes them through. `options.headers` go on that socket's upgrade (a handshake header — `Host`, `Upgrade`, `Sec-WebSocket-*` — is refused), the upgrade is bounded by the page timeout, and `options` naming `transport`, `browserWSEndpoint`, `browserURL` or `channel` is `X_SCRAPE_LAUNCH_ARGS_INVALID` when the driver is declared: the URL, or its resolver, is the one browser the driver attaches to. The raw `cdpConnect` in `@ultimat3/scraping/cdp` is not a driver and still uses Bun's `WebSocket`.
 
-**What a launched browser leaves behind** (`As of 33.5`). `localBrowser()` gives Chrome a profile of its own in the temp root and removes it when the session closes. A worker killed outright closes nothing: Chrome ends with it, and the profile, the session's cookies in it, is removed by the next browser started on that machine. A `profileDir` or `userDataDir` you name is yours and is never removed. A run stopped while its browser is still starting ends then, and does not wait for it.
+**What a launched browser leaves behind** (`As of 33.5`). `localBrowser()` gives Chrome a profile of its own in the temp root and removes it when the session closes. A worker killed outright closes nothing: Chrome ends with it, and the profile, the session's cookies in it, is removed by the next browser started in the same container, or on the same machine when there is none. A container that was itself killed and restarted on the same files, or a machine that rebooted, finds the profiles of before and leaves them: nothing tells them from those of another container that is running. Give each container a temp directory that ends with it, such as a `tmpfs` on `/tmp`, or name a `profileDir` and remove it yourself ([Known gaps](Known-Gaps#open-by-decision)). A `profileDir` or `userDataDir` you name is yours and is never removed. A run stopped while its browser is still starting ends then, and does not wait for it.
 
 **The launcher is passed in, never imported.** `CdpLauncherLike` is two methods — `launch` and `connect` — so `puppeteer`, `puppeteer-core` or anything with the same shape satisfies it, and this package declares no browser dependency at all. A launcher with no `launch` is `X_SCRAPE_REMOTE_REQUIRED`, not a crash. The browser it hands back must expose `target().createCDPSession()` — puppeteer's does — because `allowHosts` is enforced at the browser too, on every tab a scraped page opens; its pages and the browser must carry every verb the page forwards to, checked when the session opens (`X_SCRAPE_LAUNCHER_INCOMPLETE`, see [The port is complete](#the-port-is-complete)).
 
@@ -348,7 +354,7 @@ and `page.pageErrors()` — plus the HTTP leg's response body, which reaches an 
 from there a dead-letter row that `x jobs show` prints. Three of those were unredacted until
 2026-08-25 while this package's own header promised all of them. **A value is found
 however its characters are written**, each one on its own: as it is, percent-encoded (`+` for a space
-included), escaped in JSON or a script, or escaped in HTML. `new URL()` escapes some characters and
+included), escaped in JSON or a script, or escaped in HTML, by name or by number. `new URL()` escapes some characters and
 leaves others, a different set in each part of an address, so `hunter2/with space` arrives as
 `hunter2/with%20space`. Escaped twice is found too: an address in the query of another, JSON in an
 attribute. So is the value inside base64, as in a `Basic` header or a token's claims.
@@ -554,18 +560,15 @@ its [usage](#usage). The job's `jobs.attempt.failed` beside it says what happens
 | What ended the run | Level |
 |---|---|
 | somebody stopped it, a deploy cut it short, another worker owns it | `info` |
-| anything else | `error`, or what `failureLevels` says for its code |
-
-```ts
-import type { FailureLevels } from '@ultimat3/scraping';
-
-// scrape({ …, failureLevels: LEVELS }): wrong credentials are the customer's to fix, not yours.
-export const LEVELS: FailureLevels = { X_SCRAPE_AUTH_FAILED: 'warn' };
-```
+| anything else | `error`, or what `failureLogLevels` says for its code: `{ X_SCRAPE_AUTH_FAILED: 'warn' }`, wrong credentials being the customer's to fix |
 
 ### Usage
 
 `ScrapeReport.usage`, and the same counts on the `scrape.ok` / `scrape.failed` log lines.
+
+`failureLogLevels` takes `trace`, `debug`, `info`, `warn`, `error` and `fatal`. The logger's threshold
+still applies. It does not change job outcomes, retries, `scrape.step.failed`, or
+`jobs.attempt.failed`.
 
 | Field | Counts |
 |---|---|

@@ -235,6 +235,7 @@ export const answer = (input: { runId: string; index: number; answer: string }) 
 | `egress` | `(input, ctx) => string \| undefined`, sync or async, called in the WORKER under the job's tenant — so the input carries an id and a row carries the exit. An exit whose password is also in the input rode the queue payload and is refused before the browser opens: `X_SCRAPE_EGRESS_IN_PAYLOAD`, terminal. Reaches the driver as `SessionInit.proxy` and wins over the driver's `proxy`. A URL with credentials never reaches the process arguments: a launched browser gives them to the exit when the EXIT asks, over the browser's own session, and never to a site that answers 401 |
 | `remoteBrowser({ cdpUrl })` | a fixed URL, or a `CdpResolver`: called once per `open()` with `{ scrape, runId, egress, signal }`; `release()` runs once — in `close()` after the browser is quit, or at once when the attach fails. A `release()` that throws is logged `scrape.browser.release_failed` (`code`, `driver`, `origin` as scheme and host) through `SessionInit.logger`, which every driver now requires. A fixed URL handed a different exit is `X_SCRAPE_EGRESS_UNSUPPORTED` |
 | `concurrency` | the job's own field, passed through: a number, or `{ key, limit, whenBusy }` |
+| `failureLogLevels` | severity overrides by code for `scrape.failed` only, for example `failureLogLevels: { X_SCRAPE_HOST_BLOCKED: 'warn' }`. Levels: `trace`, `debug`, `info`, `warn`, `error`, `fatal`. A run that was stopped, not failed, stays `info`; failures without a matching override log at `error`. The logger's threshold still applies |
 | `auth.store` | `storageSessionStore(() => disk('sessions'), { prefix?, keySource? })` — a THUNK, read per call: a scrape is declared when its module loads and the app's disks exist after boot. Seals with core's `seal()`, purpose `SESSION_SEAL_PURPOSE`. Anything in the bucket that is not its own sealed record for that key is burned — except a record sealed under a key this process does not hold yet (`X_SEAL_KEY_UNKNOWN`, a rotation rolling out), which is skipped and kept for the pods that do; no master key is `X_SEAL_KEY_MISSING` before the browser opens. `artifacts.storage` is the same thunk |
 | `onSettled` | the job's own hook (`@ultimat3/jobs`), with what a scrape adds: `completed` hands over the `ScrapeReport`; `dead-lettered` / `dropped` / `refused` carry `code` and the last attempt's `usage` (`undefined` for `refused` — the body never ran). After the row is settled, under the job's tenant, **at least once** across a crash — a re-drive (`redriven: true`) hands a completion only the stored usage measurements or `undefined`, and any other ending `usage: undefined`: write it to be repeated — and a hook that throws changes nothing |
 | `run({ progress, finalAttempt })` | the job's own, passed through |
@@ -311,11 +312,12 @@ read already on its way. `document-replaced.ts` asks it again of the next one, i
 timeout; `evaluate()` and the acts are sent once, and say `meta.documentReplaced`
 (`document-replaced.test.ts`).
 
-**A tab the site opened is a page.** `page.popup()` waits for the first tab since the last trigger
-(`cdp-popups.ts`) and wraps it in the same vocabulary, host rules, network ring, dialogs and taint.
-Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first.
-A file is the tab's it began in, and a tab is the trigger's that opened it, however late it loads
-(`cdp-tab-book.ts`). Offline it is an `<a target="_blank">`, which stands in for its opener until
+**A tab the site opened is a page.** Two rules, each over the one record a tab has (`cdp-tab-book.ts`).
+`page.popup()` answers the tabs its page opened since its last trigger, in the order they opened, each
+once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
+the run has not taken that tab, and `download()` answers the one that began last of those read since the trigger
+(`cdp-download.ts`). The tab comes in the same vocabulary, host rules, network ring, dialogs and taint.
+Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first. Offline it is an `<a target="_blank">`, which stands in for its opener until
 `popup()` takes it, or a recorded `popups` entry, loaded by the click (`popup.test.ts`).
 
 **Every dialog is answered**, by this package or by a launcher that listens for them itself. An unanswered `alert()` holds the page until the watchdog fires, so one
@@ -513,7 +515,7 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `dialogs.ts` / `cdp-dialogs.ts` / `cdp-site-tabs.ts` / `cdp-popups.ts` | JavaScript dialogs and the tabs a site opens |
 | `document-replaced.ts` | the moment between two documents: a read asked again, an act never |
 | `until-stopped.ts` | a navigation still loading when the run is stopped ends there; one made after the stop goes through |
-| `failure-level.ts` | how loud `scrape.failed` is: `failureLevels`, and a stopped run at `info` |
+| `failure-level.ts` | how loud `scrape.failed` is: `failureLogLevels`, and a stopped run at `info` |
 | `driver-fake.ts` / `driver-recorded.ts` / `html-target.ts` / `offline-*.ts` | the offline drivers |
 | `html-tokens.ts` / `html-references.ts` / `html-tree.ts` / `html-formatting.ts` / `html-rules.ts` | the document a browser builds from an HTML text, by the HTML standard: unclosed elements, character references, document order |
 | `html-document.ts` / `html-query.ts` / `html-visible.ts` / `html-a11y.ts` / `html-requests.ts` | what is read from it: selectors (matched by Bun's `HTMLRewriter`), snapshots, visibility, accessibility, the requests a page makes |

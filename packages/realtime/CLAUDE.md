@@ -137,7 +137,6 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   as `X_TRANSPORT_UNAVAILABLE`. `#ensure` reuses a mid-reconnect client on purpose;
   `Transport.onReconnect(listener)` (required) announces each recovery.
 - **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects.
-- **A key lasts its TTL** where `max_age` may be raised (`nats-kv-bucket.ts`): one value, never `0`.
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
 - **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or

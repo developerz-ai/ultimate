@@ -15,7 +15,7 @@ import { InputInvalidError } from '@ultimat3/action';
 import type { Actor } from '@ultimat3/core';
 import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { formatIssues, toWireSchema, validateAsync } from '@ultimat3/schema';
-import { DEFERRED } from './deferred-tool';
+import { Deferral } from './deferred-tool';
 import { AiRequestInvalidError } from './errors';
 import { RESPOND } from './respond';
 import type { ProjectableAction } from './tools';
@@ -90,7 +90,7 @@ export function inProcessTool<TInput extends StandardSchemaV1>(
     parseInput: (raw) => parseToolInput(def, raw),
     async run({ input, actor }) {
       const parsed = await parseToolInput(def, input);
-      return isDeferred(def) ? DEFERRED : def.execute({ input: parsed, actor });
+      return isDeferred(def) ? new Deferral(parsed) : def.execute({ input: parsed, actor });
     },
   };
 }

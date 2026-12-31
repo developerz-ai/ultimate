@@ -8,7 +8,7 @@ import { countsFrom, groupColumnOf } from './count-by';
 import { cursorFor, seekFrom } from './cursor';
 import { projectRow } from './driver-rows';
 import type { DriverScope } from './driver-scope';
-import { isCount, planMeasures, screenMeasureFilter } from './measures';
+import { type MeasureFn, planMeasures, screenMeasureFilter } from './measures';
 import { assertPageBytes } from './page-bytes';
 import { idPlan, readPlan, singleKeyOf } from './plan';
 import type { Repo } from './repo';
@@ -115,10 +115,12 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
       const tx = scope.txOf(op, args);
       const answers: (readonly [string, unknown])[] = [];
       for (const measure of planned) {
+        // `countDistinct` is asked of `countBy` by the chain; handed here, it is no declared capability.
+        const fn = measure.fn as MeasureFn;
         const where = [
           ...(args.where ?? []),
           ...measure.where,
-          ...(isCount(measure.fn) && measure.property !== undefined
+          ...(fn === 'count' && measure.property !== undefined
             ? [{ column: measure.property, op: 'is-not-null' as const }]
             : []),
         ];
@@ -127,19 +129,12 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
           readPlan(entity, { ...args, where }, op),
           args.includeDeleted,
         );
-        if (measure.fn === 'count') {
+        if (fn === 'count') {
           answers.push([measure.name, await raw.count({ plan, tx })]);
           continue;
         }
-        // The groups a store counts by a column ARE its different values, NULL filtered out above.
-        if (measure.fn === 'countDistinct') {
-          scope.need(op, 'aggregate:countBy');
-          const groups = await raw.countBy?.(measure.property ?? '', { plan, tx });
-          answers.push([measure.name, groups?.length ?? 0]);
-          continue;
-        }
-        scope.need(measure.fn, `aggregate:${measure.fn}`);
-        const value = await raw.aggregate?.(measure.fn, measure.property ?? '', { plan, tx });
+        scope.need(fn, `aggregate:${fn}`);
+        const value = await raw.aggregate?.(fn, measure.property ?? '', { plan, tx });
         answers.push([measure.name, value ?? null]);
       }
       // `fromEntries` and never `answer[name] = …`: a name is the caller's, and `__proto__` is a setter.

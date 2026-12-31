@@ -95,6 +95,8 @@ describe.skipIf(noBrowser)('an invite', () => {
     await tab.waitFor(shows(SIGNED_IN_AS), 'the sign-in to come back to the invite');
     expect(await readText(tab, 'location.href')).toBe(link);
 
+    // The text is on screen before the router runs, and it is the router that ignores a second submit.
+    await tab.waitFor('window.__xNavigation !== undefined', 'the router to start');
     await tab.evaluate(DOUBLE_CLICK_ACCEPT);
     await tab.waitFor("location.pathname === '/feed'", 'lin to land on the feed');
     await tab.waitFor(shows(POSTS.tenancy.title), "Acme's posts on lin's feed");

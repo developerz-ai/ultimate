@@ -11,6 +11,7 @@ import { MAX_TRANSCRIPT_CHARS } from './agent-continue';
 import { ANSWER, BETTER, ctx, INPUT, model, READ, resetRan } from './agent-continue-fixture';
 import { ASK, declare, park, stored } from './agent-deferred-fixture';
 import { useFixtureModels } from './model-fixture';
+import { configureAi } from './runtime';
 
 useFixtureModels();
 beforeEach(resetRan);
@@ -43,6 +44,17 @@ describe('a call to a tool nobody offered', () => {
     const next = await writer.continue(INPUT, resume, { ctx: ctx() });
     expect(next.output).toEqual({ title: 'Tides, revised' });
   });
+});
+
+test('a resume with no user text sends none, whatever a redactor makes of an empty string', async () => {
+  const { seen } = model(ASK, ANSWER);
+  configureAi({ redact: (text) => (text === '' ? '[redacted]' : text) });
+  const writer = declare();
+  const { transcript } = await park(writer);
+  await writer.continue(INPUT, { transcript, toolResults: [yes('call-1')] }, { ctx: ctx() });
+  expect(seen[1]?.messages.at(-1)?.content).toEqual([
+    { type: 'tool_result', tool_use_id: 'call-1', content: 'Yes.' },
+  ]);
 });
 
 // JSON has no -0 and no infinity, so the handle an app stored was not the one that was signed.

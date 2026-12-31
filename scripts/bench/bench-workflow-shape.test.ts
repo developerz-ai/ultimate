@@ -184,8 +184,8 @@ describe('unit · a first hour measures a release the registry already serves', 
     expect(firstHour?.run).toContain('--version "$VERSION"');
   });
 
-  // The figures cross jobs as one artifact: uploaded by a red first hour too, and by nothing when
-  // the registry wait was red, so `publish` finds no file, no diff, and opens nothing.
+  // The figures cross jobs as one artifact, uploaded by a red first hour too. Behind a red registry
+  // wait `pages` is skipped, and so is `publish`: the artifact in the run is an earlier attempt's.
   test('the results reach the publishing job, red first hour or not', () => {
     const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     const download = publish?.steps?.find((step) =>
@@ -199,12 +199,12 @@ describe('unit · a first hour measures a release the registry already serves', 
     });
     // Never the checkout: what the published packages left in it would run beside a writing token.
     expect(download?.with).toEqual({
-      pattern: 'bench-results',
+      name: 'bench-results',
       path: `\${{ runner.temp }}/bench-results`,
-      'merge-multiple': true,
     });
     expect(publish?.needs).toBe('bench');
-    expect(publish?.if).toBe(`\${{ always() }}`);
+    const came = (outcome: string): string => `needs.bench.outputs.pages == '${outcome}'`;
+    expect(publish?.if).toBe(`\${{ always() && (${came('success')} || ${came('failure')}) }}`);
   });
 
   test('no always() step runs past a red wait, on a results file this job did not write', () => {

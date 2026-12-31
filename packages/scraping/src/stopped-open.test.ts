@@ -2,6 +2,8 @@
 // never answers, held the worker for the library's own three minutes and then ran the whole body.
 
 import { describe, expect, test } from 'bun:test';
+// why: Bun exposes no synchronous directory check.
+import { existsSync } from 'node:fs';
 import { noWaitClock, structuredLogger, UltimateError } from '@ultimat3/core';
 import { fakeCdpLauncher } from './cdp-fake-fixture';
 import type { CdpBrowserLike, CdpLauncherLike } from './cdp-port';
@@ -70,6 +72,41 @@ describe('unit · a run stopped while its browser opens', () => {
     const refused = await outcome(driver.open(init(new AbortController().signal)));
     expect(refused).toBeUltimateError('X_SCRAPE_BROWSER_UNREACHABLE');
     expect(kills).toEqual([9]);
+  });
+
+  test('one that comes after the stop and will not close: killed, and its profile goes', async () => {
+    const kills: number[] = [];
+    const late = Promise.withResolvers<CdpBrowserLike>();
+    const asked = Promise.withResolvers<string>();
+    const launcher: CdpLauncherLike = {
+      launch: (options) => {
+        asked.resolve(String(options['userDataDir']));
+        return late.promise;
+      },
+    };
+    const stop = new AbortController();
+    const opening = outcome(localBrowser({ launcher, graceMs: 1 }).open(init(stop.signal)));
+    const profile = await asked.promise;
+    stop.abort(stopped);
+    expect(await opening).toBe(stopped);
+    late.resolve(wedged(kills));
+    const until = performance.now() + 5_000;
+    while (existsSync(profile)) {
+      if (performance.now() > until) expect.unreachable(`${profile} is still there`);
+      await turns();
+    }
+    expect(kills).toEqual([9]);
+  });
+
+  test('a stop the launch itself causes is heard: nobody waits for a browser that never comes', async () => {
+    const stop = new AbortController();
+    const launcher: CdpLauncherLike = {
+      launch: () => {
+        stop.abort(stopped);
+        return new Promise(() => undefined);
+      },
+    };
+    expect(await outcome(localBrowser({ launcher }).open(init(stop.signal)))).toBe(stopped);
   });
 
   test('a rented one: its socket is closed, and only then is the rental handed back', async () => {

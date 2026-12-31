@@ -5,7 +5,7 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
-import { noneOfNoRow, REST_KEPT } from './none-blind';
+import { noneRefused } from './none-blind';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
@@ -24,6 +24,9 @@ export interface WriteChain {
   readonly limit: number | undefined;
   readonly cursor: string | null;
 }
+
+/** What the `fix:` of a refused chain says of the `where(…)` it opens with: it is not run as it is. */
+const REST_KEPT = 'where(…) is the rest of the refused chain, kept';
 
 /** A NULL test names its column and no value; every other predicate is only a filter with one. */
 const named = (predicate: Predicate): boolean =>
@@ -171,8 +174,8 @@ export const writeWherePlan = <Row>(
   const plan = readPlan(entity, { ...rest, where }, op);
   // Once the plan has judged its columns and operands, and over what the caller wrote: the tenant a
   // hop is scoped to is no filter of the caller's.
-  const excludesNobody = noneOfNoRow(entity, verbOf(op), where);
-  if (excludesNobody !== undefined) throw excludesNobody;
+  const unsure = noneRefused(entity, verbOf(op), where);
+  if (unsure !== undefined) throw unsure;
   return plan;
 };
 

@@ -31,6 +31,7 @@ import { scrapeLogger, withStepEvent } from './events';
 import { guardYield } from './expect';
 import { failureLevel } from './failure-level';
 import { burnsSession, errorCode, neverRetried } from './failures';
+import { asRunPage } from './page-over-target';
 import { pageTimeoutMs } from './page-timeout';
 import { DEFAULT_NAVIGATION_RATE, scrapePacer } from './rate';
 import { runRecovery } from './recover';
@@ -174,7 +175,7 @@ export async function runScrape<I, Row>(
   // Nothing to close and no session to save here, but the run failed all the same: its one line.
   const session = await open().catch((raw: unknown) => {
     const thrown = safeFailure(raw, secrets);
-    const level = failureLevel(thrown, args.ctx.signal, definition.failureLevels);
+    const level = failureLevel(thrown, args.ctx.signal, definition.failureLogLevels);
     const used = usageFields(usage.snapshot());
     // info: only a run somebody stopped, once per attempt (`failure-level.ts`).
     logger[level]('scrape.failed', { step: 'open', code: errorCode(thrown), ...used });
@@ -265,7 +266,7 @@ export async function runScrape<I, Row>(
     // A failed run has no report, and it was billed all the same: the counts ride the one line
     // every failure already writes. The job's own line says what comes next, never this again.
     const used = usage.snapshot(session.browserCost);
-    const level = failureLevel(thrown, args.ctx.signal, definition.failureLevels);
+    const level = failureLevel(thrown, args.ctx.signal, definition.failureLogLevels);
     // info: only a run somebody stopped, once per attempt (`failure-level.ts`).
     logger[level]('scrape.failed', { step, code: errorCode(thrown), ...usageFields(used) });
     // Kept for `onSettled`, and only when somebody declared one to read it.
@@ -332,7 +333,7 @@ async function bodyWithRecovery<I, Row>(
   const body = (): Promise<readonly unknown[]> =>
     definition.run({
       input: args.input,
-      page: session.page,
+      page: asRunPage(session.page),
       http: session.http,
       step: args.step,
       ctx: args.ctx,
@@ -354,7 +355,7 @@ async function bodyWithRecovery<I, Row>(
     if (definition.recover === undefined || neverRetried(thrown)) throw thrown;
     const recovered = await runRecovery(definition.recover, {
       scrape: definition.name,
-      page: session.page,
+      page: asRunPage(session.page),
       failure: thrown,
       attempt: args.attempt,
     });

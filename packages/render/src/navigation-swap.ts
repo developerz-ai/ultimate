@@ -144,18 +144,23 @@ const arrivals = new Map<string, Promise<boolean>>();
  * where it belongs: in place of the inert one in a body, appended to the head. A `src` is recorded
  * only once it is IN the document.
  *
- * Rejects when one has not answered by `waitMs`: what follows reads what it sets up, so nothing does,
+ * Stops once the page they are of is not `onScreen`: placed in the next one's head, they would run there,
+ * and in a body that is gone they would count as run and never have. A newer visit that is only on its
+ * way takes nothing from this page, for it may stay (a `204`, a download).
+ *
+ * Rejects when one has not answered by `NAVIGATION_TIMEOUT_MS`: what follows reads what it sets up, so nothing does,
  * and the caller recovers the page. One that FAILED is passed over, as a browser does. An `async` one
  * was never promised an order and holds nothing up (an analytics tag behind a firewall reloads nobody).
  */
 export async function runScripts(
   scripts: readonly HTMLScriptElement[],
   ran: Set<string>,
+  onScreen: () => boolean,
   place: (fresh: HTMLScriptElement, inert: HTMLScriptElement) => void = (fresh, inert) =>
     inert.replaceWith(fresh),
-  waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<void> {
   for (const inert of scripts) {
+    if (!onScreen()) return;
     if (!executes(inert)) continue;
     const src = inert.getAttribute('src');
     if (src === null) {
@@ -174,7 +179,7 @@ export async function runScripts(
       };
       arrivals.set(url, loads(fresh, put));
     }
-    if (ordered && (await inTime(arrivals.get(url), waitMs)) === 'stalled') {
+    if (ordered && (await inTime(arrivals.get(url), NAVIGATION_TIMEOUT_MS)) === 'stalled') {
       throw new DOMException(`${url} did not answer`, 'TimeoutError');
     }
   }

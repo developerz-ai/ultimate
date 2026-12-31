@@ -8,55 +8,65 @@ import { type DbClient, generateMigration, raw, statementsOf } from '@ultimat3/d
 import { t } from '@ultimat3/schema';
 import type { PlainDate } from '@ultimat3/time';
 import { isRefusedElement } from './array-element';
-import { boolean, integer, money, text, timestamp, url, uuid } from './columns';
+import { boolean, integer, locale, money, text, timestamp, tz, url, uuid } from './columns';
 import { arrayOf, bigint, bytes, date, decimal, json } from './columns-data';
 import { type Driver, database, memoryDriver } from './database';
 import { entity } from './entity';
 import { enumerated } from './enum-column';
 import { COLUMN_KINDS } from './types';
 
+type OwnerId = string & { readonly __brand: 'OwnerId' };
+
 const MOODS = ['sad', 'ok', 'happy'] as const;
 
 /**
  * `<kind>s` is `arrayOf(<kind>)` and `<kind>Gaps` is the same array with nullable ELEMENTS — a SQL
  * NULL inside a row value, the one shape a driver's binary array reader has to carry a null bitmap
- * for. Every array column is nullable so one row can hold `null` for the whole column.
+ * for. Every array column is nullable so one row can hold `null` for the whole column. A call, since
+ * a suite clears the registry when it is done: the next one declares an entity of its own by it.
  */
-export const matrix = entity('column_matrix_rows', {
-  columns: {
-    id: uuid().primaryKey(),
-    label: text({ max: 40 }),
-    mood: enumerated(MOODS),
-    link: url().nullable(),
-    count: integer(),
-    flag: boolean(),
-    at: timestamp(),
-    rate: decimal({ precision: 18, scale: 8 }),
-    day: date(),
-    big: bigint(),
-    data: json(t.object({ plan: t.string, seats: t.number })),
-    blob: bytes().nullable(),
-    price: money().nullable(),
-    uuids: arrayOf(uuid()).nullable(),
-    uuidGaps: arrayOf(uuid().nullable()).nullable(),
-    texts: arrayOf(text()).nullable(),
-    textGaps: arrayOf(text().nullable()).nullable(),
-    moods: arrayOf(enumerated(MOODS)).nullable(),
-    links: arrayOf(url()).nullable(),
-    counts: arrayOf(integer()).nullable(),
-    countGaps: arrayOf(integer().nullable()).nullable(),
-    flags: arrayOf(boolean()).nullable(),
-    flagGaps: arrayOf(boolean().nullable()).nullable(),
-    ats: arrayOf(timestamp()).nullable(),
-    atGaps: arrayOf(timestamp().nullable()).nullable(),
-    rates: arrayOf(decimal({ precision: 18, scale: 8 })).nullable(),
-    rateGaps: arrayOf(decimal().nullable()).nullable(),
-    days: arrayOf(date()).nullable(),
-    dayGaps: arrayOf(date().nullable()).nullable(),
-    bigs: arrayOf(bigint()).nullable(),
-    bigGaps: arrayOf(bigint().nullable()).nullable(),
-  },
+export const matrixColumns = () => ({
+  id: uuid().primaryKey(),
+  owner: uuid<OwnerId>(),
+  label: text({ max: 40 }),
+  code: text().collate('C'),
+  mood: enumerated(MOODS),
+  stage: enumerated(['draft', 'sent']).transitions({ draft: ['sent'], sent: [] }),
+  zone: tz(['Europe/Bucharest', 'Asia/Tokyo']),
+  lang: locale(['en', 'pt-BR']),
+  link: url().nullable(),
+  count: integer(),
+  flag: boolean(),
+  at: timestamp(),
+  rate: decimal({ precision: 18, scale: 8 }),
+  total: decimal(),
+  day: date(),
+  big: bigint(),
+  data: json(t.object({ plan: t.string, seats: t.number })),
+  note: json(t.nullable(t.string)),
+  blob: bytes().nullable(),
+  price: money().nullable(),
+  uuids: arrayOf(uuid()).nullable(),
+  uuidGaps: arrayOf(uuid().nullable()).nullable(),
+  texts: arrayOf(text()).nullable(),
+  textGaps: arrayOf(text().nullable()).nullable(),
+  moods: arrayOf(enumerated(MOODS)).nullable(),
+  links: arrayOf(url()).nullable(),
+  counts: arrayOf(integer()).nullable(),
+  countGaps: arrayOf(integer().nullable()).nullable(),
+  flags: arrayOf(boolean()).nullable(),
+  flagGaps: arrayOf(boolean().nullable()).nullable(),
+  ats: arrayOf(timestamp()).nullable(),
+  atGaps: arrayOf(timestamp().nullable()).nullable(),
+  rates: arrayOf(decimal({ precision: 18, scale: 8 })).nullable(),
+  rateGaps: arrayOf(decimal().nullable()).nullable(),
+  days: arrayOf(date()).nullable(),
+  dayGaps: arrayOf(date().nullable()).nullable(),
+  bigs: arrayOf(bigint()).nullable(),
+  bigGaps: arrayOf(bigint().nullable()).nullable(),
 });
+
+export const matrix = entity('column_matrix_rows', { columns: matrixColumns() });
 
 export type MatrixRow = typeof matrix.$row;
 type MatrixWrite = Parameters<ReturnType<typeof matrixDb>['rows']['insert']>[0];
@@ -68,14 +78,21 @@ const B = '01a12719-28e5-735e-b5bb-000000000002';
 const day = (value: string): PlainDate => value as PlainDate;
 
 const SCALARS = {
+  owner: B as OwnerId,
+  code: 'Ab',
   mood: 'ok',
+  stage: 'draft',
+  zone: 'Asia/Tokyo',
+  lang: 'pt-BR',
   count: 7,
   flag: true,
   at: new Date('2026-01-02T03:04:05.123Z'),
   rate: '1.23456789',
+  total: '12345678901234567890.125',
   day: day('2026-03-14'),
   big: '9007199254740993',
   data: { plan: 'team', seats: 12 },
+  note: null,
 } as const;
 
 /** The element text a Postgres array literal has to quote or escape, each one a single element. */

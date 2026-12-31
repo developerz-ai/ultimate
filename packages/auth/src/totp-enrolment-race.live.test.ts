@@ -1,5 +1,5 @@
 // An enrolment inside an app's own transaction (its audit row beside it), and a sign-in with the
-// password alone landing while it is open: on a real server and two connections. The sign-in waits for it.
+// password alone landing while it is open: on a real server and two connections. Neither waits for the other.
 // Once it commits, no session is left but the one that showed the code; rolled back, nobody was enrolled
 // and nobody ends.
 //
@@ -27,7 +27,6 @@ import { enrolTotp, totpCode, totpStep } from './mfa';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
-import { newSession, replacing } from './session';
 import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
@@ -67,15 +66,15 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
   const signIn = (on: Auth = auth) => login(on, { email, password: PASSWORD });
   const live = async () => (await adapter.listSessions(id)).map((session) => session.id);
 
-  /** Begun while `open` holds the account, and what it is answered once that has ended. */
+  /** Begun while `open` is not committed: nobody waits, the account has no authenticator yet. Then it has. */
   const signInBeside = async (open: { end(): Promise<void> }, on: Auth = auth) => {
-    const answer = refusal(signIn(on));
-    expect(await untilBlocked(enrolling, 'sign-in')).toBe(true);
+    const { token } = await signIn(on);
+    expect((await authenticate(on, token)).id).toBe(id);
     await open.end();
-    return await answer;
+    return await refusal(authenticate(on, token));
   };
 
-  test('one begun while the enrolment is still inside its transaction is asked for the code', async () => {
+  test('one beside an enrolment still inside its transaction is let in, and over as that commits', async () => {
     const { actor } = await signIn();
     let done: ConfirmedTotpEnrolment | null = null;
     const open = await openTransaction(enrolling, async (tx) => {
@@ -83,18 +82,19 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
       const code = totpCode(SECRET, totpStep(own.clock.now()));
       done = await confirmTotpEnrolment(own, { actor, secret: SECRET, code });
     });
-    expect(await signInBeside(open)).toBe('X_MFA_REQUIRED');
+    expect(await signInBeside(open)).toBe('X_UNAUTHENTICATED');
     const { session, token: kept } =
       (done as ConfirmedTotpEnrolment | null) ?? expect.unreachable('the code was the right one');
     expect(await live()).toEqual([session.id]);
     expect((await authenticate(auth, kept)).roles).toEqual(['owner']);
+    expect(await refusal(signIn())).toBe('X_MFA_REQUIRED');
   });
 
-  test('so is one begun during the bare write, which keeps nobody', async () => {
+  test('so is one beside the bare write, which keeps nobody', async () => {
     const open = await openTransaction(enrolling, (tx) =>
       saveTotpSecret(over(postgresAuthAdapter(tx)), id, SECRET),
     );
-    expect(await signInBeside(open)).toBe('X_MFA_REQUIRED');
+    expect(await signInBeside(open)).toBe('X_UNAUTHENTICATED');
     expect(await live()).toEqual([]);
   });
 
@@ -150,17 +150,16 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
   };
 
   test.each(['read committed', 'repeatable read'] as const)(
-    'no rule, and the enrolment still inside its transaction (%s): the sign-in is asked for the code',
+    'no rule, and the enrolment still inside its transaction (%s): over as it commits',
     async (isolation) => {
       const { actor } = await signIn(plainly(adapter));
       const open = await openTransaction(enrolling, (tx) => enrolIn(tx, actor), { isolation });
-      expect(await signInBeside(open, plainly(adapter))).toBe('X_MFA_REQUIRED');
+      expect(await signInBeside(open, plainly(adapter))).toBe('X_UNAUTHENTICATED');
       expect(await live()).toHaveLength(1);
     },
   );
 
-  // Signed in after the transaction began and before it wrote: at 'repeatable read' it cannot see that one, and
-  // looks again once it has committed.
+  // Signed in after the transaction began and before it wrote: at 'repeatable read' it cannot see that one.
   test.each(['read committed', 'repeatable read'] as const)(
     'one signed in since the transaction (%s) began, before it enrols, ends with it',
     async (isolation) => {
@@ -187,7 +186,7 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
   );
 
   test.each(['read committed', 'repeatable read'] as const)(
-    'no rule, and the sign-in inside a transaction of its own (%s): the enrolment waits, and ends it',
+    'no rule, and the sign-in inside a transaction of its own (%s): over before anybody sees it',
     async (isolation) => {
       const owner = plainly(postgresAuthAdapter(enrolling));
       const { actor } = await signIn(owner);
@@ -199,10 +198,8 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
         { isolation },
       );
       const code = totpCode(SECRET, totpStep(owner.clock.now()));
-      const enrolled = confirmTotpEnrolment(owner, { actor, secret: SECRET, code });
-      expect(await untilBlocked(signing, 'enrol')).toBe(true);
+      const done = await confirmTotpEnrolment(owner, { actor, secret: SECRET, code });
       await open.end();
-      const done = await enrolled;
       expect(await live()).toEqual([done?.session.id ?? 'the code was the right one']);
       expect(await refusal(authenticate(owner, lifted[0]?.token ?? ''))).toBe('X_UNAUTHENTICATED');
     },
@@ -338,45 +335,6 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
       expect(await attempt).toBe('X_UNAUTHENTICATED');
       expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();
       expect(await live()).toEqual([]);
-    });
-  });
-
-  // The write alone and its COMMIT, with nobody left to look again: an enrolment whose process died there.
-  describe('a process that dies as the enrolment commits leaves no session but the one that goes on', () => {
-    const plain = (on: AuthAdapter) =>
-      defineAuth({ adapter: on, password: { params: FAST_PARAMS } });
-    const swap = async () => {
-      const { session } = await signIn(plain(adapter));
-      const to = newSession(auth.sessions, replacing(session, { mfaSatisfied: true })).session;
-      const factor = { mfaSecret: 'x1.sealed', recoveryCodeHashes: ['code'] };
-      const write = async (on: AuthAdapter) =>
-        await on.replaceSecondFactor?.(id, null, factor, { from: session.id, to });
-      return { to, write };
-    };
-
-    test('a sign-in while the write is not committed yet is asked for the code', async () => {
-      const { to, write } = await swap();
-      const open = await openTransaction(enrolling, (tx) => write(postgresAuthAdapter(tx)));
-      const late = refusal(signIn(plain(adapter)));
-      await Promise.race([late, untilBlocked(enrolling, 'sign-in')]);
-      await open.end();
-      expect(await late).toBe('X_MFA_REQUIRED');
-      expect(await live()).toEqual([to.id]);
-    });
-
-    test('one whose session is not committed yet as the write begins ends with the others', async () => {
-      const { to, write } = await swap();
-      // Past its own look at the account, so nothing but the write can end it.
-      const late = newSession(auth.sessions, { userId: id, mfaSatisfied: true });
-      const open = await openTransaction(signing, (tx) =>
-        postgresAuthAdapter(tx).createSession(late.session),
-      );
-      const written = write(postgresAuthAdapter(enrolling));
-      await Promise.race([written, untilBlocked(signing, 'enrol')]);
-      await open.end();
-      expect(await written).toMatchObject({ mfaSecret: 'x1.sealed' });
-      expect(await live()).toEqual([to.id]);
-      expect(await refusal(authenticate(plain(adapter), late.token))).toBe('X_UNAUTHENTICATED');
     });
   });
 

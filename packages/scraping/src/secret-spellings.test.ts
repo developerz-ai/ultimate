@@ -40,6 +40,12 @@ const address = (change: (url: URL) => void): string => {
 const asText = (value: string): string =>
   value.replace(/[&<>\u00a0]/g, (char) => (char === '\u00a0' ? '&nbsp;' : escapeHtml(char)));
 
+/** `MARK` is where the test looks for the value, so it stays readable. */
+const numbered = (value: string, write: (code: number, at: number) => string): string =>
+  value === 'MARK'
+    ? value
+    : Array.from(value, (char, at) => write(char.codePointAt(0) ?? 0, at)).join('');
+
 const WRITERS: Readonly<Record<string, (value: string) => string>> = {
   'as it is': (value) => `say ${value} twice`,
   'the query of an address': (value) => new URL(`https://shop.test/?key=${value}&z=1`).href,
@@ -69,6 +75,10 @@ const WRITERS: Readonly<Record<string, (value: string) => string>> = {
   'an attribute': (value) => `<p title="${asText(value).replaceAll('"', '&quot;')}">`,
   escapeHtml: (value) => `<p>${escapeHtml(value)}</p>`,
   'a template with &#x27;': (value) => `<p>${escapeHtml(value).replaceAll('&#39;', '&#x27;')}</p>`,
+  'HTML that numbers every character': (value) =>
+    `<p>${numbered(value, (code) => `&#${String(code)};`)}</p>`,
+  'HTML that numbers some, in hex': (value) =>
+    `<p>${numbered(value, (code, at) => (at % 2 === 0 ? `&#X${code.toString(16).toUpperCase()};` : escapeHtml(String.fromCodePoint(code))))}</p>`,
   'a template with &#039;': (value) => `<p>${escapeHtml(value).replaceAll('&#39;', '&#039;')}</p>`,
 };
 

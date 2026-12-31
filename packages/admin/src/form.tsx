@@ -4,7 +4,7 @@
 // issues against the fields they name — there is no client state to lose.
 
 import type { JSX } from '@solidjs/web';
-import { t } from '@ultimat3/i18n';
+import { t, useI18n } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, ErrorState, Field, Link } from '@ultimat3/ui';
 import styles from './admin.module.scss';
 import { type ControlText, clearFieldOf } from './control-text';
@@ -65,9 +65,14 @@ const hintOf = (field: AdminField, unchanged: boolean): string | undefined => {
   return lines.length === 0 ? undefined : lines.join(' ');
 };
 
-/** An issue the admin raised itself carries a key; the schema's own carry their message. */
+/**
+ * An issue the admin raised itself carries a key; the schema's own carry their message, which is also
+ * what is said where the app has no words for the key: the reason in English, never the key's name.
+ */
 export const issueText = (issue: ValidationIssue): string =>
-  issue.messageKey === undefined ? issue.message : t(issue.messageKey, issue.messageValues);
+  issue.messageKey === undefined || !useI18n().has(issue.messageKey)
+    ? issue.message
+    : t(issue.messageKey, issue.messageValues);
 
 export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX.Element {
   if (props.error !== null) {

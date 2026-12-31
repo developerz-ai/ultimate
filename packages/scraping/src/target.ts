@@ -269,7 +269,7 @@ export interface ScrapeTarget {
   /**
    * The file the LAST trigger — a click, a key, a navigation — produced: the newest one begun since
    * it, older ones cleared, or `X_SCRAPE_DOWNLOAD_TIMEOUT`. A file from an earlier trigger, or
-   * one that landed after its own `download()` timed out, never answers a later one. The browser
+   * one that landed after its own `download()` timed out, never answers a later trigger's. The browser
    * driver takes the bytes off the WIRE (`cdp-download.ts`), never a download directory, so it
    * answers the same on a launched browser and on a remote one whose disk is not ours — and never
    * buffers past `BrowserOptions.maxDownloadBytes`.

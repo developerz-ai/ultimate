@@ -103,8 +103,6 @@ interface CatalogRelation {
   readonly onTable: string | null;
   /** An index a failed `create index concurrently` left behind: written to, never read. */
   readonly invalid: boolean;
-  /** Its size as the last vacuum, analyze or index build counted it: 0 before the first. */
-  readonly pages: number;
 }
 
 /** What the database holds of the framework's own objects, by name. */
@@ -121,7 +119,6 @@ interface CatalogRow {
   readonly columns: string;
   readonly on_table: string | null;
   readonly invalid: boolean;
-  readonly pages: number;
 }
 
 const namesOf = (...kinds: readonly Target['kind'][]): readonly string[] =>
@@ -157,14 +154,13 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
                      or l.mode in ('ShareUpdateExclusiveLock', 'AccessExclusiveLock')
                         and l.pid in (select pid from pg_stat_progress_create_index
                                       union all select pid from pg_stat_progress_cluster))
-           ), false) as invalid,
-           c.relpages as pages
+           ), false) as invalid
       from pg_class c join here on here.oid = c.relnamespace
       left join pg_index i on i.indexrelid = c.oid
       left join pg_class t on t.oid = i.indrelid
      where c.relname = any(${namesOf('table', 'sequence', 'index', 'drop-index')}::text[])
     union all
-    select p.proname::text, 'function', false, '', '', null, false, 0
+    select p.proname::text, 'function', false, '', '', null, false
       from pg_proc p join here on here.oid = p.pronamespace
      where p.proname = any(${namesOf('function')}::text[])`);
   const functions = new Set<string>();
@@ -179,7 +175,6 @@ export async function readFrameworkCatalog(client: DbClient): Promise<FrameworkC
         columns: new Set(row.columns.split(',')),
         onTable: row.on_table,
         invalid: row.invalid,
-        pages: Number(row.pages),
       });
     }
   }
@@ -241,17 +236,22 @@ export const dropInvalid = (index: string, table: string): string =>
   `do $$ begin lock table ${table} in access exclusive mode; if exists (select 1 from pg_index where indexrelid = to_regclass('${index}') and not indisvalid) then drop index ${index}; end if; end $$`;
 
 /**
- * 8 MB, some 50,000 rows. From here on an index is built `concurrently`: a plain build stops every
- * write to its table, about a second for each million rows. Not below, where it is over in
+ * 8 MB on disk, some 50,000 rows. From here on an index is built `concurrently`: a plain build stops
+ * every write to its table, about a second for each million rows. Not below, where it is over in
  * milliseconds: a concurrent one waits for every statement the database is running, a dump too.
+ *
+ * Never the catalog's own count (`relpages`), which is as old as the last vacuum or analyze: 0 for a
+ * table that was filled since.
  */
-export const LARGE_TABLE_PAGES = 1_024;
+export const LARGE_TABLE_BYTES = 8 * 1024 * 1024;
 
 export interface FrameworkPlanInput {
   readonly catalog: FrameworkCatalog;
   readonly stamped: boolean;
   /** Statement texts this apply already ran, which are not planned again. */
   readonly ran: ReadonlySet<string>;
+  /** The tables this apply found past `LARGE_TABLE_BYTES`, asked when an index of one was due. */
+  readonly large?: ReadonlySet<string>;
   /** No connection of the client's own: nothing may be built outside a transaction. */
   readonly sessionless?: boolean;
 }
@@ -279,8 +279,7 @@ export function nextSchemaStep(input: FrameworkPlanInput): readonly FrameworkSta
   const step = lockedStep(input);
   const build = step.at(-1);
   if (build?.target.kind !== 'index' || input.sessionless === true) return step;
-  const pages = input.catalog.relations.get(build.target.table)?.pages ?? 0;
-  if (pages < LARGE_TABLE_PAGES) return step;
+  if (input.large?.has(build.target.table) !== true) return step;
   const text = oneLine(build.text).replace(/ index /, ' index concurrently ');
   // Sent and not there all the same: somebody else's by that name, which `if not exists` passes.
   return input.ran.has(text) ? step : [{ ...build, text, beside: true }];

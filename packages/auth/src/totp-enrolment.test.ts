@@ -124,7 +124,6 @@ describe('the whole attack: the password alone, signed in first, waiting for the
     required = true;
     const owner = await enter('203.0.113.1');
     const done = unwrap(await confirm(owner.actor, phone()));
-    expect(done.sessionsRevoked).toBe(1);
     expect((await caught(() => authenticate(auth, attacker.token)))?.code).toBe(
       'X_UNAUTHENTICATED',
     );

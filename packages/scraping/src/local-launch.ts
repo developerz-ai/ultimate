@@ -19,6 +19,8 @@ export interface LocalLaunch {
   readonly driver: string;
   readonly options: Readonly<Record<string, unknown>> & { readonly args: readonly string[] };
   readonly signal?: AbortSignal | undefined;
+  /** Closes one that came too late, or kills it. Never waits for ever, never throws. */
+  end(browser: CdpBrowserLike): Promise<void>;
 }
 
 const namesProfile = ({ options }: LocalLaunch): boolean =>
@@ -42,16 +44,17 @@ export async function startLocal(init: LocalLaunch): Promise<StartedBrowser> {
   let starting: Promise<CdpBrowserLike> | undefined;
   try {
     profile = namesProfile(init) ? undefined : throwawayProfile();
-    starting = init.launch({
-      ...init.options,
-      ...(profile === undefined ? {} : { userDataDir: profile.path }),
-    });
-    const browser = await untilStopped(starting, init.signal);
+    const userDataDir = profile === undefined ? {} : { userDataDir: profile.path };
+    const launching = (): Promise<CdpBrowserLike> => {
+      starting = init.launch({ ...init.options, ...userDataDir });
+      return starting;
+    };
+    const browser = await untilStopped(launching, init.signal);
     return { browser, forget: forgetting(profile) };
   } catch (thrown) {
     // Not awaited: a Chrome that hangs as it starts answers when the launcher's own deadline
     // passes, three minutes by default, and the run is over now.
-    const late = starting?.then((browser) => browser.close());
+    const late = starting?.then((browser) => init.end(browser));
     void Promise.resolve(late)
       .catch(() => undefined)
       .then(forgetting(profile));

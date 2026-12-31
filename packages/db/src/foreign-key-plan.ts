@@ -194,40 +194,6 @@ export function foreignKeyPlan(
   }
 }
 
-/**
- * The recorded keys still up once the transactional step is through, by the plan's own arms: one the
- * entity declares, one a deferred key replaces or shares a column with, and a retired column's. The
- * rest went in that step, and its `down` is what brings them back: a deferred step that added one on
- * its own way back would leave that `down` to add it twice (`42710`).
- */
-export function keysPastTransaction(
-  entity: EntityDescriptionLike,
-  live: TableDescription | undefined,
-): readonly ForeignKeyDescription[] {
-  const recorded = live?.foreignKeys ?? [];
-  const wanted = new Map(foreignKeysOf(entity).map((key) => [foreignKeyTarget(key), key]));
-  const held = new Map(recorded.map((key) => [foreignKeyTarget(key), key]));
-  const deferred = [...wanted].flatMap(([target, key]) => {
-    const was = held.get(target);
-    return was !== undefined && onDeleteRule(was.onDelete) === onDeleteRule(key.onDelete)
-      ? []
-      : [key];
-  });
-  const columns = new Set(entity.columns.map((column) => column.column));
-  const kept = new Set([...columns, ...(entity.retired ?? [])]);
-  return recorded.filter((key) => {
-    // `drop column` took it; a retired column's key is no one's to drop.
-    if (!key.columns.every((column) => columns.has(column))) {
-      return key.columns.every((column) => kept.has(column));
-    }
-    if (wanted.has(foreignKeyTarget(key))) return true;
-    return deferred.some(
-      (each) =>
-        each.name === key.name || each.columns.some((column) => key.columns.includes(column)),
-    );
-  });
-}
-
 export interface ConstraintPlans {
   /** `add`/`drop` for keys between tables that survive — appended AFTER the table statements. */
   readonly constraints: Plan;

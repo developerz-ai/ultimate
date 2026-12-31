@@ -6,6 +6,7 @@ import { expect, test } from 'bun:test';
 import type { SleepClock } from '@ultimat3/core';
 import { findChrome } from '@ultimat3/scraping/cdp';
 import { E2E_BROWSER_OPEN_MS } from '@ultimat3/testing';
+import type { ShotSession } from '../src/browser-launcher-port';
 import { cdpShotDriver } from '../src/cdp-shot-driver';
 
 const clock: SleepClock = {
@@ -44,14 +45,14 @@ test.skipIf(chrome === undefined && !required)(
         return new Response('', { status: 404 });
       },
     });
-    const driver = cdpShotDriver({ executablePath: chrome });
-    const session = await driver.open({
-      name: 'x shot',
-      rules: { allowHosts: ['localhost'] },
-      clock,
-      timeoutMs: TIMEOUT_MS,
-    });
+    let session: ShotSession | undefined;
     try {
+      session = await cdpShotDriver({ executablePath: chrome }).open({
+        name: 'x shot',
+        rules: { allowHosts: ['localhost'] },
+        clock,
+        timeoutMs: TIMEOUT_MS,
+      });
       const { page } = session;
       await page.evaluate(`location.href = 'http://localhost:${String(server.port)}/old'`);
       await page.waitFor('#old', { state: 'attached' });
@@ -65,8 +66,8 @@ test.skipIf(chrome === undefined && !required)(
       expect(page.url()).toEndWith('/next#end');
     } finally {
       asked.resolve();
-      await session.close();
       server.stop(true);
+      await session?.close();
     }
   },
   E2E_BROWSER_OPEN_MS + 5 * TIMEOUT_MS,

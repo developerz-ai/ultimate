@@ -35,7 +35,7 @@ const START_LETTERS = 40;
  * on. `start` stops at the second: a choice made twice is a cost with a bound, whatever the text.
  */
 const OPENS_AN_ESCAPE = /^[\\&%]$/;
-/** No writer escapes these, and a letter's own case is the value's: `Hunter2` is not `hunter2`. */
+/** Only HTML writes these otherwise, by number. Their case is the value's: `Hunter2` is not `hunter2`. */
 const PLAIN = /^[A-Za-z0-9]$/;
 const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
 /** What a URL drops out of the text it is given. */
@@ -63,9 +63,14 @@ const ALSO: ReadonlyMap<string, readonly string[]> = new Map([
   ['\\', ['/']],
 ]);
 
+/** By number, as HTML may write any character. */
+const references = (char: string): readonly string[] => {
+  const code = char.codePointAt(0) ?? 0;
+  return [`&#${String(code)};`, `&#0${String(code)};`, `&#x${hex(code, 0)};`];
+};
+
 /** The ways one character is escaped once: in an address, in JSON or a script, in HTML. */
 const escapesOf = (char: string): readonly string[] => {
-  const code = char.codePointAt(0) ?? 0;
   return [
     percent(char),
     json(char),
@@ -74,9 +79,7 @@ const escapesOf = (char: string): readonly string[] => {
       .map((unit) => `\\u${hex(unit.charCodeAt(0), 4)}`)
       .join(''),
     escapeHtml(char),
-    `&#${String(code)};`,
-    `&#0${String(code)};`,
-    `&#x${hex(code, 0)};`,
+    ...references(char),
     ...(PUNCTUATION.test(char) ? [`\\${char}`] : []),
     ...(ALSO.get(char) ?? []),
   ];
@@ -88,7 +91,7 @@ const escapesOf = (char: string): readonly string[] => {
  */
 function spellingsOf(char: string, drops: boolean): readonly Spelling[] {
   const raw = { text: char, folds: false };
-  if (PLAIN.test(char)) return [raw];
+  if (PLAIN.test(char)) return [raw, ...references(char).map((text) => ({ text, folds: true }))];
   const once = escapesOf(char);
   const twice = once.flatMap((escaped) => [percent(escaped), json(escaped), escapeHtml(escaped)]);
   const texts = new Set([...once, ...twice].map((text) => text.toLowerCase()));

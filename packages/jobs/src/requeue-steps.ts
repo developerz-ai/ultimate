@@ -20,6 +20,21 @@ const isNeverUndone = (output: unknown): boolean => {
   return undone === NEVER_UNDONE.undone && reason === NEVER_UNDONE.reason;
 };
 
+const ofTheUndo = ({ name }: StepRecord): boolean =>
+  name === UNWINDING_STEP || name.startsWith(COMPENSATE_PREFIX);
+
+/** A step of the body, then what undid one, then the mark that says the run was being undone. */
+const turnOf = (step: StepRecord): number =>
+  step.name === UNWINDING_STEP ? 2 : Number(ofTheUndo(step));
+
+/** Of two that started in one millisecond, the one later in the list first: the sort keeps that. */
+const inOrder = (steps: readonly StepRecord[], dropped: ReadonlySet<string>): readonly string[] =>
+  steps
+    .filter((step) => dropped.has(step.name))
+    .reverse()
+    .sort((a, b) => turnOf(a) - turnOf(b) || b.startedAt - a.startedAt)
+    .map((step) => step.name);
+
 export interface RequeuePlan {
   /** `x jobs retry --from-step`: that step goes, and every step that started after it. */
   readonly fromStep?: string | undefined;
@@ -35,6 +50,10 @@ export interface RequeuePlan {
  * it is over. Then every step that was undone goes with it, and all that started after the first of
  * them, whatever step was named. A run that failed and is retried plainly keeps `unwinding`: it goes on
  * undoing.
+ *
+ * In the order they may go one by one (`MemoryJobDriverOptions.steps`): the newest step first, so that
+ * what is left is the run as it stood earlier, what says a step was undone only after that step, and
+ * `unwinding` last: an undo left without it was taken for the next charge's, which nobody refunded.
  */
 export function droppedOnRequeue(
   steps: readonly StepRecord[],
@@ -52,7 +71,7 @@ export function droppedOnRequeue(
   const forward =
     mark !== undefined &&
     (dropped.has(mark.name) || (cancelled && unwindMark(mark)?.cancelled === true));
-  if (!forward) return [...dropped];
+  if (!forward) return inOrder(steps, dropped);
   const taken = new Set(
     steps
       .filter((step) => step.status === 'completed' && !isNeverUndone(step.output))
@@ -62,10 +81,9 @@ export function droppedOnRequeue(
   let first = Number.POSITIVE_INFINITY;
   for (const step of undone) first = Math.min(first, step.startedAt);
   for (const step of steps) {
-    const undo = step.name === UNWINDING_STEP || step.name.startsWith(COMPENSATE_PREFIX);
-    if (undo || undone.has(step) || step.startedAt > first) dropped.add(step.name);
+    if (ofTheUndo(step) || undone.has(step) || step.startedAt > first) dropped.add(step.name);
   }
-  return [...dropped];
+  return inOrder(steps, dropped);
 }
 
 const undone = (step: string): string => `exists (

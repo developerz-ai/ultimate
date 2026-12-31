@@ -209,6 +209,44 @@ describe('a batch of jobs', () => {
     expect(execution).toMatchObject({ outcome: 'completed', result: { failed: 1 } });
   });
 
+  test('a name one of its steps shares with another step is refused before a job is sent', async () => {
+    const taken: Record<string, (args: JobRunArgs<{ readonly part: string }>) => Promise<unknown>> =
+      {
+        'mail:enqueue': () => jobBatch('mail:enqueue', getJob('child') ?? child(), []),
+        'mail:first-failure': ({ step }) => step.run('mail:first-failure', () => 1),
+        'mail:on-failure': ({ step }) => step.run('mail:on-failure', () => 1),
+        mail: ({ step }) => step.run('mail', () => 1),
+      };
+    for (const [name, take] of Object.entries(taken)) {
+      const sends = child();
+      const { execution, waiting } = await attempt(async (args) => {
+        await take(args);
+        await jobBatch('mail', sends, [{ part: 'a' }], { onFailure: () => undefined });
+      });
+      expect(execution).toMatchObject({ outcome: 'dead-lettered', code: 'X_STEP_DUPLICATE' });
+      expect(execution.error).toContain(`"${name}"`);
+      // Sent, it would run with nobody waiting for it.
+      expect(waiting).toBe(0);
+      resetJobs();
+    }
+  });
+
+  test('two batches of which one is named as a step of the other: neither order sends for the second', async () => {
+    for (const names of [
+      ['mail', 'mail:enqueue'],
+      ['mail:enqueue', 'mail'],
+    ] as const) {
+      const sends = child();
+      const { execution, waiting } = await attempt(async () => {
+        await jobBatch(names[0], sends, []);
+        await jobBatch(names[1], sends, [{ part: 'a' }]);
+      });
+      expect(execution).toMatchObject({ outcome: 'dead-lettered', code: 'X_STEP_DUPLICATE' });
+      expect(waiting).toBe(0);
+      resetJobs();
+    }
+  });
+
   test('inputs too large to keep on record are refused before a job is sent', async () => {
     const sends = child();
     const page = 'x'.repeat(1_048_576);

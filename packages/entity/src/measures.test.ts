@@ -7,7 +7,7 @@ import { type RecordingClient, recordingClient, setDbClient } from '@ultimat3/db
 import { integer, money, text, timestamp, uuid } from './columns';
 import { entity } from './entity';
 import type { EntityError } from './errors';
-import { MAX_MEASURES } from './measures';
+import { MAX_MEASURES, type MeasureFn } from './measures';
 import { memoryRepo } from './memory-repo';
 import { postgresRepo } from './pg-driver';
 import { tableFor } from './query';
@@ -200,6 +200,42 @@ describe('refusals, before a row is read, in both drivers', () => {
   test('a repository without aggregates() is refused with the code, not a TypeError', async () => {
     const { aggregates: _, ...bare } = memoryRepo(orders, ROWS);
     const error = await caught(() => tableFor(orders, bare).aggregate({ x: { fn: 'count' } }));
+    expect(error?.code).toBe('X_AGGREGATE_UNSUPPORTED');
+  });
+
+  test('one written before countDistinct is never handed it, and is asked countBy', async () => {
+    const { aggregateBy: _, ...repo } = memoryRepo(orders, ROWS);
+    const asked: string[] = [];
+    const before: typeof repo = {
+      ...repo,
+      aggregates: async (measures, args) => {
+        // A `Record<MeasureFn, …>` of 33.4, which has no such word.
+        const known: Record<MeasureFn, string> = {
+          count: 'count',
+          sum: 'sum',
+          avg: 'avg',
+          min: 'min',
+          max: 'max',
+        };
+        asked.push(...Object.values(measures).map(({ fn }) => known[fn].toUpperCase()));
+        return (await repo.aggregates?.(measures, args)) ?? {};
+      },
+    };
+    const measures = {
+      customers: { fn: 'countDistinct', column: 'customer' },
+      n: { fn: 'count' },
+      paying: { fn: 'countDistinct', column: 'customer', where: [['status', 'eq', 'paid']] },
+      nobody: { fn: 'countDistinct', column: 'customer', where: [['status', 'eq', 'none']] },
+    } as const;
+    const expected = { customers: 3, n: 4, paying: 2, nobody: 0 };
+    expect(await tableFor(orders, before).aggregate(measures)).toEqual(expected);
+    expect(asked).toEqual(['COUNT']);
+    expect(await tableFor(orders, memoryRepo(orders, ROWS)).aggregate(measures)).toEqual(expected);
+    // With nothing left to ask it, it is not asked: no measures is a refusal of its own.
+    const { customers } = measures;
+    expect(await tableFor(orders, before).aggregate({ customers })).toEqual({ customers: 3 });
+    expect(asked).toEqual(['COUNT']);
+    const error = await caught(() => tableFor(orders, before).aggregate({}));
     expect(error?.code).toBe('X_AGGREGATE_UNSUPPORTED');
   });
 });

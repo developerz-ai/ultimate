@@ -1,40 +1,34 @@
-// Whether the `x dev` a lock names still runs where this process cannot see it: in a container over
-// the same folder a pid means nothing here, so its live lock read as one a hard kill had left. Whoever
-// has the dev lock, or supervises who has it, holds a shared flock(2) beside it. The kernel drops
-// that with the process, in whatever namespace it runs, so nothing here is ever stale.
+// Who has this folder, whatever namespace they run in. An `x dev` holds flock(2) on a file beside the
+// dev lock from before it writes the lock to its end, and the kernel drops it with the process. So a
+// lock nobody holds is one a hard kill left, and one somebody holds is live, where a pid says neither
+// of a container over the same folder. The pid is for the signal alone.
 
 // why: flock needs a real descriptor, and Bun ships no descriptor-level file API; it reads no link
 // and answers '' for a file of /proc, which says it is empty.
-import { closeSync, openSync, readFileSync, readlinkSync } from 'node:fs';
+import { closeSync, readFileSync, readlinkSync } from 'node:fs';
 // why: Bun names the host nowhere.
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { basename, dirname, join } from 'node:path';
-import { DevClaimBusyError } from './dev-lock-errors';
-import { flockBinding } from './heavy-flock';
+import { renderThrowable, stringField } from '@ultimat3/core';
+import { DevLockUnreadableError } from './dev-lock-errors';
+import { flockBinding, openToLock } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
-const PRESENCE_FILE = 'dev.lock.held';
-/** Locked by whoever is claiming, judging or clearing the dev lock right now. */
-const CLAIM_FILE = 'dev.lock.claim';
-/** Far past what a claim takes: only a process stopped in the middle of one is waited out. */
-const CLAIM_TRIES = 400;
-const CLAIM_RETRY_MS = 5;
-/** A probe has the file to itself for one syscall; a holder that met it asks again. */
+export const PRESENCE_FILE = 'dev.lock.held';
+/** A probe has the file for one syscall: who finds it taken asks again before that is believed. */
 const HOLD_TRIES = 20;
 const HOLD_RETRY_MS = 5;
-
-/** As the kernel has it, and safe to print: a lock is a file anybody may edit. */
-const HOST = /^[\w.-]{1,255}$/;
-
-export const readHost = (value: unknown): string | undefined =>
-  typeof value === 'string' && HOST.test(value) ? value : undefined;
+const SYSCTL_MS = 2_000;
+/** What an `x dev` of 33.4 has locked for as long as its embedded database is open. */
+const DATABASE_LOCK = 'pgdata.lock';
 
 /** Where a lock was written: whose numbering its pids are in, and how to reach it from outside. */
 export interface LockedHost {
+  /** For the reader. A container may be given any name, and a laptop's changes with its network. */
   readonly host?: string;
-  /** The PID namespace: containers may share one host name, the machine's own included. */
-  readonly pidns?: string;
+  /** `machineId()`. Absent from a lock of 33.4 and before. */
+  readonly machine?: string;
   /** The container's id, where it is one: `docker exec` takes no host name. */
   readonly container?: string;
 }
@@ -42,14 +36,14 @@ export interface LockedHost {
 const matched = (value: unknown, shape: RegExp): string | undefined =>
   typeof value === 'string' ? shape.exec(value)?.[1] : undefined;
 
-/** `readHost` for all three. */
+/** As they are spelled, and safe to print: a lock is a file anybody may edit. */
 export const readLockedHost = (value: Partial<Record<keyof LockedHost, unknown>>): LockedHost => {
-  const host = readHost(value.host);
-  const pidns = matched(value.pidns, /^(\d{1,20})$/);
+  const host = matched(value.host, /^([\w.-]{1,255})$/);
+  const machine = matched(value.machine, /^([\w./-]{1,255})$/);
   const container = matched(value.container, /^([0-9a-f]{12,64})$/);
   return {
     ...(host === undefined ? {} : { host }),
-    ...(pidns === undefined ? {} : { pidns }),
+    ...(machine === undefined ? {} : { machine }),
     ...(container === undefined ? {} : { container }),
   };
 };
@@ -58,9 +52,35 @@ const orUndefined = (read: () => string): string | undefined => {
   try {
     return read();
   } catch {
-    // No /proc (macOS, Windows): one numbering a machine there, and its name tells it.
     return undefined;
   }
+};
+
+/**
+ * Which numbering a pid is in, as one word: this boot of this machine, and the PID namespace. Every
+ * kernel gives its first namespace one number, so the boot is what tells two machines apart. macOS
+ * has no namespaces and names its boot. Windows says neither, and its name does not change: hashed,
+ * for it may be spelled in letters `readLockedHost` does not take.
+ */
+export const machineIn = (proc: string, host: string): string =>
+  orUndefined(() => {
+    const boot = readFileSync(`${proc}/sys/kernel/random/boot_id`, 'utf8').trim();
+    return `${boot}/${readlinkSync(`${proc}/self/ns/pid`).replace(/\D/g, '')}`;
+  }) ??
+  matched(
+    orUndefined(() =>
+      Bun.spawnSync(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'], { timeout: SYSCTL_MS })
+        .stdout.toString()
+        .trim(),
+    ),
+    /^([0-9A-F-]{36})$/i,
+  ) ??
+  new Bun.CryptoHasher('sha256').update(host).digest('hex');
+
+let known: string | undefined;
+export const machineId = (): string => {
+  known ??= machineIn('/proc', hostname());
+  return known;
 };
 
 /**
@@ -74,75 +94,49 @@ export const containerOf = (mountinfo: string): string | undefined =>
 export const lockedHost = (): LockedHost =>
   readLockedHost({
     host: hostname(),
-    pidns: matched(
-      orUndefined(() => readlinkSync('/proc/self/ns/pid')),
-      /^pid:\[(\d+)\]$/,
-    ),
+    machine: machineId(),
     container: containerOf(orUndefined(() => readFileSync('/proc/self/mountinfo', 'utf8')) ?? ''),
   });
 
 /**
  * Whether a pid in `lock` is one of this process's numbering: asked before any of them is looked up,
- * compared with this process's own or signalled. The namespace alone says it, as a laptop's name
- * changes with its network while its pids do not. A lock from before either was written says neither,
- * and is read as written here.
+ * compared with this process's own or signalled. A lock of 33.4 and before does not say; what it does
+ * say of its process, the start time, is compared wherever its pid is.
  */
 export const pidsAreHere = (lock: LockedHost): boolean =>
-  (lock.host === undefined && lock.pidns === undefined) || lock.pidns === lockedHost().pidns;
-
-/**
- * `work` with every other claim, judgement and clear of this dev lock waiting, whatever namespace it
- * runs in: a lock is published an instant before it is held, and a judge in between took it for one
- * nobody has. Never beside one that was stopped inside theirs (a paused container): it goes on from
- * there, and takes what was claimed meanwhile for stale. Where nothing can be locked, pids decide.
- */
-export async function claimsOneAtATime<T>(stateDir: string, work: () => Promise<T>): Promise<T> {
-  const binding = await flockBinding();
-  let fd: number | undefined;
-  let alone = true;
-  try {
-    if (binding.ok) {
-      try {
-        fd = openSync(join(stateDir, CLAIM_FILE), 'a');
-        alone = binding.tryLock(fd);
-        for (let tries = 1; !alone && tries < CLAIM_TRIES; tries += 1) {
-          await Bun.sleep(CLAIM_RETRY_MS);
-          alone = binding.tryLock(fd);
-        }
-      } catch {
-        // No such directory yet, or a file system that cannot lock.
-        alone = true;
-      }
-    }
-    if (!alone) throw new DevClaimBusyError({ stateDir, path: join(stateDir, CLAIM_FILE) });
-    return await work();
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
+  lock.machine === undefined || lock.machine === machineId();
 
 /** What this process holds, by state directory. */
 const held = new Map<string, number>();
 
-/** Held from the claim on. Where the lock cannot be taken, nobody elsewhere is told, as before. */
-export async function holdPresence(stateDir: string): Promise<void> {
-  if (held.has(stateDir)) return;
+/**
+ * Take the folder: `taken`, or `busy` where another process has it. `undefined` where neither can be
+ * said (Windows, a file system that cannot lock) or this process has it: then the pids decide.
+ */
+export async function holdPresence(
+  stateDir: string,
+  tries = HOLD_TRIES,
+): Promise<'taken' | 'busy' | undefined> {
   const binding = await flockBinding();
-  if (!binding.ok) return;
+  if (held.has(stateDir) || !binding.ok) return undefined;
   let fd: number | undefined;
   try {
-    fd = openSync(join(stateDir, PRESENCE_FILE), 'a');
-    for (let tries = 0; tries < HOLD_TRIES; tries += 1) {
-      if (binding.tryLock(fd, true)) {
+    fd = openToLock(join(stateDir, PRESENCE_FILE), 'a');
+    for (let left = tries; ; ) {
+      if (binding.tryLock(fd)) {
         held.set(stateDir, fd);
-        return;
+        return 'taken';
       }
+      left -= 1;
+      if (left === 0) break;
       await Bun.sleep(HOLD_RETRY_MS);
     }
   } catch {
-    // A file system that cannot lock. The dev lock itself was claimed, and that one decides here.
+    if (fd !== undefined) closeSync(fd);
+    return undefined;
   }
-  if (fd !== undefined) closeSync(fd);
+  closeSync(fd);
+  return 'busy';
 }
 
 export function dropPresence(stateDir: string): void {
@@ -153,26 +147,39 @@ export function dropPresence(stateDir: string): void {
 }
 
 /**
- * Whether `lock` was written elsewhere and is still held there. Asked inside `claimsOneAtATime`, and
- * once its pid is no running process of this numbering, which another machine's may share.
+ * Whether anybody has the folder. `false` on Windows, which has no such lock. A file that is there
+ * and cannot be asked is refused: read as held by nobody, it gave a running container's folder away.
  */
-export async function heldElsewhere(stateDir: string, lock: LockedHost): Promise<boolean> {
-  if (pidsAreHere(lock) && (lock.host === undefined || lock.host === lockedHost().host)) {
-    return false;
-  }
+export async function presenceHeld(stateDir: string, file = PRESENCE_FILE): Promise<boolean> {
   const binding = await flockBinding();
   if (!binding.ok) return false;
   let fd: number | undefined;
   try {
-    fd = openSync(join(stateDir, PRESENCE_FILE), 'r+');
+    fd = openToLock(join(stateDir, file), 'r+');
     return !binding.tryLock(fd);
-  } catch {
-    // Never written (an older CLI's lock), or not to be locked: a pid that does not run decides.
-    return false;
+  } catch (error) {
+    if (stringField(error, 'code') === 'ENOENT') return false;
+    const path = join(stateDir, 'dev.lock');
+    throw new DevLockUnreadableError({ path, stateDir, unasked: renderThrowable(error) });
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
 }
+
+/**
+ * Whether the `x dev` behind a lock whose process does not run here has the folder all the same. One
+ * of another machine is held or it is stale (`busy`, where the caller found it so). One of 33.4 names no
+ * machine, so a pid nobody has here proves nothing: its open database says it lives. With a database
+ * server there is no such sign, nor anything in the folder two of them could spoil.
+ */
+export const heldElsewhere = async (
+  stateDir: string,
+  lock: LockedHost,
+  busy = false,
+): Promise<boolean> =>
+  pidsAreHere(lock)
+    ? lock.machine === undefined && (await presenceHeld(stateDir, DATABASE_LOCK))
+    : busy || (!held.has(stateDir) && (await presenceHeld(stateDir)));
 
 /** `pid 26 on 9462493f340f (…)`, for a cause. */
 export const whoElsewhere = (lock: { readonly pid: number; readonly host?: string }): string =>

@@ -6,8 +6,8 @@
 // The owner is a setting OF the database, not a field of its mark: other versions compare the mark
 // whole, and a setting goes with the database it is on.
 
-// why: Bun reads no link.
-import { readlinkSync } from 'node:fs';
+// why: Bun reads no link, and answers '' for a file of /proc, which says it is empty.
+import { readFileSync, readlinkSync } from 'node:fs';
 // why: Bun exposes no hostname().
 import { hostname } from 'node:os';
 import { renderFixShellArg, UltimateError } from '@ultimat3/core';
@@ -26,15 +26,23 @@ const MAX_NAMES = 64;
 export const FOREIGN_CLAIM_S = 60 * 60;
 
 /**
- * Where this process's pid means something: the host by name, and the PID namespace. Two containers
- * may be given one host name, and each numbers its processes from 1: by the name alone the second
- * asked for the first one's process at home, found none, and dropped its database.
+ * Where this process's pid means something: this boot of the machine, and the PID namespace, behind
+ * the host's name for the reader. Two containers may be given one name, and so may two machines, whose
+ * kernels give their first namespace one number: by either alone the second asked for the first one's
+ * process at home, found none, and dropped its database. The CLI's dev lock says it by the same rule.
  */
-export const numberedHere = (): string => {
+export const numberedHere = (proc = '/proc', sysctl = '/usr/sbin/sysctl'): string => {
   try {
-    return `${hostname()}/${readlinkSync('/proc/self/ns/pid').replace(/\D/g, '')}`;
+    const boot = readFileSync(`${proc}/sys/kernel/random/boot_id`, 'utf8').trim();
+    return `${hostname()}/${boot}/${readlinkSync(`${proc}/self/ns/pid`).replace(/\D/g, '')}`;
   } catch {
-    // No /proc (macOS, Windows): one numbering a machine there.
+    // No /proc: macOS names its boot.
+  }
+  try {
+    const { stdout } = Bun.spawnSync([sysctl, '-n', 'kern.bootsessionuuid'], { timeout: 2_000 });
+    return `${hostname()}/${stdout.toString().trim()}`;
+  } catch {
+    // No such program: Windows, whose name does not change.
     return hostname();
   }
 };
@@ -94,7 +102,7 @@ export function inUse(row: Readonly<Record<string, unknown>> | undefined): boole
 export class WorkerNamesTakenError extends UltimateError {
   constructor(name: string, owner: string, adminUrl: string) {
     const [, where, pid] = OWNER.exec(owner) ?? [];
-    const host = where?.replace(/\/\d*$/, '');
+    const host = where?.split('/')[0];
     super({
       code: 'X_TEST_DB_UNAVAILABLE',
       cause: `all ${String(MAX_NAMES)} databases this worker may take are in use, "${name}" by process ${String(pid)} on ${String(host)}, so none was dropped`,

@@ -147,31 +147,31 @@ export const TRANSPORT_CHECKS: readonly TransportCheck[] = [
     },
   },
   {
-    // A bus with one lifetime for the whole store passes every other check: a socket that renews
-    // its presence every 90 s was cut from its room at 60. The first half needs a subject that
-    // reads the process's clock (`systemClock`), which is how a minute passes in no time.
+    // A bus with one lifetime for the whole store passes every other check. The second half needs a
+    // subject that reads the process's clock (`systemClock`), which is how a minute passes in no time.
+    // No ttl is over that minute: a NATS bucket holds nothing longer.
     name: 'shared: a member lasts the ttl it was put with, a longer or a shorter one beside it, and a touch renews it',
     addedInMinor: true,
     async run(bus) {
       const key = `${rootOf()}.lifetimes`;
       const members = async () => (await bus.shared.entries(key)).map((each) => each.member).sort();
       await withPassingTime(async ({ skip, pass }) => {
-        await bus.shared.put(key, 'long', 'v', 120_000);
+        await bus.shared.put(key, 'long', 'v', 60_000);
         await bus.shared.put(key, 'short', 'v', 1_000);
         await bus.shared.put(key, 'renewed', 'v', 1_000);
         await bus.shared.put(key, 'touched', 'v', 1_000);
-        expect(await bus.shared.touch(key, 'renewed', 120_000)).toBe(true);
+        expect(await bus.shared.touch(key, 'renewed', 60_000)).toBe(true);
         // A touch gives a ttl, and not a life without one: on a server's clock too.
         expect(await bus.shared.touch(key, 'touched', 1_000)).toBe(true);
         const ended = async () => !(await members()).some((one) => /short|touched/.test(one));
         const onThisClock = await pass(1_000, ended);
         expect(await members()).toEqual(['long', 'renewed']);
         expect(await bus.shared.touch(key, 'short', 1_000)).toBe(false);
-        skip(100_000);
+        skip(50_000);
         expect(await members()).toEqual(['long', 'renewed']);
-        // Nobody waits two minutes for a server's: there the two above speak for these.
+        // Nobody waits a minute for a server's: there the two above speak for these.
         if (!onThisClock) return;
-        skip(20_000);
+        skip(10_000);
         expect(await members()).toEqual([]);
       });
     },

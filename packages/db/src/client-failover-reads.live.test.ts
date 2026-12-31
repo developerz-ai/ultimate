@@ -82,8 +82,17 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
       expect(await client.one(sql`select pg_is_in_recovery() as standby`)).toEqual({
         standby: false,
       });
+      // Two connections are kept for these reads, and the second may have reached the new primary by
+      // itself: that a read met it says nothing yet of the first, which the client leaves behind the
+      // caller's back.
+      const moves = async (): Promise<number> => {
+        await framed(client);
+        return logged.filter((line) => line.includes('db.prepared_reads_moved')).length;
+      };
+      expect(await until(1, 3_000, moves)).toBe(1);
       expect(await until(false, 3_000, () => framed(client))).toBe(false);
-      expect(logged.filter((line) => line.includes('db.prepared_reads_moved'))).toHaveLength(1);
+      for (let read = 0; read < 10; read += 1) expect(await framed(client)).toBe(false);
+      expect(await moves()).toBe(1);
     });
 
     test('an app that reads a standby on purpose keeps its connections', async () => {
@@ -100,7 +109,8 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
 
     test('a configured replica keeps its own, even where its pool meets a primary', async () => {
       const [replica, address] = behind(primaryUrl);
-      replicatedClient(replica, replica);
+      const [primary] = behind(primaryUrl);
+      replicatedClient(primary, replica);
       expect(replica.keepForFramedReads()).toBe(true);
       await replica.ping();
       address.to = standbyUrl;

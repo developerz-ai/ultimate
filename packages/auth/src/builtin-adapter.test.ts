@@ -217,10 +217,14 @@ describe('PostgresAuthAdapter — sessions', () => {
     expect(session?.absoluteExpiresAt).toEqual(new Date('2026-02-01T00:00:00.000Z'));
   });
 
-  test('deleteSession reports true only when a row was actually removed', async () => {
+  test('deleteSession reports true only when a live session was actually removed', async () => {
     setup();
-    client.on('delete from x_sessions', { affected: 1 });
+    client.on('delete from x_sessions', { rows: [{ stood: true }] });
     expect(await adapter.deleteSession('sess-1')).toBe(true);
+
+    setup();
+    client.on('delete from x_sessions', { rows: [{ stood: false }] });
+    expect(await adapter.deleteSession('sess-1')).toBe(false);
 
     setup();
     expect(await adapter.deleteSession('sess-1')).toBe(false);
@@ -239,7 +243,7 @@ describe('PostgresAuthAdapter — sessions', () => {
     setup();
     client.on('select', { rows: [sessionRow()] });
     await adapter.listSessions(ID);
-    expect(lastText()).toContain('order by last_seen_at desc');
+    expect(lastText()).toContain('order by s.last_seen_at desc');
   });
 });
 

@@ -30,7 +30,7 @@ import {
   openE2eBrowserIfAvailable,
 } from '@ultimat3/testing';
 import { buildNavigationScript } from '../src/worker-bundle';
-import { purposeOf } from './client-navigation-purpose-fixture';
+import { missingRoute, purposeOf } from './client-navigation-purpose-fixture';
 
 const ENTRY = fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url));
 const script = await buildNavigationScript(process.cwd(), { entry: ENTRY });
@@ -41,16 +41,17 @@ export const APP = 'web:app';
 /** Every island mounts by writing its name and returns a disposer that records it. */
 const ISLAND = `export function mount(el, props) {
   (window.__mounts = window.__mounts || []).push(props.name);
+  if (props.name === 'pending') return new Promise(resolve => { window.__finishHeld = resolve; });
   el.textContent = 'mounted:' + props.name;
   return () => (window.__disposed = window.__disposed || []).push(props.name);
 }`;
-
-const islandMarkup = (name: string): { html: string; directive: IslandDirective } => {
+const islandMarkup = (name: string, hold = false): { html: string; directive: IslandDirective } => {
   const directive: IslandDirective = {
     islandId: `island-${name}`,
     strategy: 'idle',
     entry: '/island.js',
     props: { name },
+    hold,
   };
   return {
     directive,
@@ -65,6 +66,7 @@ interface Doc {
   readonly head?: string;
   readonly body?: string;
   readonly islands?: readonly string[];
+  readonly holdIslands?: boolean;
   /** `ultimate-scope`: the principal this document was rendered for. */
   readonly scope?: string;
   /** `false` for a `navigation: 'document'` page: `runtime-render.ts` names no router on it. */
@@ -112,7 +114,7 @@ export const INLINE_HEAD = 'window.__inlineRan = (window.__inlineRan || 0) + 1;'
 /** The document shape `runtime-render.ts` emits: head tags, then body, then the runtime. */
 const documentOf = (doc: Doc): string => {
   const kept = islandMarkup('shell');
-  const islands = (doc.islands ?? []).map(islandMarkup);
+  const islands = (doc.islands ?? []).map((name) => islandMarkup(name, doc.holdIslands));
   const nav =
     doc.router === false
       ? ''
@@ -163,7 +165,7 @@ export async function recorded(line: string, timeoutMs = 15_000): Promise<void> 
   const arrived = await seen;
   watchers.delete(watch);
   clearTimeout(timer);
-  if (!arrived) expect.unreachable(`no route recorded '${line}': ${JSON.stringify(ran)}`);
+  if (!arrived) expect.unreachable(await missingRoute(line, ran, requests, read));
 }
 
 /**
@@ -269,9 +271,17 @@ const routes: Route[] = [
     title: 'B',
     path: '/b',
     islands: ['b'],
+    body: '<a id="to-held" href="/held">held</a>',
     head:
       '<link rel="stylesheet" href="/b.css"><script type="application/ld+json">{"name":"B"}</script>' +
       `<script src="/head.js" defer></script><script>${INLINE_HEAD}</script>`,
+  })),
+  page('/held', (url) => ({
+    title: 'Held',
+    path: '/held',
+    islands: url.searchParams.has('pending') ? ['held', 'pending'] : ['held'],
+    holdIslands: true,
+    body: '<p>held page sibling</p>'.repeat(64),
   })),
   page(
     '/site',

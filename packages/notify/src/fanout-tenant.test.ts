@@ -15,7 +15,7 @@ import { memoryDigestStore } from './digest';
 import { memoryInboxStore } from './inbox';
 import { memoryDeliveryLedger } from './ledger';
 import { notifier } from './notifier';
-import { driver } from './notify-fixture';
+import { driver, START } from './notify-fixture';
 import type { ChannelDelivery } from './plan';
 import { smsChannel, smsIdempotencyKey } from './sms-channel';
 import { memorySmsTransport } from './sms-transport';
@@ -129,9 +129,10 @@ describe('unit · two orgs under one notifier key', () => {
     for (const { run, payload } of runs) await run.finish(handle, payload);
     const rows = await inbox.list({ recipient: 'ana' });
     expect(rows.map((row) => (row.params as Week).orgId).toSorted()).toEqual([...ORGS]);
-    // Named by the newest event, which is the second org's: the first may still send that key itself.
+    // Named by the window, which is the person's and no org's.
+    const window = `digest:weekly:${String(START + 900_000)}`;
     expect(transport.sent.map((sent) => sent.idempotencyKey)).toEqual([
-      smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-b'),
+      smsIdempotencyKey('weekly', window, 'sms', 'ana'),
     ]);
   });
 
@@ -321,33 +322,64 @@ describe('unit · two orgs under one notifier key', () => {
     });
   });
 
-  test('no event key spells the SMS key of another org', () => {
-    const keys = ['k', '["k","sms","ana","b"]', 'k","sms","ana","b', '["b","k"]'].flatMap((key) => [
-      smsIdempotencyKey('weekly', key, 'sms', 'ana'),
-      ...['a', 'b', 'ana'].map((org) => smsIdempotencyKey('weekly', key, 'sms', 'ana', org)),
-    ]);
-    expect(new Set(keys).size).toBe(16);
+  // An event key is the app's own text, and may be its caller's.
+  test('the SMS provider is handed a key of each org, whatever an org can spell', async () => {
+    const transport = memorySmsTransport();
+    const channel = smsChannel<Week>({
+      ...{ transport, message: () => ({ key: 'sms.week' }), translate: () => String },
+    });
+    installNotifyStores({ ledger: memoryDeliveryLedger() });
+    const handle = weekly(channel);
+    const weeks = ['52', '["week:52","org-b"]', '52","org-b', '52","sms","ana'];
+    for (const orgId of ORGS) {
+      for (const week of weeks) {
+        await driver<Week>({ runId: `${orgId}-${week}` }).finish(handle, {
+          params: { orgId, week },
+          recipients: [{ id: 'ana', to: '+4915112345678' }],
+        });
+      }
+    }
+    expect(new Set(transport.sent.map((sms) => sms.idempotencyKey)).size).toBe(8);
   });
 
-  test('the SMS provider is handed a key of each org', async () => {
-    installNotifyStores({ ledger: memoryDeliveryLedger() });
-    const transport = memorySmsTransport();
-    const handle = weekly(
-      smsChannel<Week>({
-        transport,
-        message: () => ({ key: 'sms.week' }),
-        translate: () => String,
-      }),
-    );
-    for (const orgId of ORGS) {
-      const actor = userActor({ id: 'worker', orgId });
-      const recipients = [{ id: 'ana', to: '+4915112345678' }];
-      await driver<Week>({ runId: orgId, actor }).finish(handle, {
-        ...payloadOf(orgId),
-        recipients,
-      });
-    }
-    expect(new Set(transport.sent.map((sms) => sms.idempotencyKey)).size).toBe(2);
+  test('a digest is one text to the provider, though an event of it is muted before the retry', async () => {
+    const muted = new Set<string>();
+    installNotifyStores({
+      ledger: memoryDeliveryLedger(),
+      digest: memoryDigestStore(),
+      preferences: {
+        allowsMany: ({ recipients, event }) =>
+          muted.has(event.key) ? [] : recipients.map(({ id }) => id),
+      },
+    });
+    const keys: string[] = [];
+    const channel = smsChannel<Week>({
+      ...{ message: () => ({ key: 'sms.week' }), translate: () => String },
+      transport: {
+        name: 'dedupes',
+        // It takes the text, and its first answer never arrives.
+        send: ({ to, idempotencyKey }) => {
+          keys.push(idempotencyKey);
+          return keys.length === 1
+            ? Promise.reject(new Error('no answer'))
+            : Promise.resolve({ transport: 'dedupes', id: 'x', to, idempotencyKey });
+        },
+      },
+    });
+    const handle = weekly(channel, '15m');
+    const recipients = [{ id: 'ana', to: '+4915112345678' }];
+    const runs = ['52', '53'].map((week) => ({
+      run: driver<Week>({ runId: week }),
+      payload: { params: { orgId: 'org-a', week }, recipients },
+    }));
+    for (const { run, payload } of runs) await run.once(handle, payload);
+    const [first] = runs;
+    if (first === undefined) return expect.unreachable('the run that opened the window');
+    await expect(first.run.once(handle, first.payload)).rejects.toThrow('X_NOTIFY');
+    muted.add('week:53');
+    expect(await first.run.finish(handle, first.payload)).toMatchObject({ delivered: 1 });
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(1);
   });
 
   test('a run the last release began goes on under the window it had opened', async () => {

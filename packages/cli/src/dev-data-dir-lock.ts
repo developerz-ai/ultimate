@@ -23,11 +23,11 @@ import {
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { dirname, join } from 'node:path';
-import { logger, renderThrowable, systemClock } from '@ultimat3/core';
+import { logger, renderThrowable, stringField, systemClock } from '@ultimat3/core';
 import { DbError } from '@ultimat3/db';
 import { commandName, readCommandName } from './dev-command-name';
 import { fileId } from './dev-file-id';
-import { flockBinding, type TryLock } from './heavy-flock';
+import { flockBinding, openToLock, type TryLock } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
 /** How long an opener waits for the one before it: past any short command, well inside a tool call. */
@@ -173,7 +173,7 @@ async function openLocks(dataDir: string): Promise<LockFiles | undefined> {
   if (!binding.ok) return undefined;
   const opened: number[] = [];
   const open = (path: string): number => {
-    const fd = openSync(path, 'a');
+    const fd = openToLock(path, 'a');
     opened.push(fd);
     return fd;
   };
@@ -206,6 +206,17 @@ interface Holder {
 
 /** `<pid> <host> <command>`, as a holder writes itself down. */
 const signature = (): string => `${String(process.pid)} ${hostname()} ${commandName() ?? ''}`;
+
+function sign(lock: number): void {
+  try {
+    ftruncateSync(lock);
+  } catch (error) {
+    // Another user's file, open to read: it keeps the name of who had it, and the lock is taken.
+    if (stringField(error, 'code') === 'EINVAL') return;
+    throw error;
+  }
+  writeSync(lock, signature());
+}
 
 /** The holder, as it wrote itself; `undefined` in the instant before it did. */
 function holderOf(dataDir: string): Holder | undefined {
@@ -296,8 +307,7 @@ async function takeDataDir(
   try {
     await take(next);
     await take(lock);
-    ftruncateSync(lock);
-    writeSync(lock, signature());
+    sign(lock);
   } catch (error) {
     closeSync(lock);
     throw error;
@@ -317,7 +327,7 @@ export async function dataDirWanted(dataDir: string): Promise<boolean> {
   if (!binding.ok) return true;
   let next: number | undefined;
   try {
-    next = openSync(nextFile(dataDir), 'a');
+    next = openToLock(nextFile(dataDir), 'a');
     return !binding.tryLock(next);
   } catch {
     // A file system that refuses the lock refused the holder's too: nothing would ever tell it.

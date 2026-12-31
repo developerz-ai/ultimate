@@ -270,7 +270,9 @@ async function serve(pipeline: ReturnType<typeof httpServer>, request: Request):
     asked = new Request(request.url, { headers: request.headers });
   }
   const answer = watched(url.pathname, await pipeline.fetch(asked));
-  if (!url.searchParams.has('break') || !wire.breakNext) return answer;
+  // An empty answer has no body to break: a hover's prefetch (`204`), sent where 65 ms pass before the
+  // press. The break is the click's own answer.
+  if (!url.searchParams.has('break') || !wire.breakNext || answer.body === null) return answer;
   wire.breakNext = false;
   return broken(answer);
 }

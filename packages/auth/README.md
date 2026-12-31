@@ -533,8 +533,8 @@ export async function finishEnrolment(actor: Actor, ip: string | null, { setup, 
 
 `confirmTotpEnrolment` stores the secret sealed with ten new recovery codes, keeps the session that showed
 the code (rotated, same end) and **ends every other session of the account**, in one write: a process that
-dies there leaves nothing changed, or that one session alone. A sign-in in that same moment waits for the write
-and is asked for the code, so [keep a transaction of yours around it short](../../wiki/Auth.md#requiring-an-authenticator-what-it-protects-and-what-it-does-not).
+dies there leaves nothing changed, or that one session alone. A sign-in stored in that same moment is over with the
+others ([in full](../../wiki/Auth.md#requiring-an-authenticator-what-it-protects-and-what-it-does-not)).
 It refuses a caller with no sign-in session of their own (an API key, somebody impersonating:
 `X_UNAUTHENTICATED`).
 
@@ -963,11 +963,11 @@ show it beside `name`. Full table and the rule each test holds:
 | `revokeUserSessions(auth, userId, reason)` | one person, their current session included |
 | `revokeOrgSessions(auth, orgId, reason)` | one tenant, at 03:00, without touching another |
 | `revokeSessionsCreatedBefore(auth, at, reason)` | everything minted under a rotated secret. Take `at` from the database (`select now()`): a session is dated by its clock, and a machine that is behind spares the newest |
-| `disableUser(auth, userId, reason)` | stamps `disabledAt`, kills the sessions **and** revokes the user's live api keys — `{ user, sessionsRevoked, apiKeysRevoked }`. Re-enabling restores neither |
+| `disableUser(auth, userId, reason)` | stamps `disabledAt` and ends the sessions in one write, **then** revokes the user's live api keys — `{ user, sessionsRevoked, apiKeysRevoked }`. Re-enabling restores neither |
 | `listOrgUsers(auth, orgId, { role })` | the quarterly access review, as safe summaries — in byte (code-point) order of `email` on both adapters, whatever the database collation |
 | `findUsersByIds(auth.adapter, ids)` | none: a read. The people a screen found elsewhere (a membership list, an audit trail), in one statement on `postgresAuthAdapter` (`where id = any($1::uuid[])`). Ordered by each id's first appearance in `ids`; an unknown id is absent, a repeated one answered once, `[]` reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is `X_AUTH_USER_IDS_TOO_MANY` before any read (`As of 2026-11`) |
-| `onSessionEvent(listener)` | none: a hook, process-wide. Hears every session ended or re-id'd above (`ended`, `ended-for-user`, `rotated`, `ended-for-org` with its members' ids, `ended-before`; `revokeSessionsCreatedBefore` first announces each session it deletes as `ended` when the adapter can list them), BEFORE the delete. For an end event a throw fails the call and leaves the session; for `rotated` a throwing cleanup listener is reported through the core log sink and does not undo the rotation: the replacement session is returned and the old id is deleted. Every listener still runs. Answers its release. `@ultimat3/pwa` registers one so a push device ends with its sign-in; a cookie sign-in's actor carries `sessionId` for what an app hangs off it |
-| `updatePrivileges(auth, userId, patch, session?)` | the grant, plus the session rotation it requires. A `passwordHash` change ends every OTHER session of that user (`sessionsRevoked`) — all of them when no session of theirs was passed, as in a reset |
+| `onSessionEvent(listener)` | none: a hook, process-wide. Hears every session ended or re-id'd above (`ended`, `ended-for-user`, `rotated`, `ended-for-org` with its members' ids, `ended-before`; `revokeSessionsCreatedBefore` first announces each session it deletes as `ended` when the adapter can list them), BEFORE the delete; what a password change, a disable or an added authenticator ends, right after their one write. For an end event a throw fails the call and leaves the session (after such a write it is over all the same; an enrolment tells the listener again and then logs); for `rotated` a throwing cleanup listener is reported through the core log sink and does not undo the rotation: the replacement session is returned and the old id is deleted. Every listener still runs. Answers its release. `@ultimat3/pwa` registers one so a push device ends with its sign-in; a cookie sign-in's actor carries `sessionId` for what an app hangs off it |
+| `updatePrivileges(auth, userId, patch, session?)` | the grant, plus the session rotation it requires. A `passwordHash` change ends every OTHER session of that user in the same write (`sessionsRevoked`) — all of them when no session of theirs was passed, as in a reset |
 
 Rotation (`rotateSession`, and `updatePrivileges` through it) mints a new **id**, never a new
 lifetime: `createdAt` and `absoluteExpiresAt` carry over, so repeated grants cannot outlive the
@@ -1004,10 +1004,10 @@ lowercase, nothing else. Call it before `findUserByEmail`/`createUser` in any lo
 own, and key any bucket of your own with it — `accountKey` does.
 
 Every member of the seam is required — an adapter missing one is a compile error, never a runtime
-refusal — except those `adapter.ts` declares with a `?`. Six of them have a fallback:
+refusal — except those `adapter.ts` declares with a `?`. Five of them have a fallback:
 `getSessionWithUser(id)` and `findUsersByIds(ids)` (`As of 2026-11`), and
-`findVerification(purpose, identifier, tokenHash)`, `listApiKeysByOrg(orgId, page)`,
-`replacePasswordHash(userId, expected, next)` and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
+`findVerification(purpose, identifier, tokenHash)`, `replacePasswordHash(userId, expected, next)`
+and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
 Without `replaceSecondFactor(userId, expected, next, goesOn)` (`As of 2026-12`) two calls are
 refused with `X_CONFIG_INVALID`, before a code is spent: `confirmTotpEnrolment`, and `saveTotpSecret` for somebody
 `mfa.requiredFor` names who has no authenticator yet.
@@ -1031,18 +1031,14 @@ account ([wiki](../../wiki/Auth.md#member-invites)). An adapter that wraps one o
 links elsewhere replaces both members: with the inherited `findVerification`, an invite that is refused
 has spent its link.
 
-`listApiKeysByOrg` is a page of `listOrgApiKeys`. Without it each page is cut from `listApiKeys(orgId)`, so
-check what yours answers for an org: its own keys **and** those issued to its members for it, revoked and
-expired ones too. One it leaves out is a key the org's admin never sees; `authAdapterConformance` asks.
-
-`replacePasswordHash`, `replaceSecondFactor`, `removeFromOrg` and the third argument of `updateUser` each make
-one step of what a race or a crash could split. Without the first, the third and that argument, the same reads
-and writes run one after another, and what lands between two is not seen.
+The three members below, and the third argument of `updateUser`, each make one step of what a race or a crash could
+split. Without `replaceSecondFactor` its callers refuse; without the others the same reads and writes run one after
+another, and what lands between two is not seen.
 
 | Member | What it closes |
 |---|---|
 | `replacePasswordHash` | a sign-in that stores a stronger hash writes it only over the hash it checked, so it cannot undo a reset. Never wait for a row somebody holds, answer `false`: the next sign-in stores it (`for no key update skip locked`) |
-| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, so no crash leaves an authenticator beside a session opened without it. **Nobody looks for sessions again after it**, so one being stored in that moment must wait for it, or be seen by it: hold the account first, in a statement of its own (`select id from x_users where id = $1 for update`, which storing a session waits for by its foreign key), and write in the next one of that transaction. Only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Compare as `mfa_secret is not distinct from $1`. `goesOn` is the one session that carries on: only while `goesOn.from` is stored and theirs, else write nothing, and store `goesOn.to` in its place. With `goesOn.spends`, only while the row still holds that recovery code's hash. Sessions kept in another store: end them before the write, never after |
+| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, and only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Compare as `mfa_secret is not distinct from $1`. **Nobody looks for sessions again after it**, so one being stored at that moment must be over too: hold the account first, in a statement of its own (`select id from x_users where id = $1 for update`, which storing a session waits for by its foreign key), and write in the next one of that `read committed` transaction. `goesOn` is the one session that carries on: only while `goesOn.from` is live and theirs, else write nothing, and store `goesOn.to` in its place as this user's. With `goesOn.spends`, only while the row still holds that recovery code's hash. Sessions kept in another store: end them before the write, never after. A subclass of ours that replaces `deleteSession`, `deleteOtherSessions` or `deleteSessionsForUser` writes this member too (it may call `super`), or its two callers refuse it with `X_CONFIG_INVALID`. A proxy over ours owes the same, and nothing refuses it: from outside it looks like an adapter with a write of its own |
 | `removeFromOrg` | the membership ends together with the person's own API keys for that org, and for any org they were in before it |
 | `updateUser(id, patch, { orgId })` | the patch is written only while the row is in that org, else `null`: an SSO sign-in and an accepted invite each judged on it what they write |
 
@@ -1050,15 +1046,19 @@ A gap here compiles, so the process says it at boot, once and in the `web` role:
 `code: 'X_NOT_IMPLEMENTED'`, the `missing` members and what stays open without each. Whether `updateUser`
 honours its third argument cannot be seen from outside, so it is not in the line.
 
-**A sign-in and a reset need no member of yours, and neither waits for the other** (`As of 2026-12`). A
-sign-in writes its session, then reads the account; a reset or `disableUser` writes the account, then ends
-the sessions it finds. Each does so once its own write is committed, so whichever comes second sees the
-first. Inside a `withTransaction` that is after the outermost COMMIT, whoever opened it: the second sweep
-spares what the same transaction opened after the change, so an action may reset the password and sign the
-person in. `withTransaction` answers once that sweep has listed the sessions: whoever is told that the reset
-is done signs in after the list, and is not on it. It waits two seconds at most. Where the list takes longer
-it is still to come, and a sign-in made meanwhile may be ended by it and have to be made again. A transaction
-`withTransaction` did not open cannot be seen: a `BEGIN` of your own, another library's. Around a reset there, call `revokeUserSessions` once it has committed. An adapter of your own
+**A new password or a disable, and the end of the sessions before it** (`As of 2026-12`):
+
+| Your adapter | |
+|---|---|
+| `postgresAuthAdapter()` or `memoryAuthAdapter()`, or a subclass that leaves `updateUser` and the session members alone | one write. In Postgres it counts the change on the account (`x_users.session_epoch`); a session is stored with the count its own statement saw (`x_sessions.user_epoch`), and one that is behind is read as none. What it did not see is ended after the commit, as `ended`, for whoever listens |
+| anything else: your own, a proxy or a spread over ours, a subclass that replaces one of those members | each member is asked, as before 33.5: `updateUser`, then the sweeps below. A process that dies in between leaves the sessions, until `revokeUserSessions` |
+
+There a sign-in writes its session, then reads the account; a reset or `disableUser` writes the account, then
+ends the sessions it finds. Each does so once its own write is committed, so whichever comes second sees the
+first, and neither waits. Inside a `withTransaction` that is after the outermost COMMIT, whoever opened it: the
+second sweep spares what the same transaction opened after the change, so an action may reset the password and sign
+the person in. A transaction `withTransaction` did not open cannot be seen: a `BEGIN` of your own, another
+library's. Around a reset there, call `revokeUserSessions` once it has committed. An adapter of your own
 resolves its client per call, as `postgresAuthAdapter()` does: one built over the transaction's handle can
 send nothing after the commit, and the look it owes is a logged failure.
 
@@ -1067,7 +1067,9 @@ send nothing after the commit, and the look it owes is a logged failure.
 revoked. An adapter of your own over `@ultimat3/db` wraps its reads in `withPrimaryReads`.
 
 `x_users` gained two columns in 1.3.0 — `scopes text[]` and `external_id text unique` — plus an
-`org_id` index. `As of 2026-12` `x_accounts` is indexed on `user_id`, and `x_api_keys` on
+`org_id` index. `As of 2026-12` it has `session_epoch integer not null default 0` and `x_sessions` a nullable
+`user_epoch` ([what they are for](#adapter-seam)); a session with none, as a release before them stores, stands.
+`x_accounts` is indexed on `user_id`, and `x_api_keys` on
 `(org_id, created_at desc, id collate "C" desc)`, the order `listOrgApiKeys` pages in: at 100,000
 rows a page read 3,215 buffers and now reads 5. `x_api_keys` and `x_passkey_evidence` are indexed on
 `user_id` too, which ending a person's keys and deleting the person look them up by.
@@ -1586,7 +1588,7 @@ export const next = page.hasMore ? await listOrgApiKeys(auth, orgId, { after: pa
 | `status: 'active'` | is about the key. A key whose owner is disabled is still refused at `verifyApiKey` |
 | authorization | none: it lists the org it is given, as `listOrgUsers` does. Your policy runs first |
 | a cursor from another org | `X_CURSOR_INVALID` |
-| an adapter of your own | may implement `listApiKeysByOrg(orgId, { after, limit })`, which `authAdapterConformance` holds. Without it the same pages are cut from `listApiKeys(orgId)`, every key of the org read for each (`As of 2026-12`; it was `X_NOT_IMPLEMENTED`) |
+| an adapter of your own | implements `listApiKeysByOrg(orgId, { after, limit })`, optional on the seam: without it the call is `X_NOT_IMPLEMENTED`, everything else works. `authAdapterConformance` holds it |
 
 Quotas, projects and delegation are your app's: keep them in a table keyed on the key's `id`. **Moving
 off your own key table:** a side table that only named keys becomes one `update`; a table that held the

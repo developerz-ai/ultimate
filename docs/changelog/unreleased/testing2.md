@@ -6,7 +6,7 @@
 
 - `@ultimat3/testing`: two test runs at once on one Postgres, two checkouts, two agents or two containers, no longer take each other's databases. Both number their workers from 1, and the second run dropped what the first one was using ([how](https://github.com/developerz-ai/ultimate/wiki/Testing#parallel-by-database-clone)).
 - `@ultimat3/core`: `sweepProbeDatabases()` drops what a killed run left under `bun test` too. It read the clock the test preload stops, so every leftover was nought minutes old and stayed on the server.
-- `@ultimat3/scraping`: a worker that was killed no longer leaves the browser's profile, with the cookies of the session in it, on the disk for good. The next browser started on that machine removes it ([what a browser leaves behind](https://github.com/developerz-ai/ultimate/wiki/Scraping)).
+- `@ultimat3/scraping`: a worker that was killed no longer leaves the browser's profile, with the cookies of the session in it, on the disk for good. The next browser started in the same container, or on the same machine when there is none, removes it; a container restarted on the same files leaves it ([what a browser leaves behind](https://github.com/developerz-ai/ultimate/wiki/Scraping)).
 - `@ultimat3/scraping`: a run stopped while its browser is still starting ends at once. A Chrome that hung as it started held the worker for three minutes, and a stopped run then went on to do its work.
 
 - `@ultimat3/scraping`: `download()` answers the file of the tab it is called on. After a click in a tab the site had opened, the page it came from took that tab's file.

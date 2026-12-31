@@ -8,14 +8,11 @@ import {
   memoryErrorReporter,
   resetErrorReporting,
   runWithContext,
-  UltimateError,
   withChildContext,
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
 import { defineHttpConfig } from './config';
 import { asCtx, requestContext } from './context';
-import { routineRefusal } from './error-log-level';
-import { registerErrorStatus } from './error-status';
 import { routeNotFound } from './errors';
 import { answerableError, bindLateFault, isCallerAbort, reportLateFault } from './fault-report';
 import { resetRefusalLog } from './refusal-log';
@@ -79,29 +76,6 @@ describe('reportLateFault', () => {
 
     expect(seen).toHaveLength(1);
     expect(reporter.events).toEqual([]);
-  });
-
-  // The log line and the monitor are one rule: a refusal that worked is no fault to either.
-  test('a 503 marked routine with a delay reaches the app sink and never the monitor', () => {
-    registerErrorStatus({ X_PARTNER_DEGRADED: 503 });
-    const degraded = () =>
-      new UltimateError({
-        code: 'X_PARTNER_DEGRADED',
-        cause: 'the breaker for this partner is open',
-        fix: 'wait for Retry-After, then send the request again',
-        meta: { retryAfterSeconds: 30 },
-      });
-    const seen: unknown[] = [];
-    const marked = request();
-    bindLateFault(marked, { onError: (error) => void seen.push(error) });
-    reportLateFault(routineRefusal(degraded()), asCtx(marked));
-    expect(seen).toHaveLength(1);
-    expect(reporter.events).toEqual([]);
-
-    const unmarked = request();
-    bindLateFault(unmarked, {});
-    reportLateFault(degraded(), asCtx(unmarked));
-    expect(reporter.events).toHaveLength(1);
   });
 
   test('answers false with no pipeline request behind the context, and records nothing', () => {

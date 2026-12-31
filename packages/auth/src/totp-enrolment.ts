@@ -5,7 +5,7 @@
 import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
-import { noteOpened, tellEnded, writesInTransaction } from './after-commit';
+import { noteOpened, standsAfter, tellEnded } from './after-commit';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
@@ -19,7 +19,13 @@ import {
   recoveryHashOf,
   sameFactor,
 } from './second-factor';
-import { newSession, remainingMaxAgeSeconds, replacing, sessionCookie } from './session';
+import {
+  newSession,
+  remainingMaxAgeSeconds,
+  replacing,
+  sessionCookie,
+  sessionExpiry,
+} from './session';
 import { announceSessionEvent } from './session-events';
 import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
 
@@ -54,8 +60,6 @@ export interface ConfirmTotpEnrolmentInput {
 export interface ConfirmedTotpEnrolment extends LoginResult {
   /** Shown ONCE. Any code made before this is gone with the authenticator it was for. */
   readonly recoveryCodes: readonly string[];
-  /** The others signed in just before the write. */
-  readonly sessionsRevoked: number;
 }
 
 /**
@@ -108,19 +112,22 @@ export async function confirmTotpEnrolment(
     if ((await auth.totpReplay.claim(user.id, step, now)) !== true) return null;
   }
 
+  // Once more: what it was asked for may have waited its turn, and the write gives this session a new life.
+  if (!isLive(auth, session)) throw sessionUnknown();
   const recovery = generateRecoveryCodes();
   const next = { mfaSecret, recoveryCodeHashes: recovery.hashes };
   // Stored by the write below and by nothing else.
   const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: true }));
-  const theirs = await adapter.listSessions(user.id);
   const spends = (hasAuthenticator(user) && shown !== null && recoveryHashOf(shown)) || undefined;
   // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
   // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
   const goesOn = { from: session.id, to: issued.session, spends };
-  const stored = await unlessBrokenOff(adapter, () =>
+  const stored = await unlessBrokenOff(() =>
     adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn),
   );
   if (stored === null) throw await notStored(auth, user, spends);
+  // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
+  standsAfter(user.id, null);
   noteOpened(issued.session);
   // Said now that it is so, and of nobody whose write was refused. That every other one is over comes first: a
   // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
@@ -136,11 +143,11 @@ export async function confirmTotpEnrolment(
     actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
     session: issued.session,
     token: issued.token,
+    // By the clock now: a listener may have taken its time.
     cookie: sessionCookie(issued.token, auth.sessions.policy, {
-      maxAgeSeconds: remainingMaxAgeSeconds(issued.session, now),
+      maxAgeSeconds: remainingMaxAgeSeconds(issued.session, auth.clock.now()),
     }),
     recoveryCodes: recovery.codes,
-    sessionsRevoked: theirs.filter(({ id }) => id !== session.id).length,
   };
 }
 
@@ -153,8 +160,8 @@ const given = (posted: string | undefined): string | null =>
  * same claim once more. Never inside a transaction, which is lost with it and its owner's to run again, and
  * for no other failure: after a lost answer it may be written, and asked again it would find itself in its way.
  */
-async function unlessBrokenOff<T>(adapter: AuthAdapter, write: () => Promise<T>): Promise<T> {
-  const again = currentTx() === undefined && !writesInTransaction(adapter) ? 2 : 0;
+async function unlessBrokenOff<T>(write: () => Promise<T>): Promise<T> {
+  const again = currentTx() === undefined ? 2 : 0;
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await write();
@@ -179,6 +186,12 @@ async function notStored(
     : sessionUnknown();
 }
 
+/** Neither clock has run out: a request in flight may carry a session that ended since it was let in. */
+function isLive({ sessions, clock }: Auth, session: AuthSession): boolean {
+  const { absoluteExpired, idleExpired } = sessionExpiry(session, sessions.policy, clock.now());
+  return !absoluteExpired && !idleExpired;
+}
+
 /** The live session this actor signed in with, and its account. One refusal for every way there is none. */
 async function ownSession(
   auth: Auth,
@@ -186,7 +199,9 @@ async function ownSession(
 ): Promise<{ readonly user: AuthUser; readonly session: AuthSession }> {
   if (actor.sessionId === undefined || actor.onBehalfOf !== undefined) throw sessionUnknown();
   const session = await auth.adapter.getSession(actor.sessionId);
-  if (session === null || session.userId !== actor.id) throw sessionUnknown();
+  if (session === null || session.userId !== actor.id || !isLive(auth, session)) {
+    throw sessionUnknown();
+  }
   const user = await auth.adapter.findUserById(session.userId);
   if (user === null || user.disabledAt !== null) throw sessionUnknown();
   return { user, session };

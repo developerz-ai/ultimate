@@ -38,10 +38,11 @@ export interface DeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {
    */
   tenantOf?(event: NotifyEvent<Params>): string | undefined;
   /**
-   * A release that put no org in a provider's idempotency key (33.4 and older) may have sent this very
-   * delivery. A channel that does put it there leaves it out here, or the retry is a second message.
+   * What a provider that dedupes is to know this delivery by, beside the channel and the recipient: the
+   * same on every attempt, and no other org's. Not `event.key` for a digest: `event` is the newest left
+   * after the gates, which a retry asks again. The fan-out always hands it over.
    */
-  readonly orglessKey?: boolean | undefined;
+  readonly dedupeKey?: string | undefined;
 }
 
 export interface BulkDeliveryArgs<Params = unknown> extends DeliveryCommon<Params> {

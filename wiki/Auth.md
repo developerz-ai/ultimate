@@ -83,8 +83,8 @@ whoever added one keeps it until you end it.
 
 | | After `updatePrivileges(auth, userId, { passwordHash })` |
 |---|---|
-| sessions, whichever way they were opened | ended. A sign-in by passkey, link or provider that was still running stands, as its own credential does |
-| a sign-in with the old password that was still running | refused, and it stores nothing: neither a session nor its hash. One with the same password as before the change goes on |
+| sessions, whichever way they were opened | ended, one stored at that very moment or in a transaction of yours still open too. A sign-in by passkey, link or provider that had stored none yet stands, as its own credential does |
+| a sign-in with the old password that was still running | refused, and it stores nothing: neither a session nor its hash. One with the same password as before the change goes on, where it had stored no session yet |
 | a second-factor step already open | ended, whichever way it was opened: the person signs in again. Rarely with no reset too, when another sign-in stored a stronger hash of the same password in between |
 | the second factor itself, and its recovery codes | kept, and asked for at the next sign-in |
 | passkeys | kept: `auth.adapter.deletePasskey(userId, id)` ends one |
@@ -95,26 +95,26 @@ whoever added one keeps it until you end it.
 For an account somebody else got into, a reset is not enough: [give it back](#giving-an-account-back), which
 closes every one of these before it opens again.
 
-**Neither side waits for the other** (`As of 2026-12`). A sign-in reads the account once more after its
-session is stored; a reset, and `disableUser`, end the sessions they find once the change is committed. In
-a `withTransaction` that is after the outermost commit, and a sign-in in the same transaction with the new
-password stands. The old session can still be used for a moment after that commit: milliseconds, or as long
-as one password check takes where the sign-in was the one inside the transaction. `withTransaction` answers
-once the sessions to end have been read, so whoever you then tell that the reset is done signs in with the
-new password and stays signed in, on any of your servers. Four things are left:
+**The new password and the end of the sessions before it are one write** (`As of 2026-12`): in a transaction of
+yours or in none, at any isolation level. A process that dies there leaves the old password with its sessions, or
+the new one with none but the session it was changed in, where you passed that one. Nobody waits for anybody: the
+account counts such changes, a session carries the count it was stored at, and one from before the last change
+opens nothing. So whoever you tell that the reset is done signs
+in with the new password and stays signed in, on any of your servers. `disableUser` is the same write, so
+`enableUser` brings no session back. Three things are left:
 
-- A process that dies in the moment between the commit and the sweep leaves a session opened with the
-  old password while the reset was being made. Those from before it are gone by then (`As of 2026-12`). A commit whose answer was lost (`X_DB_COMMIT_UNKNOWN`) is
-  the same case. Reset the password again, or call `revokeUserSessions(auth, userId, reason)`. When the
-  database does not answer, the check is tried four times and then logged as
-  `auth.session.check_after_commit_failed`, with that call as its `fix`.
-- Somebody who signs in with the new password before you told them, in the moment between the commit and
-  that read, may have to sign in once more. So may whoever signs in after a reset whose database took more
-  than two seconds to answer the read: `withTransaction` waits no longer than that.
-- A transaction your code opened by hand (`BEGIN`, another library's) is not seen. Around a reset there,
-  call `revokeUserSessions` after it has committed.
-- An `AuthAdapter` of your own without `replacePasswordHash` can store the old password again when a
-  sign-in with it upgrades an older hash during the reset. The `web` role says so at boot, once.
+- While servers of a release before 33.5 still run beside new ones: those neither count nor ask. What one of them
+  stores in the moment of a reset is ended right after the commit, and a process that dies just then leaves it. After
+  a rollback to 33.4 such a crash counts for every server: 33.4 lets in whatever row is still there. If one died,
+  call `revokeUserSessions(auth, userId, reason)`.
+- An `AuthAdapter` of your own, one that wraps ours included, writes the password, then ends the sessions, as before
+  33.5 ([which ones](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md#adapter-seam)). A
+  process that dies in between leaves them, and so does a transaction your code opened by hand (`BEGIN`, another
+  library's), for a sign-in it overlaps. The same call ends them. When the database does not answer, the look after
+  the commit is tried four times and then logged as `auth.session.check_after_commit_failed`, with that call as its
+  `fix`.
+- One without `replacePasswordHash` can store the old password again when a sign-in with it upgrades an older hash
+  during the reset. The `web` role says so at boot, once.
 
 ### Giving an account back
 
@@ -135,7 +135,7 @@ import {
   revokeUserSessions,
   type VerificationRuntime,
 } from '@ultimat3/auth';
-import { db, sql } from '@ultimat3/db';
+import { db, sql, withTransaction } from '@ultimat3/db';
 
 /** What this recovery writes as `disabled_at`. No other disable writes it: theirs are whole milliseconds. */
 const mine = (closedAt: Date) => sql`${closedAt}::timestamptz + interval '1 microsecond'`;
@@ -184,16 +184,21 @@ export async function reopen(
   closedAt: Date, // the one `closeAndProve` was given
   oauth?: AuthorizationServer,
 ): Promise<boolean> {
-  // Again: a request already under way at the first closing may have stored a passkey or a key after it.
-  await endCredentials(auth, id, oauth);
-  // No password: whoever else was in may have set one, and the person sets their own by reset.
-  const opened = await db().one(sql`
-    update x_users
-       set disabled_at = null, email_verified_at = ${auth.clock.now()},
-           password_hash = null, mfa_secret = null, recovery_code_hashes = '{}'
-     where id = ${id} and disabled_at = ${mine(closedAt)}
-    returning id`);
-  return opened !== null;
+  return await withTransaction(async (tx) => {
+    // First, and held to the end: whoever changes the account waits, so nothing is revoked that is not ours to.
+    const held = await tx.one(sql`
+      select id from x_users where id = ${id} and disabled_at = ${mine(closedAt)} for update`);
+    if (held === null) return false;
+    // Again: a request already under way at the first closing may have stored a passkey or a key after it.
+    await endCredentials(auth, id, oauth);
+    // No password: whoever else was in may have set one, and the person sets their own by reset.
+    await tx.execute(sql`
+      update x_users
+         set disabled_at = null, email_verified_at = ${auth.clock.now()},
+             password_hash = null, mfa_secret = null, recovery_code_hashes = '{}'
+       where id = ${id}`);
+    return true;
+  });
 }
 ```
 
@@ -206,9 +211,10 @@ delete from x_accounts where user_id = '<id>';
 
 Then the person sets a password by reset, or signs in by a mailed link, and adds an authenticator.
 
-**An admin who disables the account wins** (`As of 2026-12`), whether before you close it, while it is closed or
-in the moment it opens: each function writes only while the account is as this recovery left it, in the same
-statement. So never open it with `enableUser` or `updateUser`, which ask nothing.
+**An admin's word stands** (`As of 2026-12`). Disabled before you close it or while it is closed, it stays closed;
+disabled in the moment it opens, it is closed again right after. Enabled meanwhile, `reopen` ends nothing: the
+person may be signed in by then. Each function asks whether the account is still as this recovery left it before
+it revokes anything. So never open it with `enableUser` or `updateUser`, which ask nothing.
 
 ### Asking for a reset, without saying who has an account
 
@@ -257,7 +263,10 @@ nobody out. The same shape fits a sign-in link and a confirmation mailed again.
 `sessionId` (auth sets it on no api key's, agent's or service's actor; a constructor keeps one a
 caller passes). `onSessionEvent(listener)` hears every session this package ends or re-ids, BEFORE
 the delete — a throw on an end event fails the revocation and leaves the session, so a retry ends
-both — and answers its release. A rotation announces after minting the new session and before
+both — and answers its release. With `postgresAuthAdapter()` and `memoryAuthAdapter()` a password change, a
+disable and an added authenticator end the sessions in their own write and say so right after it: a throw fails the
+first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
+that very moment is announced after the commit, as `ended`. A rotation announces after minting the new session and before
 deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
 without session ids or credentials, and the rotation still succeeds, returning the replacement and
 deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
@@ -674,17 +683,12 @@ That is for a rule that answers. While yours throws, a request fails, but an ope
 had and asks again, with no end to it unless you set `reauthFailureLimitMs` there too
 ([Realtime](Realtime#channels-are-declared)).
 
-**The moment the authenticator is stored leaves nothing open.** The write holds the account until it commits. A
-sign-in stored just before ends with the others. One in that same moment waits, and is then asked for the code. A
-process that dies there leaves the account as it was, or the authenticator and the one session that showed it.
-Nobody looks for sessions again afterwards, so whoever signs in with the new authenticator stays signed in. Inside
-a transaction of your own, read this first:
-
-| | |
-|---|---|
-| how long a sign-in to that account waits | milliseconds, but as long as your own transaction stays open if you call it inside one. So does any other write that names the account by a foreign key: if your own code sends one on another connection before that transaction ends, the two wait for each other. Keep that transaction short, and send no mail in it |
-| your transaction is `repeatable read` or `serializable` | it reads as it was when it began, so the write cannot see a session stored since. That one ends right after the commit, and a process that dies before it does leaves it. Call it in a `read committed` transaction, which is the default, or in none |
-| your adapter is pinned to a pool, `postgresAuthAdapter(client)`, and you call it inside a transaction | its writes are not part of that transaction, this one like the others: the authenticator stays if yours rolls back. It holds up nobody there, so a session stored as it writes ends right after it, and a process that dies in between leaves that one. `postgresAuthAdapter()`, with no client, is part of your transaction |
+**The moment the authenticator is stored leaves nothing open.** It is [a reset's one
+write](#what-a-password-reset-ends-and-what-it-leaves), in a transaction of yours or in none. A sign-in in that
+same moment is let in, because the account has no authenticator yet, and is over as the write commits. A process
+that dies there leaves the account as it was, or the authenticator and the one session that showed it. Whoever signs
+in with the new authenticator stays signed in. An adapter pinned to a pool, `postgresAuthAdapter(client)`, is no
+part of your transaction, here as anywhere: the authenticator stays if that one rolls back.
 
 A listener of yours (`onSessionEvent`) that fails is told again, four times in all. Then **the call still answers
 that it worked**, with `auth.session.check_after_commit_failed` in the log. Alert on that line. Its `fix`,
@@ -692,7 +696,8 @@ that it worked**, with `auth.session.check_after_commit_failed` in the log. Aler
 
 An `AuthAdapter` of your own needs `replaceSecondFactor` for `confirmTotpEnrolment`, and for `saveTotpSecret` where
 your rule names somebody who has no authenticator yet: without it the call is `X_CONFIG_INVALID`, and the `web`
-role says so at boot, once.
+role says so at boot, once. The call is refused the same way for a subclass of ours that ends its sessions elsewhere
+and inherits that member.
 
 ### An API key ends with its owner's membership
 

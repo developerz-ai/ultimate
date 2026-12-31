@@ -11,7 +11,7 @@ import { sealTranscript } from './agent-continue';
 import { ANSWER, ctx, INPUT, model, READ, resetRan } from './agent-continue-fixture';
 import { waitingOn } from './agent-deferred';
 import { ASK, declare, park, stored } from './agent-deferred-fixture';
-import { deferredResult } from './deferred-tool';
+import { Deferral, deferredResult } from './deferred-tool';
 import { providerGateway } from './gateway';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import type { Provider } from './provider';
@@ -177,10 +177,10 @@ describe('waitingOn', () => {
     expect(
       waitingOn(
         calls,
-        calls.map((c) => deferredResult(c.id)),
+        calls.map((c) => deferredResult(c.id, new Deferral({}))),
         false,
       ),
     ).toEqual([]);
-    expect(waitingOn([call('')], [deferredResult('')], false)).toHaveLength(1);
+    expect(waitingOn([call('')], [deferredResult('', new Deferral({}))], false)).toHaveLength(1);
   });
 });

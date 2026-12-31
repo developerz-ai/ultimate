@@ -22,6 +22,7 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
+import { endsInOneWrite } from './after-commit';
 import { pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
@@ -85,6 +86,13 @@ export class MemoryAuthAdapter implements AuthAdapter {
    */
   constructor(clock: Clock = liveClock) {
     this.#clock = clock;
+    // No `await` between the write and the deletes: the two are one step, as the statement is.
+    endsInOneWrite(this, MemoryAuthAdapter.prototype, async (id, patch, keep) => {
+      const user = this.#patch(id, patch);
+      if (user === null) return null;
+      const ends = (one: AuthSession): boolean => one.userId === id && one.id !== keep;
+      return { user, sessionsRevoked: this.#deleteSessionsWhere(ends) };
+    });
   }
 
   /**
@@ -170,6 +178,10 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async updateUser(id: string, patch: UserPatch, from?: UserInOrg): Promise<AuthUser | null> {
+    return this.#patch(id, patch, from);
+  }
+
+  #patch(id: string, patch: UserPatch, from?: UserInOrg): AuthUser | null {
     const user = this.#users.get(id);
     if (user === undefined || (from !== undefined && user.orgId !== from.orgId)) return null;
     // `external_id text unique`, on the UPDATE as on the INSERT: every OTHER row, and only a
@@ -232,10 +244,8 @@ export class MemoryAuthAdapter implements AuthAdapter {
     if (taken !== undefined && taken.userId !== userId) {
       throw authUniqueViolation('replaceSecondFactor', 'x_sessions', 'id');
     }
-    for (const [id, session] of this.#sessions) {
-      if (session.userId === userId) this.#sessions.delete(id);
-    }
-    if (goesOn !== undefined) this.#sessions.set(goesOn.to.id, goesOn.to);
+    this.#deleteSessionsWhere((session) => session.userId === userId);
+    if (goesOn !== undefined) this.#sessions.set(goesOn.to.id, { ...goesOn.to, userId });
     const written: AuthUser = { ...user, ...next };
     this.#users.set(userId, written);
     return written;
@@ -317,13 +327,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    let killed = 0;
-    for (const [id, session] of this.#sessions) {
-      if (session.userId !== userId || id === keepSessionId) continue;
-      this.#sessions.delete(id);
-      killed += 1;
-    }
-    return killed;
+    return this.#deleteSessionsWhere(({ id, userId: of }) => of === userId && id !== keepSessionId);
   }
 
   async deleteSessionsForUser(userId: string): Promise<number> {

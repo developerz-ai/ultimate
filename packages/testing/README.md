@@ -627,8 +627,7 @@ Each suite also exports its checks (`<PORT>_CHECKS`), so a test can run one agai
 is meant to FAIL it. The subject is called once per test. A rule a minor adds is
 [a warning](#a-warning-on-a-green-test) on your driver until the next major. `As of 33.5` that is the
 entity driver's `none` hop, `aggregateBy` and `countDistinct` (a driver that refuses the first two by
-name passes), an auth adapter's `listApiKeys` for an org, a transport's `ttl` per member and a cache
-tier's expiry. The last two move the process's clock: hand the subject `systemClock`, not a
+name passes), a transport's `ttl` per member and a cache tier's expiry. The last two move the process's clock: hand the subject `systemClock`, not a
 `frozenClock()` of its own.
 
 | Interface (package) | Suite, as you call it |

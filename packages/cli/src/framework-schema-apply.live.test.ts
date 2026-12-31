@@ -120,6 +120,30 @@ describeLive('live · the framework schema apply beside a working fleet', () => 
   );
 
   test(
+    'the size of a table that somebody holds is a lost lock wait like any other, asked for again',
+    async () => {
+      await db().execute(raw('drop index x_jobs_run_idx'));
+      const other = await session();
+      try {
+        await other.run('begin');
+        await other.run('lock table x_jobs in access exclusive mode');
+        let waits = 0;
+        await applyLockedSchema(db(), {
+          sleep: async () => {
+            waits += 1;
+            await other.run('commit');
+          },
+        });
+        expect(waits).toBe(1);
+      } finally {
+        await other.end();
+      }
+      expect(await indexOf('x_jobs_run_idx')).toMatchObject({ valid: true });
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     'a step write that spans both tables is not the victim of an apply that needs DDL on both',
     async () => {
       // What a release that adds a column to x_jobs and an index to x_job_steps finds.

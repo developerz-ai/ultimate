@@ -105,6 +105,36 @@ const isWhole = (response: Response, [first, last]: ByteRange): boolean =>
   first === 0 &&
   Number(response.headers.get('content-length') ?? Number.NaN) === last + 1;
 
+/**
+ * `body`, counted as it is read: `Content-Range` is a promise, and a body that names no length may end
+ * early without a word. A slice that is not `expected` long ends in `wrong`'s error, never as if whole.
+ */
+function countedBody(
+  body: ReadableStream<Uint8Array>,
+  expected: number,
+  wrong: (got: string) => never,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let got = 0;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) return got === expected ? controller.close() : wrong(`${got}B`);
+        got += value.byteLength;
+        if (got > expected) {
+          await reader.cancel().catch(() => undefined);
+          return wrong(`${got}B or more`);
+        }
+        controller.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    // Nothing is read ahead of the caller: a slice may be a whole film.
+    { highWaterMark: 0 },
+  );
+}
+
 export async function streamS3Body(
   source: S3ReadSource,
   key: string,
@@ -128,17 +158,22 @@ export async function streamS3Body(
     return result.refusal.statusCode === 412 ? deps.changed() : deps.refused(result.refusal);
   }
   const { response } = result;
-  if (range !== undefined && !isWhole(response, range)) {
+  const body = response.body ?? new Blob([]).stream();
+  if (range === undefined) return body;
+  const asked = `asked bytes ${range[0]}-${range[1]}`;
+  if (!isWhole(response, range)) {
     const [first, last] = answeredRange(response)?.window ?? [];
     // The window was clamped to the object, so a shorter one is another object's by now.
     if (first !== range[0] || last !== range[1]) {
       await discardBody(response);
       const said = response.headers.get('content-range') ?? 'no Content-Range';
-      const asked = `bytes ${range[0]}-${range[1]}`;
-      return deps.unreadable(key, `asked ${asked}, answered ${response.status} with ${said}`);
+      return deps.unreadable(key, `${asked}, answered ${response.status} with ${said}`);
     }
   }
-  return response.body ?? new Blob([]).stream();
+  const expected = range[1] - range[0] + 1;
+  return countedBody(body, expected, (got) =>
+    deps.unreadable(key, `${asked}, and of its ${expected}B the body held ${got}`),
+  );
 }
 
 export interface S3BodyLimit {

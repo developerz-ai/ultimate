@@ -42,6 +42,10 @@
   every later `refresh()` waiting behind it. After 30 s the browser loads the page itself (a form's answer is reported,
   never sent again), and nothing that follows the missing script runs without it. An `async` script
   holds nothing up.
+- `@ultimat3/render`: a page left while its scripts were still loading puts no more of them in the page that took its
+  place, and no longer moves the focus there or tells `ultimate:navigated` a second time.
+- `@ultimat3/render`: a streamed page keeps filling its holes when a link is followed while its scripts still load and
+  the visitor stays on it (a `204`, a download, a modal). Its request was aborted, and the skeletons stood for good.
 - `@ultimat3/ui`: a `BarChart` of values near the largest number there is draws them. The sum was `Infinity`, and every
   bar had no place.
 
@@ -49,5 +53,6 @@
 
 - `@ultimat3/render`: a value in a style object is one declaration. `style={{ color: row.colour }}` over a row holding
   `red;position:fixed;inset:0` wrote all three on the server, where a browser sets none; such a value is now left out.
-  A `;` inside a string, a comment or a `url(data:…)` still belongs to the value. So does an escaped mark (`var(--spacing-2\.5)`);
-  an escape of a letter or a digit outside a string (`\31 23`) is left out, for it can spell `url`.
+  A `;` inside a string, a comment, a bracket or a `url(data:…)` still belongs to the value, and so does an escaped
+  mark (`var(--spacing-2\.5)`). Left out as well: an escape of a letter or a digit outside a string (`\31 23`), for it
+  can spell `url`, and a `{ … }` block, but in a custom property (`--theme: { color: red; }`), where it is a value.

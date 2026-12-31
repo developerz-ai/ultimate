@@ -9,7 +9,7 @@ import type { ScrapePage } from './page';
 
 export interface RecoveryAttempt {
   readonly scrape: string;
-  readonly page: ScrapePage;
+  readonly page: Required<ScrapePage>;
   /**
    * What the body raised, so `unknown`: the same error, its class and code its own. In a run that
    * holds a secret, what it carries is redacted and arrives as data (`safe-failure.ts`).

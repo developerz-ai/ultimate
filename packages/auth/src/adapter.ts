@@ -17,11 +17,9 @@ export interface AuthUser {
   /** Direct grants that bypass roles. Rare; used by break-glass accounts. */
   readonly permissions: readonly string[];
   /**
-   * Capability strings this human may hold, landing on `Actor.scopes` — the field `hasScope()`
-   * reads and `permissions` is not. Without it a user actor's scopes were the hardcoded `[]`, so
-   * a scope-gated human surface (`tenancy:cross`, and every support tool built on one) was
-   * unreachable by any human and could only be reached by minting a `serviceActor`, which throws
-   * the operator's identity away. Empty for almost every account.
+   * Capability strings this human may hold, landing on `Actor.scopes`, the field `hasScope()` reads and
+   * `permissions` is not: what opens a scope-gated human surface (`tenancy:cross`, a support tool built on
+   * one) without a `serviceActor`, which throws the operator's identity away. Empty for almost every account.
    */
   readonly scopes: readonly string[];
   /**
@@ -135,11 +133,11 @@ export interface UserStore {
   replaceMfaSecret(userId: string, expected: string, next: string): Promise<boolean>;
   /**
    * Its rule for the whole second factor, and for an account that has none: write the secret AND the recovery
-   * codes only while the row still holds `expected`, `null` for none, waiting for whoever holds the row, and
-   * END every session of the user, one being stored meanwhile too: it waits, or is seen. `goesOn` carries on: only
-   * while `goesOn.from` is stored and theirs, with `goesOn.to` stored in its place. All of it in ONE atomic step,
-   * or none and `null`: nobody looks again, and a crash in between would leave a session of the password alone live
-   * beside the factor. Optional until the next major: without it its two callers refuse (`X_CONFIG_INVALID`).
+   * codes only while the row still holds `expected`, `null` for none, and END every session of the user. One being
+   * stored at that moment is over with them, by a lock on the account it waits for or a stamp it is read against:
+   * nobody looks again. `goesOn` carries on: only while `goesOn.from` is live and theirs, with `goesOn.to` stored in
+   * its place. All of it in ONE atomic step, or none and `null`. Optional until the next major: without it its two
+   * callers refuse (`X_CONFIG_INVALID`).
    */
   replaceSecondFactor?(
     userId: string,
@@ -334,16 +332,12 @@ export interface ApiKeyPage {
 export interface ApiKeyStore {
   putApiKey(record: AuthApiKeyRecord): Promise<AuthApiKeyRecord>;
   findApiKeyById(id: string): Promise<AuthApiKeyRecord | null>;
-  /**
-   * Every key of one owner, hash included, newest first and ties by id descending. A user's own; for an org,
-   * its own AND those issued to its members for it. Revoked and expired ones too: `listOrgApiKeys` cuts its
-   * page from this where `listApiKeysByOrg` is absent, and a key left out here is one its admin never sees.
-   */
+  /** Every key of one owner, a user or an org, hash included. For a screen: `listOrgApiKeys`. */
   listApiKeys(ownerId: string): Promise<readonly AuthApiKeyRecord[]>;
   /**
    * One page of the keys issued to an org, newest first, ties by id descending (byte order); revoked
    * and expired ones included. Optional, so an adapter written before it still binds:
-   * `listOrgApiKeys` then cuts the page from `listApiKeys(orgId)`, every key read for each page.
+   * `listOrgApiKeys(auth, orgId)` then refuses with `X_NOT_IMPLEMENTED`, naming this method.
    */
   listApiKeysByOrg?(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>>;
   touchApiKey(id: string, at: Date): Promise<void>;
@@ -465,12 +459,9 @@ export interface AuthAdapter
   /** Reported by `Auth.adapter.name` so the driver in use is never a guess. */
   readonly name: string;
   /**
-   * Every session held by every member of one org. It spans two tables — `x_sessions` carries no
-   * `org_id` and deliberately does not gain one, because org membership lives on the user and a
-   * denormalised copy goes stale the moment somebody moves org, which makes the 03:00 sweep miss
-   * exactly the sessions it was run for. So it joins through `x_users`, which is why it sits on
-   * the full adapter rather than on `SessionStore`.
-   */
+   * Every session held by every member of one org. `x_sessions` carries no `org_id`, on purpose: a copy goes
+   * stale the moment somebody moves org, and the 03:00 sweep misses exactly the sessions it was run for. So it
+   * joins through `x_users`, and sits on the full adapter rather than on `SessionStore`. */
   deleteSessionsForOrg(orgId: string): Promise<number>;
   /**
    * Take one user out of one org: `org_id`, roles, permissions and scopes cleared, and every live api

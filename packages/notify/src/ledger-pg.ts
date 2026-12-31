@@ -12,13 +12,6 @@ import { purgeInBatches } from './purge-batches';
 import { ownIdOf, placeApart } from './tenant-key';
 
 /**
- * Whose row it is: the org of the claim that holds it, and `null` once a pod of the release before has
- * claimed it since. That one moves `claim_id` and knows no org, so `tenant_id` alone still named the
- * org whose attempt had failed, and the delivery it then made was sent again by the next pod.
- */
-const OWNER = '(case when tenant_claim_id = claim_id then tenant_id end)';
-
-/**
  * Applied the way `SQL_JOBS_TABLE` and `SQL_IDEMPOTENCY_TABLE` are — by the boot, not by an app
  * migration. `create table if not exists` is a no-op against a database that already has it, so a
  * new column is added by `alter table … add column if not exists` and never by editing the
@@ -48,9 +41,7 @@ create index if not exists x_notify_deliveries_at_idx on x_notify_deliveries (at
 
 alter table x_notify_deliveries add column if not exists claim_id uuid;
 alter table x_notify_deliveries add column if not exists tenant_id text;
-alter table x_notify_deliveries add column if not exists tenant_claim_id uuid;
 alter table x_notify_deliveries add column if not exists own_id uuid;
-alter table x_notify_deliveries add column if not exists orgless boolean not null default false;
 
 create unique index if not exists x_notify_deliveries_own_idx
   on x_notify_deliveries (own_id) where own_id is not null;
@@ -73,44 +64,39 @@ const PLAIN =
  *
  * `$7` is the job's clock minus the reclaim window, the rule `purgeExpired` states: `at` was written
  * by whichever process took the delivery, so `now()` here would measure two clocks' offset.
- *
- * `orgless`: a claim that named no org held this delivery before, and kept until it is sent.
  */
 export const SQL_NOTIFY_CLAIM = `
 with plain as (
   insert into x_notify_deliveries
-    (notifier, key, recipient, channel, status, attempts, at, claim_id,
-     tenant_id, tenant_claim_id, own_id)
+    (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, own_id)
   values ($1::text, $2::text, $3::text, $4::text, 'sending', 1, $5::timestamptz, $6::uuid,
-    $8::text, $6::uuid, $10::uuid)
+    $8::text, $10::uuid)
   on conflict do nothing
-  returning orgless
+  returning attempts
 ), again as (
   update x_notify_deliveries
   set status = 'sending', attempts = attempts + 1, at = $5, claim_id = $6,
-      tenant_id = coalesce(${OWNER}, $8), tenant_claim_id = $6, own_id = coalesce($10, own_id),
-      orgless = orgless or ${OWNER} is null
+      tenant_id = coalesce(tenant_id, $8), own_id = coalesce($10, own_id)
   where not exists (select 1 from plain)
     and status <> 'sent' and (status <> 'sending' or at < $7::timestamptz)
-    and (own_id = $10 or (${PLAIN} and (${OWNER} is null or $8 is null)
+    and (own_id = $10 or (${PLAIN} and (tenant_id is null or $8 is null)
       and not exists (select 1 from x_notify_deliveries kept where kept.own_id = $10)))
-  returning orgless
+  returning attempts
 ), apart as (
   insert into x_notify_deliveries
-    (notifier, key, recipient, channel, status, attempts, at, claim_id,
-     tenant_id, tenant_claim_id, own_id)
+    (notifier, key, recipient, channel, status, attempts, at, claim_id, tenant_id, own_id)
   select $1::text, '', $3::text, $9::text, 'sending', 1, $5::timestamptz, $6::uuid,
-    $8::text, $6::uuid, $10::uuid
+    $8::text, $10::uuid
   where not exists (select 1 from plain) and not exists (select 1 from again)
-    and exists (select 1 from x_notify_deliveries where ${PLAIN} and ${OWNER} <> $8)
+    and exists (select 1 from x_notify_deliveries where ${PLAIN} and tenant_id <> $8)
   on conflict do nothing
-  returning orgless
+  returning attempts
 )
-select orgless from plain
+select attempts from plain
 union all
-select orgless from again
+select attempts from again
 union all
-select orgless from apart
+select attempts from apart
 `;
 
 /**
@@ -129,15 +115,15 @@ const MAX_LOOKS = 4;
 export const SQL_NOTIFY_SETTLE = `
 update x_notify_deliveries set status = $5, at = $6
 where claim_id = $7::uuid and status = 'sending'
-  and (own_id = $9::uuid or (${PLAIN} and (${OWNER} is null or $8::text is null)))
+  and (own_id = $9::uuid or (${PLAIN} and (tenant_id is null or $8::text is null)))
 returning key
 `;
 
 /** The org's own row, wherever it is, before one at the plain place that no org is known of. */
 export const SQL_NOTIFY_FIND = `
-select notifier, key, recipient, channel, status, attempts, at, ${OWNER} as tenant_id
+select notifier, key, recipient, channel, status, attempts, at, tenant_id
 from x_notify_deliveries
-where own_id = $6::uuid or (${PLAIN} and (${OWNER} is null or $5::text is null))
+where own_id = $6::uuid or (${PLAIN} and (tenant_id is null or $5::text is null))
 order by coalesce(own_id = $6::uuid, false) desc
 limit 1
 `;
@@ -150,7 +136,7 @@ interface DeliveryRow {
   readonly status: string;
   readonly attempts: number;
   readonly at: Date | string;
-  /** `OWNER`: whose it is, where that is known. */
+  /** Whose it is; null on a row 33.4 wrote. */
   readonly tenant_id?: string | null;
 }
 
@@ -260,8 +246,8 @@ export function postgresDeliveryLedger(
       const own = [tenant ?? null, apart, ownOf(claim)];
       const values = [...argsOf(claim), at, claimId, reclaimBefore, ...own];
       for (let look = 0; look < MAX_LOOKS; look += 1) {
-        const [taken] = await executor.query<{ orgless: boolean }>(SQL_NOTIFY_CLAIM, values);
-        if (taken !== undefined) return { outcome: 'owned', claimId, orgless: taken.orgless };
+        const taken = await executor.query<{ attempts: number }>(SQL_NOTIFY_CLAIM, values);
+        if (taken.length > 0) return { outcome: 'owned', claimId };
         // Two statements, and safe as two: `sent` never moves, and any other answer only retries.
         const found = await find(claim);
         if (found?.status === 'sent') return { outcome: 'sent' };

@@ -1,7 +1,7 @@
 // Every order of two attempts, by pods of 33.4 and of this release, for two orgs that answer one key,
-// over a real ledger and an SMS provider that dedupes: who is told nothing, and who is told twice. The
-// orders that cannot be saved are listed with their reason; one more, and a rule here got worse. Skips
-// unless `TEST_DATABASE_URL` is set.
+// over a real ledger and an SMS provider that dedupes: who is told nothing, and who is told twice. What a
+// deploy costs is listed, with its reason; one order more, and a rule here got worse. Skips unless
+// `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
@@ -44,20 +44,16 @@ const said = (order: readonly Attempt[]): string =>
 const pairs = (first: readonly Attempt[], then: readonly Attempt[]): readonly string[] =>
   first.flatMap((one) => then.map((two) => said([one, two])));
 
+/** Every one is lost on 33.4 alone too: it knows one row a key, whoever's it is, and one key at the provider. */
 const LOST = [
   // A row 33.4 settled names no org, and is taken for whoever asks next.
   ...pairs(each('old', 'a', ['sent']), [...each('old', 'b'), ...each('new', 'b')]),
-  // 33.4 knows one row a key, whoever's it is, and one key at the provider.
   ...pairs(each('new', 'a', ['sent']), each('old', 'b')),
-  ...pairs(each('old', 'a', ['died', 'lost']), each('old', 'b', ['sent'])),
+  // Two runs that 33.4 began keep to its key, which is one for both.
+  ...pairs(each('old', 'a', ['died', 'lost']), each('old', 'b')),
 ];
-const TWICE = [
-  // The second org takes over the first's row, and the first one's retry goes apart, under its own key.
-  ...pairs(each('old', 'a', ['died', 'lost']), each('new', 'b')),
-  // First tried on a new pod, under a key with the org in it: 33.4 knows none.
-  ...pairs(each('new', 'a', ['died', 'lost']), each('old', 'a')),
-  ...pairs(each('new', 'a', ['died', 'lost']), each('old', 'b', ['died', 'lost'])),
-];
+/** First tried on a new pod, under a key of this release: 33.4 knows none. */
+const TWICE = pairs(each('new', 'a', ['died', 'lost']), each('old', 'a'));
 
 const recipients = [{ id: 'ana', to: '+4915112345678' }];
 const payloadOf = (orgId: Org) => ({ params: { orgId }, recipients });
@@ -198,7 +194,7 @@ describe.skipIf(!hasPostgres)('live · postgres · an SMS while pods of 33.4 sti
     return texts;
   };
 
-  test('no order loses or repeats a text but those that no key can save', async () => {
+  test('a deploy loses no text but what 33.4 loses, and repeats one first tried on a new pod', async () => {
     const found = { lost: [] as string[], twice: [] as string[] };
     for (const one of [...each('old', 'a'), ...each('new', 'a')]) {
       for (const two of (['old', 'new'] as const).flatMap((pod) =>
@@ -213,7 +209,7 @@ describe.skipIf(!hasPostgres)('live · postgres · an SMS while pods of 33.4 sti
     }
     expect(found.lost.toSorted()).toEqual(LOST.toSorted());
     expect(found.twice.toSorted()).toEqual(TWICE.toSorted());
-    // Pods of this release alone save every order.
+    // Pods of this release alone lose and repeat nothing.
     expect([...LOST, ...TWICE].filter((order) => !order.includes('old'))).toEqual([]);
   }, 60_000);
 });

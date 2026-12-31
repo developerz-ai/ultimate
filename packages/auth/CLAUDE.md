@@ -139,18 +139,17 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`listUsersByOrg` orders by byte**: `collate "C"` in Postgres, a code-point compare in memory —
   never `localeCompare`, never UTF-16 `<` (`list-users-order.live.test.ts`, on an `en_US` db).
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
-  `getSessionWithUser`, `findUsersByIds`, `findVerification`, `listApiKeysByOrg`, `replacePasswordHash`
+  `getSessionWithUser`, `findUsersByIds`, `findVerification`, `replacePasswordHash`
   and `removeFromOrg`, with fallbacks; `listSessionsCreatedBefore` (without it no `ended` is announced);
-  `replaceSecondFactor` and `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
+  `replaceSecondFactor`, `listApiKeysByOrg`, `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
   selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
   matched, and refuses one in another org than the key (`memberOf`: an app's own membership table, only
   `true` is yes); `disableUser` and `removeFromOrg` revoke their keys. `grantsOf` gets the key's org. †
-- **A sign-in writes its session, then reads the account; a password change or a disable writes the
-  account, then sweeps.** Each AFTER its COMMIT (`after-commit.ts`: again on the outermost): one
-  sees the other. No lock. An enrolment holds the account `for update` and ends them IN its write (`swapSecondFactor`).
-  A challenge seals the hash digest.
+- **A new password, a disable and an authenticator end the sessions IN their write** (`endingSessions`): it raises
+  `x_users.session_epoch`, and a session stamped behind it is none to any reader. No lock, no sweep. An app's
+  adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †

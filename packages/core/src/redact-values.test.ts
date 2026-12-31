@@ -1,6 +1,6 @@
 // Single responsibility: pins `redactValues()` — what it refuses at registration, and that a
 // registered pattern's match survives in no sink: the log line's message and fields, the monitor
-// envelope's exception, extras and meta. Every pattern here matches only its own probe prefix, so a
+// envelope's exception, extras and meta. Each matcher is scoped to its own text or path, so a
 // matcher this file registers (process-wide, append-only, like `redactKeys`) rewrites no other test.
 
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -8,7 +8,7 @@ import { frozenClock } from './clock';
 import { configureErrorReporting, errorReport, resetErrorReporting } from './error-reporter';
 import { sentryEnvelope } from './error-reporter-sentry';
 import { UltimateError } from './errors';
-import { redactValues, structuredLogger } from './logger';
+import { REDACTED, redactValues, structuredLogger } from './logger';
 import { RedactPatternUnsafeError, redactedValue } from './redact-values';
 
 afterEach(() => {
@@ -83,6 +83,177 @@ describe('redactValues · registration screen', () => {
 });
 
 describe('redactValues · the sinks', () => {
+  test('rendered dates in fields and error metadata retain their selector paths', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    redactValues([
+      {
+        pattern: /^2040-02-03T04:05:06\.000Z$/g,
+        replace: '[date]',
+        when: (_text, path) =>
+          (path.length === 1 && path[0] === 'rvdate') ||
+          (path.length === 4 &&
+            path[0] === 'rvdateError' &&
+            path[1] === 'meta' &&
+            path[2] === 'dates' &&
+            path[3] === 0),
+      },
+    ]);
+    const date = new Date('2040-02-03T04:05:06Z');
+    log.error('failed', {
+      rvdate: date,
+      rvdateKept: date,
+      rvdateError: new UltimateError({
+        code: 'X_ENVELOPE_FIXTURE',
+        cause: 'fixture failed',
+        fix: 'retry',
+        meta: { dates: [date, date] },
+      }),
+    });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      rvdate: '[date]',
+      rvdateKept: date.toISOString(),
+      rvdateError: { meta: { dates: ['[date]', date.toISOString()] } },
+    });
+  });
+
+  test('a numeric code is masked without hiding an identical numeric id', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    const early = log.child({ verification: { code: 123456 } });
+    redactValues([
+      {
+        pattern: /^123456$/g,
+        replace: '[code]',
+        when: (text: string, path: readonly (string | number)[]) =>
+          text === '123456' &&
+          path.length === 2 &&
+          path[0] === 'verification' &&
+          path[1] === 'code',
+      },
+    ]);
+    early.info('verified', { record: { id: 123456 } });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      verification: { code: '[code]' },
+      record: { id: 123456 },
+    });
+  });
+
+  test('selectors distinguish literal keys, array indices and standalone text', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    redactValues([
+      {
+        pattern: /rvpath_probe/g,
+        replace: '[literal]',
+        when: (text: string, path: readonly (string | number)[]) =>
+          text === 'rvpath_probe' &&
+          path.length === 3 &&
+          path[0] === 'rvpath.items' &&
+          path[1] === 1 &&
+          path[2] === 'label',
+      },
+      {
+        pattern: /rvpath_probe/g,
+        replace: '[message]',
+        when: (_text: string, path: readonly (string | number)[]) => path.length === 0,
+      },
+    ]);
+    const items = [{ label: 'rvpath_probe' }, { label: 'rvpath_probe' }];
+    log.info('rvpath_probe', { 'rvpath.items': items, rvpath: { items } });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      msg: '[message]',
+      'rvpath.items': [{ label: 'rvpath_probe' }, { label: '[literal]' }],
+      rvpath: { items },
+    });
+  });
+
+  test('error projections keep their paths and key masking precedes value selectors', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    const visited: (readonly (string | number)[])[] = [];
+    let passwordReads = 0;
+    redactValues([
+      {
+        pattern: /rverror_probe/g,
+        replace: '[detail]',
+        when: (text: string, path: readonly (string | number)[]) => {
+          if (path[0] === 'rvplain' || path[0] === 'rvcoded' || path[0] === 'rvguard') {
+            if (text === 'rverror_probe' || text === REDACTED) visited.push(path);
+          }
+          return (
+            (path.length === 2 && path[0] === 'rvplain' && path[1] === 'message') ||
+            (path.length === 3 &&
+              path[0] === 'rvcoded' &&
+              path[1] === 'meta' &&
+              path[2] === 'label')
+          );
+        },
+      },
+    ]);
+    log.error('failed', {
+      rvplain: new Error('rverror_probe'),
+      rvcoded: new UltimateError({
+        code: 'X_ENVELOPE_FIXTURE',
+        cause: 'fixture failed',
+        fix: 'retry',
+        meta: { label: 'rverror_probe', password: 'rverror_probe' },
+      }),
+      rvguard: {
+        get password() {
+          passwordReads += 1;
+          return 'rverror_probe';
+        },
+      },
+    });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      rvplain: { message: '[detail]' },
+      rvcoded: { meta: { label: '[detail]', password: REDACTED } },
+      rvguard: { password: REDACTED },
+    });
+    expect(visited).toEqual([
+      ['rvplain', 'message'],
+      ['rvcoded', 'meta', 'label'],
+    ]);
+    expect(passwordReads).toBe(0);
+  });
+
+  test('selectors see the original text while replacements run in registration order', () => {
+    redactValues([
+      { pattern: /rvorder_before/g, replace: 'rvorder_middle' },
+      {
+        pattern: /(rvorder)_middle/g,
+        replace: '$1_after',
+        when: (text) => text === 'rvorder_before',
+      },
+    ]);
+    expect(redactedValue('rvorder_before')).toBe('rvorder_after');
+  });
+
+  test('a throwing selector still applies its pattern without aborting the log', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    let calls = 0;
+    redactValues([
+      {
+        pattern: /rvthrow_probe/g,
+        replace: '[hidden]',
+        when: (text: string) => {
+          if (text !== 'rvthrow_probe') return false;
+          calls += 1;
+          throw new UltimateError({
+            code: 'X_ENVELOPE_FIXTURE',
+            cause: 'selector fixture',
+            fix: 'retry',
+          });
+        },
+      },
+    ]);
+    log.info('rvthrow_probe', { note: 'rvthrow_probe' });
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({ msg: '[hidden]', note: '[hidden]' });
+    expect(calls).toBe(2);
+  });
+
   test('a log line: message, nested fields, an Error, and a child bound BEFORE registration', () => {
     const lines: string[] = [];
     const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
@@ -117,6 +288,17 @@ describe('redactValues · the sinks', () => {
 
   test('the monitor envelope: exception value, fix, extras and meta', () => {
     redactValues([{ pattern: /rvsentry_[a-f0-9]{8}/g, replace: '[acct]' }]);
+    redactValues([
+      {
+        pattern: /^234567$/g,
+        replace: '[code]',
+        when: (text, path) =>
+          text === '234567' &&
+          path.length === 2 &&
+          path[0] === 'verification' &&
+          path[1] === 'code',
+      },
+    ]);
     configureErrorReporting({ clock: frozenClock(new Date('2026-11-14T00:00:00Z')) });
     const built = errorReport(
       new UltimateError({
@@ -125,7 +307,16 @@ describe('redactValues · the sinks', () => {
         fix: 'unlock rvsentry_0011aabb in the billing console, then retry the charge',
         meta: { deep: { id: 'rvsentry_22334455' } },
       }),
-      { source: 'http', scope: { extra: { note: ['rvsentry_66778899'] } } },
+      {
+        source: 'http',
+        scope: {
+          extra: {
+            note: ['rvsentry_66778899'],
+            verification: { code: 234567 },
+            record: { id: 234567 },
+          },
+        },
+      },
     );
     const payload = sentryEnvelope(built, {
       dsn: 'https://k@h.example/1',
@@ -133,6 +324,9 @@ describe('redactValues · the sinks', () => {
     });
     expect(payload).not.toMatch(/rvsentry_[a-f0-9]{8}/);
     expect(payload).toContain('account [acct] refused');
+    expect(JSON.parse(payload.split('\n')[2] ?? '')).toMatchObject({
+      extra: { verification: { code: '[code]' }, record: { id: 234567 } },
+    });
   });
 });
 
@@ -182,5 +376,24 @@ describe('redactValues · property', () => {
         if (shape.test(text)) expect.unreachable(`run ${run} leaked: ${text}`);
       }
     }
+  });
+});
+
+test('a bigint is matched by its digits, in an error’s meta too', () => {
+  redactValues([{ pattern: /^777000\d{4}$/g, replace: '[acct]' }]);
+  const lines: Record<string, unknown>[] = [];
+  const logger = structuredLogger({ writer: (line) => lines.push(JSON.parse(line)) });
+  const error = new RedactPatternUnsafeError({
+    cause: 'a fixture',
+    fix: 'none',
+    meta: { account: 7770001234n, kept: 12n, user: { password: 'hunter2', id: 7770001234n } },
+  });
+  logger.info('x', { account: 7770001234n, kept: 12n, error });
+  expect(lines[0]).toMatchObject({
+    account: '[acct]',
+    kept: '12n',
+    error: {
+      meta: { account: '[acct]', kept: '12n', user: { password: '[redacted]', id: '[acct]' } },
+    },
   });
 });

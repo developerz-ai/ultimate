@@ -64,7 +64,7 @@ org in the `key`.
 | Store | Default | Postgres |
 |---|---|---|
 | `ledger` — the delivery claim | in-memory (one process is genuinely deduped) | `postgresDeliveryLedger({ executor, windowMs })` — `windowMs` never shorter than your idempotency window |
-| `preferences` — the gate | allow all | yours: **the gate ships, what it reads never does** — your taxonomy, your quiet hours. One method, `allowsMany({ recipients, notifier, channel, event, ctx })`, asked once per chunk of at most `NOTIFY_CHUNK_SIZE` (500) recipients per channel: answer the ids that may be reached. An omitted id is suppressed on that channel only. When a digest window closes it is asked once for each event held in it, with that `event` and the `ctx` of its org, as `if` and `unless` are |
+| `preferences` — the gate | allow all | yours: **the gate ships, what it reads never does** — your taxonomy, your quiet hours. One method, `allowsMany({ recipients, notifier, channel, event, ctx })`, asked once per chunk of at most `NOTIFY_CHUNK_SIZE` (500) recipients per channel: answer the ids that may be reached. An omitted id is suppressed on that channel only. When a digest window closes it is asked once for each event held in it, with that `event` and the `ctx` of its org, as `if` and `unless` are. `ctx.actor` is the worker's, never whoever caused the event: put their id in the `params` |
 | `inbox` | none — `X_NOTIFY_STORE_MISSING` | `postgresInboxStore({ executor })` |
 | `digest` | none — `X_NOTIFY_STORE_MISSING` | `postgresDigestStore({ executor })` — one window per slot across replicas; `memoryDigestStore()` for one process |
 
@@ -122,7 +122,7 @@ export const loginCodeSms = smsChannel<{ code: string }>({
 | prove yours | `behavesLike(smsTransportConformance, () => yours)`; a transport calls `assertSmsNumber(to)` first, and the suite checks it does |
 | the body | the catalog key, rendered in `recipient.locale`, else the app's fallback |
 | the number | `numberOf(recipient)`, default `recipient.to`, E.164. Not E.164 → `X_NOTIFY_SMS_NUMBER_INVALID` (terminal; the number is never in the cause). None → skipped, logged `notify.address_missing` |
-| retries | `smsIdempotencyKey(notifier, key, channel, recipient, tenant?)` is the same on every attempt by pods of 33.5 or newer (a pod of 33.4 puts no org in it, so a text first tried on a new pod and again on an old one goes out twice); `tenant` is the org of the event the text is rendered from: the run's own, and in a digest the newest event's |
+| retries | `smsIdempotencyKey(notifier, dedupeKey, channel, recipient)` is the same on every attempt; `dedupeKey` is the event's key and org, or the digest's window. A channel of your own finds it beside `event` |
 
 ## Push
 

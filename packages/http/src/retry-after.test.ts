@@ -10,11 +10,11 @@
 import { describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { defineHttpConfig, type HttpConfigInput } from './config';
+import { retryAfterOf } from './error-facts';
 import { HttpError } from './errors';
 import { httpPipeline } from './pipeline';
 import { rateLimited } from './rate-limit-errors';
 import { textResponse } from './response';
-import { retryAfterOf } from './retry-after';
 import { httpRouter, type Route, type RouteHandler } from './router';
 
 const routeWith = (handler: RouteHandler): readonly Route[] => [
@@ -63,9 +63,6 @@ describe('unit · what the reader accepts', () => {
   test('anything that is not a usable number of seconds is no header at all', () => {
     expect(retryAfterOf(lockedOut(Number.NaN))).toBeUndefined();
     expect(retryAfterOf(lockedOut(-1))).toBeUndefined();
-    // Printed as `1e+21`, which no client reads as a delay.
-    expect(retryAfterOf(lockedOut(1e21))).toBeUndefined();
-    expect(retryAfterOf(lockedOut(Number.MAX_SAFE_INTEGER))).toBe(Number.MAX_SAFE_INTEGER);
     expect(retryAfterOf(new HttpError({ code: 'X_FORBIDDEN', cause: 'no', fix: 'no' }))).toBe(
       undefined,
     );

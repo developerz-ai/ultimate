@@ -1,13 +1,12 @@
 ### Highlights
 
 - **A refusal you mean is no longer an error.** Throw `routineRefusal(error)` where your app answers 503 with a delay,
-  because a breaker is open for example: the line is `warn`, the error monitor is not told, and the same
-  `Idempotency-Key` sent again after `Retry-After` runs.
+  because a breaker is open for example: the line is `warn`.
   [A refusal on purpose](https://github.com/developerz-ai/ultimate/wiki/Actions#a-refusal-on-purpose-routinerefusal)
 
 ### Added
 
-- `@ultimat3/http`: exports `routineRefusal`, `isRefusedForNow` and `errorLogLevel`. A 503 that carries
+- `@ultimat3/http`: exports `routineRefusal` and `errorLogLevel`. A 503 that carries
   `meta.retryAfterSeconds` and is marked with the first is logged at `warn` and counted in `http_refusals_total`. Every
   other 5xx stays an `error` line and a monitor event.
 
@@ -23,7 +22,7 @@
   A client that waited as it was told, with the same key, was answered the old 503 for 24 hours.
 - `@ultimat3/cache`: with several servers over one Redis, a cached query that asks another cached one no longer keeps the
   old rows when it is filled while a write is clearing the inner entry. An entry that a bust has begun to clear is a miss
-  from that moment, whatever tags the read names, at no extra round trip where it names the entry's own.
+  from that moment, also when the server that was clearing it died on the way.
   [Caching](https://github.com/developerz-ai/ultimate/wiki/Caching-And-Invalidation)
 - `@ultimat3/cache`: a value whose fill lost the race with a write is not picked up by another server in the moment before
   it is withdrawn. That server kept it in its own memory for the whole `ttlMs`.

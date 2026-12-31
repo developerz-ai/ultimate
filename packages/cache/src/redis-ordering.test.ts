@@ -18,6 +18,7 @@ import {
   tierFor,
 } from './redis-fake-fixture';
 import { tag } from './tags';
+import { cacheStack } from './tiers';
 
 // Both halves of the shared tier's write and both halves of its bust are ORDERED, and the order
 // is only visible on the wire. Each test here pins one interleaving that a report of `errors: []`
@@ -30,8 +31,10 @@ describe('a bust racing a write, on the wire', () => {
     const client = fakeRedis();
     await tierFor(client).set('feed', 'v', { ttlMs: 60_000, tags: [tag('post', '1')] });
 
-    const wire = client.sent.map((entry) => entry[0]);
-    expect(wire.indexOf('SET')).toBeGreaterThan(wire.lastIndexOf('ZADD'));
+    const wire = client.sent.map(([command, key]) => `${String(command)} ${String(key)}`);
+    const joined = wire.findLastIndex((entry) => entry.startsWith('ZADD'));
+    expect(joined).toBeGreaterThan(-1);
+    expect(wire.indexOf('SET x:c:feed')).toBeGreaterThan(joined);
   });
 
   test('a bust that landed mid-write takes the value with it, rather than orphaning it', async () => {
@@ -218,6 +221,48 @@ describe('invalidation is slot-local on Redis Cluster', () => {
       'user',
       'team',
     ]);
+  });
+
+  // A command a generation was four thousand at once for ten readers of a thousand tags: each of them
+  // past its deadline parks the value path.
+  test('the generations of an entity are one command, however many tags an entry has', async () => {
+    const client = fakeRedis();
+    const asked: string[][] = [];
+    const counted: RedisLike = {
+      ...client,
+      get: (key) => {
+        asked.push(['GET', key]);
+        return client.get(key);
+      },
+      send: (command, args) => {
+        asked.push([command, ...args]);
+        return client.send(command, args);
+      },
+    };
+    const rows = Array.from({ length: 50 }, (_, i) => tag('post', String(i)));
+    const read = () =>
+      cacheStack([tierFor(counted)]).read('feed', async () => 'rows', {
+        tags: [...rows, tag('user')],
+      });
+    const generations = (command: string) =>
+      asked.filter((sent) => sent[0] === command && keysOf(sent).some((key) => /:g:/.test(key)));
+
+    // A miss, the sample and what it began, and the verdict; then the lease of all of them.
+    await read();
+    expect(generations('MGET')).toHaveLength(2 + 4 + 2);
+    expect(generations('EVAL')).toHaveLength(2);
+    asked.length = 0;
+    await read();
+    expect(asked.map(([command]) => command).sort()).toEqual(['GET', 'MGET', 'MGET', 'PTTL']);
+    for (const sent of asked) expect(keysOf(sent)).toHaveLength(1);
+
+    // Its rows are compared once something of the entity was busted, and it is a hit all the same.
+    await tierFor(client).invalidateTags([tag('post', 'another')]);
+    asked.length = 0;
+    await read();
+    expect(generations('MGET').map((sent) => keysOf(sent).length)).toEqual([1, 1, 51]);
+    expect(generations('SET')).toEqual([]);
+    for (const sent of asked) expect(new Set(keysOf(sent).map(slotTokenOf)).size).toBe(1);
   });
 
   test("a row tag's two buckets share one slot", async () => {

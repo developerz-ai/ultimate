@@ -8,7 +8,6 @@ import type { JobRunArgs, StepApi } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { fakeBrowser } from './driver-fake';
 import { authFailed, browserUnreachable, scrapeTimeout } from './error-throws';
-import type { FailureLevels } from './failure-level';
 import { failureLevel, wasStopped } from './failure-level';
 import type { ScrapeDefinition } from './scrape';
 import { runScrape } from './scrape-run';
@@ -36,7 +35,7 @@ describe('unit · the level of a failure', () => {
   });
 
   test('a code gets its row, and anything else is error', () => {
-    const levels: FailureLevels = { X_SCRAPE_AUTH_FAILED: 'warn' };
+    const levels = { X_SCRAPE_AUTH_FAILED: 'warn' } as const;
     expect(failureLevel(authFailed('orders', 'form'), undefined, levels)).toBe('warn');
     expect(failureLevel(scrapeTimeout('goto', 1), undefined, levels)).toBe('error');
     expect(failureLevel(new TypeError('x'), undefined, levels)).toBe('error');
@@ -104,7 +103,7 @@ describe('unit · one failed attempt is one scrape line', () => {
       validate: () => Promise.resolve(false),
     };
     expect(
-      loud(await run({ auth: login, failureLevels: { X_SCRAPE_AUTH_FAILED: 'warn' } })),
+      loud(await run({ auth: login, failureLogLevels: { X_SCRAPE_AUTH_FAILED: 'warn' } })),
     ).toEqual([['warn', 'scrape.failed', 'X_SCRAPE_AUTH_FAILED', 'auth']]);
   });
 

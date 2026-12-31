@@ -38,7 +38,8 @@ export interface PlannedEnqueueOptions extends EnqueueManyOptions {
   readonly planned?: (requests: readonly EnqueueRequest[]) => Promise<readonly EnqueueRequest[]>;
 }
 
-function chunked<T>(rows: readonly T[]): readonly (readonly T[])[] {
+/** `rows`, a statement's worth at a time. */
+export function chunked<T>(rows: readonly T[]): readonly (readonly T[])[] {
   const out: T[][] = [];
   for (let at = 0; at < rows.length; at += ENQUEUE_CHUNK) {
     out.push(rows.slice(at, at + ENQUEUE_CHUNK));

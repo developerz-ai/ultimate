@@ -20,7 +20,7 @@ export interface NatsTransportOptions {
   readonly maxReconnectAttempts?: number;
   readonly backoff?: ReconnectBackoff;
   readonly clock?: Clock;
-  /** Presence TTL: the bucket keeps a key this long, if this NATS user may raise an older one's limit. */
+  /** Presence TTL, only as the floor for the bucket's whole-stream age limit. */
   readonly presenceTtlMs?: number;
   /** A failing subscriber, or a connection lost in the background, must not break the process. */
   readonly onError?: (error: unknown, subject: string) => void;

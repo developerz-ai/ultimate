@@ -8,7 +8,7 @@
 
 import { pageOf } from '@ultimat3/core';
 import type { AggregateFn } from './aggregate';
-import type { MeasureMap } from './measures';
+import type { AskedMeasures } from './measures';
 import { isGroup, orMembers } from './predicate-node';
 import type { FilteredWriteOptions, FindManyArgs, Repo, UpsertArgs } from './repo';
 import type { SealedField, SealedSource, SealKeys } from './sealed';
@@ -309,7 +309,7 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
     };
   }
   // Every measure's column and every column its filter names is evaluated over ciphertext.
-  const measured = (measures: MeasureMap): readonly string[] =>
+  const measured = (measures: AskedMeasures): readonly string[] =>
     Object.values(measures).flatMap((measure) => [
       ...(measure.column === undefined ? [] : [measure.column]),
       ...(measure.where ?? []).map((one) => one.column),

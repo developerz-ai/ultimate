@@ -2,7 +2,8 @@
 // turn, a killed one holds nothing, and a wait that runs out names who has it.
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs'; // why: exercise an in-place write in the same turn.
+// why: Bun changes no file mode, and an in-place write is exercised in the same turn.
+import { chmodSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises'; // why: `Bun.file().delete()` reports a missing file as a throw.
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
@@ -109,6 +110,22 @@ console.log(kept.pid)`,
       expect(order).toEqual(['second', 'first again']);
     },
     TIMEOUT_MS,
+  );
+
+  // Root's in a container over the folder, 0644: opened with no lock, two had one database open.
+  test.skipIf(process.getuid?.() === 0)(
+    'lock files only their owner may write are the same lock',
+    async () => {
+      const dir = dataDir();
+      const first = await holdDataDir(dir);
+      for (const suffix of ['.lock', '.next']) chmodSync(`${dir}${suffix}`, 0o444);
+      expect((await refusalOf(holdDataDir(dir, undefined, 0))).code).toBe('X_DB_LOCK_TIMEOUT');
+      expect(await dataDirWanted(dir)).toBe(false);
+      first.release();
+      const second = await holdDataDir(dir, undefined, 0);
+      expect((await refusalOf(holdDataDir(dir, undefined, 0))).code).toBe('X_DB_LOCK_TIMEOUT');
+      second.release();
+    },
   );
 
   test('a holder sees a waiter, and only while one waits', async () => {

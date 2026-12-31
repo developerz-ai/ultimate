@@ -180,6 +180,27 @@ Two that fit are both applied, and the stricter answer stands: an object that ma
 | Searching the trail | `As of 2026-11`. `/admin/audit` is one native GET form: `?entity=` `?actor=` `?outcome=allowed\|denied\|failed` `?since=` `?until=` (ISO-8601 with an offset or `Z`, `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, read as the UTC its label says; `until` exclusive). A store (`AuditQuery`) takes only the first two: a zoneless time is refused `?changes=1` `?before=<at>~<id>`. The older link carries the filters. Any other parameter — `?org=` included, the tenant is the actor's — or an unreadable value is a 400, `X_ADMIN_FILTER_INVALID`, never the unfiltered trail. `auditHref(path, request)` builds a link to a filtered trail. An entry links to its row when the resource is mounted and the actor may open it. No CSV: an `AdminCustomPage` with `exportRows()` composes one |
 | A copy elsewhere | `memoryAuditLog({ sinks })` / `postgresAuditLog({ sinks })` — each `AuditSink` (`@ultimat3/core/adapter`'s, the one audit port since 31.0.0) gets a copy of every entry; a sink is write-only and never read back |
 
+### Retention
+
+As of 2026-12, `x_admin_audit` is kept indefinitely unless the app sets an
+[admin retention window](Configuration#admin). To keep human history indefinitely while
+expiring machine activity after 30 days, add `admin: { machineAuditRetentionMs: 2_592_000_000 }`
+to `defineConfig` and leave both other windows unset.
+
+| Actor | Retention class |
+|---|---|
+| User | Human |
+| Agent (including API keys) or service | Machine |
+| Anonymous, missing kind, or legacy row | Unclassified, only the shared window applies |
+
+An impersonated call uses the original actor's kind, not the impersonated identity. The opt-in
+retention target deletes only rows strictly older than the applicable window in `x_admin_audit`
+on the boot database, through hourly `x.purge` or the fallback sweep when workers or schedulers
+are absent. Enabling retention builds its class-and-age index before installing the target;
+an upgrade without retention does not build it.
+Custom logs writing to that same table are swept too. `x_audit`, other databases, memory logs,
+custom stores that do not write to `x_admin_audit` on the boot database, and sink copies are untouched.
+
 ## Errors
 
 `As of 2026-11`. `pages: errorGroupsPages({ store, navGroup? })` mounts `/admin/errors` — every error group an `errorGroupsSink` folded, newest-seen first, filterable by status — and `/admin/errors/:fingerprint`, one group's sample. Two `pages:` entries, not a new screen kind: the route table, the nav and the refusal audit are every custom page's.

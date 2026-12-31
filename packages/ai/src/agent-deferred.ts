@@ -6,7 +6,7 @@
 // provider's prompt cache still reads it; only the message answering that turn is new. Nothing here
 // holds state: the handle is the whole wait, so it outlives the process that made it.
 
-import { isUltimateError, logger, renderCauseValue } from '@ultimat3/core';
+import { isJsonObject, isUltimateError, logger, renderCauseValue } from '@ultimat3/core';
 import type {
   AgentContinuation,
   AgentToolContinuation,
@@ -16,7 +16,7 @@ import type {
 import { continued, screenTranscript, sealTranscript, transcriptOf } from './agent-continue';
 import { AgentTranscriptInvalidError, PENDING_META } from './agent-errors';
 import { toolResultTurn } from './agent-transcript';
-import { isDeferredResult } from './deferred-tool';
+import { deferralOf } from './deferred-tool';
 import type { AiContentBlock, AiMessage } from './provider';
 import { RESPOND } from './respond';
 import type { LlmToolCall, LlmToolResult } from './tools';
@@ -26,7 +26,7 @@ export interface AgentParked {
   readonly transcript: AgentTranscript;
   /**
    * The deferred calls, in the order the model made them: `id` is the `toolUseId` an answer names,
-   * `input` the arguments as the model sent them, already accepted by the tool's own `input`.
+   * `input` the arguments as the tool's own `input` parsed them, written as JSON: a date is its text.
    */
   readonly pending: readonly LlmToolCall[];
 }
@@ -51,6 +51,10 @@ export function parkedOf(error: unknown): AgentParked | undefined {
  * "not answered" result and the run ends at its ceiling. None either when an endpoint gave two
  * calls of the turn one id, `answers` (its `respond` calls) included: an answer could not say which
  * it is for, and the rejection a `respond` is stored with would already have answered it.
+ *
+ * Each carries its arguments PARSED, as JSON: whoever approves one reads what the schema made of it,
+ * never a key it dropped. Nothing reads them back: the transcript keeps the model's own, which the
+ * next request replays, and a resume takes an answer by the call's id.
  */
 export function waitingOn(
   requested: readonly LlmToolCall[],
@@ -60,10 +64,24 @@ export function waitingOn(
 ): readonly LlmToolCall[] {
   const calls = [...requested, ...answers];
   if (lastTurn || new Set(calls.map((call) => call.id)).size !== calls.length) return [];
-  return requested.filter((_, index) => {
+  return requested.flatMap((call, index) => {
     const result = results[index];
-    return result !== undefined && isDeferredResult(result);
+    const deferral = result === undefined ? undefined : deferralOf(result);
+    return deferral === undefined ? [] : [{ ...call, input: asJson(deferral.input) ?? call.input }];
   });
+}
+
+/**
+ * `parsed` as the row an app stores, or `undefined` where that is no object or cannot be written (a
+ * bigint). The turn is billed by now: the call then keeps the model's own arguments, and parks.
+ */
+function asJson(parsed: unknown): Record<string, unknown> | undefined {
+  try {
+    const written: unknown = JSON.parse(JSON.stringify(parsed));
+    return isJsonObject(written) ? written : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A resume, screened: the transcript it goes on from and the answers it brought. */

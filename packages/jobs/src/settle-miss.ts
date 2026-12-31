@@ -44,8 +44,9 @@ async function rowWithin(options: SettleMiss, ms: number): Promise<JobRecord | u
  * `jobs.settle.cancelled` at info when the row was cancelled under THIS claim; `jobs.settle.unowned`
  * at warn otherwise. The claim ordinal is the difference: a row whose lease lapsed, went to another
  * worker and was cancelled there reads `cancelled` too, and that attempt did run beside another. A
- * row nobody could read is not assumed cancelled. Never throws: theirs is the verdict. Answers
- * what a cancel left the row as — `cancelled`, or `ready` to undo its steps — and nothing for the rest.
+ * row nobody could read is not assumed cancelled: Redis has no `introspect`, so its attempt counts as what
+ * the body came to. Never throws: theirs is the verdict. Answers what a cancel left the row as —
+ * `cancelled`, or `ready` to undo its steps — and nothing for the rest.
  */
 export async function reportSettleMiss(options: SettleMiss): Promise<JobState | undefined> {
   const { claimed, settling } = options;

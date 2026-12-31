@@ -14,7 +14,7 @@ import type { CacheTier } from './tiers';
 export type FenceVerdict = 'valid' | 'busted' | 'unprovable';
 
 export interface TierFence {
-  /** Asked AFTER the tier's own `set`, never before: see `bumpGenerations` for why. */
+  /** Asked AFTER the tier's own `set`: a bust while the value was on its way is seen then too. */
   verdict(): Promise<FenceVerdict>;
   /** Widen what the fence covers. A tag it never sampled makes it `unprovable`, not valid. */
   cover(scope: FenceScope): void;

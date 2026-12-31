@@ -231,10 +231,15 @@ export function poolListeners(
 
   /**
    * Every session, not the silent ones: one driver holds them on ONE connection, and dials another
-   * only when the last of them has ended.
+   * only when the last of them has ended. A dial still under way is on that connection too, so it is
+   * overtaken like the rest: the session it lands with is ended (`install`), and nobody's.
    */
   async function takeOver(): Promise<void> {
-    const taken = [...held].map((entry) => ({ entry, isMine: claim(entry) }));
+    const taken = [...held].map((entry) => {
+      entry.dial += 1;
+      entry.cancelRetry();
+      return { entry, isMine: claim(entry) };
+    });
     const sessions = taken.flatMap(({ entry }) => entry.session ?? []);
     for (const { entry } of taken) entry.session = undefined;
     await Promise.all(sessions.map(end));

@@ -1,12 +1,9 @@
 // How loud a run's one failure line is. `scrape.failed` was `error` whatever ended the run, so an
 // alert on it paged for a person who pressed stop: 35 of one app's 312 such lines in a day.
 
+import { LOG_LEVELS, type LogLevel } from '@ultimat3/core';
 import { errorCode } from './failures';
-
-export type FailureLevel = 'debug' | 'info' | 'warn' | 'error';
-
-/** By code: `{ X_SCRAPE_AUTH_FAILED: 'warn' }`. A code with no row is `'error'`. */
-export type FailureLevels = Readonly<Record<string, FailureLevel>>;
+import type { ScrapeDefinition } from './scrape';
 
 /**
  * What the run's own signal says when it was STOPPED rather than failed: a cancel, a deploy, a run
@@ -28,12 +25,18 @@ export const wasStopped = (signal: AbortSignal | undefined, thrown: unknown): bo
 export function failureLevel(
   thrown: unknown,
   signal: AbortSignal | undefined,
-  levels: FailureLevels | undefined,
-): FailureLevel {
+  levels: ScrapeDefinition<unknown, unknown>['failureLogLevels'],
+): Exclude<LogLevel, 'silent'> {
   if (wasStopped(signal, thrown)) return 'info';
   const code = errorCode(thrown);
-  // `hasOwn`: the code can come off a plain object that crossed a process.
-  return code !== undefined && levels !== undefined && Object.hasOwn(levels, code)
-    ? (levels[code] ?? 'error')
-    : 'error';
+  if (code === undefined || typeof levels !== 'object' || levels === null) return 'error';
+  try {
+    const configured: unknown = Object.hasOwn(levels, code) ? levels[code] : undefined;
+    // A declaration from JavaScript must not dispatch to a non-emitting logger member.
+    const level = LOG_LEVELS.find((candidate) => candidate === configured);
+    return level === undefined || level === 'silent' ? 'error' : level;
+  } catch {
+    // An unreadable override must not replace the run's failure or skip its accounting.
+    return 'error';
+  }
 }

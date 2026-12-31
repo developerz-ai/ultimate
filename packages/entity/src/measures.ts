@@ -12,16 +12,12 @@ import type { FindManyArgs } from './repo';
 import type { Predicate } from './tenancy';
 import type { AnyColumn } from './types';
 
-/**
- * `count`, `countDistinct`, then the four `aggregate.ts` already defines. A distinct count is a
- * function of its own and not a flag on `count`: a repository that does not know a function refuses
- * it, and one that does not know a flag answers the plain count.
- */
-export type MeasureFn = 'count' | 'countDistinct' | AggregateFn;
+/** `count`, then the four `aggregate.ts` already defines. A sixth is a member there first. */
+export type MeasureFn = 'count' | AggregateFn;
 
 /**
  * One output of `aggregate({ name: measure })`. `count` without a column is `count(*)`; with one it
- * counts that column's non-null values, and `countDistinct` its different ones. `where` narrows THIS measure only — `count(*) filter (where
+ * counts that column's non-null values. `where` narrows THIS measure only — `count(*) filter (where
  * …)` — inside the rows the chain already matched, so tenancy and soft delete still bound it.
  */
 export interface Measure {
@@ -31,6 +27,18 @@ export interface Measure {
 }
 
 export type MeasureMap = Readonly<Record<string, Measure>>;
+
+/**
+ * Every function a chain may ask for. `MeasureFn` is what a repository was written for, an exhaustive
+ * `Record` over it included, so a function that came later stands beside it and never in it: such a
+ * repository is not handed one (`read-aggregates.ts`). A distinct count is a function and no flag on
+ * `count`, which one that does not know it would answer as the plain count.
+ */
+export type AskedFn = MeasureFn | 'countDistinct';
+
+export type AskedMeasures = Readonly<
+  Record<string, Omit<Measure, 'fn'> & { readonly fn: AskedFn }>
+>;
 
 /** `countBy(column, args, { where })`: each group's count of the rows that satisfy `where`. */
 export interface CountByOptions {
@@ -48,7 +56,7 @@ export interface MeasureReads {
  */
 export const MAX_MEASURES = 32;
 
-const FNS: ReadonlySet<unknown> = new Set<MeasureFn>([
+const FNS: ReadonlySet<unknown> = new Set<AskedFn>([
   'count',
   'countDistinct',
   'sum',
@@ -60,14 +68,14 @@ const FNS: ReadonlySet<unknown> = new Set<MeasureFn>([
 /** A measure judged: its name, its function, the column it reads (absent for `count(*)`). */
 export interface PlannedMeasure {
   readonly name: string;
-  readonly fn: MeasureFn;
+  readonly fn: AskedFn;
   readonly property: string | undefined;
   readonly column: AnyColumn | undefined;
   readonly where: readonly Predicate[];
 }
 
 /** Whether a function answers how many: a number, `0` over no rows, never `null` and never a unit. */
-export const isCount = (fn: MeasureFn): fn is 'count' | 'countDistinct' =>
+export const isCount = (fn: AskedFn): fn is 'count' | 'countDistinct' =>
   fn === 'count' || fn === 'countDistinct';
 
 /** The two calls that take measures, judged alike; a refusal names the one that was written. */
@@ -165,7 +173,7 @@ const planOne = <Row>(
       `measure '${name}' is ${shown(measure)}, not { fn, column?, where? }`,
     );
   }
-  const { fn, column, where = [] } = measure as Partial<Measure>;
+  const { fn, column, where = [] } = measure as Partial<AskedMeasures[string]>;
   if (!FNS.has(fn)) {
     throw refused(
       entity,
@@ -202,7 +210,7 @@ const planOne = <Row>(
 /** Every measure judged, in the order the caller wrote them — refused before any row is read. */
 export const planMeasures = <Row>(
   entity: EntityCore<Row>,
-  measures: MeasureMap,
+  measures: AskedMeasures,
   call: MeasureCall = 'aggregate',
 ): readonly PlannedMeasure[] => {
   if (typeof measures !== 'object' || measures === null || Array.isArray(measures)) {

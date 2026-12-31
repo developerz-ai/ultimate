@@ -10,6 +10,8 @@ import {
   lstatSync,
   openSync,
   readdirSync,
+  readFileSync,
+  readlinkSync,
   readSync,
   rmSync,
   writeFileSync,
@@ -27,8 +29,19 @@ const OWNER_FILE = 'ultimate-owner';
 /** A host name and a number: anything longer was not written here. */
 const OWNER_BYTES = 512;
 
-/** Roots already swept by this process: a temp root can hold thousands of names, and one look is enough. */
-const swept = new Set<string>();
+/**
+ * Where a pid means something: this boot of the machine and the PID namespace, behind the host's name.
+ * A container on the host's network has the host's name, and by the name alone each took the other's
+ * live profile for one whose owner is gone. No /proc (macOS, Windows): no namespaces there either.
+ */
+const numberedHere = (): string => {
+  try {
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    return `${hostname()}/${boot}/${readlinkSync('/proc/self/ns/pid')}`;
+  } catch {
+    return hostname();
+  }
+};
 
 const running = (pid: number): boolean => {
   try {
@@ -43,7 +56,7 @@ const running = (pid: number): boolean => {
 /** Or no profile at all: one that names no owner is removed by nobody, ever. */
 export function claimProfile(path: string): void {
   try {
-    writeFileSync(join(path, OWNER_FILE), `${hostname()}\n${String(process.pid)}\n`);
+    writeFileSync(join(path, OWNER_FILE), `${numberedHere()}\n${String(process.pid)}\n`);
   } catch (error) {
     rmSync(path, { recursive: true, force: true });
     throw error;
@@ -68,17 +81,22 @@ function ownerOf(path: string): string {
   }
 }
 
-/** The machine is asked first: two containers on one volume have the same process ids. */
+/** Where it was numbered is asked first: two containers on one volume have the same process ids. */
 function abandoned(path: string): boolean {
   const [host, pid] = ownerOf(path).split('\n');
   const owner = Number(pid);
-  return host === hostname() && Number.isInteger(owner) && owner > 0 && !running(owner);
+  return host === numberedHere() && Number.isInteger(owner) && owner > 0 && !running(owner);
 }
 
-/** Best effort, name by name: a profile that will not go, or that names no owner, is left alone. */
+/**
+ * At every launch: a worker that lives on is the one to remove what a peer left since. Best effort,
+ * name by name: a profile that will not go, or that names no owner, is left alone.
+ *
+ * A limit: only what was numbered here (`numberedHere`). A container killed and restarted on the same
+ * files has a new PID namespace, and a rebooted host a new boot id, so the profiles of before match
+ * nobody and stay, cookies included. Their age says nothing: another container may be using one.
+ */
 export function sweepProfiles(root: string): void {
-  if (swept.has(root)) return;
-  swept.add(root);
   let names: readonly string[];
   try {
     names = readdirSync(root);

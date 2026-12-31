@@ -1,7 +1,15 @@
 // Single responsibility: an org's API keys as its admin reads them — newest first, a page at a time,
 // revoked and expired ones marked rather than missing, and never a hash.
 
-import { CursorInvalidError, decodeCursor, encodeCursor, type Page, pageOf } from '@ultimat3/core';
+import {
+  CursorInvalidError,
+  decodeCursor,
+  encodeCursor,
+  NotImplementedError,
+  type Page,
+  pageOf,
+  renderCauseValue,
+} from '@ultimat3/core';
 import type { ApiKeyListing, ApiKeyPage, AuthApiKeyRecord } from './adapter';
 import { type ApiKeySummary, describeApiKey } from './api-keys';
 import type { Auth } from './auth';
@@ -29,6 +37,14 @@ export interface ListOrgApiKeysOptions {
   readonly limit?: number | undefined;
 }
 
+/** An adapter written before `listApiKeysByOrg`: the member is optional, so it is asked per call. */
+const listingUnsupported = (adapter: string): NotImplementedError =>
+  new NotImplementedError({
+    cause: `the auth adapter ${renderCauseValue(adapter)} has no listApiKeysByOrg method, so an org's api keys cannot be listed`,
+    fix: 'defineAuth({ adapter: postgresAuthAdapter() })   // or memoryAuthAdapter(); an adapter of your own implements listApiKeysByOrg(orgId, { after, limit }), held by authAdapterConformance',
+    meta: { adapter },
+  });
+
 /** Revoked first: a key that was both is one somebody ended. Expired from the instant it names. */
 const statusOf = (key: ApiKeyListing, nowMs: number): ApiKeyStatus => {
   if (key.revokedAt !== null) return 'revoked';
@@ -44,19 +60,18 @@ export async function listOrgApiKeys(
   orgId: string,
   options: ListOrgApiKeysOptions = {},
 ): Promise<Page<OrgApiKey>> {
-  const { adapter } = auth;
+  const list = auth.adapter.listApiKeysByOrg;
+  if (list === undefined) throw listingUnsupported(auth.adapter.name);
   const asked = assertFiniteAuthCount(
     'listOrgApiKeys.limit',
     options.limit ?? DEFAULT_API_KEY_PAGE,
     'a page of that size is no page',
     1,
   );
-  const wanted = { after: options.after ?? null, limit: Math.min(asked, MAX_API_KEY_PAGE) };
-  // An adapter written before `listApiKeysByOrg` answers every key of the org: the page is cut here.
-  const page =
-    adapter.listApiKeysByOrg === undefined
-      ? pageOrgApiKeys(await adapter.listApiKeys(orgId), orgId, wanted)
-      : await adapter.listApiKeysByOrg(orgId, wanted);
+  const page = await list.call(auth.adapter, orgId, {
+    after: options.after ?? null,
+    limit: Math.min(asked, MAX_API_KEY_PAGE),
+  });
   const nowMs = auth.clock.now().getTime();
   // Field by field, never a spread: an adapter that answered whole records still leaks no hash.
   const rows = page.rows.map((key) => ({
@@ -78,7 +93,7 @@ export const apiKeyCursorScope = (orgId: string): string => `x_api_keys:${orgId}
 const newestFirst = (a: AuthApiKeyRecord, b: AuthApiKeyRecord): number =>
   b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
-/** The Postgres adapter's `keyset` over an array: the memory adapter's page, and `listOrgApiKeys`'s fallback. */
+/** The memory adapter's page: the Postgres adapter's `keyset` over an array. */
 export function pageOrgApiKeys(
   records: Iterable<AuthApiKeyRecord>,
   orgId: string,

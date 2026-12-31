@@ -15,12 +15,10 @@ name: deploy-docs-site
 # filters on completion, never on the verdict — and by nothing else: never a push, a pull request
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
-# commit ci judged, publishes only main's tip (`main's tip, and no older commit`, below), and only when
-# a path the site is built from changed since the last run of this workflow that published, whose
-# commit its `run-name` carries (`scripts/lib/ci/deploy-due.ts`); every doubt about that publishes.
+# commit ci judged, and publishes it unless the site already shows a newer one, which the site itself
+# says (`never an older commit over the published one`, below).
 #
-# BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. A ci run that was itself a
-# dispatch publishes whatever changed. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
+# BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
 # #164/#165, actions/cache-poisoning/poisonable-step): a dispatch runs this workflow in the
 # dispatched ref's own context, with that branch's cache scope writable, and the job below checks
 # out a commit and runs its code. Under `workflow_run` alone the commit is one ci judged on main,
@@ -38,20 +36,18 @@ on:
     branches: [main]
 
 # One deployment at a time, whatever started ci, and never cancel one mid-flight: what `build` reads
-# of main holds until `deploy` ends only while no other run publishes beside it.
+# off the site holds until `deploy` ends only while no other run publishes beside it.
 concurrency:
   group: deploy-docs-site
   cancel-in-progress: false
   # Every run waits its turn. By default one may wait and the next to arrive replaces it, so an older
-  # commit's run, or a scheduled one with nothing to do, would drop the tip's.
+  # commit's run, or a scheduled one with nothing to do, would drop the newest commit's.
   queue: max
 
 permissions:
   contents: read
   # Read-only, to read the app gate's verdict on the commit this run publishes.
   checks: read
-  # Read-only: which of this workflow's runs published last (`scripts/lib/ci/last-publish.ts`).
-  actions: read
 
 env:
   # A fetch gone silent is given up on and asked for again; the numbers are explained in `ci.yml`.
@@ -79,33 +75,24 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
-      # Only main's TIP publishes, read here, where no other run of this workflow is under way. ci runs
-      # end in any order, so an older commit's deploy often starts after a newer one published; that
-      # one's pages hold this commit too. It asks nothing of the runs before: what they published is
-      # not needed to know that this commit is the newest there is. A branch's commit is no tip either.
-      # A main that cannot be read fails the run, and nothing is published.
+      # Only a commit ON main publishes: a branch's pages would replace the manual every visitor
+      # reads. `branches: [main]` filters ci's head branch; this reads the commit itself, and fails
+      # closed on an API error.
       # The commit is handed on as a step OUTPUT, never through $GITHUB_ENV: an env-file write in a
       # workflow_run job is code a later step's shell runs (zizmor's github-env).
-      - name: main's tip, and no older commit
-        id: tip
+      - name: on main
+        id: on-main
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          main="$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)"
-          tip=false
-          if [ "$sha" = "$main" ]; then
-            tip=true
-          elif [ "$EVENT" = workflow_dispatch ]; then
-            echo "::error::${sha} is not main's tip, ${main} is — not publishing. Dispatch ci again: gh workflow run ci.yml --ref main"
+          ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${sha}" --jq .ahead_by || echo 1)"
+          if [ "$ahead" != 0 ]; then
+            echo "::error::${sha} is not on main (${ahead} commit(s) main does not have) — not publishing. Dispatch ci from main: gh workflow run ci.yml --ref main"
             exit 1
-          else
-            echo "${sha} is not main's tip: ${main} is, and its own run publishes this commit with it"
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
-          echo "tip=${tip}" >> "$GITHUB_OUTPUT"
 
       # The docs site's own gate on THIS commit — deploy-social-demo.yml's read, for this app's
       # check: success, or every check under the job name skipped beside a green `tested` (a tree
@@ -113,7 +100,7 @@ jobs:
       - name: require the app gate's verdict for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.tip.outputs.sha }}
+          SHA: ${{ steps.on-main.outputs.sha }}
           CHECK: reference-app-verify (dummy/docs-site)
           REUSED_BY: tested
         run: |
@@ -140,44 +127,45 @@ jobs:
           echo "::error::${CHECK} concluded '${conclusion:-no verdict}' for ${SHA} (${REUSED_BY}: '${reused:-no verdict}') — not publishing."
           exit 1
 
-      # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
-      # the default branch's cache scope can write, into the job whose artifact Pages publishes.
-      # No cache here at all — deploy-social-demo.yml's rule. `deploy-due.ts` imports nothing.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-          no-cache: true
-
-      # Did anything the site is built from change since the last publish: the newest run whose `deploy`
-      # ran, not the newest green one, which may have passed an older commit over. Fail-open: every `gh`
-      # failure is "no baseline" or "no comparison", and both publish: this is main's tip, so what a
-      # doubt costs is a publish of the same pages.
-      - name: does a path the site is built from differ from the last publish
+      # An older commit never replaces a newer one: ci runs end in any order, so its deploy may start
+      # after the newer one's. The site says which commit it shows (`revision.txt`, written below), and
+      # is asked here, inside the group that lets no other run publish meanwhile: Pages purges its cache
+      # before a deployment succeeds. Every other commit is published, the same one again included.
+      # Nothing is read out of an earlier run, and what changed is not asked: a deploy that failed
+      # half-way, or one skipped, is put right by the next. No answer, or one that names no commit, fails
+      # the run; a 404 is a site from before it said, or none yet. `deploy` asks again (`*due`, below).
+      - &due
+        name: never an older commit over the published one
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.tip.outputs.sha }}
-          EVENT: ${{ github.event.workflow_run.event }}
-          TIP: ${{ steps.tip.outputs.tip }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          SITE_ORIGIN: ${{ vars.DOCS_SITE_ORIGIN }}
         run: |
-          set -uo pipefail
-          if [ "$TIP" != true ]; then
-            echo "an older commit than main's tip"; echo "due=false" >> "$GITHUB_OUTPUT"; exit 0
+          set -euo pipefail
+          answer="$RUNNER_TEMP/revision.txt"
+          code="$(curl -sS --max-time 30 --retry 3 -o "$answer" -w '%{http_code}' "${SITE_ORIGIN%/}/revision.txt" || true)"
+          if [ "$code" = 404 ]; then
+            status='the first to say so'
+          elif [ "$code" = 200 ] && published="$(grep -xE '[0-9a-f]{40}' "$answer")"; then
+            status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${published}...${SHA}" --jq .status)"
+          else
+            echo "::error::${SITE_ORIGIN%/}/revision.txt answered ${code} and names no commit, so whether the site is newer than ${SHA} is unknown — not publishing. fix: gh run rerun ${GITHUB_RUN_ID}   # once the site answers"
+            exit 1
           fi
-          if [ "$EVENT" = workflow_dispatch ]; then
-            echo "a dispatched ci run publishes whatever changed"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          base="$(bun run scripts/lib/ci/last-publish.ts --workflow deploy-docs-site.yml \
-            --published 'deploy' || true)"
-          compare="$RUNNER_TEMP/compare.json"
-          if [ -n "$base" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${SHA}" \
-              --jq '{status, files: [.files[]? | .filename, (.previous_filename // empty)]}' > "$compare" || rm -f "$compare"
-          fi
-          bun run scripts/lib/ci/deploy-due.ts --app docs "$compare" > "$RUNNER_TEMP/due.json"
-          echo "last publish: ${base:-none}; $(jq -r '.summary' "$RUNNER_TEMP/due.json")"
-          jq -r '.data.shipped[:20][] | "  " + .' "$RUNNER_TEMP/due.json"
-          echo "due=$(jq -r '.data.due' "$RUNNER_TEMP/due.json")" >> "$GITHUB_OUTPUT"
+          due=true
+          if [ "$status" = behind ]; then due=false; fi
+          echo "${SHA} against the published ${published:-site}: ${status}, due=${due}"
+          echo "due=${due}" >> "$GITHUB_OUTPUT"
+
+      # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
+      # the default branch's cache scope can write, into the job whose artifact Pages publishes.
+      # No cache here at all — deploy-social-demo.yml's rule.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.due.outputs.due != 'false'
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
 
       # The composite was also the install, and `bunx x build` is this workspace's CLI. From the
       # committed lock, uncached (a cold install, paid only by a run that publishes).
@@ -187,12 +175,14 @@ jobs:
 
       # `ULTIMATE_ENV=production`: robots.txt and llms.txt fail closed everywhere else, so a build
       # without it would tell every crawler to skip the site this exists to get indexed. CNAME is
-      # what Pages serves the custom domain from; the host is the origin's.
+      # what Pages serves the custom domain from; the host is the origin's. `revision.txt` is what the
+      # next run asks the site for.
       - name: x build --target static, at the production origin
         if: steps.due.outputs.due != 'false'
         working-directory: dummy/docs-site
         env:
           SITE_ORIGIN: ${{ vars.DOCS_SITE_ORIGIN }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
           ULTIMATE_ENV: production
         run: |
           set -euo pipefail
@@ -200,6 +190,7 @@ jobs:
           jq -r '.summary // empty' "${RUNNER_TEMP}/build.json"
           host="${SITE_ORIGIN#*://}"
           printf '%s\n' "${host%%/*}" > "${RUNNER_TEMP}/docs-site/CNAME"
+          printf '%s\n' "$SHA" > "${RUNNER_TEMP}/docs-site/revision.txt"
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: steps.due.outputs.due != 'false'
@@ -211,12 +202,18 @@ jobs:
     if: vars.DOCS_SITE_ORIGIN != '' && needs.build.outputs.due != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # `contents: read`: comparing two commits. A job's permissions replace the workflow's.
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Asked again: a re-run of this job alone comes with the answer and the artifact of an attempt
+      # after which a newer commit may have been published.
+      - *due
       - id: deployment
+        if: steps.due.outputs.due != 'false'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

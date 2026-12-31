@@ -14,7 +14,7 @@ import type { DialogAnswerer } from './cdp-dialogs';
 import { dialogAnswerer } from './cdp-dialogs';
 import type { DownloadCatcher } from './cdp-download';
 import { downloadCatcher } from './cdp-download';
-import { popupQueue } from './cdp-popups';
+import { nextPopup } from './cdp-popups';
 import type {
   CdpBrowserLike,
   CdpFrameLike,
@@ -126,8 +126,7 @@ const NO_STORAGE = '(() => { try { return localStorage === null; } catch { retur
  */
 /**
  * The verbs that start a download or open a tab: a click, a key, a navigation. Each one marks the
- * download catcher and the popup queue, so `download()` and `popup()` answer what THIS trigger
- * produced. A read never marks, nor does `evaluate` — a `document.title` read between a click and
+ * tab book, so `download()` and `popup()` answer what THIS trigger produced. A read never marks, nor does `evaluate` — a `document.title` read between a click and
  * its `download()` would otherwise drop the click's file.
  */
 const TRIGGER_VERBS: ReadonlySet<string> = new Set(['click', 'press', 'goto']);
@@ -172,7 +171,7 @@ export async function cdpTarget(given: CdpTargetInit): Promise<ScrapeTarget> {
   // First, before a listener or an interception is armed on a page that cannot serve the target.
   const init = { ...given, ...completeSession(CDP_DRIVER, given.browser, given.page) };
   const network = boundedRing<NetworkEntry>();
-  const dialogs = dialogAnswerer(init.clock);
+  const dialogs = dialogAnswerer(init.clock, CDP_DRIVER);
   dialogs.arm(init.page);
   const { page, clock } = init;
   const tabs = tabBook(page);
@@ -190,7 +189,6 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
   const pageErrors = boundedRing<PageError>();
   const crashed: { value: string | undefined } = { value: undefined };
   await arm(init, { network, console: console_, pageErrors, crashed });
-  const popups = popupQueue(init.page, init.clock, tabs);
   let pendingStorage: SessionSnapshot | undefined;
 
   const originOf = (url: string): string => {
@@ -237,7 +235,6 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     if (TRIGGER_VERBS.has(what)) {
       tabs.mark(init.page);
       downloads.mark(init.page);
-      popups.mark();
     }
     // A tab the site opened is in front from then on, and Chrome delivers no click to the one
     // behind it: the next `click()` on the opener hung until the watchdog ended the run.
@@ -324,10 +321,11 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     url: () => init.page.url(),
     goto: (url: string, options: GotoOptions) =>
       untilStopped(
-        guard('goto', async () => {
-          await init.page.goto(url, { timeout: options.timeoutMs });
-          await applyPendingStorage();
-        }),
+        () =>
+          guard('goto', async () => {
+            await init.page.goto(url, { timeout: options.timeoutMs });
+            await applyPendingStorage();
+          }),
         options.signal,
       ),
     content: () => guard('content', () => init.page.content()),
@@ -419,10 +417,9 @@ async function tabTarget(init: CompleteInit, shared: SharedByTabs): Promise<Scra
     // and answers, and is checked for every verb like the first one.
     popup: async (options): Promise<ScrapeTarget> => {
       live();
-      const opened = await popups.next(options.timeoutMs, init.page.url(), options.signal);
+      const opened = await nextPopup(tabs, init.page, init.clock, options);
       return await guard('popup', async () => {
-        const { page } = completeSession(CDP_DRIVER, init.browser, opened.page);
-        tabs.handedOut(opened.tab, page, init.page);
+        const { page } = completeSession(CDP_DRIVER, init.browser, opened);
         return await tabTarget({ ...init, page }, shared);
       });
     },

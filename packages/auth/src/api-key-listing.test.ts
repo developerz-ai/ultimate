@@ -149,38 +149,18 @@ describe("unit · an org's api keys", () => {
     expect(asked).toHaveLength(2);
   });
 
-  test('an adapter written before the method lists the same pages, through listApiKeys', async () => {
-    const { adapter, auth, clock } = setup();
-    const older = new Proxy(adapter, {
+  test('an adapter written before the method still binds, and is told what to add', async () => {
+    const { clock } = setup();
+    const older = new Proxy(memoryAuthAdapter(clock), {
       get(target, key) {
         if (key === 'listApiKeysByOrg') return undefined;
         const value: unknown = Reflect.get(target, key, target);
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const put = async (over: Partial<Parameters<typeof issueApiKey>[0]>) => {
-      const { record } = issueApiKey({ env: 'dev', scopes: SCOPES, clock, ...over });
-      await adapter.putApiKey(record);
-      return record;
-    };
-    // Three of one instant, one ended, one of another org, and one owned by a USER of the org's id.
-    const [first] = [await put({ orgId: 'org' }), await put({ orgId: 'org', name: 'CI' })];
-    await put({ orgId: 'org', userId: 'ada' });
-    await put({ orgId: 'other' });
-    await put({ userId: 'org', orgId: 'other' });
-    await revokeApiKey(adapter, first.id, clock);
-
-    const through = async (of: typeof auth) => {
-      const one = await listOrgApiKeys(of, 'org', { limit: 2 });
-      const two = await listOrgApiKeys(of, 'org', { limit: 2, after: one.nextCursor });
-      return [one, two].map((page) => ({ rows: page.rows, hasMore: page.hasMore }));
-    };
-    const listed = await through(defineAuth({ adapter: older, clock }));
-    expect(listed).toEqual(await through(auth));
-    expect(listed.map((page) => [page.rows.length, page.hasMore])).toEqual([
-      [2, true],
-      [1, false],
-    ]);
-    expect(JSON.stringify(listed)).not.toContain(first.keyHash);
+    const error = await refused(() => listOrgApiKeys(defineAuth({ adapter: older, clock }), 'org'));
+    expect(error.code).toBe('X_NOT_IMPLEMENTED');
+    expect(error.cause).toContain('listApiKeysByOrg');
+    expect(error.fix).toContain('implements listApiKeysByOrg(orgId, { after, limit })');
   });
 });

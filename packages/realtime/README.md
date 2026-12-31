@@ -1148,12 +1148,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `mode: 'embedded'`. Any other bus is `transport` in `apps/<app>/runtime.ts`, which the boot takes
   instead. `app.config.ts`'s `realtime.transport`/`urlEnv` (22.0.0–30.x) are gone. It returns
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
-  `presenceTtlMs` comes back with it because the registry must be given the same number — a
-  `PresenceRegistry` with a different one would report members leaving that never left. The bucket
-  itself keeps a key for the TTL it was put with, whatever that is, once its whole-stream age limit has
-  room for it: it is created with one of a century, and one an earlier release made is raised to that
-  (`nats-kv-bucket.ts`, `As of 2026-12`). Where the NATS user may not raise it, a key still ends after
-  the old limit, and the node says so once.
+  `presenceTtlMs` comes back with it because the bucket's whole-stream age limit was derived from
+  it — a `PresenceRegistry` given a different number would report members leaving that never left.
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for

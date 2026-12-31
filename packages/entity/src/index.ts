@@ -134,8 +134,8 @@ export type {
   PredicateAnd,
   PredicateLeaf,
   PredicateNode,
-  PredicateNone,
   PredicateOr,
+  PredicateTree,
   PredicateVia,
   ScopedNode,
 } from './predicate-node';
@@ -151,6 +151,7 @@ export type {
   ChainMeasure,
   GroupColumn,
   MeasureFilter,
+  MeasureInput,
   MeasureValueOf,
   ReadAggregates,
   SeriesOptions,

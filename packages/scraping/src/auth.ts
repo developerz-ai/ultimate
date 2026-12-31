@@ -21,6 +21,7 @@ import type { Logger, SleepClock } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import { authFailed, promptUnanswered, scrapeSessionExpired } from './error-throws';
 import type { ScrapePage } from './page';
+import { asRunPage } from './page-over-target';
 import type { ScrapeSecrets } from './secrets';
 import {
   recordVersion,
@@ -65,7 +66,7 @@ export interface AuthContext<I> {
   readonly input: I;
   /** The job run logging in — the id the run's events, steps and prompts are keyed by. */
   readonly runId: string;
-  readonly page: ScrapePage;
+  readonly page: Required<ScrapePage>;
   /**
    * The declared secrets, boxed. A login body needs the credential it is about to type, and
    * without this field there was no way to reach one — the README's own first example could not
@@ -302,7 +303,7 @@ export async function ensureAuthenticated<I>(args: EnsureAuthInput<I>): Promise<
   const context: AuthContext<I> = {
     input: args.input,
     runId: args.runId,
-    page: args.page,
+    page: asRunPage(args.page),
     secrets: args.secrets,
     prompt: args.prompt,
   };

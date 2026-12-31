@@ -209,7 +209,8 @@ async function run<
     assertNoSecrets(name, vars);
     rawPrompt = prompt.render(vars);
   }
-  const rendered = redact(rawPrompt);
+  // No text is nothing to redact: a redactor that answers one for `''` would invent a user turn.
+  const rendered = rawPrompt === '' ? '' : redact(rawPrompt);
   const extra =
     def.system === undefined ? {} : await deadline.guard(Promise.resolve(def.system(args)));
   const rawSystem = systemOf(prompt.system, extra, (text) => text);

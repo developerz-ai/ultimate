@@ -203,7 +203,8 @@ async function sessionOver(
   // Late-bound: the target is built before the guard that can end it. Until the guard exists no
   // fire can have happened, so a failure inside `opened()` keeps its own label.
   let ended = (): unknown => undefined;
-  const opening = opened(browser, init, options, wiring, () => ended());
+  const opening = (): Promise<ScrapeTarget> =>
+    opened(browser, init, options, wiring, () => ended());
   const target = await untilStopped(opening, init.signal).catch(async (thrown: unknown) => {
     // `opened()` closes the browser for a failure of its own; a stop leaves it waiting on one.
     if (init.signal?.aborted === true) await abandon(browser, init, options);
@@ -353,6 +354,7 @@ export function localBrowser(options: LocalBrowserOptions): ScrapeDriver {
         launch: launch.bind(options.launcher),
         driver: CDP_DRIVER,
         signal: init.signal,
+        end: (late) => abandon(late, init, options),
         options: {
           headless: options.headless ?? true,
           ...(options.executablePath === undefined
@@ -439,10 +441,9 @@ export function remoteBrowser(options: RemoteBrowserOptions): ScrapeDriver {
         socket = cdpSocket(acquired.cdpUrl, { headers, upgradeTimeoutMs: init.timeoutMs });
         let browser: CdpBrowserLike;
         try {
-          const attaching = connect.call(options.launcher, {
-            ...passthrough,
-            transport: socket.transport,
-          });
+          const { transport } = socket;
+          const attaching = (): Promise<CdpBrowserLike> =>
+            connect.call(options.launcher, { ...passthrough, transport });
           browser = await untilStopped(attaching, init.signal);
         } catch (thrown) {
           if (init.signal?.aborted === true) throw init.signal.reason;

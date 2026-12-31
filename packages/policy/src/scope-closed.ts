@@ -64,18 +64,23 @@ const lacksValue = (node: ScopeNode): boolean => {
   return missing(node.value);
 };
 
+/** A node the type does not have, frozen for the read that does. */
+const past = (node: object): ScopeNode => Object.freeze(node) as ScopeNode;
+
 /**
  * A `none` hop, which is no scope node and which entity's tree has: past the type, "no block matches"
  * is true of every row once the block's own condition matches none. So a missing value below it closes
  * the hop itself, and a rewrite below it never hides from entity the `undefined` it refuses there.
  */
 const negated = (node: ScopeNode, each: (one: ScopeNode) => ScopeNode): ScopeNode => {
-  const { where } = node as { readonly where?: unknown };
+  const { none, where } = node as { readonly none?: unknown; readonly where?: unknown };
+  // The hop's own names are the caller's object: a copy, as `via` is, or an edit after this moves the read.
+  const hop = typeof none === 'object' && none !== null ? Object.freeze({ ...none }) : none;
   // No list at all is the read's to refuse, by name.
-  if (!Array.isArray(where)) return Object.freeze({ ...node });
+  if (!Array.isArray(where)) return past({ none: hop });
   const below: readonly ScopeNode[] = where;
   if (below.some(lacksValue)) return Object.freeze({ or: Object.freeze([]) });
-  return Object.freeze({ ...node, where: Object.freeze(below.map(each)) });
+  return past({ none: hop, where: Object.freeze(below.map(each)) });
 };
 
 /**
@@ -106,9 +111,12 @@ export const closedNode = (node: ScopeNode, sayUnequal: (column: string) => void
   ) {
     return Object.freeze({ column: node.column, op: 'in', value: Object.freeze([]) });
   }
+  // Its three keys and no other: `and: undefined` beside them reads as a group to who asks `'and' in node`.
+  const { column, op } = node;
+  if (!('value' in node)) return Object.freeze({ column, op });
+  if (!Array.isArray(node.value)) return Object.freeze({ column, op, value: node.value });
   // Copied: the list may be a fact of the actor, which changes while the read is on its way.
-  if (!Array.isArray(node.value)) return Object.freeze({ ...node });
   const list: readonly unknown[] = node.value;
-  const value = node.op === 'in' ? list.filter((one) => !missing(one)) : [...list];
-  return Object.freeze({ ...node, value: Object.freeze(value) });
+  const value = op === 'in' ? list.filter((one) => !missing(one)) : [...list];
+  return Object.freeze({ column, op, value: Object.freeze(value) });
 };

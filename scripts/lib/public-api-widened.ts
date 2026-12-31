@@ -22,45 +22,41 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: 'ce8a8914',
     why: "why: every AgentAction is agent()'s; the app calls continue(), which takes `toolResults` beside the `user` it took, and every call that compiled still does",
   },
-  '@ultimat3/auth#ApiKeyActorOptions.grantsOf': {
-    code: '?6dc55cfd',
-    why: "why: the app writes the function and the framework calls it: it is handed the key's org as a second argument, and a function that takes only the owner still assigns",
+  '@ultimat3/entity#ReadBuilder.andWhereNode': {
+    code: 'b20364a6',
+    why: 'why: the app calls it with a tree; it takes a `PredicateTree`, which is every `PredicateNode` and one with a `none` in it. `PredicateNode` itself is what it was',
   },
-  '@ultimat3/entity#ColumnExpr.atLeast': {
-    code: 'bad16acd',
-    why: "why: every ColumnExpr is expr.ts's own, handed to a check; the app calls atLeast(), which takes another column beside the number or bigint it took, as eq() always did",
-  },
-  '@ultimat3/entity#ReadBuilder.andWhere': {
-    code: '72a89317',
-    why: "why: the two overloads of 33.3 stand word for word, last, so a column type read off andWhere() is what it was (type-pins-money-path.ts); one more, first, takes 'price.currency' and 'price.minor', which ran already and did not compile",
-  },
-  '@ultimat3/entity#MeasureFn': {
-    code: '68e29b35993087f4',
-    why: "why: the app writes the measure; 'countDistinct' is one more word beside every one it took",
-  },
-  '@ultimat3/entity#MeasureValueOf': {
-    code: '6ef2af7409833fd8',
-    why: "why: what each measure of 33.4 answers is the same type; it names 'countDistinct' too",
-  },
-  '@ultimat3/entity#PredicateNode': {
-    code: '6980bfa0a5ba9061',
-    why: 'why: the app writes the tree andWhereNode() takes; `none` is one more kind of node beside every one it took',
+  '@ultimat3/entity#ReadAggregates.aggregate': {
+    code: '76e0fc61',
+    why: "why: the app calls it with measures; it takes a `MeasureInput`, which is every `ChainMeasure` and 'countDistinct', and answers each of 33.4 with the type it did. `MeasureFn` itself is what it was",
   },
   '@ultimat3/realtime/server#GrantBook': {
     code: 'ddc2eaccfaa3242f',
     why: 'why: its constructor took nothing and takes one optional clock, so `new GrantBook()` still compiles',
-  },
-  '@ultimat3/realtime/server#NatsKvSetOptions.client': {
-    code: '8f2862dd',
-    why: 'why: the app writes the function and the framework calls it: it is handed the TTL, and a function that takes nothing still assigns',
   },
   '@ultimat3/scraping#ScrapeTarget.download': {
     code: 'f0d81f20',
     why: 'why: a third-party driver writes it and the framework calls it: its options carry an optional `signal` more, and one that reads `timeoutMs` alone still assigns',
   },
   '@ultimat3/scraping#pageOverTarget': {
-    code: 'c957565e2e571e80',
-    why: 'why: a function became a constant of the same parameters and the same answer; no caller can tell',
+    code: '52ca432c80cb0110',
+    why: 'why: a function became a constant of the same parameters, and what it answers has every member of the `ScrapePage` it answered; no caller can tell',
+  },
+  '@ultimat3/scraping#fakePage': {
+    code: '5b4c77611516bfe2',
+    why: 'why: what it answers is the `ScrapePage` it answered, with every optional member there; a caller that names the type still compiles',
+  },
+  '@ultimat3/scraping#ScrapeRunArgs.page': {
+    code: '132a76c7',
+    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
+  },
+  '@ultimat3/scraping#AuthContext.page': {
+    code: '132a76c7',
+    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
+  },
+  '@ultimat3/scraping#RecoveryAttempt.page': {
+    code: '132a76c7',
+    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
   },
   '@ultimat3/scraping/cdp#FoundChromeOptions': {
     code: '1613d94df29dbf06',

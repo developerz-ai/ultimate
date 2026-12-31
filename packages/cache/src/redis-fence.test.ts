@@ -5,11 +5,11 @@
 // generations are plain `SET`/`GET`, which the recording fake holds as state like any other value.
 
 import { describe, expect, test } from 'bun:test';
-import type { Clock } from '@ultimat3/core';
 import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import type { FakeRedis } from './redis-fake-fixture';
 import { fakeRedis, roundTrips, tierFor } from './redis-fake-fixture';
+import { since } from './redis-fence';
 import type { CacheTag } from './tags';
 import { tag } from './tags';
 import { cacheStack } from './tiers';
@@ -33,10 +33,9 @@ const bustFromAnotherReplica = async (client: FakeRedis, tags: readonly CacheTag
 };
 
 /** Replica A: its own LRU, the shared Redis, and a `load()` the test holds open. */
-const replicaA = (client: FakeRedis, clock?: Clock) => {
+const replicaA = (client: FakeRedis) => {
   const lru = lruTier({ rng: () => 0 });
-  const redis = tierFor(client, clock === undefined ? {} : { clock });
-  return { lru, stack: cacheStack([lru, redis]) };
+  return { lru, stack: cacheStack([lru, tierFor(client)]) };
 };
 
 const raceABust = async (
@@ -113,20 +112,15 @@ describe('a bust on another replica fences a fill on this one, through the share
 });
 
 describe('a generation is a lease, so a fence it can no longer vouch for declines', () => {
-  test('a load that outlived the proof window is not published to the shared tier', async () => {
-    // A generation key expires. Sampled absent, set by a bust, expired again: the two readings
-    // are equal and the stale value would go out. Past the window nothing can be proven either
-    // way, so the answer is the conservative one — one refetch, never a stale TTL.
-    let now = 1_700_000_000_000;
-    const clock = { now: () => new Date(now), monotonic: () => now } as Clock;
+  test('a load that outlived its generation is not published to the shared tier', async () => {
     const client = fakeRedis();
-    const { lru, stack } = replicaA(client, clock);
+    const { lru, stack } = replicaA(client);
 
     await stack.read(
       'feed',
-      () => {
-        now += 61_000;
-        return Promise.resolve('slow');
+      async () => {
+        await loseGenerations(client);
+        return 'slow';
       },
       { ttlMs: 60_000, tags: [tag('post', '1')] },
     );
@@ -137,12 +131,29 @@ describe('a generation is a lease, so a fence it can no longer vouch for decline
     expect(lru.cache.get('feed')?.value).toBe('slow');
   });
 
+  test('nor is one no generation could be kept for, which nobody could read', async () => {
+    const client = fakeRedis();
+    const full: FakeRedis = {
+      ...client,
+      send: (command, args) =>
+        command === 'SET' && args[0]?.includes(':g:') === true
+          ? Promise.resolve('OK')
+          : client.send(command, args),
+    };
+    const { lru, stack } = replicaA(full);
+    await stack.read('feed', async () => 'rows', { ttlMs: 60_000, tags: [tag('post')] });
+    expect(await client.get('x:c:feed')).toBeNull();
+    expect(lru.cache.get('feed')?.value).toBe('rows');
+  });
+
   test('a shared tier that could not be SAMPLED is skipped, and the near tier still fills', async () => {
     const client = fakeRedis();
     const down: FakeRedis = {
       ...client,
-      get: (key) =>
-        key.includes(':g:') ? Promise.reject(new Error('redis is down')) : client.get(key),
+      send: (command, args) =>
+        command === 'MGET'
+          ? Promise.reject(new Error('redis is down'))
+          : client.send(command, args),
     };
     const { lru, stack } = replicaA(down);
 
@@ -188,13 +199,14 @@ describe('what the fence costs on the wire', () => {
   test('a bust writes its generations BEFORE it reads the buckets', async () => {
     // The order is the proof. Generation first: a fill that re-checks after its SET either sees
     // the new generation, or wrote early enough that the bucket read below finds and deletes it.
+    // `a` before the row: a reader asks for the row only once `a` has moved.
     const client = fakeRedis();
     await bustFromAnotherReplica(client, [tag('post', '1')]);
 
     const wire = client.sent.map((entry) =>
       entry[0] === 'ZSCAN' ? 'READ' : `${String(entry[0])} ${String(entry[1])}`,
     );
-    expect(wire.slice(0, 3)).toEqual(['SET x:g:{post}:r:1', 'SET x:g:{post}:a', 'READ']);
+    expect(wire.slice(0, 3)).toEqual(['SET x:g:{post}:a', 'SET x:g:{post}:r:1', 'READ']);
   });
 
   test('every generation key carries the entity hash tag and a lease', async () => {
@@ -203,10 +215,10 @@ describe('what the fence costs on the wire', () => {
 
     const generations = client.sent.filter((entry) => entry[0] === 'SET');
     expect(generations.map((entry) => entry[1])).toEqual([
-      'x:g:{post}:r:1',
       'x:g:{post}:a',
-      'x:g:{user}:c',
+      'x:g:{post}:r:1',
       'x:g:{user}:a',
+      'x:g:{user}:c',
     ]);
     for (const entry of generations) expect(entry.slice(3)).toEqual(['PX', '120000']);
   });
@@ -280,10 +292,7 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
   test('nor is a value whose fill is about to withdraw it kept by another replica', async () => {
     const client = fakeRedis();
     let sampled = false;
-    const { slow, reached, release } = holding(
-      client,
-      (command, key) => command === 'GET' && key.includes(':g:') && sampled,
-    );
+    const { slow, reached, release } = holding(client, (command) => command === 'MGET' && sampled);
     const late = cacheStack([tierFor(slow)]).read(
       'feed',
       async () => {
@@ -351,6 +360,63 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
   });
 });
 
+/** Every generation the server holds, gone: its lease ran out, or the server needed the room. */
+const loseGenerations = async (client: FakeRedis): Promise<void> => {
+  const keys = new Set(client.sent.map((entry) => String(entry[1])));
+  for (const key of keys) if (key.includes(':g:')) await client.send('UNLINK', [key]);
+};
+
+describe('a bust that died on its way still counts', () => {
+  // Out of its buckets and not deleted: no later bust finds the value, and it has an hour to live.
+  test('between its sweep and its deletes: the value is never an answer again', async () => {
+    const client = fakeRedis();
+    const HOUR = { ttlMs: 3_600_000, tags: [tag('post')] };
+    await cacheStack([tierFor(client)]).read('feed', async () => 'old rows', HOUR);
+    const { slow, reached, release } = holding(client, (command) => command === 'UNLINK');
+    // Held where it died. Its own deadline may end it first on a slow machine.
+    const died = tierFor(slow)
+      .invalidateTags(HOUR.tags)
+      .catch(() => undefined);
+    await reached;
+    expect(client.members('x:t2:{post}')).toEqual([]);
+
+    await loseGenerations(client);
+    // Another key of the tag is filled first, so there is a generation again.
+    await cacheStack([tierFor(client)]).read('other', async () => 'rows', HOUR);
+    expect(await stored(client, 'feed')).toBe('old rows');
+    const { lru, stack } = replicaA(client);
+    expect(await stack.read('feed', async () => 'new rows', HOUR)).toBe('new rows');
+    expect(lru.cache.get('feed')?.value).toBe('new rows');
+    release();
+    await died;
+  });
+
+  test('a generation outlives every entry built under it, by more than a load takes', async () => {
+    const client = fakeRedis();
+    await cacheStack([tierFor(client)]).read('feed', async () => 'rows', FEED);
+    const leases = client.sent.filter((entry) => entry[0] === 'EVAL' && entry[3]?.includes(':g:'));
+    expect(leases.map((entry) => entry.slice(3))).toEqual([['x:g:{post}:a', '180']]);
+  });
+});
+
+// Both halves have to be there and the same: neither one missing is ever read as agreement.
+test.each([
+  ['the same stamp', 'x', 'x', 'stands'],
+  ['another', 'x', 'y', 'moved'],
+  ['none on the server any more', 'x', null, 'lost'],
+  ['none that the entry could record', null, null, 'lost'],
+])('an entry stands by its generation: %s', async (_what, was, is, answer) => {
+  // By the collection's own, and by a row's once another row's bust has moved the collection's.
+  for (const [key, stamps] of [
+    ['g:a', { a: was }],
+    ['g:r:1', { a: 'before', 'r:1': was }],
+  ] as const) {
+    const client = fakeRedis();
+    if (is !== null) await client.set(key, is);
+    expect<string>(await since(client, new Map([['g:', stamps]]))).toBe(answer);
+  }
+});
+
 describe('what was built after the last bust stays a hit', () => {
   const twice = async (client: FakeRedis, write: () => Promise<unknown>): Promise<string> => {
     await bustFromAnotherReplica(client, FEED.tags);
@@ -373,25 +439,47 @@ describe('what was built after the last bust stays a hit', () => {
     expect(await twice(client, () => tierFor(client).set('feed', 'filled', FEED))).toBe('filled');
   });
 
-  test('and once the generation it was built under has expired', async () => {
+  test('though another fill was beginning the same generation', async () => {
     const client = fakeRedis();
-    await twice(client, () => cacheStack([tierFor(client)]).write('feed', 'filled', FEED));
-    for (const entry of [...client.sent]) {
-      if (entry[1]?.includes(':g:') === true) await client.send('DEL', [entry[1]]);
-    }
-    const again = await cacheStack([tierFor(client)]).read('feed', async () => 'read again', FEED);
-    expect(again).toBe('filled');
+    const { slow, reached, release } = holding(
+      client,
+      (command, key) => command === 'SET' && key.includes(':g:'),
+    );
+    const late = cacheStack([tierFor(slow)]).read('late', async () => 'late rows', FEED);
+    await reached;
+    await cacheStack([tierFor(client)]).read('feed', async () => 'rows', FEED);
+    release();
+    await late;
+    const stack = cacheStack([tierFor(client)]);
+    expect(await stack.read('feed', async () => 'read again', FEED)).toBe('rows');
+    expect(await stack.read('late', async () => 'read again', FEED)).toBe('late rows');
   });
 
-  test('an entry of a release that recorded nothing is a hit until a bust, and a miss after one', async () => {
+  // The entry was written under one row's tag, and read by who names another's too.
+  test('whatever is busted that only its reader names', async () => {
     const client = fakeRedis();
-    const older = () => client.set('x:c:feed', 'x1:{"v":"theirs","t":["post"]}');
-    await older();
-    const read = () => cacheStack([tierFor(client)]).read('feed', async () => 'ours', FEED);
-    expect(await read()).toBe('theirs');
-    await bustFromAnotherReplica(client, FEED.tags);
-    await older();
-    expect(await read()).toBe('ours');
+    const stack = cacheStack([tierFor(client)]);
+    await stack.read('feed', async () => 'filled', { ttlMs: 60_000, tags: [tag('post', '1')] });
+    await bustFromAnotherReplica(client, [tag('post', '2')]);
+    const named = { ttlMs: 60_000, tags: [tag('post', '2')] };
+    expect(await stack.read('feed', async () => 'read again', named)).toBe('filled');
+  });
+
+  test('beside an entry with no tag, which no bust can mean', async () => {
+    const client = fakeRedis();
+    const stack = cacheStack([tierFor(client)]);
+    await stack.read('plain', async () => 'filled', { ttlMs: 60_000 });
+    await loseGenerations(client);
+    expect(await stack.read('plain', async () => 'read again', FEED)).toBe('filled');
+  });
+
+  test('an entry of a release that recorded nothing is read once more, and is then a hit', async () => {
+    const client = fakeRedis();
+    await client.set('x:c:feed', 'x1:{"v":"theirs","t":["post"]}');
+    const read = (value: string) =>
+      cacheStack([tierFor(client)]).read('feed', async () => value, FEED);
+    expect(await read('ours')).toBe('ours');
+    expect(await read('read again')).toBe('ours');
   });
 });
 

@@ -11,7 +11,8 @@ describe('unit · a failed deploy step', () => {
   // `x env init --production` names `ultimate-app:dev`: the first deploy of an app that built nothing.
   test.each([
     "Error response from daemon: pull access denied for ultimate-app, repository does not exist or may require 'docker login'",
-    'Error response from daemon: manifest for repo/app:9 not found: manifest unknown: manifest unknown',
+    'Error response from daemon: manifest for ultimate-app:dev not found: manifest unknown: manifest unknown',
+    'failed to resolve reference "docker.io/library/ultimate-app:dev": pull access denied, repository does not exist or may require authorization',
     'Error response from daemon: No such image: ultimate-app:dev',
   ])('no such image: %s', (output) => {
     const finding = failed(output);
@@ -38,6 +39,11 @@ describe('unit · a failed deploy step', () => {
     'X_DB_UNAVAILABLE: connection refused',
     'Error response from daemon: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io: no such host',
     'no space left on device',
+    // Another image of the step's: building this app's own makes none of them.
+    'Error response from daemon: manifest for repo/app:9 not found: manifest unknown: manifest unknown',
+    'Error response from daemon: No such image: my-ultimate-app:dev',
+    'Error response from daemon: No such image: ultimate-app-sidecar:dev',
+    "Error response from daemon: pull access denied for postgres-custom, repository does not exist or may require 'docker login'",
     // A step's own words, not Docker's.
     'migration failed: source repository does not exist',
     'seed failed: there is no such image',
@@ -48,7 +54,7 @@ describe('unit · a failed deploy step', () => {
   });
 
   test('an image reference is quoted for the shell that pastes it', () => {
-    expect(failed('manifest unknown', 'a b;rm').fix).toStartWith(
+    expect(failed('No such image: a b;rm', 'a b;rm').fix).toStartWith(
       "x build --target docker --tag 'a b;rm'",
     );
   });

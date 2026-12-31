@@ -213,7 +213,7 @@ Full rules and their reasons: [`docs/history/http-rate-limit.md`](../../docs/his
 | `form-leave.ts`, `leave-page.ts` | `response`'s other rewrite: a form of ours landing on another origin → `/_x/leave`, the page that leads on; target in a `__Host-` cookie |
 | `error-map.ts` | the code → status table, closed: COMPOSES the slices and holds no row of its own |
 | `error-map-http.ts`, `error-map-tier-<0-4>.ts` | the rows, one slice per owning tier. `bun run new-error-code` appends to its `--package`'s slice; a code in two is refused by `error-map.test.ts` |
-| `error-facts.ts` | every RENDERING of a throwable: `factsOf()`, the problem document (issue list, opacity rule, `callerCode`), the three terminal lines |
+| `error-facts.ts` | `factsOf`, problem document, terminal lines |
 | `hooks.ts` | the seams: `authenticate`, `authorize`, `devNotices`, `devHead`, `errorPage`, `explainMiss` (`not-found` only, sync; replaces `X_ROUTE_NOT_FOUND`) + `configureAuthenticator(fn, { credentialTtlMs })` |
 | `type-pins.ts` | compile-time claims about `AuthzDecision`'s shape — source, because `tsc` never reads a `.test.ts` |
 | `overlay.ts` | the dev error page: the same code/cause/fix as the terminal, plus any notices |
@@ -226,8 +226,8 @@ Full rules and their reasons: [`docs/history/http-rate-limit.md`](../../docs/his
 | `stored-object-headers.ts` | inline only for raster images, audio, video; else `attachment` + `sandbox` (private) |
 | `auth-redirect.ts` | where an unauthenticated browser goes, and where it comes back to |
 | `cache-policy.ts` | the default `CacheHint` for a route that declared none and the review of a declared one (`reviewedHint`) |
-| `fault-report.ts` | monitor, `onError`, log line: `error-map`'s, and `reportLateFault`'s |
-| `error-log-level.ts`, `retry-after.ts` | a line's level and report: `error` 5xx, `warn` 401/403/429, a marked 503, else `info` |
+| `fault-report.ts` | monitor, `onError`, log for `error-map` and `reportLateFault` |
+| `error-log-level.ts` | 5xx: `error` except marked 503 with a usable delay (`warn`); marked 4xx: `info`. Dependency-free `retryAfterOf` shared with response headers |
 | `route-cache.ts` | the screen a `Route.cache` hint gets where it is DECLARED, thrown from `httpRouter` |
 | `rate-limit.ts` | the token-bucket maths, the store interface, the memory driver |
 | `adapter.ts` | `@ultimat3/http/adapter`: the store port's interface, the shipped stores' types (also on `.`, beside their factories), the driver error (adapter only), and the boot's installer |

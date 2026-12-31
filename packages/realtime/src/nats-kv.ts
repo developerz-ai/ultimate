@@ -8,7 +8,9 @@ import { busNamespace } from './bus-subject';
 import type { TransportSet, TransportSetEntry } from './fanout';
 import type { NatsClient } from './nats-client';
 import { kvGet, kvLast, kvWrite } from './nats-jetstream';
-import { KV_TTL_GRACE_SECONDS, kvTtlSeconds } from './nats-kv-bucket';
+
+/** Per-message TTL is expressed in whole seconds, and must never expire before the logical one. */
+const TTL_GRACE_SECONDS = 1;
 
 /**
  * A presence key and a member id are user data — a topic name carries dots, a socket id can carry
@@ -48,15 +50,11 @@ const parseStored = (raw: string): StoredValue | undefined => {
 };
 
 const ttlHeader = (ttlMs: number): ReadonlyMap<string, string> =>
-  new Map([['Nats-TTL', String(kvTtlSeconds(ttlMs))]]);
+  new Map([['Nats-TTL', String(Math.ceil(ttlMs / 1_000) + TTL_GRACE_SECONDS)]]);
 
 export interface NatsKvSetOptions {
-  /**
-   * The live client. Awaited per call: the transport dials lazily and re-dials after a loss. A put
-   * says how long its key is to last, so the transport has the bucket keep it that long first
-   * (`nats-presence-bucket.ts`); a set built by hand sizes its own with `ensureKvBucket`.
-   */
-  readonly client: (ttlMs?: number) => Promise<NatsClient>;
+  /** The live client. Awaited per call: the transport dials lazily and re-dials after a loss. */
+  readonly client: () => Promise<NatsClient>;
   readonly bucket: string;
   /**
    * The app's bus namespace (`bus-subject.ts`), the first token of every key: a bucket shared by
@@ -91,7 +89,7 @@ export class NatsKvSet implements TransportSet {
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
     const stored: StoredValue = { v: value, t: ttlMs };
     await kvWrite(
-      await this.#options.client(ttlMs),
+      await this.#options.client(),
       this.#options.bucket,
       this.#key(key, member),
       JSON.stringify(stored),
@@ -126,7 +124,7 @@ export class NatsKvSet implements TransportSet {
       '',
       new Map([
         ['KV-Operation', 'DEL'],
-        ['Nats-TTL', String(KV_TTL_GRACE_SECONDS)],
+        ['Nats-TTL', String(TTL_GRACE_SECONDS)],
       ]),
     );
   }

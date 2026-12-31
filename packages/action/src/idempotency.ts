@@ -13,7 +13,6 @@ import {
   timingSafeEqual,
 } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
-import { isRefusedForNow } from '@ultimat3/http';
 import {
   IdempotencyConflictError,
   IdempotencyNotSharedError,
@@ -173,11 +172,10 @@ export interface IdempotencyStore {
    */
   endLost?(key: string, failure: IdempotencyFailure, reservationId: string): Promise<boolean>;
   /**
-   * Drop the reservation `reservationId` owns, so a retry can run. Only ever correct where nothing
-   * was done: before the handler starts, or on its own word (`isRefusedForNow`). Fenced like `settle`
-   * and `fail`: a straggler whose reservation was reclaimed past the deadline deleted the
-   * REPLACEMENT's record by key — settled, the next retry re-ran a handler that had committed. A
-   * release that matches nothing is a no-op.
+   * Drop the reservation `reservationId` owns, so a retry can run. Only ever correct BEFORE the
+   * handler starts. Fenced like `settle` and `fail`: a straggler whose reservation was reclaimed
+   * past the deadline deleted the REPLACEMENT's record by key — settled, the next retry re-ran a
+   * handler that had committed. A release that matches nothing is a no-op.
    */
   release(key: string, reservationId: string): Promise<void>;
   get(key: string): Promise<IdempotencyRecord | undefined>;
@@ -284,8 +282,7 @@ export interface IdempotentOutcome<T> {
  * first has committed. Releasing the reservation there is what turned a rounding change in an
  * output schema into a second charge: `X_OUTPUT_INVALID` dropped the record, and the client's
  * automatic retry re-ran a handler that had already taken the money. So the failure is SETTLED
- * and replayed, and `release` is reserved for a failure nothing was done before: `beforeRun`'s, and
- * one the app itself says so of, a `routineRefusal()` that names when to come back.
+ * and replayed, and `release` is reserved for a pre-handler failure — `beforeRun` is the only one.
  */
 export interface WithIdempotencyOptions {
   /**
@@ -312,12 +309,24 @@ export interface WithIdempotencyOptions {
   readonly releaseFailure?: boolean | undefined;
 }
 
-export async function withIdempotency<T>(
+export function withIdempotency<T>(
   store: IdempotencyStore,
   key: string,
   input: unknown,
   run: () => Promise<T>,
   options: WithIdempotencyOptions = {},
+): Promise<IdempotentOutcome<T>> {
+  return withActionIdempotency(store, key, input, run, options);
+}
+
+/** Internal entry: only the action invocation knows where its run's refusal originated. */
+export async function withActionIdempotency<T>(
+  store: IdempotencyStore,
+  key: string,
+  input: unknown,
+  run: () => Promise<T>,
+  options: WithIdempotencyOptions,
+  releaseRefusal?: (error: unknown) => boolean,
 ): Promise<IdempotentOutcome<T>> {
   const ceilingMs = finiteCount(
     'withIdempotency',
@@ -365,14 +374,12 @@ export async function withIdempotency<T>(
   try {
     value = await runWithinCeiling(key, ceilingMs, run);
   } catch (error) {
-    // A refusal that says when to come back is the app's word that nothing was done: kept, the retry
-    // sent exactly then would be answered with it for the whole window.
-    const forget = options.releaseFailure === true || isRefusedForNow(error);
-    if (!forget) await settleFailure(store, key, record.id, error);
-    // Past its ceiling the handler may still be going, and freeing the key would start a second one
-    // beside it. The record stays until the lease ends; whoever asks then finds the run lost.
-    else if (!(error instanceof IdempotencyRunCeilingError))
+    if (
+      !(error instanceof IdempotencyRunCeilingError) &&
+      (options.releaseFailure === true || releaseRefusal?.(error) === true)
+    ) {
       await dropReservation(store, key, record.id);
+    } else if (options.releaseFailure !== true) await settleFailure(store, key, record.id, error);
     throw error;
   }
   // Outside the `try` on purpose: a `settle` that refuses is itself post-commit, and the record
@@ -399,10 +406,8 @@ export async function withIdempotency<T>(
 }
 
 /**
- * Release THIS reservation's id: one reclaimed meanwhile is no longer ours to drop. A release the
- * store refuses never replaces the refusal: the caller is owed the 429, not a driver error. The
- * reservation then stays in flight until the window lapses (an autocommit one is never reclaimed
- * early), so a retry inside it is a 409 — logged, so it is findable.
+ * Drop only this reservation. If the store refuses, keep the original error and log why the key
+ * stays in flight.
  */
 async function dropReservation(store: IdempotencyStore, key: string, id: string): Promise<void> {
   try {

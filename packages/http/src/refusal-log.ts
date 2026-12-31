@@ -1,5 +1,5 @@
-// Single responsibility: what the `error-map` stage's line costs for a refusal. Every 4xx, and a 503
-// the app marked as meant, is counted (`http_refusals_total{code}`); one logged at `info` — the login wall a scanner walks into, a 404,
+// Single responsibility: what the `error-map` stage's line costs for a refusal. Every 4xx is counted
+// (`http_refusals_total{code}`); one logged at `info` — the login wall a scanner walks into, a 404,
 // 400 or 422 — is `info` once per route and code per minute and `debug` after that, so one scanner
 // is not a line per probe (measured in production) and the count still says how many there were.
 
@@ -42,14 +42,14 @@ const makeRoom = (nowMs: number): void => {
 const refusals = () =>
   counter('http_refusals_total', {
     unit: '{request}',
-    description:
-      'Requests refused before or by the handler, by error code: a 4xx, or a 503 marked routine',
+    description: 'Requests refused with a 4xx before or by the handler, by error code',
   });
 
 export interface RefusalLine {
   readonly status: number;
   readonly code: string;
   readonly error: unknown;
+  readonly retryAfter?: { readonly seconds: number | undefined } | undefined;
   /** The route PATTERN, or the unmatched label — one window per route, never per path. */
   readonly route: string;
   /** `performance.now()` at the decision; the request's own clock read, injected by a test. */
@@ -60,11 +60,11 @@ export interface RefusalLine {
  * The level for this failure's line, and the count. Every 4xx `errorLogLevel` answers `info` for is
  * windowed: a `routineRefusal()` (401/403/429 otherwise `warn`) and the caller's own mistakes — 404,
  * 400, 422 — which an unauthenticated scanner otherwise turned into one line per probe. A `warn`
- * (a credential checker's own `X_UNAUTHENTICATED`, a marked 503) is never demoted here.
+ * (a credential checker's own `X_UNAUTHENTICATED`) is never demoted here.
  */
 export const refusalLogLevel = (line: RefusalLine): RefusalLogLevel => {
-  const level = errorLogLevel(line.status, line.error);
-  if (line.status < 400 || level === 'error') return level;
+  const level = errorLogLevel(line.status, line.error, line.retryAfter);
+  if (line.status < 400 || line.status >= 500) return level;
   refusals().add(1, { code: line.code });
   if (level !== 'info') return level;
   const key = `${line.route}\u0000${line.code}`;

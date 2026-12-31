@@ -1,18 +1,13 @@
 // Single responsibility: `onCommit` — work that must happen only once a transaction's writes are
 // durable. The dev row observer reported a write the moment the repository made it, so a live
-// query saw a row its transaction then rolled back. And `beforeAnswer`, the same for a read the caller of
-// `withTransaction` waits for.
+// query saw a row its transaction then rolled back.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: the context a forgotten promise keeps, entered again at a moment the test chooses.
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { installLogSink } from '@ultimat3/core';
 import { setDbClient } from './client';
 import { dbUnavailable } from './errors';
 import { recordingClient } from './fake';
-import { reservableOver } from './fake-reservable-fixture';
 import { withTransaction } from './transaction';
-import { beforeAnswer } from './transaction-answer';
 
 beforeEach(() => {
   setDbClient(recordingClient());
@@ -155,112 +150,5 @@ describe('onCommit', () => {
       }).catch(() => undefined);
       expect(undone).toEqual(['late']);
     }
-  });
-});
-
-describe('beforeAnswer', () => {
-  /** Long past any turn of the loop a finished transaction still owes. */
-  const turns = async (): Promise<void> => {
-    for (let turn = 0; turn < 20; turn += 1) await Bun.sleep(0);
-  };
-
-  test('holds the answer until it has ended, with the connection already back in the pool', async () => {
-    const said: string[] = [];
-    const { client: pinned, pins } = reservableOver(recordingClient());
-    const { promise: go, resolve: open } = Promise.withResolvers<void>();
-    const answered = withTransaction(
-      async (tx) => {
-        beforeAnswer(async () => {
-          said.push(`started, ${pins.releases} released`);
-          await go;
-          said.push('ended');
-        });
-        tx.onCommit(() => said.push('committed'));
-      },
-      { client: pinned },
-    ).then(() => said.push('answered'));
-    await turns();
-    expect(said).toEqual(['committed', 'started, 1 released']);
-    open();
-    await answered;
-    expect(said).toEqual(['committed', 'started, 1 released', 'ended', 'answered']);
-  });
-
-  test("is not run after a rollback, a savepoint's included, nor outside a transaction", async () => {
-    const ran: string[] = [];
-    const ask = (name: string) => beforeAnswer(async () => ran.push(name));
-    await withTransaction(async () => {
-      ask('root rolled back');
-      throw dbUnavailable('the unit of work failed');
-    }).catch(() => undefined);
-    await withTransaction(async () => {
-      await withTransaction(async () => ask('savepoint kept'));
-      await withTransaction(async () => {
-        ask('savepoint rolled back');
-        throw dbUnavailable('savepoint rolled back');
-      }).catch(() => undefined);
-      expect(ran).toEqual([]);
-    });
-    ask('no transaction');
-    await turns();
-    expect(ran).toEqual(['savepoint kept']);
-  });
-
-  test('one that fails changes neither the answer nor the others, and is said', async () => {
-    const ran: string[] = [];
-    const said = await failedDuring(async () => {
-      const answer = await withTransaction(async () => {
-        beforeAnswer(async () => {
-          throw dbUnavailable('the read failed');
-        });
-        beforeAnswer(async () => ran.push('still'));
-        return 42;
-      });
-      expect(answer).toBe(42);
-    });
-    expect(ran).toEqual(['still']);
-    expect(said).toEqual([expect.stringMatching(/^commit: .*the read failed/)]);
-  });
-
-  test('asked for while another is still running, it holds the answer too', async () => {
-    const said: string[] = [];
-    const first = Promise.withResolvers<void>();
-    const second = Promise.withResolvers<void>();
-    let ask: (() => void) | undefined;
-    const answered = withTransaction(async () => {
-      const inside = AsyncLocalStorage.snapshot();
-      ask = () =>
-        inside(() =>
-          beforeAnswer(async () => {
-            said.push('second started');
-            await second.promise;
-            said.push('second ended');
-          }),
-        );
-      beforeAnswer(() => first.promise);
-    }).then(() => said.push('answered'));
-    await turns();
-    ask?.();
-    // At once, not when the first has ended.
-    expect(said).toEqual(['second started']);
-    first.resolve();
-    await turns();
-    expect(said).toEqual(['second started']);
-    second.resolve();
-    await answered;
-    expect(said).toEqual(['second started', 'second ended', 'answered']);
-  });
-
-  test('asked for by a promise the body forgot to await, it still runs', async () => {
-    const ran: string[] = [];
-    const { promise: go, resolve: open } = Promise.withResolvers<void>();
-    let forgotten: Promise<void> | undefined;
-    await withTransaction(async () => {
-      forgotten = go.then(() => beforeAnswer(async () => ran.push('late')));
-    });
-    open();
-    await forgotten;
-    await turns();
-    expect(ran).toEqual(['late']);
   });
 });

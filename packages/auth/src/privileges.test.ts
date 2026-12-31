@@ -6,14 +6,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
-import { pgliteClient, raw, setDbClient, withTransaction } from '@ultimat3/db';
 import { type Auth, defineAuth } from './auth';
-import { postgresAuthAdapter } from './builtin-adapter';
 import { MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
 import { updatePrivileges } from './privileges';
-import { diesAfter } from './second-factor-fixture';
 import { createSession, type IssuedSession, type SessionRuntime } from './session';
-import { AUTH_TABLES } from './tables';
 
 const START = 1_700_000_000_000;
 
@@ -177,73 +173,6 @@ describe('a changed password ends the sessions issued under the old one', () => 
     expect(await adapter.listSessions('bob')).toHaveLength(0);
     expect(await adapter.getSession(issued.session.id)).not.toBeNull();
   });
-
-  test('a process that dies as the new password is written leaves no session of the old one', async () => {
-    const { auth, adapter, issued } = await setup();
-    const lifted = await createSession(auth.sessions, { userId: 'alice' });
-    const dying = diesAfter(auth, 'updateUser');
-    // A reset, and a change by its owner: theirs is the one that may stand.
-    void updatePrivileges(dying.auth, 'alice', { passwordHash: 'new-hash' }, issued.session);
-    await dying.died;
-    expect((await adapter.findUserById('alice'))?.passwordHash).toBe('new-hash');
-    expect(await adapter.getSession(lifted.session.id)).toBeNull();
-    expect((await adapter.listSessions('alice')).map(({ id }) => id)).toEqual([issued.session.id]);
-
-    const again = diesAfter(auth, 'updateUser');
-    void updatePrivileges(again.auth, 'alice', { passwordHash: 'newer-hash' });
-    await again.died;
-    expect(await adapter.listSessions('alice')).toEqual([]);
-  });
-
-  test('nor inside a transaction the adapter does not write in', async () => {
-    const { auth, adapter, issued } = await setup();
-    const client = pgliteClient();
-    try {
-      const dying = diesAfter(auth, 'updateUser');
-      // Another database's, or a pool of its own: the password is stored whatever becomes of it.
-      void withTransaction(
-        () => updatePrivileges(dying.auth, 'alice', { passwordHash: 'new-hash' }),
-        { client },
-      );
-      await dying.died;
-      expect((await adapter.findUserById('alice'))?.passwordHash).toBe('new-hash');
-      expect(await adapter.getSession(issued.session.id)).toBeNull();
-    } finally {
-      await client.close();
-    }
-  }, 30_000);
-
-  test('one that does write in it changes the account first, as an enrolment does', async () => {
-    const client = pgliteClient();
-    try {
-      for (const entry of AUTH_TABLES) {
-        for (const one of entry.split(';')) if (one.trim() !== '') await client.execute(raw(one));
-      }
-      setDbClient(client);
-      const adapter = postgresAuthAdapter();
-      const calls: string[] = [];
-      for (const name of ['updateUser', 'deleteSessionsForUser'] as const) {
-        const call = adapter[name].bind(adapter) as (...args: unknown[]) => Promise<never>;
-        Reflect.set(adapter, name, async (...args: unknown[]) => {
-          calls.push(name);
-          return await call(...args);
-        });
-      }
-      const id = crypto.randomUUID();
-      const email = `${id}@corp.test`;
-      const row = { id, email, passwordHash: 'old', orgId: null, roles: [], createdAt: new Date() };
-      await adapter.createUser(row);
-      const auth = defineAuth({ adapter });
-      await withTransaction(() => updatePrivileges(auth, id, { passwordHash: 'next' }));
-      expect(calls[0]).toBe('updateUser');
-      calls.length = 0;
-      await updatePrivileges(auth, id, { passwordHash: 'another' });
-      expect(calls[0]).toBe('deleteSessionsForUser');
-    } finally {
-      setDbClient(undefined);
-      await client.close();
-    }
-  }, 30_000);
 
   test('a role change still ends nothing but the rotated id', async () => {
     const { auth, adapter, issued } = await setup();

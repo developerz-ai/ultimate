@@ -223,6 +223,15 @@ describe('what a run went on past, added to its own', () => {
     expect(meter.billed()?.cost).toEqual(addMoney(quarter, quarter));
   });
 
+  test('with no answer the bill is in the currency of the call that failed', async () => {
+    const euros: Money = { minor: 25, currency: 'EUR' };
+    const meter = runMeter();
+    // A call nobody answered has no price: the zero that stands for it names no currency.
+    await meter.call(() => Promise.reject(new TypeError('gone'))).catch(() => undefined);
+    await meter.call(() => Promise.reject(failed(euros))).catch(() => undefined);
+    expect(meter.billed()).toMatchObject({ cost: euros, calls: 1, unsettled: 1 });
+  });
+
   test('a bill in another currency does not put out one in the run’s own', async () => {
     const meter = runMeter();
     await meter.within(() =>

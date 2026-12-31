@@ -463,7 +463,7 @@ export const invoiceMonth = job({
 | `jobBatch(name, child, inputs, options?)` | Rule |
 |---|---|
 | where | a line of a job's `run`, beside `step.run`. In a step or outside a job it is `X_JOB_DECLARATION_INVALID` |
-| `name` | a step's name: unique in the run, stable across deploys |
+| `name` | a step's name: unique in the run, stable across deploys. The batch takes `<name>:enqueue` too and, with `onFailure`, `<name>:first-failure` and `<name>:on-failure`. One that a step before it has is `X_STEP_DUPLICATE`, with nothing sent |
 | `inputs` | the children's inputs, or a function that answers them, asked once: the list is on the run's record before the first job is sent. At most 10,000 (`MAX_ENQUEUE_BATCH`) and 32 MiB of JSON: send ids, not documents. Two inputs of one `idempotencyKey` are one job, and one that another caller has queued already is waited for too |
 | the callback | the next line. It is reached once every child has ended, however each did, and what it does goes in a `step.run` |
 | `onFailure(soFar)` | called once, at the first look that finds a child failed for good or cancelled: while the others work, or at the last look. A step, so at least once across a crash. A `terminal` error thrown from it fails the parent, which stops waiting |
@@ -475,7 +475,7 @@ export const invoiceMonth = job({
 | A crash while they are sent | the next attempt goes on with the list on record. None is forgotten, though `inputs` would no longer name it, and none is sent twice, not even one that has finished by then, but for the two cases under "What can still run twice" |
 | How it knows they have ended | the parent is parked, holding no worker, and reads its children's rows: after 1 s, then after a tenth of the time that has passed, 5 minutes at most. A batch of 10 minutes is noticed within one. Declare `eventPoll` on the parent for a shorter maximum |
 | A child another caller has queued already | the batch joins that job. Which one it is goes on the record before anything is sent, so a crash, or a send that fails half way, does not queue the input again once that job has finished |
-| What can still run twice | an input that another caller queues in the instant between that look and the send, when the worker also dies before it reads the answer and that job has ended by the retry: once for each of the two that sent it. And a parent that died while sending, retried by hand after `jobs.doneRetentionMs`: a child whose row has been deleted by then is sent again. Make the child safe to repeat, as every job |
+| What can still run twice | an input that another caller queues in the instant between that look and the send, when the worker also dies before it reads the answer and that job has ended by the retry: once for each of the two that sent it. And the last statement of up to 1,000 children, when the worker died before its answer was on record: the retry sends those again under the same ids, and one whose row has been deleted by then is a new job. Make the child safe to repeat, as every job |
 | A child that is retried, sleeps, or undoes its steps | has not ended. Nor has one that waits behind a cancelled run of its key: it starts when that run is undone, however long that takes |
 | The parent is cancelled, or fails | its children go on |
 | What a child returned | is not kept by the queue. A child writes its result to a table, and the parent reads it there |

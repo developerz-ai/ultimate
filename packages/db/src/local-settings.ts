@@ -22,16 +22,19 @@ export async function setLocal(tx: DbClient, settings: LocalSettings): Promise<v
   }
 }
 
-/** Those a role or a database may set beside `statement_timeout`; the second is Postgres 17's. */
-const BOUNDS = "name in ('lock_timeout', 'transaction_timeout')";
+/** The last is Postgres 17's. */
+const BOUNDS = "name in ('statement_timeout', 'lock_timeout', 'transaction_timeout')";
 
 /**
  * `fn` on a pinned `session` nothing bounds: `create index concurrently` takes as long as its table is
  * large, waits by a lock for every transaction older than itself, a dump too, and no transaction may
- * hold it. The role's own bounds are back before the pin is let go. The first is written so that the
- * pin's sweep reads it as well (`pin-statement.ts`).
+ * hold it. What the session had is back before the pin is let go, a value of its own `SET` among it.
+ * Of `statement_timeout` each is a statement of its own, which the pin's sweep reads (`pin-statement.ts`).
  */
 export async function withoutTimeouts<T>(session: DbClient, fn: () => Promise<T>): Promise<T> {
+  const had = await session.query<{ readonly name: string; readonly setting: string }>(
+    raw(`select name, setting from pg_settings where ${BOUNDS}`),
+  );
   await session.execute(raw("select set_config('statement_timeout', '0', false)"));
   try {
     await session.execute(
@@ -39,11 +42,11 @@ export async function withoutTimeouts<T>(session: DbClient, fn: () => Promise<T>
     );
     return await fn();
   } finally {
-    // They can only fail on a connection that is gone, and its settings with it.
-    await session
-      .execute(raw(`select set_config(name, reset_val, false) from pg_settings where ${BOUNDS}`))
-      .catch(() => undefined);
-    await session.execute(raw('reset statement_timeout')).catch(() => undefined);
+    for (const { name, setting } of had) {
+      const back = `select set_config(${literal(name).text}, ${literal(setting).text}, false)`;
+      // It can only fail on a connection that is gone, and its settings with it.
+      await session.execute(raw(back)).catch(() => undefined);
+    }
   }
 }
 

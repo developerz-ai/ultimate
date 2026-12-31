@@ -4,8 +4,10 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { DbClient } from './client';
-import { beginBatch, beginWith } from './local-settings';
-import type { SqlFragment } from './sql';
+import { beginBatch, beginWith, withoutTimeouts } from './local-settings';
+import { pgliteClient } from './pglite';
+import { pinStatement } from './pin-statement';
+import { raw, type SqlFragment } from './sql';
 import { shownOf } from './statement-shown';
 
 const TENANT = '0190c8f2-7d1e-7a3b-9c4d-5e6f7a8b9c0d';
@@ -87,4 +89,44 @@ describe('beginWith', () => {
     await beginWith(client, 'BEGIN', undefined);
     expect(sent.map((one) => one.text)).toEqual(['BEGIN']);
   });
+});
+
+describe('withoutTimeouts', () => {
+  const NAMES = ['statement_timeout', 'lock_timeout'] as const;
+  const shown = async (session: DbClient): Promise<readonly unknown[]> => {
+    const rows = await Promise.all(
+      NAMES.map((name) =>
+        session.one<{ readonly value: string }>(raw(`select current_setting('${name}') as value`)),
+      ),
+    );
+    return rows.map((row) => row?.value);
+  };
+
+  test('what the session had is back, a value of its own `SET` and not the role’s default', async () => {
+    const client = pgliteClient();
+    try {
+      await client.execute(raw("set statement_timeout = '77s'"));
+      await client.execute(raw("set lock_timeout = '1234ms'"));
+      const bounds: unknown[] = [];
+      const session: DbClient = {
+        query: (fragment) => client.query(fragment),
+        one: (fragment) => client.one(fragment),
+        execute: (fragment) => {
+          const read = pinStatement(fragment.text);
+          if (read?.kind === 'set') bounds.push(read.value);
+          return client.execute(fragment);
+        },
+      };
+      expect(await withoutTimeouts(session, () => shown(session))).toEqual(['0', '0']);
+      expect(await shown(session)).toEqual(['77s', '1234ms']);
+      // The pin's sweep reads the same two moves of its bound off the statements.
+      expect(bounds).toEqual(['0', '77000']);
+      const failed = await withoutTimeouts(session, async () =>
+        expect.unreachable('it broke'),
+      ).catch(() => 'refused');
+      expect([failed, ...(await shown(session))]).toEqual(['refused', '77s', '1234ms']);
+    } finally {
+      await client.close();
+    }
+  }, 60_000);
 });

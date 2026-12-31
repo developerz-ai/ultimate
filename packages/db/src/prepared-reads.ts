@@ -128,6 +128,8 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
   const { profile } = options;
   const warmAfter = WARM_READS_PER_CONNECTION * options.connections;
   let pool: BunSqlDriver | undefined;
+  /** What `leave` let go of, with reads still under way: `close` waits for those too. */
+  const leaving = new Set<Promise<void>>();
   let out = 0;
   let lastReadAt = 0;
   const warming = new Map<string, number>();
@@ -153,7 +155,10 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
     if (pool !== gone) return false;
     pool = undefined;
     forget();
-    void closeRetiredPool(gone, (profile.drainTimeoutMs || 1_000) / 1000);
+    const drained = closeRetiredPool(gone, (profile.drainTimeoutMs || 1_000) / 1000).finally(() =>
+      leaving.delete(drained),
+    );
+    leaving.add(drained);
     return true;
   }
 
@@ -285,13 +290,14 @@ export function preparedReads(options: PreparedReadsOptions): PreparedReads {
       pool = undefined;
       forget();
       options.demand.close();
-      if (closing === undefined) return;
       const { drainTimeoutMs } = profile;
       try {
-        await closing.close(drainTimeoutMs === 0 ? undefined : { timeout: drainTimeoutMs / 1000 });
+        await closing?.close(drainTimeoutMs === 0 ? undefined : { timeout: drainTimeoutMs / 1000 });
       } catch (error) {
         logger.warn('db.prepared_reads_close_failed', { error: renderThrowable(error) });
       }
+      // Each has a bound of its own, which began before this one and is no longer.
+      await Promise.all(leaving);
     },
   };
 }

@@ -145,58 +145,35 @@ describe('unit · a run the release before began', () => {
     expect([...texts]).toEqual([ORGLESS]);
   });
 
-  // What took the row over names no org: it was another's run, for this one was begun since.
-  test('a run of this release keeps its own key over a claim that named no org', async () => {
-    const own = smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-b');
-    const { channel, texts } = provider();
+  // 33.4 named a digest by the newest event its gates left. Muted since, that name is gone.
+  test('its digest goes out again when the event it was named by is muted before the retry', async () => {
+    const { channel, keys } = provider({ lost: 1 });
+    const muted = new Set<string>();
+    installNotifyStores({
+      ledger,
+      digest: memoryDigestStore(),
+      preferences: {
+        allowsMany: ({ recipients: people, event }) =>
+          muted.has(event.key) ? [] : people.map(({ id }) => id),
+      },
+    });
+    const handle = weekly(channel, '15m');
+    const parked = await parkedBefore('org-b');
+    await parked.once(handle, payloadOf('org-b'));
+    const later = { params: { orgId: 'org-b', week: '53' }, recipients };
+    await runOf('org-b', 'joined').once(handle, later);
+    await expect(parked.once(handle, payloadOf('org-b'))).rejects.toThrow('X_NOTIFY');
+    muted.add('week:53');
+    await parked.finish(handle, payloadOf('org-b'));
+    expect(keys).toEqual([smsIdempotencyKey('weekly', 'week:53', 'sms', 'ana'), ORGLESS]);
+  });
+
+  test('a run of this release is not taken for one 33.4 left behind', async () => {
+    const { channel, keys, texts } = provider();
     texts.add(ORGLESS);
     await claimedBefore('ana', 'sms');
     await runOf('org-b').finish(weekly(channel), payloadOf('org-b'));
-    expect([...texts]).toEqual([ORGLESS, own]);
-
-    resetJobs();
-    const digest = provider();
-    digest.texts.add(ORGLESS);
-    const run = runOf('org-b', 'digested');
-    const handle = weekly(digest.channel, '15m');
-    await run.once(handle, payloadOf('org-b'));
-    const closes = START + 900_000;
-    const key = `digest:weekly:${String(closes)}`;
-    await claimedBefore('ana', 'sms', { key, at: new Date(closes) });
-    run.clock.set(closes + DEFAULT_DELIVERY_RECLAIM_MS + 1);
-    await run.finish(handle, payloadOf('org-b'));
-    expect([...digest.texts]).toEqual([ORGLESS, own]);
-  });
-
-  test('a ledger that cannot say who claimed before is taken at the word of the run', async () => {
-    const { channel, keys } = provider();
-    const silent: DeliveryLedger = {
-      ...ledger,
-      claim: async (claim, at) => {
-        const answer = await ledger.claim(claim, at);
-        return answer.outcome === 'owned' ? { ...answer, orgless: undefined } : answer;
-      },
-    };
-    installNotifyStores({ ledger: silent });
-    const handle = weekly(channel);
-    await (await parkedBefore('org-b')).finish(handle, payloadOf('org-b'));
-    await runOf('org-a').finish(handle, payloadOf('org-a'));
-    expect(keys).toEqual([ORGLESS, smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-a')]);
-  });
-
-  test('two such runs of two orgs are two messages to the provider', async () => {
-    const { channel, texts } = provider();
-    const handle = weekly(channel);
-    for (const orgId of ['org-a', 'org-b']) {
-      const parked = await parkedBefore(orgId);
-      await parked.finish(handle, payloadOf(orgId));
-    }
+    expect(keys).toHaveLength(1);
     expect(texts.size).toBe(2);
-  });
-
-  test('a run of this release names its org to the provider', async () => {
-    const { channel, keys } = provider();
-    await runOf('org-b').finish(weekly(channel), payloadOf('org-b'));
-    expect(keys).toEqual([smsIdempotencyKey('weekly', 'week:52', 'sms', 'ana', 'org-b')]);
   });
 });

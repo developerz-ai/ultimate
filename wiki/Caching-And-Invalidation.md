@@ -160,7 +160,7 @@ reader that joined before the bust keeps the load it joined. And a load whose le
 signal loads again under its own context and the rest join that. A load that fails with its leader
 still live fails its joiners too.
 
-**A cached query that asks another cached one** `As of 33.5`. An entry in Redis keeps which busts it was built after. One that a bust has overtaken is a miss from the moment the bust begins, not from the moment its value is deleted, so neither an outer entry nor another server's in-process tier is filled from it. It costs no round trip: the question goes out beside the read. Before 33.5 an outer entry filled in the 0.6 ms between the two kept the old rows for its whole `ttlMs`.
+**A cached query that asks another cached one** `As of 33.5`. An entry in Redis keeps which busts it was built after. It is a miss from the moment a bust of one of its tags begins, not from the moment its value is deleted, so neither an outer entry nor another server's in-process tier is filled from it. It stays a miss if the process that ran the bust died before it deleted anything. It costs no round trip where the read declares the entry's tags: the question goes out beside the read. Before 33.5 an outer entry filled in the 0.6 ms between the two kept the old rows for its whole `ttlMs`.
 
 **Redis down is a slow miss, never a hang** `As of 2026-11`. A paused server accepts a command and never answers it; unbounded, that hung a read 45 s and a bust 20 s on an action's commit path.
 

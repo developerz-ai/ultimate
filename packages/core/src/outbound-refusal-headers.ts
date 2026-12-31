@@ -89,7 +89,7 @@ export function refusalHeadersOf(
   for (const name of names) {
     const value = received.get(name);
     if (value !== null)
-      entries.push([name, redactedValue(value, name).slice(0, REFUSAL_HEADER_VALUE_CHARS)]);
+      entries.push([name, redactedValue(value).slice(0, REFUSAL_HEADER_VALUE_CHARS)]);
   }
   return Object.fromEntries(entries);
 }

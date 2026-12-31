@@ -304,14 +304,37 @@ describe('unit · the error a run ends with carries no secret', () => {
     expect((safe as { code?: unknown }).code).toBe((raw as { code?: unknown }).code);
   });
 
-  test('a code that is a secret goes, one of the framework`s that spells one stays', () => {
-    const bag = secretBag(['A'], () => 'TIMEOUT');
-    const codeOf = (code: string) =>
-      (safeFailure(Object.assign(new TypeError('x'), { code }), bag) as { code: unknown }).code;
-    expect([codeOf('X_SCRAPE_TIMEOUT'), codeOf('TIMEOUT')]).toEqual([
-      'X_SCRAPE_TIMEOUT',
-      '[redacted]',
-    ]);
+  test('a code this process knows stays, whatever secret it spells; any other text goes', () => {
+    const bag = secretBag(['A', 'B'], (name) => (name === 'A' ? 'TIMEOUT' : 'X_LIVE_KEY_1'));
+    const codeOf = (value: object) => (safeFailure(value, bag) as { code: unknown }).code;
+    for (const code of ['X_SCRAPE_TIMEOUT', 'TIMEOUT', 'X_LIVE_KEY_1']) {
+      const expected = code === 'X_SCRAPE_TIMEOUT' ? code : '[redacted]';
+      expect(codeOf(Object.assign(new TypeError('x'), { code }))).toBe(expected);
+      expect(codeOf({ code })).toBe(expected);
+    }
+  });
+
+  test('a secret that is a word of the framework renames no field a reader asks for', () => {
+    const words = ['code', 'retry', 'message', 'cause', 'meta', 'stack'];
+    const bag = secretBag(words, (name) => name);
+    const error = new UltimateError({
+      code: 'X_SCRAPE_AUTH_FAILED',
+      cause: 'no',
+      fix: 'x',
+      meta: {},
+    });
+    const { retry } = error;
+    const safe = safeFailure(error, bag) as UltimateError;
+    expect([safe.code, safe.retry, safe.meta]).toEqual(['X_SCRAPE_AUTH_FAILED', retry, {}]);
+    expect(Object.keys(safe)).toEqual(Object.keys(error));
+    expect(safe.message).toContain('X_SCRAPE_AUTH_FAILED');
+    expect(safeFailure({ code: 'X_SCRAPE_AUTH_FAILED', said: 'code' }, bag)).toEqual({
+      code: 'X_SCRAPE_AUTH_FAILED',
+      said: '[redacted]',
+    });
+  });
+
+  test('a number that is a secret goes, one that holds its digits stays', () => {
     const pin = secretBag(['A'], () => '482913');
     const meta = { pin: 482_913, big: 482_913n, waitedMs: 14_829_130 };
     expect(safeFailure({ meta }, pin)).toEqual({

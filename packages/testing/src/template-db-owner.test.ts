@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+// why: a file of /proc says it is empty, and Bun.file reads by that size.
+import { readFile } from 'node:fs/promises';
 // why: Bun exposes no hostname().
 import { hostname } from 'node:os';
 import type { SqlRunner } from './template-db';
@@ -23,6 +25,23 @@ describe(testName('unit', 'whose a worker database is'), () => {
     expect(of(numberedHere(), child.pid, true)).toBe(false);
     // An acquire of this same run takes its own database again, as it did.
     expect(of(numberedHere(), process.pid, true)).toBe(false);
+  });
+
+  test('where neither /proc nor sysctl is, it is the host by its name, and no raw ENOENT', () => {
+    expect(numberedHere('/nowhere', '/nowhere/sysctl')).toBe(hostname());
+  });
+
+  // The number of the first PID namespace is the same on every kernel.
+  test('a machine of the same name is another machine: its boot says so', async () => {
+    const [host, boot, namespace] = numberedHere().split('/');
+    if (process.platform === 'linux') {
+      expect(boot).toBe((await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim());
+    }
+    const twin = [host, '7a0e6f1c-0000-4000-8000-000000000000', namespace].join('/');
+    for (const pid of [process.pid, 2 ** 22 + 1]) {
+      expect(of(twin, pid)).toBe(true);
+      expect(of(twin, pid, true, FOREIGN_CLAIM_S * 9)).toBe(true);
+    }
   });
 
   // Two containers of one image: the same name for the host, and the runner is process 1 in both.
@@ -60,7 +79,13 @@ describe(testName('unit', 'whose a worker database is'), () => {
       },
       query: async (sql) =>
         sql.includes('test_owner')
-          ? [{ owner: `ci-runner/4026531836:7:${String(NOW)}`, entered: true, now: String(NOW) }]
+          ? [
+              {
+                owner: `ci-runner/7a0e-boot/4026531836:7:${String(NOW)}`,
+                entered: true,
+                now: String(NOW),
+              },
+            ]
           : [],
       close: async () => undefined,
     });

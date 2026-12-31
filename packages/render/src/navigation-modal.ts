@@ -328,16 +328,13 @@ export function modalController(
       if (history === 'push') win.history.pushState(state, '', url);
       else win.history.replaceState(state, '', url);
     }
-    try {
-      await runScripts(headScripts, ran, (fresh) => {
-        doc.head.append(fresh);
-        head.add(fresh);
-      });
-      await runScripts([...open.querySelectorAll('script')], ran);
-    } catch (error) {
-      // A script that stalled in a modal closed since: there is no page left to recover.
-      if (dialog === open && openAt === at) throw error;
-    }
+    // Closed, or another page in its place.
+    const onScreen = (): boolean => content.some((node) => node.isConnected);
+    await runScripts(headScripts, ran, onScreen, (fresh) => {
+      doc.head.append(fresh);
+      head.add(fresh);
+    });
+    await runScripts([...open.querySelectorAll('script')], ran, onScreen);
   };
 
   return {

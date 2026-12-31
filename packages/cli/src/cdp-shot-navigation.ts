@@ -1,7 +1,7 @@
-// When the page `Page.navigate` was asked for is there. `Page.loadEventFired` names no document, and
-// the page being left may be owed one still, which then comes after the send. What names a navigation
-// is its loader: `Page.frameStartedNavigating` and the reply give it, a redirect keeps it, and the
-// document committed for it carries it (Chrome 159).
+// When the page `Page.navigate` was asked for is there: a document this navigation committed has
+// loaded, or its reply says it stayed in the document there was. `Page.loadEventFired` names no
+// document, and the page being left may be owed one still. The loader names the navigation: the reply
+// and `Page.frameStartedNavigating` give it, and its document carries it, redirects or not.
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
 import { CdpCallFailedError } from '@ultimat3/scraping/cdp';
@@ -10,54 +10,60 @@ export interface NavigationInput {
   readonly connection: CdpConnection;
   readonly sessionId: string;
   readonly url: string;
-  /** Milliseconds of the whole wait that are left, asked again for each load. */
+  /** Milliseconds of the whole wait that are left. */
   readonly left: () => number;
 }
 
+const LOAD = 'Page.loadEventFired';
+
 /**
- * Sends the navigation and waits for a load of its document, or of one that document moved on to: a
- * page that leaves while it loads never fires its own. `false`: the wait is over and that document
- * never came. A Chrome that names no loader cannot say so, and answers `true`.
+ * Sends the navigation and waits for its document. `false`: the wait is over, or the connection, and
+ * that document never came. A page that leaves while it loads never fires its own load, so any load
+ * behind its commit counts.
  */
 export async function navigated(input: NavigationInput): Promise<boolean> {
   const { connection, sessionId, url, left } = input;
   const href = URL.canParse(url) ? new URL(url).href : url;
   let ours: unknown;
-  let arrived = false;
+  /** The main frame since the send, in order: the loader of each document it showed, and each load. */
+  const seen: unknown[] = [];
+  const there = Promise.withResolvers<true>();
+  const arrived = (): boolean => {
+    const committed = ours === undefined ? -1 : seen.indexOf(ours);
+    return committed !== -1 && seen.includes(LOAD, committed);
+  };
   const stops = [
     connection.on('Page.frameStartedNavigating', (event, from) => {
       if (from === sessionId && event['url'] === href) ours = event['loaderId'];
     }),
     connection.on('Page.frameNavigated', (event, from) => {
       const frame = event['frame'] as { parentId?: unknown; loaderId?: unknown } | undefined;
-      if (from !== sessionId || frame === undefined || frame.parentId !== undefined) return;
-      if (ours !== undefined && frame.loaderId === ours) arrived = true;
+      if (from === sessionId && frame?.parentId === undefined) seen.push(frame?.loaderId);
+    }),
+    connection.on(LOAD, (_event, from) => {
+      if (from !== sessionId) return;
+      seen.push(LOAD);
+      if (arrived()) there.resolve(true);
     }),
   ];
-  const loads = async (): Promise<boolean> => {
-    while (await connection.once('Page.loadEventFired', sessionId, left())) {
-      if (arrived) return true;
+  const answered = async (): Promise<boolean> => {
+    // Chrome drops the reply when the navigation swaps the render process (`@ultimat3/testing`'s
+    // `cdp-e2e-page.ts` measured it): the start has named it by then, and `there` ends the wait.
+    const reply = await connection
+      .send('Page.navigate', { url }, sessionId, left())
+      .catch(() => undefined);
+    const failed = reply?.result?.['errorText'];
+    if (typeof failed === 'string' && failed !== '') {
+      throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
     }
-    return arrived || ours === undefined;
+    // Left out for a move within the document (`#section`), which loads nothing.
+    if (reply !== undefined && reply.result?.['loaderId'] === undefined) return true;
+    ours = reply?.result?.['loaderId'] ?? ours;
+    while (!arrived()) if (!(await connection.once(LOAD, sessionId, left()))) return arrived();
+    return true;
   };
-  // Up BEFORE the send, and the reply raced rather than awaited: Chrome drops it when the navigation
-  // swaps the render process (`@ultimat3/testing`'s `cdp-e2e-page.ts` measured it).
-  const loaded = loads();
-  const answered = connection.send('Page.navigate', { url }, sessionId).then(
-    ({ result }) => {
-      const failed = result?.['errorText'];
-      if (typeof failed === 'string' && failed !== '') {
-        throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
-      }
-      // Left out for a move within the document (`#section`), which loads nothing.
-      if (result?.['loaderId'] === undefined) return true;
-      ours = result['loaderId'];
-      return loaded;
-    },
-    () => loaded,
-  );
   try {
-    return await Promise.race([loaded, answered]);
+    return await Promise.race([there.promise, answered()]);
   } finally {
     for (const stop of stops) stop();
   }

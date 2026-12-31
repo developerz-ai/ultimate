@@ -103,9 +103,9 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   let left = false; // the browser is loading a document over this one (`abandon`)
   const [keep, answered, restore, unsent, hold] = drafts(win);
   let inflight: AbortController | undefined;
-  /** The page on screen still filling its holes; aborted by the next swap and by `stop()`. */
+  /** The visit whose page is on screen, its holes still its own: aborted by the next swap and `abandon`. */
   let filling: AbortController | undefined;
-  /** A broken stream's recovery, held while a newer navigation is on its way (`fill`). */
+  /** What `recover` holds while a newer navigation is on its way. */
   let recoverOnSettle: (() => void) | undefined;
   const live = announcer(doc);
   const owned = documentHead(doc);
@@ -137,9 +137,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   };
 
   /**
-   * The tab is about to be the browser's: the page on screen stops reading its holes and a held
-   * recovery (`fill`) is dropped. Either would otherwise load the page being left, over the load the
-   * browser has not committed yet.
+   * The tab is about to be the browser's: the page on screen stops reading its holes, a held recovery
+   * is dropped. Either would load the page being left over the load the browser has not committed yet.
    */
   const abandon = (): void => {
     left = true;
@@ -202,7 +201,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     if (hops === 0 && refreshYields(refresh, inflight)) return;
     const detail = { url, method };
     if (!doc.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail, cancelable: true }))) return;
-    inflight?.abort();
+    // Not one whose page is on screen, its scripts still loading: this visit may stay (a 204, a modal).
+    if (inflight !== filling) inflight?.abort();
     left = false;
     const mine = new AbortController();
     inflight = mine;
@@ -218,6 +218,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       : undefined;
     /** A streamed answer's rest no page took: cancelled on the way out, so its request ends. */
     let unread: PageRest | null = null;
+    /** Whether this visit is still the visitor's: until it shows something, the visit; then, that. */
+    let onScreen = (): boolean => !mine.signal.aborted;
     try {
       let answer: Answer;
       try {
@@ -240,6 +242,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       const landed = `${withoutFragment(url)}${new URL(url).hash}`;
       const arrived = (at: string): void => {
         if (refresh !== undefined) refresh.settled = true;
+        if (!onScreen()) return;
         restore(at);
         doc.dispatchEvent(new CustomEvent(NAVIGATED_EVENT, { detail: { url: landed } }));
       };
@@ -312,6 +315,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         const hold = holdFor(doc, refresh, hops > 0);
         if (hold === null) return;
         if (shown === 'modal') {
+          onScreen = () => modal.address === addressOf(landed);
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
           arrived(landed);
           return;
@@ -332,6 +336,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             if (mine.signal.aborted || refresh?.held?.() === true) return;
             // The page leaving stops reading its holes: nothing of it lands in this one.
             filling?.abort();
+            filling = mine;
             swapped = swapDocument(doc, next, owned, sheetsLoaded);
             // Emptied here and filled after the scripts, so a page with the same title still reads out.
             if (hold === undefined) live.textContent = '';
@@ -349,34 +354,27 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         );
         const done = swapped;
         if (done === undefined) return;
+        onScreen = () => doc.body === done.body;
         if (method === 'POST' && answerMovesTab(facts)) {
           untrusted = true;
           forget();
         }
-        await runScripts(done.headScripts, ran, (fresh) => {
+        await runScripts(done.headScripts, ran, onScreen, (fresh) => {
           doc.head.append(fresh);
           owned.add(fresh);
         });
-        await runScripts([...done.body.querySelectorAll('script')], ran);
-        landFocus(doc, live, hold);
+        await runScripts([...done.body.querySelectorAll('script')], ran, onScreen);
+        if (onScreen()) landFocus(doc, live, hold);
         // The address, not `landed`: a refusal shown in place stands at its form's page.
         arrived(win.location.href);
-        // Scripts and listeners ran: a newer navigation, or `stop()`, may have taken the body.
-        if (!mine.signal.aborted) reconcile();
+        // Scripts and listeners ran: a newer page may have landed, or the router stopped.
         if (mine.signal.aborted) return;
-        if (unread !== null) {
-          fill(unread, landed, method, scrolled);
-          unread = null;
-        }
+        if (unread !== null) fill(unread, mine, landed, method, scrolled);
+        unread = null;
+        // A newer visit on its way brings a modal of its own.
+        if (inflight === undefined || inflight === mine) reconcile();
       } catch {
-        // Not the visitor's page any more, 30 s after a script of it stalled: the newer one stands.
-        if (mine.signal.aborted) return;
-        // A swap that failed part-way leaves a page nobody rendered: a GET is loaded for real; a
-        // POST's answer cannot be asked for again, so the visitor is told and shown this page.
-        if (method === 'GET') {
-          abandon();
-          loadForReal(win, landed);
-        } else failed(url, method, 'the answer could not be shown');
+        recover(landed, method, onScreen);
       }
     } finally {
       unread?.cancel();
@@ -387,37 +385,38 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         // Whatever the answer was, a frame nothing filled goes; an open modal is no longer busy.
         modal.settle();
         doc.documentElement.removeAttribute(NAVIGATING_ATTRIBUTE);
-        const recover = recoverOnSettle;
+        const due = recoverOnSettle;
         recoverOnSettle = undefined;
-        recover?.();
+        due?.();
       }
     }
   };
 
   /**
-   * The holes of the page just shown, filled as they arrive: the shell painted without them. A
-   * stream that breaks under the page is a page nobody rendered — a GET is loaded for real, a POST
-   * (never re-sent) is reported. One the next swap cut short is nobody's failure; one that breaks
-   * while the visitor's next page is on its way waits for it, and recovers only if that visit
-   * stayed or failed quietly — one that took the body, or handed the tab to the browser, drops it.
+   * A page nobody rendered is on screen (a swap, a script or a stream that broke): a GET is loaded for
+   * real, a POST, never re-sent, is reported. Not over a newer visit on its way, but once that one stayed.
    */
+  function recover(landed: string, method: 'GET' | 'POST', onScreen: () => boolean): void {
+    const due = (): void => {
+      if (left || !onScreen()) return;
+      if (method === 'GET') loadInstead(landed);
+      else failed(landed, method, 'the answer could not be shown');
+    };
+    if (inflight === undefined) due();
+    else recoverOnSettle = due;
+  }
+
+  /** The holes of the page just shown, filled as they arrive: the shell painted without them. */
   function fill(
     rest: PageRest,
+    own: AbortController,
     landed: string,
     method: 'GET' | 'POST',
     scrolled: (() => boolean) | undefined,
   ): void {
-    const own = new AbortController();
-    filling = own;
-    fillHoles(doc, rest, ran, own.signal, scrolled).catch(() => {
-      const recover = (): void => {
-        if (own.signal.aborted) return;
-        if (method === 'GET') loadForReal(win, landed);
-        else failed(landed, method, 'the answer could not be shown');
-      };
-      if (inflight === undefined) recover();
-      else recoverOnSettle = recover;
-    });
+    fillHoles(doc, rest, ran, own.signal, scrolled).catch(() =>
+      recover(landed, method, () => !own.signal.aborted),
+    );
   }
 
   /**
@@ -486,7 +485,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       stopListening();
       // The answer still being read, too: a stopped router mutates nothing after this.
       inflight?.abort();
-      filling?.abort();
+      abandon();
       modal.dismiss();
       scroll.stop();
       tabs.stop();

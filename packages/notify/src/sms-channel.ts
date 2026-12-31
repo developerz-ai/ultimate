@@ -6,7 +6,7 @@
 
 import { currentLocale, translatorFor } from '@ultimat3/i18n';
 import type { DeliveryArgs, NotifyChannel } from './channel';
-import { deliveryChannel, eventTenant } from './channel';
+import { deliveryChannel } from './channel';
 import type { Recipient } from './notification';
 import type { PushTranslate } from './push-message';
 import type { SmsTransport } from './sms-transport';
@@ -35,22 +35,15 @@ export interface SmsChannelOptions<Params> {
 }
 
 /**
- * The key a provider dedupes on: the same for every attempt of one (notification, channel,
- * recipient) — the delivery ledger's own key — and holding no number. `tenant` is the org of the event
- * rendered, in a digest the newest one's: two orgs may answer one event key, and one key at the
- * provider is one message.
+ * The key a provider dedupes on: the same for every attempt of one (delivery, channel, recipient), and
+ * holding no number. `smsChannel` passes its delivery's `dedupeKey` as `eventKey`.
  */
 export const smsIdempotencyKey = (
   notifier: string,
   eventKey: string,
   channel: string,
   recipient: string,
-  tenant?: string | undefined,
-): string =>
-  JSON.stringify([
-    ...[notifier, eventKey, channel, recipient],
-    ...(tenant === undefined ? [] : [tenant]),
-  ]);
+): string => JSON.stringify([notifier, eventKey, channel, recipient]);
 
 export function smsChannel<Params = unknown>(
   options: SmsChannelOptions<Params>,
@@ -73,8 +66,10 @@ export function smsChannel<Params = unknown>(
       to,
       body,
       idempotencyKey: smsIdempotencyKey(
-        ...([event.notifier, event.key, name, recipient.id] as const),
-        args.orglessKey === true ? undefined : eventTenant(args, event),
+        event.notifier,
+        args.dedupeKey ?? event.key,
+        name,
+        recipient.id,
       ),
       signal,
     });

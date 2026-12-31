@@ -1,12 +1,12 @@
 // When `goto` is done, over the fake wire `cdp-shot-driver.test.ts` uses: at the load of the page it
 // asked for. The same wait in a real Chrome is `e2e/cdp-shot-navigation.e2e.test.ts`.
-import { describe, expect, test } from 'bun:test';
-import { attach, type Call, DROPPED, evaluating, opened } from './cdp-shot-wire-fixture';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { type Answer, attach, DROPPED, evaluating, opened } from './cdp-shot-wire-fixture';
 
 const HOME = 'http://localhost:3000';
 
 /** A page whose document always reads `complete`, as the one being left does. */
-const leaving = (navigate: (call: Call) => Record<string, unknown>, timeoutMs = 1_000) =>
+const leaving = (navigate: Answer, timeoutMs = 1_000) =>
   opened(
     (call) =>
       call.method === 'Page.navigate'
@@ -67,6 +67,19 @@ describe('unit · navigation', () => {
     expect(await over(going)).toBe(true);
   });
 
+  // No start said whose it was: a redirect by the browser itself starts under another address.
+  test('a page that was there before the reply named it is done at the reply', async () => {
+    const reply = Promise.withResolvers<Record<string, unknown>>();
+    const { page, wire } = await leaving(() => reply.promise);
+    const going = page.goto(`${HOME}/next`);
+    await Bun.sleep(0);
+    committed(wire, 'L2');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    reply.resolve({ loaderId: 'L2' });
+    expect(await over(going)).toBe(true);
+  });
+
   test('a page that moves on while it loads is done at the load of the one it moved to', async () => {
     const { page, wire } = await leaving(() => ({ loaderId: 'L2' }));
     const going = page.goto(`${HOME}/next`);
@@ -79,8 +92,11 @@ describe('unit · navigation', () => {
   });
 
   test('a move within the document is done at the reply: no load comes', async () => {
-    const { page } = await leaving(() => ({ frameId: 'main' }));
+    const { page, wire } = await leaving(() => ({ frameId: 'main' }));
+    // Nor is one waited for: its timer would be left running to the end of the wait.
+    const waits = spyOn(wire.connection, 'once');
     expect(await over(page.goto(`${HOME}/in#end`))).toBe(true);
+    expect(waits).not.toHaveBeenCalled();
   });
 
   test('a page that never came is a timeout, however complete the one still there is', async () => {
@@ -91,14 +107,21 @@ describe('unit · navigation', () => {
     expect(await going).toBeUltimateError('X_CDP_TIMEOUT');
   });
 
-  test('a Chrome that names no loader has the document asked once the wait is over', async () => {
+  test('a page nothing names is a timeout: the complete document may be the one left', async () => {
     const { page, wire } = await leaving(() => DROPPED, 20);
-    const going = page.goto(`${HOME}/next`);
-    committed(wire, 'L2');
+    const going = page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    await Bun.sleep(0);
+    committed(wire, 'L1');
     load(wire);
+    expect(await going).toBeUltimateError('X_CDP_TIMEOUT');
+  });
+
+  test('a browser that goes away while the page loads is said at once, as itself', async () => {
+    const { page, wire } = await leaving(() => ({ loaderId: 'L2' }), 60_000);
+    const going = page.goto(`${HOME}/next`).catch((e: unknown) => e);
     expect(await over(going)).toBe(false);
-    await going;
-    expect(page.url()).toBe(`${HOME}/in`);
+    wire.connection.close();
+    expect(await going).toBeUltimateError('X_CDP_CALL_FAILED');
   });
 
   test('a page still loading when the wait is over is a timeout', async () => {

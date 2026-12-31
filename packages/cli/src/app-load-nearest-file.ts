@@ -51,9 +51,11 @@ export function nearestModule(specifier: string, referrer: string): string | und
   const from = dirname(referrer);
   const wanted = resolve(from, specifier);
   const name = basename(wanted).replace(SCRIPT, '');
-  const self = basename(referrer).replace(SCRIPT, '');
+  // The file that imports, by each path that reaches it: `rates/index.ts` is `rates` too.
+  const self = join(from, basename(referrer).replace(SCRIPT, ''));
+  const selves = basename(self) === 'index' ? [self, from] : [self];
   const others = (dir: string): readonly string[] =>
-    modulesIn(dir).filter((one) => dir !== from || one !== self);
+    modulesIn(dir).filter((one) => !selves.includes(join(dir, one)));
   // The very path at another depth, nearest first: `../entity` for `./entity`. Its folders with it:
   // `./billing/policy` is no other slice's `policy`.
   const folders = dirname(specifier.replace(/^(?:\.\.?\/)+/, ''));

@@ -107,9 +107,12 @@ export function fakeRedis(): FakeRedis {
       const key = String(args[0]);
       switch (command) {
         case 'SET':
+          if (args.includes('NX') && values.has(key)) return Promise.resolve(null);
           values.set(key, String(args[1]));
           if (args[2] === 'PX') expiries.set(key, Number(args[3]));
           return Promise.resolve('OK');
+        case 'MGET':
+          return Promise.resolve(args.map((each) => values.get(each) ?? null));
         case 'PTTL':
           if (!values.has(key)) return Promise.resolve(-2);
           return Promise.resolve(expiries.get(key) ?? -1);
@@ -236,10 +239,12 @@ export function slotTokenOf(key: string): string {
 }
 
 /**
- * The key argument of one command. `EVAL script numkeys k1 .. kN` names its own; every other
- * command this tier sends takes exactly one key first, and its members are values, not keys.
+ * The key argument of one command. `EVAL script numkeys k1 .. kN` names its own and `MGET` takes
+ * nothing else; every other command this tier sends takes exactly one key first, and its members
+ * are values, not keys.
  */
 export function keysOf(command: readonly string[]): string[] {
+  if (command[0] === 'MGET') return command.slice(1);
   if (command[0] === 'EVAL') return command.slice(3, 3 + Number(command[2]));
   return command.length > 1 ? command.slice(1, 2) : [];
 }

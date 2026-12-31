@@ -352,11 +352,10 @@ describe('unit · a form keeps the meaning it was drawn with', () => {
       expect(refused.status).toBe(422);
       expect(await priceOf(id)).toEqual(USD);
       expect(refused.html).toContain('aria-invalid="true"');
-      // It names the notation of the box it is beside, never the one it refused, and by key: this app
-      // has the framework's English alone.
-      expect(refused.html).toContain(
-        locale === 'en' ? `for example ${shown}` : '⟦admin.error.amount-minor-units⟧',
-      );
+      // It names the notation of the box it is beside, never the one it refused, and in English where
+      // the app has no catalog for the operator's language: this one has the framework's English alone.
+      expect(refused.html).toContain(`for example ${shown}`);
+      expect(refused.html).not.toContain('⟦admin.error.');
       expect(refused.html).not.toContain('expected integer');
 
       const again = (await browserForm(refused.html)).entries;

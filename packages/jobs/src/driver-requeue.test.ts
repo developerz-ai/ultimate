@@ -8,10 +8,11 @@ import { describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { frozenClock } from '@ultimat3/core';
 import type { JobDriver } from './driver';
-import { claimOf } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { postgresJobDriver } from './driver-pg';
 import { SQL_JOB_REQUEUE } from './driver-pg-jobs-sql';
+import { UNWINDING_STEP } from './errors-saga';
+import { droppedOnRequeue } from './requeue-steps';
 import type { StepStore } from './steps';
 import { memoryStepStore } from './steps-memory';
 
@@ -53,7 +54,9 @@ describe('memory: requeue over a step store that takes its time', () => {
     return { driver, steps, id, runId, names };
   };
 
-  test('no claim takes the row before its records are gone, and one retry of two moves it', async () => {
+  const later = { name: 'reserve', status: 'completed', startedAt: 2, attempts: 1 } as const;
+
+  test('the row is seen to move once its records are gone, and one retry of two moves it', async () => {
     const deleting = Promise.withResolvers<void>();
     const run = await charged(async (runId, name) => {
       await deleting.promise;
@@ -61,88 +64,150 @@ describe('memory: requeue over a step store that takes its time', () => {
     });
     const { driver, id } = run;
     const retry = () => driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve();
+    // The second would delete too, and late: what the run has recorded anew by then.
     const [first, second] = [retry(), codeOf(retry())];
     expect(await second).toBe('X_JOB_NOT_REQUEUEABLE');
+    expect((await driver.introspect?.job(id))?.state).toBe('dead');
     expect(await claimOne(driver)).toEqual([]);
-    // Its key is taken all the same: an enqueue in between meets it.
-    expect(await enqueue(driver, 'sync:1')).toMatchObject({ id, deduped: true });
     deleting.resolve();
     await first;
     expect(await run.names()).toEqual([]);
     expect((await claimOne(driver)).map((job) => job.id)).toEqual([id]);
   });
 
-  test('a record that will not go leaves the job as it was, to be retried', async () => {
-    let down = true;
-    const run = await charged(async (runId, name) => {
-      if (down) await Promise.reject(new StoreAway());
-      await run.steps.del(runId, name);
+  test('an enqueue meanwhile is a job of its own, and the retry is refused by the key it holds', async () => {
+    const [asked, deleting] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const { driver, id } = await charged(() => {
+      asked.resolve();
+      return deleting.promise;
     });
-    const { driver, id } = run;
-    const retry = async () => driver.introspect?.requeue(id, { fromStep: 'charge' });
-    await expect(retry()).rejects.toThrow('the store is away');
+    const retry = codeOf(
+      driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve(),
+    );
+    await asked.promise;
+    const own = await enqueue(driver, 'sync:1');
+    expect(own).toMatchObject({ deduped: false });
+    deleting.resolve();
+    expect(await retry).toBe('X_JOB_DUPLICATE');
     expect((await driver.introspect?.job(id))?.state).toBe('dead');
-    down = false;
-    expect((await retry())?.state).toBe('ready');
-    expect(await run.names()).toEqual([]);
+    expect((await claimOne(driver)).map((job) => job.id)).toEqual([own.id]);
   });
 
-  test('a delete that fails brings back the records that went, however late they went', async () => {
-    let down = true;
-    const landed = Promise.withResolvers<void>();
-    const run = await charged(async (runId, name) => {
-      if (down && name === 'reserve') await Promise.reject(new StoreAway());
-      // Still on its way when the other one is refused.
-      if (down) await new Promise<void>((next) => setImmediate(next));
-      await run.steps.del(runId, name);
-      landed.resolve();
+  for (const how of ['rejects', 'throws at the call'] as const) {
+    test(`a delete that ${how} leaves the job ended with the earlier steps, and the same retry finishes it`, async () => {
+      for (const refused of ['reserve', 'charge']) {
+        let down = true;
+        const run = await charged((runId, name) => {
+          if (!down || name !== refused) return run.steps.del(runId, name);
+          if (how === 'rejects') return Promise.reject(new StoreAway());
+          throw new StoreAway();
+        });
+        const { driver, steps, id, runId } = run;
+        await steps.put({ ...later, runId });
+        const retry = async () => driver.introspect?.requeue(id, { fromStep: 'charge' });
+        await expect(retry()).rejects.toThrow('the store is away');
+        expect((await driver.introspect?.job(id))?.state).toBe('dead');
+        expect(await claimOne(driver)).toEqual([]);
+        // The step it was asked to start at goes last: without it, the retry had nowhere to start.
+        expect(await run.names()).toEqual(
+          refused === 'reserve' ? ['charge', 'reserve'] : ['charge'],
+        );
+        down = false;
+        expect((await retry())?.state).toBe('ready');
+        expect(await run.names()).toEqual([]);
+      }
     });
-    const { driver, steps, id, runId } = run;
-    const later = { runId, name: 'reserve', status: 'completed', attempts: 1 } as const;
-    await steps.put({ ...later, startedAt: 2, output: 'held' });
-    const before = await steps.list(runId);
-    const retry = async () => driver.introspect?.requeue(id, { fromStep: 'charge' });
-    await expect(retry()).rejects.toThrow('the store is away');
-    await landed.promise;
-    expect(await steps.list(runId)).toEqual(before);
-    // The same call again does what it was asked for: without the charge it found no step to start at.
-    down = false;
-    expect((await retry())?.state).toBe('ready');
-    expect(await run.names()).toEqual([]);
+  }
+
+  test('stopped at any record of an undone run, the next retry still drops all that was undone', async () => {
+    const step = (name: string, startedAt: number, output?: unknown) =>
+      ({ runId: 'r', name, status: 'completed', startedAt, attempts: 1, output }) as const;
+    const run = [
+      ...[step('fetch', 1), step('charge', 2), step('note', 3), step('reserve', 4)],
+      step(UNWINDING_STEP, 5, { error: 'stopped', cancelled: true }),
+      ...[step('compensate:reserve', 6), step('compensate:charge', 7)],
+    ];
+    const plan = { cancelled: true };
+    const order = droppedOnRequeue(run, plan);
+    expect(order).toHaveLength(6);
+    for (let gone = 1; gone < order.length; gone += 1) {
+      const left = run.filter((one) => !order.slice(0, gone).includes(one.name));
+      expect(droppedOnRequeue(left, plan)).toEqual(order.slice(gone));
+    }
   });
 
-  test('a list older than the run it is for drops nothing: the run is read again as it is now', async () => {
-    const steps = memoryStepStore();
-    const listed = Promise.withResolvers<void>();
-    let slow = false;
-    const list: StepStore['list'] = async (runId) => {
-      const records = await steps.list(runId);
-      if (slow) {
-        slow = false;
-        await listed.promise;
+  // A step and the one behind it often start in one millisecond, and so do the mark and the first undo.
+  // A store of an app's own lists those in the order they were written, or by name.
+  const undos = ['compensate:charge', 'compensate:reserve'];
+  test.each([
+    ['as written', [UNWINDING_STEP, ...undos.toReversed()]],
+    ['by name', [...undos, UNWINDING_STEP]],
+  ])(
+    'with the clock stopped, listed %s, whichever delete fails once: no undo is left for a step to come',
+    async (_how, undone) => {
+      const all = ['charge', 'note', 'reserve', ...undone];
+      for (const refused of all) {
+        const steps = memoryStepStore();
+        let down = true;
+        const del: StepStore['del'] = (runId, name) => {
+          if (!down || name !== refused) return steps.del(runId, name);
+          down = false;
+          return Promise.reject(new StoreAway());
+        };
+        const driver = memoryJobDriver({ steps: { ...steps, del } });
+        const { id, runId } = await enqueue(driver, 'sync:1');
+        await claimOne(driver);
+        for (const [at, name] of ['fetch', ...all].entries()) {
+          const output = name === UNWINDING_STEP ? { error: 'no stock' } : null;
+          const startedAt = Math.min(at, 1);
+          await steps.put({ runId, name, status: 'completed', startedAt, attempts: 1, output });
+        }
+        await driver.nack(id, { workerId: 'w1', claim: 1, delayMs: 0, deadLetter: true });
+        const left = async () => (await steps.list(runId)).map((step) => step.name);
+        const retry = async (fromStep: string) => driver.introspect?.requeue(id, { fromStep });
+        await expect(retry('fetch')).rejects.toThrow('the store is away');
+        // What is left is the run as it stood earlier: the forward steps up to one, and the mark while
+        // any undo is on record.
+        const forward = ['fetch', 'charge', 'note', 'reserve'];
+        const standing = (await left()).filter((name) => forward.includes(name));
+        expect(standing).toEqual(forward.slice(0, standing.length));
+        expect(await left()).toContain(UNWINDING_STEP);
+        // Gone before an undo was refused, `fetch` is no place to start at: the mark is.
+        await retry(standing.length > 0 ? 'fetch' : UNWINDING_STEP);
+        expect(await left()).toEqual([]);
+        expect((await driver.introspect?.job(id))?.state).toBe('ready');
       }
-      return records;
-    };
-    const driver = memoryJobDriver({ steps: { ...steps, list } });
-    const { id, runId } = await enqueue(driver, 'sync:1');
-    const attempt = async (names: readonly string[]) => {
-      const [claimed] = await claimOne(driver);
-      for (const [at, name] of names.entries()) {
-        await steps.put({ runId, name, status: 'completed', startedAt: at + 1, attempts: 1 });
+    },
+  );
+});
+
+describe('memory: a requeue over the store of its own is one turn', () => {
+  test('an enqueue of its key at any instant finds it as it was or as it is, never in between', async () => {
+    const seen = new Set<string>();
+    for (let turns = 0; turns < 12; turns += 1) {
+      const driver = memoryJobDriver();
+      const { id, runId } = await enqueue(driver, 'sync:1');
+      await claimOne(driver);
+      for (const [at, name] of ['charge', 'reserve'].entries()) {
+        await driver.steps.put({ runId, name, status: 'completed', startedAt: at, attempts: 1 });
       }
-      await driver.ack(id, claimOf(claimed ?? expect.unreachable('the row was due')));
-    };
-    const retry = () => driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve();
-    await attempt(['charge']);
-    slow = true;
-    const first = retry();
-    // Another retry, and the whole run again with one step more, before that list is in.
-    await retry();
-    await attempt(['charge', 'reserve']);
-    listed.resolve();
-    await first;
-    expect(await steps.list(runId)).toEqual([]);
-    expect((await driver.introspect?.job(id))?.state).toBe('ready');
+      await driver.nack(id, { workerId: 'w1', claim: 1, delayMs: 0, deadLetter: true });
+      const retry = codeOf(
+        driver.introspect?.requeue(id, { fromStep: 'charge' }) ?? Promise.resolve(),
+      );
+      for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+      const { deduped } = await enqueue(driver, 'sync:1');
+      const code = await retry;
+      const names = (await driver.steps.list(runId)).map((step) => step.name);
+      // Refused, it dropped nothing: a plain retry later on must not charge again.
+      expect({ code, deduped, names }).toEqual(
+        deduped
+          ? { code: undefined, deduped, names: [] }
+          : { code: 'X_JOB_DUPLICATE', deduped, names: ['charge', 'reserve'] },
+      );
+      seen.add(String(code));
+    }
+    expect([...seen].toSorted()).toEqual(['X_JOB_DUPLICATE', 'undefined']);
   });
 });
 

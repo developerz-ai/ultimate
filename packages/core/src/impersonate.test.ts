@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { actorLabel, agentActor, serviceActor, userActor } from './actor';
-import { ctxOf, runWithContext, useContext } from './context';
+import { ctxOf, runWithContext, useContext, withChildContext } from './context';
 import { isUltimateError } from './errors';
 import { impersonate, impersonationReason, isImpersonating } from './impersonate';
 import { structuredLogger } from './logger';
@@ -102,6 +102,31 @@ describe('impersonate', () => {
     ]);
     // Whom it works for is on the line that says the swap began.
     expect(lines[0]).toMatchObject({ actorId: 'bot', onBehalfOfId: 'u-1' });
+  });
+
+  // A new scope inside an impersonation, as an in-process call or a queued run opens one: the agent in
+  // it is nobody's borrowed identity, and the swap it starts is its own.
+  test('nor does an outer impersonation lend its origin to an actor it did not install', () => {
+    const agent = agentActor({ id: 'bot', onBehalfOf: { actorId: 'u-1', actorKind: 'user' } });
+    const origin = inRequest(() =>
+      impersonate(customer, 'ticket 4821', () =>
+        runWithContext(ctxOf({ actor: agent }), () =>
+          impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+        ),
+      ),
+    );
+    expect(origin).toEqual({ actorId: 'bot', actorKind: 'agent' });
+  });
+
+  test('a narrowed copy of the borrowed identity still carries it', () => {
+    const origin = inRequest(() =>
+      impersonate(customer, 'ticket 4821', () =>
+        withChildContext({ actor: userActor({ ...useContext().actor, scopes: ['read'] }) }, () =>
+          impersonate(support, 'deeper', () => useContext().actor.onBehalfOf),
+        ),
+      ),
+    );
+    expect(origin).toEqual({ actorId: 'eng-7', actorKind: 'service' });
   });
 
   describe('an impersonation inside another', () => {

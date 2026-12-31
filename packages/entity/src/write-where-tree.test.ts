@@ -68,31 +68,6 @@ describe('a filtered write over a tree refuses one that bounds nothing', () => {
   });
 });
 
-describe('a none hop that finds no row whoever asks', () => {
-  const hop = { column: 'postId', entity: 'write_where_tree_notes', target: 'id' } as const;
-
-  test('eq to a value the column cannot hold is refused, and its fix is a bounded write in the refused chain', async () => {
-    const db = await seeded();
-    const blind = { none: hop, where: [{ column: 'id', op: 'eq', value: 'me' }] } as const;
-    const refused = await db.notes
-      .andWhereNode(blind)
-      .deleteAll()
-      .catch((error: unknown) => error);
-    if (!isUltimateError(refused)) expect.unreachable('the write went through');
-    expect(refused.code).toBe('X_WRITE_UNFILTERED');
-    expect(await db.notes.limit(10).all()).toHaveLength(2);
-    const [call = ''] = refused.fix.split('   # ');
-    expect(call).toBe(
-      "db.write_where_tree_notes.where(…).andWhereNode({ none: { column: 'postId', entity: 'write_where_tree_notes', target: 'id' }, where: [{ column: 'id', op: 'eq', value }] })",
-    );
-    // Its `where(…)` is what the refused chain had beside the hop: nothing.
-    const paste = new Function('db', 'value', `return ${call.replace('.where(…)', '')}`);
-    const chain = paste({ write_where_tree_notes: db.notes }, POST) as typeof db.notes;
-    // A note no other note replies to: both, since neither note's id is POST.
-    expect(await chain.deleteAll()).toBe(2);
-  });
-});
-
 describe('an undefined value inside a group is refused, as at the top', () => {
   test('and: [postId neq undefined] does not update every row', async () => {
     const db = await seeded();

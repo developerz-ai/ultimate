@@ -57,10 +57,15 @@ export function npmInFlight(audit: AuditDoc, evidence: ReleaseEvidence): string 
     lacking.every((state) => state.kind === 'behind') &&
     audit.findings.every((code) => code === 'X_REGISTRY_VERSION_BEHIND');
   if (!waiting) return undefined;
+  const version = lacking[0]?.version;
   if (lacking.every((state) => state.tagged === true)) {
-    return going(evidence.lastTag) ? 'release.yml is still publishing it' : undefined;
+    // The run of a newer tag publishes that one alone: a checkout may stamp an older release.
+    const { lastTag } = evidence;
+    return going(lastTag) && lastTag?.headBranch === `v${version ?? ''}`
+      ? 'release.yml is still publishing it'
+      : undefined;
   }
-  return tagInFlight(evidence, lacking[0]?.version);
+  return tagInFlight(evidence, version);
 }
 
 /**
@@ -87,13 +92,18 @@ export const newerOnNpm = ({ findings, states }: AuditDoc): string | undefined =
 
 /**
  * The demo deploy to judge. Every completed ci.yml run on main starts one, and the weekly scheduled
- * run's skips every job: passed over when an earlier run shipped the same commit (`displayTitle` is
- * the workflow's name and the commit). A skip whose commit nothing shipped is judged as before.
+ * run's skips every job: passed over when the run of its push shipped the same commit (`displayTitle`
+ * is the workflow's name and the commit). A skip whose commit no push shipped is judged as before.
  */
 export const demoRunToJudge = (runs: readonly RunRow[]): RunRow | undefined =>
   runs.find(
     (run) =>
       run.conclusion !== 'skipped' ||
       run.title === undefined ||
-      !runs.some((other) => other.title === run.title && other.conclusion === 'success'),
+      !runs.some(
+        (other) =>
+          other.title === run.title &&
+          other.conclusion === 'success' &&
+          other.event === 'workflow_run',
+      ),
   );

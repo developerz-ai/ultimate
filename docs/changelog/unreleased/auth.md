@@ -27,6 +27,8 @@
   `saveTotpSecret` for somebody `mfa.requiredFor` names who has no authenticator yet; the `web` role says so
   at boot
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#mfa-verification-api-keys-workloads)).
+- `@ultimat3/auth`: `x_users` gains `session_epoch` and `x_sessions` gains `user_epoch`. The migrate step adds them,
+  no table is rewritten, and servers of the release before run beside them.
 - `@ultimat3/policy`: `signedIn()`, the policy for what any person may do once they are signed in, with no
   permission asked for. Strangers, API keys and workers are refused
   ([Policies](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz#signedin)).
@@ -34,25 +36,19 @@
   identity provider says its own ends, with a second factor on the way or not. Off by default: without it
   the person stays signed in for `session.absoluteTtlMs`, as before
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#sso-oidc-and-saml-behind-one-identityprovider-port)).
-- `@ultimat3/db`: `beforeAnswer(settle)` runs `settle` once the open transaction has committed, and
-  `withTransaction` waits for it before it answers. For a read that must be older than whatever the caller
-  does next; `tx.onCommit` still waits for nothing.
 - Wiki: how to answer "I forgot my password" without telling a stranger who has an account, or letting them
   fill somebody's inbox
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#asking-for-a-reset-without-saying-who-has-an-account)).
 
 ### Fixed
 
-- `@ultimat3/auth`: `listOrgApiKeys` works with an auth adapter of your own that has no `listApiKeysByOrg`. It
-  answered `X_NOT_IMPLEMENTED`; it now pages through `listApiKeys`, which every adapter has.
 - `@ultimat3/auth`: the hourly clean-up of old sign-in and reset links no longer reads the whole
   `x_verifications` table. The migrate step adds the index it uses, and requests that write a link wait while
   it is built, about 0.2 s at 300,000 rows.
 
 - `@ultimat3/auth`: on a busy server, somebody who signed in with their new password right after a reset
-  made inside `withTransaction` could be signed out again a moment later. `withTransaction` now answers once
-  the old sessions have been read, one query later than before. It waits two seconds at most: where the
-  database takes longer than that to answer, it can still happen
+  made inside `withTransaction` could be signed out again a moment later. With `postgresAuthAdapter()` only
+  sessions from before the reset end now
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#what-a-password-reset-ends-and-what-it-leaves)).
 
 ### Security
@@ -61,8 +57,7 @@
   without ever showing a code. It is now asked for the code, whichever way it came in: password, mailed
   link, provider or passkey. So is one that showed a code of an authenticator replaced meanwhile, and one
   under way while the account is disabled is refused. A link, provider or passkey sign-in reads the
-  account once more for it. One in the very moment the authenticator is stored waits until it is, so keep a
-  transaction of yours around `confirmTotpEnrolment` short. If your page adds the authenticator with `saveTotpSecret`, sessions opened
+  account once more for it. If your page adds the authenticator with `saveTotpSecret`, sessions opened
   before it still stand, but for somebody `mfa.requiredFor` names who had none: move the page to
   `confirmTotpEnrolment`, which ends them for everybody
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#requiring-an-authenticator-what-it-protects-and-what-it-does-not)).
@@ -73,9 +68,10 @@
   `op: 'is-null'`. `neq` keeps the rows it shows today, every row that has a value, and logs
   `policy.scope_no_value` once with the edit: the next major shows none
   ([Policies](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz#scope--a-policys-database-filter)).
-- `@ultimat3/auth`: a password change made outside a transaction, by a process that died right after it was
-  stored, left every session of the old password signed in. They now end before the new password is stored
-  as well as after it
+- `@ultimat3/auth`: a password change or a disable, by a process that died right after it was stored, left
+  sessions from before it signed in, or signed in again once the account was enabled. They now end in the same
+  write, one opened in that very moment too. A sign-in inside a transaction of yours that is still open when the
+  password changes, to the same one too, has to be made again. An auth adapter of your own keeps the two steps it had
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#what-a-password-reset-ends-and-what-it-leaves)).
 - `@ultimat3/entity`, `@ultimat3/policy`: a condition and an `or` written in one node, `{ column, op, value,
   or: [ … ] }`, lost one of the two without a word, and a `query()` could answer another organisation's rows. Such

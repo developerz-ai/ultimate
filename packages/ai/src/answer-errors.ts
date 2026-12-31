@@ -79,8 +79,8 @@ export class LlmToolArgumentsError extends UltimateError {
 /**
  * A provider ended a turn for a reason that leaves no usable answer. Two of them, told apart by
  * `meta.reason`: a chat-completions finish reason this build does not know on a turn that is not
- * whole (or `error`), and `SCHEMA_MISS` — the model's strict tool call broke its schema, twice, for
- * `llm()` and `agent()` already sent the request again. Not truncation (nothing says the ceiling was
+ * whole (or `error`), and, on either wire, `SCHEMA_MISS` — the model's strict tool call broke its
+ * schema, twice, for `llm()` and `agent()` already sent the request again. Not truncation (nothing says the ceiling was
  * reached) and not a transport failure (the endpoint answered, and billed).
  */
 export class AiProviderUnexpectedError extends UltimateError {

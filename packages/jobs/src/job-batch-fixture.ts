@@ -208,7 +208,7 @@ export function batches(driverName: string, harness: BatchHarness): void {
   test(`${driverName}: a batch half sent when the store fails is the same batch on the retry`, async () => {
     const parts = Array.from({ length: ENQUEUE_CHUNK + 1 }, (_, at) => `part-${at}`);
     let lists = 0;
-    const { world, after, fails, work } = await shop(
+    const { driver, world, after, fails, work } = await shop(
       () => {
         lists += 1;
         return lists === 1 ? parts : parts.slice(500);
@@ -222,14 +222,18 @@ export function batches(driverName: string, harness: BatchHarness): void {
       if (chunks === 2) throw new MailDown('the store failed over');
     };
     expect(await work('month')).toBe('retried');
-    // One of the thousand that went out ends for good before the retry.
+    // Two of the thousand that went out end for good before the retry, and the row of one is deleted.
+    await work('send');
+    const [over] = (await driver.introspect?.list({ state: 'dead' })) ?? [];
+    if (over !== undefined) await driver.introspect?.remove(over.id);
     await work('send');
     await harness.elapse(1);
     expect(await work('month')).toBe('suspended');
     await harness.elapse(600_001);
     expect(await work('month')).toBe('completed');
     expect(lists).toBe(1);
-    expect(after).toMatchObject([{ total: parts.length, failed: 1, unfinished: ENQUEUE_CHUNK }]);
+    const ended = over === undefined ? { failed: 2 } : { failed: 1, gone: 1 };
+    expect(after).toMatchObject([{ total: parts.length, ...ended, unfinished: ENQUEUE_CHUNK - 1 }]);
   });
 
   /** A batch over two statements whose second fails: `held` is another caller's job, and over by the retry. */

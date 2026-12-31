@@ -109,8 +109,12 @@ async function rig(after: (ctx: Ctx) => void | Promise<void>): Promise<Rig> {
   return { worker, driver, nacks, reason: () => reason, queueAtClose: () => queueAtClose };
 }
 
-/** Small, so the cut-off — half of it, for a budget this size — lands inside a test's patience. */
-const DEADLINE_MS = 300;
+/**
+ * Small, so the cut-off lands inside a test's patience, and no smaller: a fifth of it is what a body has
+ * to unwind in before its row is handed back, 400 ms here. At 300 ms it was 60, and a machine that
+ * paused for that long counted the attempt as handed back, one pass in forty.
+ */
+const DEADLINE_MS = 2_000;
 /**
  * Where core's in-flight wait ends: a fifth of the budget is its hooks' reserve, and the cut-off
  * measures back from that instant (`ShutdownReason.inflightUntil`), not from the deadline.

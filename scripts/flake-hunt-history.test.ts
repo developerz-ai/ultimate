@@ -1,6 +1,5 @@
-// `flake-hunt-history.ts` over a `gh` of the test's: only ended hunts of `main` are asked for, one
-// whose documents expired is passed over without a finding, each refused call is one, and what could
-// not be read is told apart from what was quiet.
+// `flake-hunt-history.ts` over a `gh` of the test's: only ended hunts of `main` are asked for, each
+// refused call is a finding, and a hunt proves something only with every round of it here and ended.
 
 import { describe, expect, test } from 'bun:test';
 import { FLAKE_LEDGER } from './flake-hunt-file';
@@ -17,7 +16,12 @@ const answer = (output: string, ok = true): RunResult => ({
   timedOut: false,
 });
 const doc = (suite: string, seed: number, round: number): string =>
-  JSON.stringify({ data: { suite, seed, round, ok: true, complete: true, failures: [] } });
+  JSON.stringify({
+    data: {
+      ...{ suite, seed, round, ok: true, complete: true },
+      ...{ failures: [], findings: [], rerun: '', tail: '' },
+    },
+  });
 /** The eight artifacts a whole hunt leaves. */
 const NAMES = HUNT_SUITES.flatMap((suite) => HUNT_ROUNDS.map((round) => [suite, round] as const));
 
@@ -29,9 +33,11 @@ const RUNS = [
   { databaseId: 9, createdAt: '2026-09-01T09:00:00Z' },
 ];
 
-const RUN_2_UNREAD: [string, boolean][] = [
-  ['2026-12-21T09:00:00Z', true],
-  ['2026-12-28T09:00:00Z', false],
+/** Each hunt and whether it proves anything: run 1 has nothing left to read. */
+const ONLY_RUN_3: [string, boolean][] = [
+  ['2026-12-28T09:00:00Z', true],
+  ['2026-12-21T09:00:00Z', false],
+  ['2026-12-14T09:00:00Z', false],
 ];
 
 /**
@@ -66,13 +72,14 @@ const github = (refuse = 'nothing', left?: 'cut in half' | 'nothing' | 'no round
 };
 
 describe('unit · flake-hunt · the hunts GitHub still holds', () => {
-  test('the rounds of each, oldest first; an expired or older one is neither a hunt nor a finding', async () => {
+  test('the rounds of each; one that expired proves nothing, and is no finding', async () => {
     const { asked, gh } = github();
     const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, gh, NOW);
 
-    expect(hunts.map(({ at, unread, orders }) => [at, unread, [...orders.unit].sort()])).toEqual([
-      ['2026-12-21T09:00:00Z', false, [21, 22, 23, 24]],
-      ['2026-12-28T09:00:00Z', false, [31, 32, 33, 34]],
+    expect(hunts.map(({ at, proves, seeds }) => [at, proves, [...seeds.unit].sort()])).toEqual([
+      ['2026-12-28T09:00:00Z', true, [31, 32, 33, 34]],
+      ['2026-12-21T09:00:00Z', true, [21, 22, 23, 24]],
+      ['2026-12-14T09:00:00Z', false, []],
     ]);
     expect(findings).toEqual([]);
     expect(asked[0]).toStartWith(
@@ -84,18 +91,18 @@ describe('unit · flake-hunt · the hunts GitHub still holds', () => {
 
   // It may hold the failure nobody could file: a hunt dropped here was a quiet one to the verdict.
   test.each([
-    ['run list', 'list the hunts of main', [[new Date(NOW).toISOString(), true]]],
-    ['/runs/2/', 'list the rounds of run 2', RUN_2_UNREAD],
-    ['download 2 ', 'download the rounds of run 2', RUN_2_UNREAD],
+    ['run list', 'list the hunts of main', [[new Date(NOW).toISOString(), false]]],
+    ['/runs/2/', 'list the rounds of run 2', ONLY_RUN_3],
+    ['download 2 ', 'download the rounds of run 2', ONLY_RUN_3],
   ])(
-    'a refused `%s` is a finding, and its hunt is unread, not absent',
+    'a refused `%s` is a finding, and its hunt proves nothing: it is not absent',
     async (call, what, left) => {
       const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, github(call).gh, NOW);
 
       expect(findings.map((one) => [one.code, one.cause])).toEqual([
         ['X_FLAKE_HUNT_FILE_FAILED', `gh could not ${what}: HTTP 502`],
       ]);
-      expect(hunts.map(({ at, unread }) => [at, unread])).toEqual([...left] as [string, boolean][]);
+      expect(hunts.map(({ at, proves }) => [at, proves])).toEqual([...left] as [string, boolean][]);
     },
   );
 
@@ -105,11 +112,11 @@ describe('unit · flake-hunt · the hunts GitHub still holds', () => {
     ['whose artifact never arrived', 'nothing'],
     ['missing, as every other one', 'no round'],
   ] as const)(
-    'a hunt with a round %s is unread, and no finding: it stays so for 90 days',
+    'a hunt with a round %s proves nothing, and is no finding: it stays so for 90 days',
     async (_why, left) => {
       const { gh } = github('no call', left);
       const { hunts, findings } = await pastHunts('.', FLAKE_LEDGER, gh, NOW);
-      expect(hunts.map(({ at, unread }) => [at, unread])).toEqual(RUN_2_UNREAD);
+      expect(hunts.map(({ at, proves }) => [at, proves])).toEqual(ONLY_RUN_3);
       expect(findings).toEqual([]);
     },
   );

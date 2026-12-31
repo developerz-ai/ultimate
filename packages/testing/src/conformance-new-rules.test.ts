@@ -47,8 +47,6 @@ const HELD_CACHE = 8;
 const LIFETIMES =
   'shared: a member lasts the ttl it was put with, a longer or a shorter one beside it, and a touch renews it';
 const EXPIRY = 'an entry is a hit until its ttl has passed, and a miss after it';
-const ORG_KEYS =
-  'listApiKeys answers an org’s keys too: its own and its members’, ended ones, no other org';
 
 test('every check added since 33.4 is marked as one', () => {
   const added = (
@@ -56,9 +54,9 @@ test('every check added since 33.4 is marked as one', () => {
   ) => checks.filter((check) => check.addedInMinor === true).map((check) => check.name);
   expect(added(ENTITY_DRIVER_CHECKS)).toEqual(ADDED);
   expect(ENTITY_DRIVER_CHECKS.length - ADDED.length).toBe(HELD_ENTITY);
-  expect(added(AUTH_ADAPTER_CHECKS)).toEqual([ORG_KEYS]);
+  expect(added(AUTH_ADAPTER_CHECKS)).toEqual([]);
   expect(ON_A_NEW_MEMBER).toHaveLength(2);
-  expect(AUTH_ADAPTER_CHECKS.length - 1 - ON_A_NEW_MEMBER.length).toBe(HELD_AUTH);
+  expect(AUTH_ADAPTER_CHECKS.length - ON_A_NEW_MEMBER.length).toBe(HELD_AUTH);
   expect(added(TRANSPORT_CHECKS)).toEqual([LIFETIMES]);
   expect(TRANSPORT_CHECKS.length - 1).toBe(HELD_TRANSPORT);
   expect(added(CACHE_TIER_CHECKS)).toEqual([EXPIRY]);
@@ -232,16 +230,14 @@ describe('a driver written before the rule', () => {
   const tree = tempTree('conformance-rules-', { inPackage: join(import.meta.dir, '..') });
   afterAll(() => tree.dispose());
 
-  /** Both suites, each over a memory driver that breaks one new rule, in a process of their own. */
+  /** The entity suite over a memory driver that breaks one new rule, in a process of its own. */
   const prove = async (proof: 'warn' | 'strict', more = '') => {
     const file = join(tree.path, `${proof}.test.ts`);
     await Bun.write(
       file,
-      `import { memoryAuthAdapter } from '@ultimat3/auth';
-import { frozenClock } from '@ultimat3/core';
+      `import { frozenClock } from '@ultimat3/core';
 import { memoryDriver } from '@ultimat3/entity';
 import { DRIVER_CAPABILITIES } from '@ultimat3/entity/adapter';
-import { authAdapterConformance } from '${import.meta.dir}/auth-adapter-conformance';
 import { entityDriverConformance } from '${import.meta.dir}/entity-driver-conformance';
 import { behavesLike } from '${import.meta.dir}/shared-examples';
 behavesLike(entityDriverConformance, () => {
@@ -261,13 +257,6 @@ behavesLike(entityDriverConformance, () => {
     history: true,
     counters: true,
   };
-});
-behavesLike(authAdapterConformance, () => {
-  const clock = frozenClock('2031-03-04T05:06:07.000Z');
-  const adapter = memoryAuthAdapter(clock);
-  const all = adapter.listApiKeys.bind(adapter);
-  adapter.listApiKeys = async (owner) => (await all(owner)).filter((key) => key.userId === owner);
-  return { adapter, clock };
 });
 ${more}`,
     );
@@ -292,14 +281,11 @@ behavesLike(cacheTierConformance, () => lruTier({ rng: () => 0, clock: frozenClo
 `;
     const { code, stderr, said } = await prove('warn', stuck);
     expect([code, stderr]).toEqual([0, expect.stringContaining(' 0 fail')]);
-    expect(said).toHaveLength(3);
+    expect(said).toHaveLength(2);
     expect(said[0]).toStartWith(
       `entityDriverConformance in warn.test.ts: this entity driver breaks "${DISTINCT}"`,
     );
     expect(said[1]).toStartWith(
-      `authAdapterConformance in warn.test.ts: this auth adapter breaks "${ORG_KEYS}"`,
-    );
-    expect(said[2]).toStartWith(
       `cacheTierConformance in warn.test.ts: this cache tier breaks "${EXPIRY}"`,
     );
   }, 90_000);
@@ -308,7 +294,6 @@ behavesLike(cacheTierConformance, () => lruTier({ rng: () => 0, clock: frozenClo
     const { code, stderr, said } = await prove('strict');
     expect(code).toBe(1);
     expect(stderr).toContain(`(fail) behaves like an entity driver > ${DISTINCT}`);
-    expect(stderr).toContain(`(fail) behaves like an auth adapter > ${ORG_KEYS}`);
     expect(said).toEqual([]);
   }, 90_000);
 });

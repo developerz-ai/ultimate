@@ -21,8 +21,7 @@ export interface AttemptInput {
   readonly recipients: number;
   /** The job's clock, and nothing else: `send` closes over the rest. */
   readonly ctx: Pick<Ctx, 'now'>;
-  /** `orgless` is the claim's, and absent where the ledger cannot tell. */
-  send(signal: AbortSignal, orgless?: boolean): Promise<void> | void;
+  send(signal: AbortSignal): Promise<void> | void;
 }
 
 /**
@@ -65,7 +64,7 @@ export async function attemptDelivery(input: AttemptInput, signal: AbortSignal):
     }
   };
   try {
-    await input.send(signal, answer.orgless);
+    await input.send(signal);
   } catch (error) {
     await settle('failed');
     throw new NotifyDeliveryFailedError({

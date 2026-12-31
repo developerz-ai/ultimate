@@ -7,7 +7,7 @@ import { byGroupValue, GROUPABLE_KINDS, groupValue, MAX_GROUPS } from './count-b
 import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { EntityError } from './errors';
-import { type MeasureMap, type PlannedMeasure, planMeasures } from './measures';
+import { type AskedMeasures, type PlannedMeasure, planMeasures } from './measures';
 import type { FindManyArgs } from './repo';
 import { type SeriesPlan, type SeriesUnit, seriesPlanOf } from './time-bucket';
 import type { AnyColumn, ColumnKind } from './types';
@@ -26,7 +26,7 @@ export interface AggregateBucket<On extends string = string> {
 /** `aggregateBy`'s request, row-agnostic: the repository half of `ReadBuilder.aggregateBy`. */
 export interface AggregateBySpec {
   readonly by: readonly string[];
-  readonly measures: MeasureMap;
+  readonly measures: AskedMeasures;
   readonly bucket?: AggregateBucket | undefined;
 }
 

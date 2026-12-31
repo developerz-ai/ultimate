@@ -97,23 +97,11 @@ describe.skipIf(!hasPostgres)('live · postgres · two orgs under one key', () =
       expect(await stores.ledger.find(claimOf('k1', 'b'))).toMatchObject({ status: 'sent' });
     });
 
-    // It hands a provider a key with no org in it: the next attempt has to use that one.
-    test('a claim after one of its own says so, and goes on saying so', async () => {
-      const again = async (when: Date) => {
-        const answer = await stores.ledger.claim(claimOf('k3', 'b'), when);
-        if (answer.outcome !== 'owned') return expect.unreachable(answer.outcome);
-        await stores.ledger.settle(claimOf('k3', 'b'), 'failed', when, answer.claimId);
-        return answer.orgless;
-      };
-      expect(await again(at)).toBe(false);
-      await before('k3', later(1));
-      expect([await again(later(7)), await again(later(8))]).toEqual([true, true]);
-    });
-
-    test('a delivery it made is known to whoever comes next, and not taken for the org before', async () => {
+    test('a delivery it made over a row of one org is not taken for another org', async () => {
       expect(await attempt('k2', 'a', 'failed')).toBe('owned');
       await before('k2', later(1), 'sent');
-      expect(await attempt('k2', 'b', 'sent', later(2))).toBe('sent');
+      expect(await attempt('k2', 'b', 'sent', later(2))).toBe('owned');
+      expect(await attempt('k2', 'a', 'sent', later(2))).toBe('sent');
     });
   });
 });

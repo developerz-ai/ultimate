@@ -1,12 +1,10 @@
 // H7: an anonymous hit on an `auth: 'required'` route is counted every time and logged at `info`
 // once per route per minute, `debug` after — one scanner was five `info` lines in 13 minutes. A
 // credential checker's own `X_UNAUTHENTICATED` is not routine and stays `warn`.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { collectMetrics, resetMetrics, structuredLogger, UltimateError } from '@ultimat3/core';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { collectMetrics, resetMetrics, structuredLogger } from '@ultimat3/core';
 import { defineHttpConfig } from './config';
 import { requestContext } from './context';
-import { isRefusedForNow, routineRefusal } from './error-log-level';
-import { registerErrorStatus, resetErrorStatus } from './error-status';
 import { HttpError, routeNotFound, unauthenticated } from './errors';
 import {
   REFUSAL_WINDOW_KEYS,
@@ -139,48 +137,6 @@ describe('a routine refusal', () => {
       refusalLogLevel({ status: 500, code: 'X_INTERNAL', error: undefined, route: '/', nowMs: 0 }),
     ).toBe('error');
     expect(refusalCount('X_INTERNAL')).toBe(0);
-  });
-});
-
-/** An app's own 503: its breaker is open, and it says when to come back. */
-const closedForNow = (retryAfterSeconds?: number) =>
-  new UltimateError({
-    code: 'X_PARTNER_DEGRADED',
-    cause: 'the breaker for this partner is open',
-    fix: 'wait for Retry-After, then send the request again',
-    ...(retryAfterSeconds === undefined ? {} : { meta: { retryAfterSeconds } }),
-  });
-
-describe('a 5xx the app refuses on purpose', () => {
-  // The status is the code's own, declared once, as an answer's is.
-  beforeEach(() => registerErrorStatus({ X_PARTNER_DEGRADED: 503 }));
-  afterEach(() => resetErrorStatus());
-
-  const level = (status: number, error: unknown, nowMs = 0) =>
-    refusalLogLevel({ status, code: 'X_PARTNER_DEGRADED', error, route: '/v1/runs', nowMs });
-
-  test('a marked 503 that names its delay is warn and counted, every time', () => {
-    expect(level(503, routineRefusal(closedForNow(30)))).toBe('warn');
-    expect(level(503, routineRefusal(closedForNow(30)), 1)).toBe('warn');
-    expect(refusalCount('X_PARTNER_DEGRADED')).toBe(2);
-  });
-
-  test('unmarked it is a fault, delay or not: the mark is the statement, the delay is its proof', () => {
-    expect(level(503, closedForNow(30))).toBe('error');
-    expect(level(503, routineRefusal(closedForNow()))).toBe('error');
-    expect(refusalCount('X_PARTNER_DEGRADED')).toBe(0);
-  });
-
-  // What is quiet here is what a retry under the same key runs again (`@ultimat3/action`): one rule.
-  test('a marked object that is no UltimateError is a fault, as it is to the idempotency gate', () => {
-    const plain = { code: 'X_PARTNER_DEGRADED', meta: { retryAfterSeconds: 30 } };
-    expect(isRefusedForNow(routineRefusal(plain))).toBe(false);
-    expect(level(503, plain)).toBe('error');
-  });
-
-  test('no other 5xx is a refusal, marked or not', () => {
-    expect(level(500, routineRefusal(closedForNow(30)))).toBe('error');
-    expect(level(502, routineRefusal(closedForNow(30)))).toBe('error');
   });
 });
 

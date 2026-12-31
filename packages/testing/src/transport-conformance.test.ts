@@ -70,7 +70,7 @@ describe(testName('unit', 'a transport that breaks the contract fails conformanc
   });
 
   test('a store with one lifetime for every member fails the ttl check', async () => {
-    // What the NATS bucket did before 33.5: its own `max_age` over every ttl a caller named.
+    // What a bucket's own `max_age` does to every ttl a caller names above it.
     const capped = (ttlMs: (asked: number) => number): Transport => {
       const inner = new InProcessTransport();
       return {
@@ -88,7 +88,7 @@ describe(testName('unit', 'a transport that breaks the contract fails conformanc
       };
     };
     const lifetimes = check('shared: a member lasts');
-    await expect(lifetimes.run(capped((asked) => Math.min(asked, 60_000)))).rejects.toThrow();
+    await expect(lifetimes.run(capped((asked) => Math.min(asked, 30_000)))).rejects.toThrow();
     await expect(lifetimes.run(capped(() => 60_000))).rejects.toThrow();
     // Lets a short one go and keeps every other for good: green until both deadlines were asked for.
     const forever = capped((asked) => (asked > 1_000 ? Number.MAX_SAFE_INTEGER : asked));

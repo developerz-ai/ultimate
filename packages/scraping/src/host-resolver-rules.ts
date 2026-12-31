@@ -12,7 +12,10 @@ export const HOST_MAP_SWITCHES: ReadonlySet<string> = new Set([
   'host-rules',
 ]);
 
-/** What `'*'` never admits and Chrome can be told by name. A list, not a class: no ranges here. */
+/**
+ * What `'*'` never admits and Chrome can be told by name. Its rules take names and patterns, no
+ * address ranges: a WebSocket to another private address is open under `'*'`, and the wiki says so.
+ */
 const NEVER_ANY_HOST = [
   'localhost',
   '*.localhost',
@@ -33,13 +36,14 @@ const ONE_PATTERN = /^(?:\*\.)?[a-z0-9.:_[\]-]+$/;
  * `::1` with no brackets) would be a host that only Chrome's own dials reach.
  */
 const admitsAHost = (rule: string): boolean =>
-  ONE_PATTERN.test(rule) && hostDecision(`http://${rule.replace('*', 'x')}/`, [rule]).allowed;
+  ONE_PATTERN.test(rule) && hostDecision(`http://${rule.replace(/^\*/, 'x')}/`, [rule]).allowed;
 
 export function hostResolverRules(allowHosts: readonly HostRule[]): string {
   const rules = allowHosts.map((rule) => rule.trim().toLowerCase());
   // Chrome matches an IPv6 literal without its brackets.
   const patterns = rules.filter(admitsAHost).map((rule) => rule.replace(/^\[|\]$/g, ''));
-  if (rules.includes(ANY_HOST)) {
+  // As it is written, for `hostMatches` reads it so: `' * '` lists no host there, and none here.
+  if (allowHosts.includes(ANY_HOST)) {
     return NEVER_ANY_HOST.filter((host) => !patterns.includes(host))
       .map((host) => `MAP ${host} ~NOTFOUND`)
       .join(', ');

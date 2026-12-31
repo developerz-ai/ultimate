@@ -4,6 +4,8 @@
 // never reads a `.test.ts`, so a pin there cannot fail. What a call infers is `aggregate-by.test.ts`'s.
 
 import type { AggregateBucket } from './aggregate-by';
+import type { MeasureFn } from './measures';
+import type { ReadBuilder } from './query';
 import type { AggregateByRow } from './read-aggregates';
 import type { MoneyValue } from './types';
 
@@ -20,12 +22,11 @@ interface Payment {
 }
 
 type Either = 'method' | 'status';
-type RowBy<C extends readonly string[], B = undefined> = AggregateByRow<
-  Payment,
-  C,
-  { readonly n: { readonly fn: 'count' } },
-  B
->;
+type RowBy<
+  C extends readonly string[],
+  B = undefined,
+  M = { readonly n: { readonly fn: 'count' } },
+> = AggregateByRow<Payment, C, M, B>;
 
 type Written = RowBy<readonly ['method', 'status', 'amount.currency']>;
 export type _AListWrittenOutPromisesEach = Assert<
@@ -51,4 +52,23 @@ export type _OfTwoListsWhatBothNameIsPromised = Assert<
 >;
 export type _ABucketAloneIsItsDate = Assert<
   Same<RowBy<readonly [], AggregateBucket>['bucket'], Date>
+>;
+/** `aggregateBy([key], { status: … })` with a `key` that may be `'status'`: the measure, or a refusal. */
+export type _AMeasureOfThatNameIsTheMeasure = Assert<
+  Same<
+    RowBy<readonly [Either], undefined, { readonly status: { readonly fn: 'count' } }>['status'],
+    number
+  >
+>;
+
+/** What a repository was written for: a `Record<MeasureFn, …>` that names each still names each. */
+export type _TheFunctionsOfARepositoryAreTheseFive = Assert<
+  Same<MeasureFn, 'count' | 'sum' | 'avg' | 'min' | 'max'>
+>;
+type Measures = Parameters<ReadBuilder<Payment>['aggregate']>[0][string];
+export type _ADistinctCountIsOverAColumn = Assert<
+  { readonly fn: 'countDistinct' } extends Measures ? false : true
+>;
+export type _AndTakesOne = Assert<
+  { readonly fn: 'countDistinct'; readonly column: 'method' } extends Measures ? true : false
 >;

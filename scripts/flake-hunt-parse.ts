@@ -20,17 +20,25 @@ export const ANSI = /\u001b\[[0-9;]*m/g;
 /** An excerpt is for a reader, never a log: the lines nearest the failure carry the assertion. */
 const EXCERPT_LINES = 12;
 
-/** `output` cut in front of each file header, so each piece is what one test file printed. */
-export function fileSections(output: string): readonly string[] {
+/**
+ * `output` cut in front of the header of each file `isTest` knows, so each piece is what one test file
+ * printed. Any other line that reads like a header is part of what was printed.
+ */
+export function fileSections(output: string, isTest: (file: string) => boolean): readonly string[] {
   const sections: string[][] = [[]];
   for (const line of output.split('\n')) {
-    if (HEADER.test(line.replace(ANSI, ''))) sections.push([]);
+    const file = HEADER.exec(line.replace(ANSI, ''))?.[1];
+    if (file !== undefined && isTest(file)) sections.push([]);
     sections.at(-1)?.push(line);
   }
   return sections.map((lines) => lines.join('\n'));
 }
 
-export function failedTests(output: string): readonly FailedTest[] {
+/** Each failure in `output`, under the last header of a file `isTest` knows. */
+export function failedTests(
+  output: string,
+  isTest: (file: string) => boolean = () => true,
+): readonly FailedTest[] {
   const found: FailedTest[] = [];
   let file: string | undefined;
   let since: string[] = [];
@@ -41,9 +49,9 @@ export function failedTests(output: string): readonly FailedTest[] {
       file = undefined;
       continue;
     }
-    const header = HEADER.exec(line);
-    if (header !== null) {
-      file = header[1];
+    const header = HEADER.exec(line)?.[1];
+    if (header !== undefined && isTest(header)) {
+      file = header;
       since = [];
       continue;
     }

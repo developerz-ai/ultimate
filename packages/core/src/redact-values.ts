@@ -1,12 +1,24 @@
-// Single responsibility: redaction by VALUE — the app's registered `{ pattern, replace }` matchers,
-// the screen each passes at registration, and the one rewrite every sink applies to a string leaf.
+// Single responsibility: redaction by VALUE, from screening app matchers at registration to
+// rewriting text and numeric leaves at every sink.
 // Mechanism only: the framework registers no pattern. `logger-redact.ts` owns the public door
 // (`redactValues`) so the redaction generation stays in one place.
 
 import { type CodedErrorInit, UltimateError } from './errors';
-import { applyMatcher, type FieldFrame, type RedactValueMatcher } from './redact-match';
 
-export type { FieldFrame, RedactValueMatcher } from './redact-match';
+export type RedactionPath = readonly (string | number)[];
+
+/** One value matcher: every match of `pattern` (which carries `g`) becomes `replace`. */
+export interface RedactValueMatcher {
+  readonly pattern: RegExp;
+  /** `String.prototype.replace`'s replacement: `$1`, `$&` and friends work. */
+  readonly replace: string;
+  /**
+   * Pure, synchronous selector for the original text and its path from the input record root.
+   * Keys are verbatim, array indices are zero-based, and standalone text has an empty path.
+   * If the selector throws, the pattern still applies.
+   */
+  readonly when?: (text: string, path: readonly (string | number)[]) => boolean;
+}
 
 export class RedactPatternUnsafeError extends UltimateError {
   static readonly code = 'X_REDACT_PATTERN_UNSAFE';
@@ -17,8 +29,14 @@ export class RedactPatternUnsafeError extends UltimateError {
 }
 
 const matchers: RedactValueMatcher[] = [];
-/** The ones that asked for numbers: apart, so a line of counts costs one compare per number. */
-const numberMatchers: RedactValueMatcher[] = [];
+let hasSelectors = false;
+
+export const EMPTY_REDACTION_PATH: RedactionPath = Object.freeze([]);
+
+/** Value-only matchers do not need path allocation in the structured walks. */
+export function appendRedactionPath(path: RedactionPath, key: string | number): RedactionPath {
+  return hasSelectors ? [...path, key] : path;
+}
 
 /**
  * A REPEATING quantifier at `index`: `*`, `+`, or a brace count whose upper bound exceeds one —
@@ -103,61 +121,35 @@ export function addValueMatchers(list: readonly RedactValueMatcher[]): void {
       meta: { pattern: matcher.pattern.source, flags: matcher.pattern.flags },
     });
   }
+  const nextHasSelectors = hasSelectors || list.some((matcher) => matcher.when !== undefined);
   matchers.push(...list);
-  numberMatchers.push(...list.filter((matcher) => matcher.numbers === true));
+  hasSelectors = nextHasSelectors;
 }
 
-/**
- * `text` with every registered match replaced. No matcher registered: `text`, at one compare. `key`
- * is the field the text was found under and `parent` the records around it; neither is a message.
- */
-export function redactedValue(text: string, key?: string, parent?: FieldFrame): string {
+function selected(when: RedactValueMatcher['when'], text: string, path: RedactionPath): boolean {
+  try {
+    return when?.(text, path) !== false;
+  } catch {
+    // Falling back to the screened pattern avoids both leaking a match and aborting the sink.
+    return true;
+  }
+}
+
+/** Replace matches in registration order, but let all selectors see the original text. */
+export function redactedValue(text: string, path: RedactionPath = EMPTY_REDACTION_PATH): string {
   if (matchers.length === 0) return text;
   let out = text;
-  for (const matcher of matchers) out = applyMatcher(matcher, out, key, parent);
+  for (const { pattern, replace, when } of matchers) {
+    if (when === undefined || selected(when, text, path)) out = out.replace(pattern, replace);
+  }
   return out;
 }
 
-/**
- * A number's text after the matchers that asked for numbers, or `undefined` when none of them
- * matched it: the caller then keeps the NUMBER, so a count stays one in the log line's JSON.
- */
-export function redactedNumber(
-  value: number | bigint,
-  key?: string,
-  parent?: FieldFrame,
-): string | undefined {
-  if (numberMatchers.length === 0) return undefined;
+/** Only a rewrite changes a number's output type. */
+export function redactedScalar(value: string | number, path: RedactionPath): string | number {
+  if (typeof value === 'string') return redactedValue(value, path);
+  if (matchers.length === 0) return value;
   const text = String(value);
-  let out = text;
-  for (const matcher of numberMatchers) out = applyMatcher(matcher, out, key, parent);
-  return out === text ? undefined : out;
-}
-
-/** Every string leaf of an already JSON-safe record (an error's `toJSON()`), rewritten. */
-export function redactedStrings(
-  record: Readonly<Record<string, unknown>>,
-  parent: FieldFrame | undefined,
-  depth = 0,
-): Readonly<Record<string, unknown>> {
-  if (matchers.length === 0) return record;
-  const out: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(record))
-    out[key] = leaves(entry, key, parent, depth + 1);
-  return out;
-}
-
-function leaves(
-  value: unknown,
-  key: string,
-  parent: FieldFrame | undefined,
-  depth: number,
-): unknown {
-  if (typeof value === 'string') return redactedValue(value, key, parent);
-  if (value === null || typeof value !== 'object') return value;
-  // Cut, never passed through: a string below the limit would leave unredacted. Same marker and
-  // the same limit as `serialise` (`logger-redact.ts`).
-  if (depth >= 6) return '[depth-limit]';
-  if (Array.isArray(value)) return value.map((item) => leaves(item, key, parent, depth + 1));
-  return redactedStrings(value as Record<string, unknown>, { key, parent }, depth);
+  const out = redactedValue(text, path);
+  return out === text ? value : out;
 }

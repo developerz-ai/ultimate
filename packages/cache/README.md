@@ -181,27 +181,34 @@ if (fence.isValid()) await tier.set(key, value, { tags });
 **That fence is this process's; the Redis tier keeps a second one for the fleet.** A bust another
 replica ran reaches this process only when the broadcast does, and a lost broadcast means never —
 so the fill would publish the pre-write rows into the *shared* tier and every replica would promote
-them. `redisTier` implements `CacheTier.fence`: a bust writes a leased generation
-(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`) **before** it reads its buckets, `stack.read` samples the
-generations its tags watch before `load()`, and re-reads them after the tier's `SET`.
+them. `redisTier` implements `CacheTier.fence`: a tag has leased generations
+(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`), random tokens that a bust replaces **before** it does anything
+else. `stack.read` samples the ones its tags watch before `load()`, beginning any that is missing, and
+re-reads them after the tier's `SET`.
 
 | Verdict | Means | The fill |
 |---|---|---|
 | `valid` | nothing the tags match moved | stands |
-| `busted` | a generation moved — proof the value is stale | withdrawn from every tier written so far |
-| `unprovable` | Redis could not be asked, the load outlived the 60s proof window, or a joiner brought a tag nobody sampled | that tier alone is left unwritten; nearer tiers keep the value |
+| `busted` | a generation is another one now | withdrawn from every tier written so far |
+| `unprovable` | Redis could not be asked, a generation is gone (its lease ran out, or the server evicted it), or a joiner brought a tag of an entity nobody sampled, or a row nobody sampled of one busted since | that tier alone is left unwritten; nearer tiers keep the value |
 
-**What a bust has overtaken is a miss, though it is still there** (`As of 33.5`). A bust moves the
-generation first and deletes last, and a fill writes first and asks its fence after, so for a moment
-Redis holds a value nobody should build on. Read then, it went into another cached query's entry, or
-into another replica's LRU, and stayed for its whole `ttlMs`. An entry now keeps the generations it was
-built under, and `tier.get(key, tags)` answers a miss when a bust has left another one since. The stack
-passes the tags its reader declares; a tier of your own may ignore them.
+**An entry in Redis is an answer only while the generations of its own tags are there and the same**
+(`As of 33.5`). It carries the ones it was built under, so it is a miss from the moment a bust begins,
+though its value is still there: it goes into no other cached query's entry and no other replica's LRU.
+It stays one if the process that ran the bust died before it deleted anything. A generation that is
+lost makes a miss too, never an old value, so an evicting server costs loads and nothing else. The
+tags a reader passes to `tier.get(key, tags)` decide nothing: they save a round trip where they are the
+entry's own. A tagged entry that 33.4 wrote carries none and is loaded once more. Only a tier with
+`buildId: null`, or a deploy with no build id, meets one.
 
-Cost, `As of 33.5`: one pipelined round trip before each `load()` and one after the `SET` (one
-`GET` for a collection tag, two for a row tag), two `SET`s per busted tag; a hit asks the same `GET`s
-beside its value, in the round trip it already makes, and one more where the entry carries a tag the read did not name. Plain commands, no script. Tag busts only — a `stack.drop(key)` or `stack.write(key)` fences other fills in this process
-alone.
+Cost, `As of 33.5`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
+trip where a generation has to be begun, two `SET`s per busted tag. A hit asks one key per entity, `:a`,
+beside its value, in the round trip it already makes: every bust of an entity replaces it, so while it is
+the same the rows are not asked for, however many there are. A second `MGET` reads the rows of an entry
+once anything of their entity was busted, or asks for an entity the read did not name. An entry grows by
+about 47 bytes a row tag. Redis holds one small key for each row tag and two
+for each entity, two minutes longer than the last entry under it. Tag busts only: a `stack.drop(key)` or
+`stack.write(key)` fences other fills in this process alone.
 
 **A `stack.write()` is fenced the same way** (`As of 2026-12`). A tag bust, a `drop` or a later write
 of the key that lands while its `set` is on the wire wins: the written value is taken back from every

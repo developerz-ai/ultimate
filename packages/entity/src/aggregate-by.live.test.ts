@@ -16,6 +16,7 @@ import { boolean, integer, money, text, timestamp, uuid } from './columns';
 import { bigint, date, decimal } from './columns-data';
 import { MAX_GROUPS } from './count-by';
 import { entity } from './entity';
+import type { AskedMeasures, MeasureMap } from './measures';
 import { memoryRepo } from './memory-repo';
 import { postgresRepo } from './pg-driver';
 import { clearRegistry } from './registry';
@@ -258,14 +259,16 @@ describe.skipIf(!hasPostgres)('live · postgres · aggregateBy', () => {
   });
 
   test('countDistinct in aggregate() too: NULL is no value, a filter narrows it', async () => {
-    const measures = {
-      buyers: { fn: 'countDistinct' as const, column: 'buyerId' },
+    const asked: AskedMeasures = {
+      buyers: { fn: 'countDistinct', column: 'buyerId' },
       openBuyers: {
-        fn: 'countDistinct' as const,
+        fn: 'countDistinct',
         column: 'buyerId',
-        where: [{ column: 'status', op: 'eq' as const, value: 'open' }],
+        where: [{ column: 'status', op: 'eq', value: 'open' }],
       },
     };
+    // As the chain hands it over: `MeasureFn` is the repositories of 33.4, and these two know more.
+    const measures = asked as MeasureMap;
     const expected = { buyers: 2, openBuyers: 0 };
     expect(await postgresRepo(payments).aggregates?.(measures)).toEqual(expected);
     expect(await memoryRepo(payments, ROWS).aggregates?.(measures)).toEqual(expected);

@@ -199,7 +199,7 @@ describe.skipIf(!hasRedis)(
         get: (key) => client.get(key),
         set: (key, value) => client.set(key, value),
         async send(command: string, args: string[]): Promise<unknown> {
-          if (command === 'SET' && !busted) {
+          if (command === 'SET' && args[0]?.endsWith(':c:raced') === true && !busted) {
             busted = true;
             await buster.invalidateTags([tag('raced')]);
           }
@@ -381,6 +381,18 @@ describe.skipIf(!hasRedis)(
           const pttl = await count(client, 'PTTL', key);
           expect(pttl).toBeGreaterThan(0);
           expect(pttl).toBeLessThanOrEqual(120_000);
+        }
+      });
+
+      // One command for all of an entity's: only a real server says it reached more than the first.
+      test('and every one an entry was built under outlives the entry', async () => {
+        const client = raw();
+        const tags = [tag('liveoutlive', '1'), tag('liveoutlive', '2')];
+        await tierOn(client).set('liveoutlive-feed', 'rows', { ttlMs: 600_000, tags });
+
+        for (const each of ['a', 'c', 'r:1', 'r:2']) {
+          const pttl = await count(client, 'PTTL', `${PREFIX}:g:{liveoutlive}:${each}`);
+          expect(pttl).toBeGreaterThan(600_000);
         }
       });
     });

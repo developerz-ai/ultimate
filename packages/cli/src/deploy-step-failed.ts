@@ -19,7 +19,15 @@ function registryOf(image: string): string | undefined {
   return /[.:]/.test(first) || first === 'localhost' ? first : '';
 }
 
+/** Whether Docker's words are about `image`: it leaves the tag out, or puts a registry in front. */
+const names = (output: string, image: string): boolean =>
+  new RegExp(
+    `(?<![\\w.-])${RegExp.escape(image.replace(/(?:@.*|:[^:/]*)$/, ''))}(?![\\w./-])`,
+  ).test(output);
+
 function fixOf({ output, image, line }: FailedStep): string {
+  const rerun = `${line}   # run it directly to see the full output`;
+  if (!names(output, image)) return rerun;
   const build = `x build --target docker --tag ${quoteArg(image)}`;
   const registry = registryOf(image);
   if (DENIED.test(output) && registry !== undefined) {
@@ -28,7 +36,7 @@ function fixOf({ output, image, line }: FailedStep): string {
   }
   return NO_IMAGE.test(output) || DENIED.test(output)
     ? `${build}   # then deploy again; an image a registry holds: x deploy --image <its reference>`
-    : `${line}   # run it directly to see the full output`;
+    : rerun;
 }
 
 export interface FailedStep {

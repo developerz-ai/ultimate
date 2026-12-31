@@ -56,7 +56,9 @@ export const config = defineRoute({
   // measured: 310,980 B (2026-12-30; x build --target static) — why: the client router +592 B: a
   // stylesheet or a script that does not answer ends a navigation in a full load, where it held it open
   // for good. Raised 303.5kb → 303.8kb.
-  budget: { js: '303.8kb' },
+  // measured: 311,104 B (2026-12-31, the same way) — why: the client router +124 B: the scripts of a
+  // page that was left no longer run in the next one. Raised 303.8kb → 303.9kb.
+  budget: { js: '303.9kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),

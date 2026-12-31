@@ -308,12 +308,27 @@ CPU autoscaling is wrong for `sync` and `worker`: a node holding 80k idle socket
 | Monitor delivery | the `SENTRY_DSN` transport (`sentryErrorReporter`) reads each answer, `As of 2026-11-19`: one `warn` line per refused status (`error reporter delivery refused; events are being dropped`, with `status`), a 429 pauses sends for its `Retry-After` — 60 s when it states none — and reports in the pause are dropped, every answer's body is cancelled, and a throw while reading is logged, never an unhandled rejection. `X_ERROR_REPORTER_DSN_INVALID` names the DSN with its userinfo removed |
 | Log level | `LOG_LEVEL`, default `info`. The framework's own policy (`As of 2026-11`): a routine per-unit event (one per request, job, fire or message) is `debug`; `info` is lifecycle and rare outcomes; `warn` asks an operator to act. `scripts/log-levels.ts` refuses an unstated per-unit `info` line in the framework (`X_LOG_LEVEL_UNSTATED`) |
 | Secret redaction | a `Secret` is redacted by value before every other branch, at any depth → [Configuration](Configuration) |
-| Value redaction | `redactValues([{ pattern: /acct_[0-9]{10}/g, replace: '[account]' }])`, once at boot (`As of 2026-11`): every match is rewritten in the log line's message and field strings, an `Error`'s message, and the monitor envelope's exception value, `fix`, `stack`, extras and `meta`, a span's exception event and status message, and a failure bundle's captured values. Key redaction (`redactKeys`) cannot see a value inside a message; this can. The `g` flag is required; a sticky pattern, one matching the empty string, or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`; only `?`/`{0,1}` do not repeat) is refused with `X_REDACT_PATTERN_UNSAFE`, and the whole list with it. Appends, like `redactKeys`; the framework registers no pattern |
-| Value redaction, by field | `when: (match, path) => path.at(-1) !== 'importId'` on a matcher (`As of 2026-12`): asked about each match, `false` leaves it in clear, so an id of your own that is spelt like an account number stays searchable. `path` holds the field names, outermost first, a list adding none; `[]` is the line's message. A `when` that throws redacts. `numbers: true` offers number fields too (`{ card: 4111111111111111 }`), as text: say it only for a pattern no count, page or duration can match, or with a `when` |
-| Bytes in a field | a `Uint8Array` is written as `[1048576 bytes]`, in a line and in a failure bundle (`As of 2026-12`; it was one key per byte) |
+| Value redaction | Register `redactValues([{ pattern, replace, when }])` once at boot (`As of 2026-12`). Patterns rewrite log messages and fields, an `Error`'s message, monitor exception text, `fix`, `stack`, extras and `meta`, span exception and status messages, and failure captures. Optional `when(text, path)` is synchronous and pure. It sees the original text, including numbers converted to text, and a readonly array of literal keys and zero-based numeric array indices from the input record root. Standalone text uses `[]`; unmatched numbers stay numbers. A throwing selector falls back to applying its pattern. The `g` flag is required; a sticky pattern, one matching the empty string, or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`; only `?`/`{0,1}` do not repeat) is refused with `X_REDACT_PATTERN_UNSAFE`, and the whole list with it. Appends, like `redactKeys`; the framework registers no pattern |
 | Request context | the ALS context carries the request id every log line and span inherits |
 | Live queries | the realtime client puts a `traceparent` on the `subscribe` frame (`LiveClient({ traceparent })`); the snapshot that subscribe causes is the span `live.snapshot <query>`, a CHILD of it, and a re-read a change forces is `live.rerun <query>`, which LINKS to it and parents on the change. A value that is not a valid W3C header is ignored, never refused: telemetry never fails a subscribe. The page boot sends none (`As of 2026-11`): a browser holds no trace |
 | Request span name | `GET /r/:token` — the route PATTERN, never the concrete URL (a token in a path would reach every collector); `http.route` carries the same pattern, and an unmatched request is named by its method alone with `http.route: unmatched` (`As of 22.6.0`) |
+
+To hide a six-digit `verification.code` without hiding the same number under `record.id`:
+
+```ts
+import { redactValues } from '@ultimat3/core';
+
+redactValues([
+  {
+    pattern: /^\d{6}$/g,
+    replace: '[code]',
+    when: (_text, path) => path.length === 2 && path[0] === 'verification' && path[1] === 'code',
+  },
+]);
+```
+
+Use key redaction for fields that should always be masked. Use a value pattern without `when` when
+the same credential can also appear in a free-text message.
 
 ## Browser failures
 

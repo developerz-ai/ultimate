@@ -35,8 +35,8 @@ describe.skipIf(chrome === undefined && !required)('x shot --cookie, in a real C
   });
 
   afterAll(async () => {
-    await Promise.all(sessions.map((session) => session.close()));
     server.stop(true);
+    await Promise.all(sessions.map((session) => session.close()));
   }, E2E_BROWSER_OPEN_MS);
 
   for (const host of ['localhost', '127.0.0.1']) {

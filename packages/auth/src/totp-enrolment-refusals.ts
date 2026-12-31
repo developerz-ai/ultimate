@@ -3,6 +3,7 @@
 // sent to sign in and a page drops what it holds, and this session is alive. `meta.field` is what to ask for.
 
 import type { AuthAdapter, AuthUser } from './adapter';
+import { sessionsElsewhere } from './after-commit';
 import { AuthError } from './errors';
 
 /** An adapter that cannot do it in one step would leave the old sessions good, or the old codes, on a crash. */
@@ -14,11 +15,22 @@ const oneStepMissing = (adapter: string): AuthError =>
     meta: { option: 'adapter.replaceSecondFactor' },
   });
 
+/** Reported as done, it would leave a session opened with the password alone live beside the authenticator. */
+const oneStepInherited = (adapter: string, replaced: readonly string[]): AuthError =>
+  new AuthError({
+    code: 'X_CONFIG_INVALID',
+    cause: `the auth adapter "${adapter}" replaces ${replaced.join(', ')} of the built-in it extends and inherits its replaceSecondFactor, which ends the built-in's own sessions and none of these`,
+    fix: 'defineAuth({ adapter })   // write replaceSecondFactor on this adapter too: end its sessions, then call super: packages/auth/README.md, "Adapter seam"',
+    meta: { option: 'adapter.replaceSecondFactor' },
+  });
+
 /** Asked before a code is spent or anything ends. */
 export function assertOneStep(
   adapter: AuthAdapter,
 ): asserts adapter is AuthAdapter & Required<Pick<AuthAdapter, 'replaceSecondFactor'>> {
   if (adapter.replaceSecondFactor === undefined) throw oneStepMissing(adapter.name);
+  const replaced = sessionsElsewhere(adapter);
+  if (replaced.length > 0) throw oneStepInherited(adapter.name, replaced);
 }
 
 /** One code for all, so a page asks for the field either way; which it was is in the cause. */

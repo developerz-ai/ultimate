@@ -27,6 +27,68 @@ test('a registered value pattern never survives into a captured bundle, at any d
   expect(captureValue('rvcap_424242').value).toBe('[acct]');
 });
 
+test('value selectors see array indices without changing the replay mask paths', () => {
+  let passwordReads = 0;
+  redactValues([
+    {
+      pattern: /^645321$/g,
+      replace: '[ref]',
+      when: (text: string, path: readonly (string | number)[]) =>
+        text === '645321' &&
+        path.length === 3 &&
+        path[0] === 'items' &&
+        path[1] === 1 &&
+        path[2] === 'ref',
+    },
+  ]);
+  const captured = captureValue({
+    items: [
+      { ref: 645321, password: 'one' },
+      {
+        ref: 645321,
+        get password() {
+          passwordReads += 1;
+          return 'two';
+        },
+      },
+    ],
+  });
+  expect(captured).toEqual({
+    value: {
+      items: [
+        { ref: 645321, password: REDACTED },
+        { ref: '[ref]', password: REDACTED },
+      ],
+    },
+    masked: ['items[].password'],
+  });
+  expect(passwordReads).toBe(0);
+});
+
+test.each([765432, '765432'])('a scalar rewritten to REDACTED lists replay paths: %s', (value) => {
+  redactValues([{ pattern: /^765432$/g, replace: REDACTED }]);
+  expect(captureValue(value)).toEqual({ value: REDACTED, masked: ['(the value)'] });
+  expect(captureValue({ items: [{ ref: value }, { ref: value }] })).toEqual({
+    value: { items: [{ ref: REDACTED }, { ref: REDACTED }] },
+    masked: ['items[].ref'],
+  });
+});
+
+test('rendered dates use their field paths and list replay masks', () => {
+  redactValues([
+    {
+      pattern: /^2041-02-03T04:05:06\.000Z$/g,
+      replace: REDACTED,
+      when: (_text, path) => path.length === 1 && path[0] === 'capturedDate',
+    },
+  ]);
+  const date = new Date('2041-02-03T04:05:06Z');
+  expect(captureValue({ capturedDate: date, keptDate: date })).toEqual({
+    value: { capturedDate: REDACTED, keptDate: date.toISOString() },
+    masked: ['capturedDate'],
+  });
+});
+
 test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes', () => {
   const captured = captureValue({
     big: 9_007_199_254_740_993n,
@@ -38,25 +100,4 @@ test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes'
     at: 'an invalid Date',
     body: '[1000000 bytes]',
   });
-});
-
-test("a matcher's `when` is told the field, through lists and records, in a bundle as in a log", () => {
-  // Of this run alone: a matcher an earlier run of the file registered would rewrite it first.
-  const probe = `rvcapw_${crypto.randomUUID().slice(0, 8)}n`;
-  const asked: string[] = [];
-  redactValues([
-    {
-      pattern: new RegExp(`${probe}[0-9]`, 'g'),
-      replace: '[ref]',
-      when: (match, path) => {
-        asked.push(`${path.join('.')}=${match}`);
-        return path.at(-1) !== 'id';
-      },
-    },
-  ]);
-  const captured = captureValue({ items: [{ id: `${probe}1`, ref: `${probe}2` }] });
-  expect(captured.value).toEqual({ items: [{ id: `${probe}1`, ref: '[ref]' }] });
-  expect(asked).toEqual([`items.id=${probe}1`, `items.ref=${probe}2`]);
-  expect(captureValue(`${probe}3`).value).toBe('[ref]');
-  expect(asked.at(-1)).toBe(`=${probe}3`);
 });

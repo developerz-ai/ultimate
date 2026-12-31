@@ -1,6 +1,5 @@
 ### Added
 
-- `@ultimat3/core`: a `redactValues` matcher can be told where a match sits. `when: (match, path) => path.at(-1) !== 'importId'` leaves an id of your own in clear where an account number spelt the same is redacted; `path` holds the field names, outermost first. `numbers: true` offers number fields to a matcher too. A matcher that names neither does what it did ([Observability](https://github.com/developerz-ai/ultimate/wiki/Observability)).
 - `@ultimat3/money`: `amountRefusal(error)` says why `parseAmount` refused a typed amount, as a reason and its values, and `@ultimat3/i18n` ships a sentence for each reason in `en`, `es`, `pt-BR` and `ro`: `` t(`money.refused.${reason}`, values) `` ([Money](https://github.com/developerz-ai/ultimate/wiki/Money)).
 - `@ultimat3/core`: `otlp_dropped_total{signal}` counts the spans and log lines dropped from a full export queue, and one `otlp queue overflow` line says so. They were dropped in silence while the collector answered 200 ([Observability](https://github.com/developerz-ai/ultimate/wiki/Observability)).
 - `@ultimat3/core`: `pwa.startUrl`, `pwa.scope` and `pwa.icons` in `app.config.ts`: where an installed app opens, which pages it shows in its own window, and icons you drew yourself ([Configuration](https://github.com/developerz-ai/ultimate/wiki/Configuration)).

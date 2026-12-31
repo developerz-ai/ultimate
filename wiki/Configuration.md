@@ -35,7 +35,7 @@ export const config = defineConfig({
 
 Everything derivable from code is **not** in this file — routes, actions, policies, jobs, tags all live in the generated `x.manifest.json`. Inspect the resolved config with `x config show --json`.
 
-`AppConfigInput` ([`packages/core/src/config.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/core/src/config.ts)) carries exactly these keys `As of 2026-10-06`: `name`, `theme`, `auth`, `pwa`, `roles`, `database`, `cache`, `jobs`, `realtime`, `notify`, `ai`, `drain`, `health`, `site`, `seo`, `navigation`, `islands`, `mail`, `clientErrors`, `assets`, `failureCapture`, `time`. That type is the contract, and **every table below names only its members** — a block with no key here (`http`, `budgets`, `storage`, `otel`) is not an `app.config.ts` field and its section says where the real knob is instead.
+`AppConfigInput` ([`packages/core/src/config.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/core/src/config.ts)) carries exactly these keys as of 2026-12: `name`, `theme`, `auth`, `pwa`, `roles`, `database`, `cache`, `jobs`, `realtime`, `notify`, `admin`, `ai`, `drain`, `health`, `site`, `seo`, `navigation`, `islands`, `mail`, `clientErrors`, `assets`, `failureCapture`, `time`, `outbound`. A block with no key here (`http`, `budgets`, `storage`, `otel`) is not an `app.config.ts` field.
 
 **The shape is closed**, `As of 25.0.0`: a key `defineConfig` does not declare — at any depth, in `app.config.ts` or any `config/*.ts` overlay — is refused at boot with `X_CONFIG_INVALID`, naming the full path and the nearest real key (`drian is not an app.config.ts key — did you mean drain?`, fix `rename drian to drain in app.config.ts`). Before 25.0.0 `section()` copied an unknown key through and nothing read it, so a typo or a JS config that skipped the compiler was a switch with no wire. A key an earlier major **deleted** gets its own refusal first, naming the major and the replacement (`REMOVED_CONFIG_KEYS` in [`packages/core/src/config-removed.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/core/src/config-removed.ts)). The known keys are the defaults' own plus `SECTION_KEYS` in [`packages/core/src/config-keys.ts`](https://github.com/developerz-ai/ultimate/blob/main/packages/core/src/config-keys.ts) — the members with no default (`pwa.id`, `pwa.shortcuts[]`, `pwa.colors`, `mail.retainMime`, `navigation`), each row checked against its interface by `tsc`. The only positions whose keys an app chooses are `OPEN_CONFIG_PATHS`: the locale-keyed manifest texts (`pwa.description`, a shortcut's `name`/`shortName`/`description`, a screenshot's `src`/`label`). A key written as `undefined` is a layer not saying, and is never refused.
 
@@ -625,9 +625,9 @@ An empty `spanId` means "no inbound decision" and every reader honours it: a syn
 
 ## `notify`
 
-Retention for `x_notify_inbox`, and **the only framework table whose window the framework refuses to
-pick for you.** Every other one holds bookkeeping whose job ends — an idempotency key, a rate-limit
-bucket, an auth challenge, a delivery claim — so a sweep is unambiguously right. An inbox row is a
+Retention for `x_notify_inbox`, whose window the framework leaves to the app, as it does for
+[`x_admin_audit`](#admin). Neither table expires rows by default. Bookkeeping such as an idempotency
+key, a rate-limit bucket, an auth challenge or a delivery claim has a finite job. An inbox row is a
 message a person has not read yet, and when that disappears is a product decision (axiom 8).
 
 | field | type | default | notes |
@@ -665,6 +665,23 @@ time. Pass `idempotency.windowMs` and the two cannot disagree.
 sweep takes only a window CLOSED longer than `postgresDigestStore({ executor, retentionMs })` ago —
 a week by default, longer than any flush's retries — which is a window whose flush dead-lettered on
 a slot that never digests again. Up to 50 batches of 1,000 rows per hourly pass.
+
+## `admin`
+
+As of 2026-12, the opt-in retention target applies these optional positive safe integer millisecond
+windows to `x_admin_audit` on the boot's Postgres database, through hourly `x.purge` or the fallback
+sweep without workers or schedulers. No `admin` settings means every audit row is kept.
+
+| field | default | applies to |
+|---|---|---|
+| `admin.auditRetentionMs` | unset | Unclassified rows and any class without an override |
+| `admin.humanAuditRetentionMs` | unset | Human rows, replacing the shared window |
+| `admin.machineAuditRetentionMs` | unset | Machine rows, replacing the shared window |
+
+An override replaces the shared window whether shorter or longer. With no applicable window,
+the row is kept. For a machine-only 30-day window, use
+`admin: { machineAuditRetentionMs: 2_592_000_000 }` and omit the other keys. See
+[audit actor classification and legacy rows](Admin-Dashboard#retention).
 
 ## `ai`
 

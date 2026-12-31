@@ -17,9 +17,12 @@
 // why: Bun has no hard link, mkdir or unlink — and `linkSync` is the one-syscall atomic
 // create-if-absent the claim rests on.
 import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+// why: Bun exposes no path-join primitive.
+import { join } from 'node:path';
 import { stringField, UltimateError } from '@ultimat3/core';
 import { commandName } from './dev-command-name';
 import {
+  DevHeldUnnamedError,
   DevLockUnreadableError,
   DevPortInUseError,
   DevStateUnwritableError,
@@ -46,10 +49,11 @@ import { type PortOwner, portOwner } from './dev-lock-holder-dir';
 import { reusedPid, startedOf } from './dev-lock-identity';
 import type { PortHolder } from './dev-lock-port-holder';
 import {
-  claimsOneAtATime,
+  dropPresence,
   heldElsewhere,
   holdPresence,
   lockedHost,
+  PRESENCE_FILE,
   pidsAreHere,
   stopThereFix,
   whoElsewhere,
@@ -101,7 +105,7 @@ export class DevAlreadyRunningError extends UltimateError {
      * repeats — a rollback asked twice reverses two migrations.
      */
     readonly settle?: readonly string[];
-    /** The holder runs on another host over this folder (`heldElsewhere`): only there it is stopped. */
+    /** The holder runs on another host over this folder: only there it is stopped. */
     readonly elsewhere?: boolean;
   }) {
     const single =
@@ -301,32 +305,30 @@ interface Claim {
 export type ClaimInput = Omit<PreflightInput, 'picked' | 'portBound' | 'holder'>;
 
 /**
- * The claim, clearing a stale lock on the way. Each round claims, or takes its supervisor's, or
- * reads the holder and refuses a live one, or clears a stale one under `dev.lock.steal`
- * (`stealStale`) and goes round again — so a lock that changed hands mid-round is judged afresh,
- * never deleted by path. A rival's fresh claim then reads as live and is refused; an unlink after
- * an unguarded read deleted it, and two boots shared one `.x/pgdata`. Runs in `claimsOneAtATime`.
+ * The claim, clearing a stale lock on the way. Each round claims, or reads the holder and refuses a
+ * live one, or clears a stale one under `dev.lock.steal` (`stealStale`) and goes round again — so a
+ * lock that changed hands mid-round is judged afresh, never deleted by path. A rival's fresh claim
+ * then reads as live and is refused; an unlink after an unguarded read deleted it, and two boots
+ * shared one `.x/pgdata`.
+ *
+ * `busy`: another process has the folder, so nothing is claimed or cleared, and its lock is read for
+ * the refusal alone. One of 33.4 has no presence: its lock is live by its process or its database.
  */
-async function claimOrClearStale(input: ClaimInput, mine: DevLock): Promise<Claim> {
+async function claimOrClearStale(input: ClaimInput, mine: DevLock, busy: boolean): Promise<Claim> {
   const path = lockPath(input.stateDir);
   const alive = input.alive ?? isProcessAlive;
   let clearedStale = false;
   let held: DevLock | null = null;
   for (let round = 0; round < CLAIM_ROUNDS; round += 1) {
-    if (claimExclusive(input.stateDir, path, mine, input.files)) return { clearedStale };
+    if (!busy && claimExclusive(input.stateDir, path, mine, input.files)) return { clearedStale };
     const raw = await readRaw(path);
     const now = raw === null ? null : parseLock(raw);
     // `held` keeps the last identity read: a half-written file parses as `null` for microseconds.
     held = now ?? held;
-    // Nobody else takes a lock whose holder lives, so one rename is the whole hand-over.
-    if (now !== null && now.pid === input.supervisor && pidsAreHere(now)) {
-      putLock(input.stateDir, mine);
-      return { clearedStale, from: now };
-    }
     const copied = now !== null && isCopiedLock(now, input.stateDir);
     const here = now !== null && !copied && (await runsHere(now, now, alive));
     const elsewhere =
-      now !== null && !copied && !here && (await heldElsewhere(input.stateDir, now));
+      now !== null && !copied && !here && (await heldElsewhere(input.stateDir, now, busy));
     if (now !== null && (here || elsewhere)) {
       throw new DevAlreadyRunningError({
         lock: now,
@@ -335,8 +337,14 @@ async function claimOrClearStale(input: ClaimInput, mine: DevLock): Promise<Clai
         ...(input.embeddedDb === undefined ? {} : { embeddedDb: input.embeddedDb }),
       });
     }
-    // Stale: a hard kill, a copied project's, or a file nothing here wrote. No bytes read (a directory at the lock's
-    // path, say) leaves nothing to compare, so nothing is removed and the claim decides alone.
+    if (busy) {
+      // Taken an instant ago: its lock is on its way.
+      await Bun.sleep(STEAL_BUSY_MS);
+      continue;
+    }
+    // Stale: a hard kill, a copied project's, or a file nothing here wrote. No bytes read (a
+    // directory at the lock's path, say) leaves nothing to compare, so nothing is removed and the
+    // claim decides alone.
     clearedStale = true;
     if (raw === null) continue;
     const outcome = stealStale({
@@ -346,6 +354,11 @@ async function claimOrClearStale(input: ClaimInput, mine: DevLock): Promise<Clai
       alive: isProcessAlive,
     });
     if (outcome === 'busy') await Bun.sleep(STEAL_BUSY_MS);
+  }
+  // No live holder was read in all that time, whoever the lock names.
+  if (busy) {
+    const at = join(input.stateDir, PRESENCE_FILE);
+    throw new DevHeldUnnamedError({ stateDir: input.stateDir, path: at });
   }
   // NEVER `mine`, which is what it fell back to: with an unparseable lock that could not be
   // cleared, both reads answered `null` and the refusal named THIS pid as the holder — `kill
@@ -388,11 +401,25 @@ export async function claimDevLock(input: ClaimInput): Promise<Claim & { readonl
       ? {}
       : { supervisor: { pid: input.supervisor, ...(await startedOf(input.supervisor)) } }),
   };
-  return claimsOneAtATime(input.stateDir, async () => {
-    const claim = await claimOrClearStale(input, mine);
-    await holdPresence(input.stateDir);
-    return { ...claim, lock: mine };
-  });
+  // Its supervisor's: that one holds the folder for both, and nobody else takes a lock whose holder
+  // lives, so one rename is the whole hand-over. The start time too: two containers of one image
+  // number their processes alike.
+  const ahead = await readLock(lockPath(input.stateDir));
+  const theirs = mine.supervisor;
+  const same = ahead?.pid === theirs?.pid && ahead?.started === theirs?.started;
+  if (ahead !== null && theirs !== undefined && same && pidsAreHere(ahead)) {
+    putLock(input.stateDir, mine);
+    // One that has it already says so at once; one of 33.4, upgraded under this child, has nothing.
+    await holdPresence(input.stateDir, 1);
+    return { clearedStale: false, from: ahead, lock: mine };
+  }
+  const presence = await holdPresence(input.stateDir);
+  try {
+    return { ...(await claimOrClearStale(input, mine, presence === 'busy')), lock: mine };
+  } catch (error) {
+    if (presence === 'taken') dropPresence(input.stateDir);
+    throw error;
+  }
 }
 
 /** The refusal of a taken web port, whoever met it: this preflight, or the bind seconds later. */

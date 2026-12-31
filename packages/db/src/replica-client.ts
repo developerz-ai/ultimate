@@ -113,8 +113,9 @@ export function replicatedClient(
   replica: DbClient,
   options: ReplicatedClientOptions = {},
 ): ReplicatedClient {
-  // Its refused writes are misroutes this pair re-runs, never a failover to move away from.
-  expectStandby(replica);
+  // Its refused writes are misroutes this pair re-runs, never a failover to move away from. One client
+  // as both is a primary: a write it refuses is a failover.
+  if (replica !== primary) expectStandby(replica);
   const clock = options.clock ?? systemClock;
   // Screened HERE as well as by `breaker()`, so a refusal names this function's own option: a
   // `NaN` in either is a breaker that never trips and never parks.

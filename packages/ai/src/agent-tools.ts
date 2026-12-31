@@ -144,19 +144,18 @@ export async function toolTurn(
       ),
     );
     const waiting = waitingOn(requested, results, turn >= run.maxTurns, answers);
+    const ids = waiting.map((call) => call.id);
     // The parallel calls that DID run keep their results: resuming never runs one twice.
-    const settled = results.filter((_, index) => !waiting.some((c) => c === requested[index]));
+    const settled = results.filter((done) => !ids.includes(done.toolUseId));
     const open =
       settled.length + answers.length > 0
         ? transcript(settled)
         : [...messages, assistantTurn(result)];
-    const ids = waiting.map((call) => call.id);
     const pending = waiting.length > 0 && run.parks(turn, open, ids) ? waiting : [];
     results.forEach((done, index) => {
-      const call = requested[index];
       // A call the run waits on has no outcome to report yet.
-      if (call !== undefined && pending.includes(call)) return;
-      const name = call?.name ?? '';
+      if (pending.length > 0 && ids.includes(done.toolUseId)) return;
+      const name = requested[index]?.name ?? '';
       emit({ type: 'tool_result', turn, id: done.toolUseId, name, isError: done.isError === true });
     });
     emit({ type: 'turn', turn, maxTurns: run.maxTurns });

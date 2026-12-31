@@ -294,11 +294,8 @@ describe('session events', () => {
     );
     const next = result.session?.session.id;
     expect(events).toEqual([
-      // Before the password is written, and once it is: a crash between the two leaves no old session.
-      { kind: 'ended-for-user', userId: 'alice', keepSessionId: rotated.session.id },
       { kind: 'ended-for-user', userId: 'alice', keepSessionId: rotated.session.id },
       { kind: 'rotated', userId: 'alice', from: rotated.session.id, to: next ?? '' },
-      { kind: 'ended-for-user', userId: 'alice', keepSessionId: next ?? '' },
     ]);
   });
 

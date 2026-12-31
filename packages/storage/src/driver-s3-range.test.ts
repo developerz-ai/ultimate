@@ -154,6 +154,61 @@ describe('streamRange() — an answer judged by the window asked', () => {
     await reader.cancel();
   });
 
+  /** A 206 that names the window and holds `chunks`, with no length said: the body ends where it ends. */
+  const holding = (...chunks: readonly Uint8Array[]) => {
+    const seen = { cancelled: false, pulled: 0 };
+    const body = () =>
+      new ReadableStream<Uint8Array>(
+        {
+          pull: (controller) => {
+            const next = chunks[seen.pulled];
+            seen.pulled += 1;
+            if (next === undefined) controller.close();
+            else controller.enqueue(next);
+          },
+          cancel: () => {
+            seen.cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+    const fetch: S3FetchLike = async (_url, { method }) =>
+      method === 'HEAD'
+        ? new Response(null, { headers: { 'content-length': '10', etag: '"e"' } })
+        : new Response(body(), { status: 206, headers: { 'content-range': 'bytes 2-5/10' } });
+    return { seen, disk: s3Driver({ bucket: 'b', env: FAKE_ENV, fetch }) };
+  };
+
+  test.each([
+    ['ends early', [OBJECT.slice(2, 4)], '4B the body held 2B', false],
+    ['is empty', [], '4B the body held 0B', false],
+    ['goes on', [OBJECT.slice(2, 6), OBJECT.slice(6, 7), OBJECT], 'held 5B or more', true],
+  ] as const)(
+    'a body that %s fails the read, and not as a slice',
+    async (_n, chunks, says, cut) => {
+      const { seen, disk } = holding(...chunks);
+      const slice = await disk.streamRange('a.bin', [2, 5]);
+      const caught = await new Response(slice).bytes().catch((error: unknown) => error);
+      expect(caught).toBeUltimateError('X_STORAGE_READ_FAILED');
+      expect(String((caught as { cause: unknown }).cause)).toContain(says);
+      expect(seen.cancelled).toBe(cut);
+    },
+  );
+
+  test('the slice is handed over chunk by chunk, none ahead of its reader, who may stop', async () => {
+    const chunks = [OBJECT.slice(2, 4), OBJECT.slice(4, 6)];
+    const whole = holding(...chunks);
+    const all = await new Response(await whole.disk.streamRange('a.bin', [2, 5])).bytes();
+    expect(all).toEqual(OBJECT.slice(2, 6));
+    const { seen, disk } = holding(...chunks);
+    const reader = (await disk.streamRange('a.bin', [2, 5])).getReader();
+    expect(seen.pulled).toBe(0);
+    expect((await reader.read()).value).toEqual(OBJECT.slice(2, 4));
+    expect(seen).toEqual({ cancelled: false, pulled: 1 });
+    await reader.cancel();
+    expect(seen).toEqual({ cancelled: true, pulled: 1 });
+  });
+
   test('a 200 that is longer than what was asked from the first byte is not', async () => {
     const { disk } = over(200, { 'content-length': '10' }, OBJECT);
     await expect(disk.streamRange('a.bin', [0, 5])).rejects.toBeUltimateError(

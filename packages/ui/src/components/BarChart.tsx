@@ -10,6 +10,7 @@ import { useUi } from '../theme/context';
 import styles from './BarChart.module.scss';
 import type { BarExtent, BarRect, ChartPoint } from './bar-chart-view';
 import {
+  axisOf,
   BAR_CHART,
   barExtent,
   barRects,
@@ -287,7 +288,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
       <div class={styles['chart']}>
         {/* aria-hidden: the svg is the image and names itself; a bare "9" read aloud is noise. */}
         <span class={cx(styles['axis'], styles['max'])} data-axis="max" aria-hidden="true">
-          {format(extent().max)}
+          {format(axisOf(extent()).max)}
         </span>
         <div class={styles['box']}>
           <svg
@@ -323,7 +324,7 @@ export function BarChart(props: BarChartProps): JSX.Element {
         </div>
         {extent().min < 0 ? (
           <span class={cx(styles['axis'], styles['max'])} data-axis="min" aria-hidden="true">
-            {format(extent().min)}
+            {format(axisOf(extent()).min)}
           </span>
         ) : null}
         {keys().length === 0 ? null : (

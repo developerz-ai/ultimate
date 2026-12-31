@@ -9,9 +9,10 @@
 // device cannot roll the mint back (the old id is claimed by the delete that follows), so the
 // rotation completes and the failure is reported. Every other kind stays fail-closed.
 //
-// `confirmTotpEnrolment` is the other exception, for both kinds: the account, the sessions and the new id are one
-// write that may be refused, so it announces what the write did, after it, and a listener that fails is told
-// again and then reported. So does `saveTotpSecret`, where it ends sessions.
+// The other exception is what ends the sessions in the write that changes the account, and so announces after it
+// (`writeEndingSessions`, where the adapter is one of ours).
+// For a password change or a disable a throw still fails the call, and calling again tells the listener again.
+// `confirmTotpEnrolment` and `saveTotpSecret` tell it again themselves and then report it.
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids

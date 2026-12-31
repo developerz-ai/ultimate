@@ -119,10 +119,11 @@ export class PortInvalidError extends UltimateError {
     const example = quoteArg(`${name}=${name === 'PORT' ? 3000 : 9090}`);
     super({
       code: 'X_PORT_INVALID',
-      cause: `${name}="${input.value}" is not a TCP port number between 0 and 65535`,
+      // Never the value: what was pasted there by mistake may be a secret, and a log keeps this.
+      cause: `${name} holds a value of ${input.value.length} characters that is not a TCP port number between 0 and 65535`,
       fix:
         input.local === true
-          ? `grep -n ${quoteArg(`^${name}=`)} .env*   # write a port there, ${example} say; in none of them, your shell has it: unset ${name}`
+          ? `grep -Hno -e ${quoteArg(`^${name}=`)} .env*   # write a port there, ${example} say; in none of them, your shell has it: unset ${name}`
           : `docker run -e ${example} my-app:latest`,
     });
   }

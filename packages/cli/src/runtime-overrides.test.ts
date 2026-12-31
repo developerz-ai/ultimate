@@ -231,6 +231,17 @@ describe('unit · TRUSTED_PROXY_HOPS', () => {
     }
   });
 
+  test('a refused value is not printed: it may be a secret in the wrong line of a file', () => {
+    let refused: unknown;
+    try {
+      trustedHopsFromEnv({ TRUSTED_PROXY_HOPS: 'hunter2-hunter2' });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ code: 'X_TRUSTED_PROXY_HOPS_INVALID' });
+    expect(`${String(refused)} ${JSON.stringify(refused)}`).not.toContain('hunter2');
+  });
+
   /**
    * One setting, one ceiling. This screen said 16 and `defineHttpConfig`'s said
    * `MAX_PROXY_HOPS = 64`, so a deployment behind 20 proxies was accepted by the library and

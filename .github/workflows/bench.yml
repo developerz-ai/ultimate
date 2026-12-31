@@ -144,7 +144,7 @@ jobs:
             exit 1
           fi
 
-      # A red registry wait or a missing result uploads nothing, and `publish` then opens nothing.
+      # A red registry wait or a missing result uploads nothing, and `publish` is then skipped.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && steps.measured.outcome == 'success' }}
         with:
@@ -156,10 +156,11 @@ jobs:
           retention-days: 7
 
   # The figures as a pull request. `always()`: a red first hour is itself the figure to publish, and
-  # `bench` stays red beside it. With no artifact there is no diff, and nothing is opened.
+  # `bench` stays red beside it. Only what this attempt measured, which is when it came to the pages: a
+  # re-run finds the first attempt's artifact in the same run.
   publish:
     needs: bench
-    if: ${{ always() }}
+    if: ${{ always() && (needs.bench.outputs.pages == 'success' || needs.bench.outputs.pages == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # `contents: write` + `pull-requests: write`: the branch and the pull request with the figures;
@@ -173,21 +174,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # By pattern: a name that matches nothing is an error, a pattern that does is no file. Never into
-      # the checkout: `bench` ran whatever npm served, and a `.git/config` or a hook in its artifact
-      # would run below, beside a token that writes. Unpacked aside, and `PUBLISHED` alone copied over.
+      # Never into the checkout: `bench` ran whatever npm served, and a `.git/config` or a hook in its
+      # artifact would run below, beside a token that writes. Unpacked aside, and `PUBLISHED` alone
+      # copied over.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: bench-results
+          name: bench-results
           path: ${{ runner.temp }}/bench-results
-          merge-multiple: true
       - name: open a pull request with the new figures
         env:
           GH_TOKEN: ${{ github.token }}
           PAGES: ${{ needs.bench.outputs.pages }}
         run: |
           FROM="$RUNNER_TEMP/bench-results"
-          if [ -z "$(ls -A "$FROM" 2>/dev/null)" ]; then echo 'nothing was measured'; exit 0; fi
           # A link would be read through, into a file of this job's: its environment holds the token.
           if [ -n "$(find "$FROM" ! -type f ! -type d -print -quit)" ]; then
             echo '::error::the bench artifact holds something other than plain files, so nothing of it is published. fix: gh workflow run bench.yml --ref main'

@@ -45,15 +45,17 @@ const X_USERS_TABLE = `create table if not exists x_users (
   mfa_secret            text,
   recovery_code_hashes  text[] not null default '{}',
   disabled_at           timestamptz,
-  created_at            timestamptz not null default now()
+  created_at            timestamptz not null default now(),
+  -- Goes up with each new password, disable or authenticator that ends the sessions before it.
+  session_epoch         integer not null default 0
 );
 create index if not exists x_users_org_id_idx on x_users (org_id)`;
 
 /**
- * What `x_users` gained in 1.3.0, applied at EVERY boot right after the create, so a table made
- * before 1.3 is brought up to date with no hand-run migration — this was `X_USERS_MIGRATION_1_3`,
+ * What `x_users` gained in 1.3.0 and since, applied at EVERY boot right after the create, so a table made
+ * before is brought up to date with no hand-run migration — this was `X_USERS_MIGRATION_1_3`,
  * exported for an app to run and applied by nothing. Idempotent (`if not exists`) and additive:
- * both columns have a default or are nullable, so on a live table it is a catalog update, not a
+ * each column has a default or is nullable, so on a live table it is a catalog update, not a
  * rewrite, and a second boot does nothing.
  */
 const X_USERS_UPGRADE = [
@@ -61,9 +63,12 @@ const X_USERS_UPGRADE = [
   'alter table x_users add column if not exists external_id text',
   'create unique index if not exists x_users_external_id_key on x_users (external_id)',
   'create index if not exists x_users_org_id_idx on x_users (org_id)',
+  'alter table x_users add column if not exists session_epoch integer not null default 0',
 ].join(';\n');
 
-// `id` is the public half of the cookie; `token_hash` is sha256 of the secret half.
+// `id` is the public half of the cookie; `token_hash` is sha256 of the secret half. `user_epoch` is the
+// account's `session_epoch` as the statement that stored the session saw it: behind it, the session is over,
+// whoever looks and whether anybody swept. Null for one a release before the column stored, which stands.
 const X_SESSIONS_TABLE = `create table if not exists x_sessions (
   id                    text primary key,
   user_id               uuid not null references x_users (id) on delete cascade,
@@ -73,11 +78,15 @@ const X_SESSIONS_TABLE = `create table if not exists x_sessions (
   last_seen_at          timestamptz not null default now(),
   ip                    text,
   user_agent            text,
-  mfa_satisfied         boolean not null default false
+  mfa_satisfied         boolean not null default false,
+  user_epoch            integer
 );
 create index if not exists x_sessions_user_id_idx on x_sessions (user_id);
 create index if not exists x_sessions_absolute_expires_at_idx on x_sessions (absolute_expires_at);
 create index if not exists x_sessions_created_at_idx on x_sessions (created_at)`;
+
+/** On `X_USERS_UPGRADE`'s rule: additive and nullable. */
+const X_SESSIONS_UPGRADE = 'alter table x_sessions add column if not exists user_epoch integer';
 
 // `user_id` is indexed for `assertNotHeld`, which reads an account's links at every door that proves
 // an address. An index here also reaches a table made before it: the apply runs each statement whose
@@ -194,6 +203,7 @@ export const AUTH_TABLES: readonly string[] = Object.freeze([
   X_USERS_TABLE,
   X_USERS_UPGRADE,
   X_SESSIONS_TABLE,
+  X_SESSIONS_UPGRADE,
   X_ACCOUNTS_TABLE,
   X_ACCOUNTS_UPGRADE,
   X_VERIFICATIONS_TABLE,

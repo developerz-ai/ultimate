@@ -190,6 +190,82 @@ describe('embedded · a unique index under a foreign key', () => {
     );
   }
 
+  /** The same change, and what stands on `posts` after it and once it is taken back. */
+  const movesAndBack = async (
+    change: GeneratedMigration,
+    is: readonly string[],
+    was: readonly string[],
+  ): Promise<void> => {
+    await apply(change);
+    expect(await keys()).toEqual(is);
+    await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
+    expect(await keys()).toEqual(was);
+    await migrate({ migrations: shipped, appVersion: 'test', client });
+    expect(await keys()).toEqual(is);
+  };
+
+  test(
+    'a key moves under whatever name the database has for it, and keeps the name',
+    async () => {
+      // A name a hand gave it, which no snapshot after the next `x db gen` records.
+      await apply(gen([posts(OLD), tags], undefined, 0));
+      await client.execute(raw('alter table tags rename constraint tags_c_fkey to fk_legacy'));
+      const change = gen([posts(WIDE), tags], [posts(OLD), tags], 1);
+      await movesAndBack(change, ['tags on posts_a_wide_key'], ['tags on posts_a_key']);
+      const names = await client.query<{ readonly name: string }>(
+        raw(`select conname as name from pg_constraint where contype = 'f'`),
+      );
+      expect(names).toEqual([{ name: 'fk_legacy' }]);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'a key on the unique index moves where the column became the primary key after it',
+    async () => {
+      await apply(gen([posts(OLD), tags], undefined, 0));
+      // Postgres puts a key on the older of two, and this one was there before the primary key was.
+      await client.execute(
+        raw(
+          'alter table posts drop constraint posts_pkey, add constraint posts_pkey primary key (a)',
+        ),
+      );
+      expect(await keys()).toEqual(['tags on posts_a_key']);
+      const keyed = (index: IndexDescriptionLike) => ({ ...posts(index), primaryKey: ['a'] });
+      const change = gen([keyed(WIDE), tags], [keyed(OLD), tags], 1);
+      // Off the old index, it takes the older of what is left, and stays there on the way back.
+      await movesAndBack(change, ['tags on posts_pkey'], ['tags on posts_pkey']);
+      expect(await uniques()).toEqual(['posts_a_wide_key (a) INCLUDE (z)']);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test(
+    'a key on another index of the table is left alone, and one nobody validated stays so',
+    async () => {
+      const B = unique('posts_b_key', ['b']);
+      const onB = tableOf('notes', [{ ...textColumn('d'), references: 'posts.b' }]);
+      await apply(gen([posts(OLD, B), tags, onB], undefined, 0));
+      await client.execute(
+        raw(
+          `alter table notes add constraint notes_by_hand foreign key (d) references posts (b) not valid`,
+        ),
+      );
+      const others = () =>
+        client.query(
+          raw(
+            `select oid::int, convalidated from pg_constraint where conrelid = 'notes'::regclass and contype = 'f' order by oid`,
+          ),
+        );
+      const before = await others();
+      expect(before).toHaveLength(2);
+      await apply(gen([posts(WIDE, B), tags, onB], [posts(OLD, B), tags, onB], 1));
+      expect(await others()).toEqual(before);
+      expect(await keys()).toContain('tags on posts_a_wide_key');
+    },
+    PGLITE_BOOT_MS,
+  );
+
   /** What stands on `posts.a` before a migration, or after it. */
   const B_KEY = unique('posts_b_key', ['b']);
   const HELD: Readonly<Record<string, readonly EntityDescriptionLike[]>> = {
@@ -313,11 +389,9 @@ describe('embedded · a unique index under a foreign key', () => {
         await client.execute(raw(`insert into posts (id, a) values (gen_random_uuid(), 'x')`));
         const change = gen([posts(after), tags], [posts(OLD), tags], 1);
         // The step without its last statement, the validate: what a killed migrator leaves behind.
-        const cut = change.up.lastIndexOf('alter table');
-        expect(change.up.slice(cut)).toContain('validate constraint');
-        for (const statement of [change.up.slice(0, cut)]) {
-          for (const one of statementsOf(statement)) await client.execute(raw(one));
-        }
+        const [last = '', ...sent] = [...statementsOf(change.up)].reverse();
+        expect(last).toContain('validate constraint');
+        for (const one of sent.reverse()) await client.execute(raw(one));
         expect(await keys()).toEqual([`tags on ${after.name} NOT VALID`]);
         await apply(change);
         expect(await keys()).toEqual([`tags on ${after.name}`]);
@@ -339,45 +413,24 @@ describe('embedded · a unique index under a foreign key', () => {
   );
 });
 
-describe('which keys move', () => {
-  const under = (after: readonly EntityDescriptionLike[], before = [posts(OLD), tags]) => {
-    const found = keysUnderIndexes(after, snapshotOf(before));
-    return {
-      after: found.after('posts', ['a']).map(({ table, key }) => `${table}.${key.name}`),
-      before: found.before('posts', ['a']).map(({ table, key }) => `${table}.${key.name}`),
-    };
-  };
-  const none = { after: [], before: [] };
+describe('where a key may have to move', () => {
+  const held = (after: readonly EntityDescriptionLike[], before = [posts(OLD), tags]) =>
+    keysUnderIndexes(after, snapshotOf(before)).held('posts', ['a']);
+  const bare = tableOf('tags', [textColumn('c')]);
 
-  test('none where the index stays, or where nothing else holds the same uniqueness', () => {
-    expect(under([posts(OLD), tags])).toEqual(none);
-    expect(under([posts(OLD, WIDE), tags])).toEqual(none);
-    expect(under([posts(unique('posts_a_b_key', ['a', 'b'])), tags])).toEqual(none);
+  test('nowhere the index stays, or nothing else holds the same uniqueness', () => {
+    expect(held([posts(OLD), tags])).toBe(false);
+    expect(held([posts(OLD, WIDE), tags])).toBe(false);
+    expect(held([posts(unique('posts_a_b_key', ['a', 'b'])), tags])).toBe(false);
     // Unique over some rows is no key: Postgres refuses a foreign key onto it (42830).
-    expect(under([posts({ ...WIDE, where: 'z is not null' }), tags])).toEqual(none);
+    expect(held([posts({ ...WIDE, where: 'z is not null' }), tags])).toBe(false);
+    expect(held([posts(WIDE), bare], [posts(OLD), bare])).toBe(false);
   });
 
-  test('none where the primary key is over the same column: its own index carries them', () => {
-    const keyed = (...indexes: readonly IndexDescriptionLike[]) => ({
-      ...posts(...indexes),
-      primaryKey: ['a'],
-    });
-    expect(under([keyed(WIDE), tags], [keyed(OLD), tags])).toEqual(none);
-  });
-
-  test('a key the entity gave up, or a new one, is not the reversal’s to put back', () => {
-    const bare = tableOf('tags', [textColumn('c')]);
-    // The transactional step dropped it, and that step's own `down` adds it.
-    expect(under([posts(WIDE), bare])).toEqual(none);
-    expect(under([posts(WIDE), tags], [posts(OLD), bare])).toEqual({
-      after: ['tags.tags_c_fkey'],
-      before: [],
-    });
-  });
-
-  test('a retired column’s key moves too: its column left the entity and not the table', () => {
-    const retired = tableOf('tags', [], { retired: ['c'] });
-    const both = { after: ['tags.tags_c_fkey'], before: ['tags.tags_c_fkey'] };
-    expect(under([posts(WIDE), retired])).toEqual(both);
+  test('where a key points at it on either side, a retired column’s too', () => {
+    expect(held([posts(WIDE), tags])).toBe(true);
+    expect(held([posts(WIDE), bare])).toBe(true);
+    expect(held([posts(WIDE), tags], [posts(OLD), bare])).toBe(true);
+    expect(held([posts(WIDE), tableOf('tags', [], { retired: ['c'] })])).toBe(true);
   });
 });

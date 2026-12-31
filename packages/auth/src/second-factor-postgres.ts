@@ -1,19 +1,10 @@
-// Single responsibility: the statements of `PostgresAuthAdapter` that write or enumerate a second factor.
-// Each is a claim, whoever's `where` still holds is the one that wrote: ONE statement, but for the swap that
-// ends sessions, which holds the account first.
+// Single responsibility: the statements of `PostgresAuthAdapter` that write what a person signs in with, a
+// password or a second factor, and end the sessions opened on the one before. Each is ONE statement, because
+// each is a claim: whoever's `where` still holds is the one that wrote.
 
-import {
-  currentTx,
-  type DbClient,
-  liveTxConnection,
-  outsideTransaction,
-  sql,
-  withPrimaryReads,
-  withTransaction,
-} from '@ultimat3/db';
-import type { AuthUser, SessionStore, SessionSwap, StoredMfaSecret } from './adapter';
-import { isTransaction, sweepAfterCommit } from './after-commit';
-import { type Row, text, toUser } from './builtin-adapter-rows';
+import { type DbClient, type SqlFragment, sql } from '@ultimat3/db';
+import type { SessionSwap, StoredMfaSecret, UserPatch } from './adapter';
+import { type Row, text } from './builtin-adapter-rows';
 
 export async function mfaSecretsStored(db: DbClient): Promise<readonly StoredMfaSecret[]> {
   const rows = await db.query<Row>(
@@ -35,116 +26,126 @@ export async function swapMfaSecret(
   return row !== null;
 }
 
-/** The server process a statement sent on `client` now runs in. */
-const backendOf = async (client: DbClient): Promise<unknown> =>
-  (await withPrimaryReads(() => client.one<Row>(sql`select pg_backend_pid() as pid`)))?.['pid'];
-
 /**
- * `write` under one COMMIT, where every other statement of an adapter over `client` runs: in the transaction
- * `client` is, or in one of its own. `beside` says that one is of its own while the caller has another open,
- * which it must not wait for: that one waits for it.
- *
- * A client that a transaction is open on is asked which of the two it is. PGlite has one session, so what it
- * sends is inside, and a second BEGIN would wait without end; a pool sends on another connection.
+ * A row somebody else's transaction holds is left alone: the hash there still opens the account, and
+ * a wait here keeps a connection for a write the next sign-in can make as well.
  */
-const inOneTransaction = async <T>(
-  client: DbClient,
-  write: (tx: DbClient, beside: boolean) => Promise<T>,
-): Promise<T> => {
-  if (isTransaction(client)) return await write(client, false);
-  const open = liveTxConnection() === undefined ? undefined : currentTx();
-  if (open?.origin === client && (await backendOf(client)) === (await backendOf(open))) {
-    return await write(open, false);
-  }
-  return await outsideTransaction(() =>
-    withTransaction((tx) => write(tx, open !== undefined), { client, isolation: 'read committed' }),
-  );
-};
-
-/**
- * The secret, its recovery codes and the end of every session but the one that goes on: one COMMIT, so no
- * crash leaves an authenticator beside a session opened with less.
- *
- * The account's row is held `for update` first, in a statement of its own. A session names its account by a
- * foreign key, so storing one waits for that lock, or is waited for by it: one stored before is seen by the
- * statement below, which begins after, and the sign-in of one stored after reads the new factor. So nobody has to
- * look again, and nothing opened with the new factor is ever swept.
- *
- * Two cases owe the look after the commit instead (`sweepAfterCommit`). A transaction of the app's that is not
- * `read committed` still reads as it was when it began. And beside one, that lock would wait for any row the app
- * wrote there which names the account, and so for the caller: it is the one every other write takes.
- *
- * Then ALL the person's sessions in one scan (`count(*)` reads `held` to its end), in the order a sweep over
- * `user_id` deletes them in. Taking its own session before the others made a ring with every sign-out
- * everywhere. What is left are transactions that hold a session and then want the account, and statements that
- * pick sessions some other way (`deleteSessionsCreatedBefore`, the sweep of expired ones): a deadlock with one
- * of those undoes this whole, and `confirmTotpEnrolment` asks again.
- */
-export const swapSecondFactor = (
-  store: Pick<SessionStore, 'listSessions' | 'deleteSession'>,
-  client: DbClient,
+export async function swapPasswordHash(
+  db: DbClient,
   userId: string,
-  expected: string | null,
-  next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
-  goesOn?: SessionSwap,
-): Promise<AuthUser | null> =>
-  inOneTransaction(client, async (tx, beside) => {
-    const account = await tx.one<Row>(sql`
-      select current_setting('transaction_isolation') as isolation
-        from x_users where id = ${userId} ${beside ? sql`for no key update` : sql`for update`}`);
-    if (account === null) return null;
-    const written = await swapHeld(tx, userId, expected, next, goesOn);
-    if (written !== null && (beside || text(account, 'isolation') !== 'read committed')) {
-      sweepAfterCommit(store, userId, goesOn?.to.id ?? null);
-    }
-    return written;
-  });
-
-async function swapHeld(
-  tx: DbClient,
-  userId: string,
-  expected: string | null,
-  next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
-  goesOn: SessionSwap | undefined,
-): Promise<AuthUser | null> {
-  const to = goesOn?.to;
-  const row = await tx.one<Row>(sql`
-      with account as (
+  expected: string,
+  next: string,
+): Promise<boolean> {
+  const row = await db.one<Row>(sql`
+      with free as (
         select id from x_users
-         where id = ${userId} and mfa_secret is not distinct from ${expected}::text
-           and (${goesOn?.spends === undefined}
-                or ${goesOn?.spends ?? null}::text = any(recovery_code_hashes))
+         where id = ${userId} and password_hash = ${expected}
+           for no key update skip locked
+      )
+      update x_users set password_hash = ${next} from free
+       where x_users.id = free.id and x_users.password_hash = ${expected}
+      returning x_users.id`);
+  return row !== null;
+}
+
+/**
+ * A patch column is written as `case when <set> then <value> else <column> end` rather than
+ * assembled into dynamic SQL: `null` stays a meaningful value ("clear this field") and the
+ * statement text remains constant, so the query plan is cached and nothing is interpolated.
+ */
+export const patched = (patch: UserPatch): SqlFragment => sql`
+        password_hash = case when ${patch.passwordHash !== undefined}
+          then ${patch.passwordHash ?? null} else password_hash end,
+        email_verified_at = case when ${patch.emailVerifiedAt !== undefined}
+          then ${patch.emailVerifiedAt ?? null} else email_verified_at end,
+        mfa_secret = case when ${patch.mfaSecret !== undefined}
+          then ${patch.mfaSecret ?? null} else mfa_secret end,
+        recovery_code_hashes = case when ${patch.recoveryCodeHashes !== undefined}
+          then ${[...(patch.recoveryCodeHashes ?? [])]} else recovery_code_hashes end,
+        disabled_at = case when ${patch.disabledAt !== undefined}
+          then ${patch.disabledAt ?? null} else disabled_at end,
+        roles = case when ${patch.roles !== undefined}
+          then ${[...(patch.roles ?? [])]} else roles end,
+        permissions = case when ${patch.permissions !== undefined}
+          then ${[...(patch.permissions ?? [])]} else permissions end,
+        scopes = case when ${patch.scopes !== undefined}
+          then ${[...(patch.scopes ?? [])]} else scopes end,
+        org_id = case when ${patch.orgId !== undefined}
+          then ${patch.orgId ?? null} else org_id end,
+        external_id = case when ${patch.externalId !== undefined}
+          then ${patch.externalId ?? null} else external_id end`;
+
+/** What ends with the patch: every session, but what goes on. */
+export interface Ending {
+  readonly patch: UserPatch;
+  /** The one session that goes on as it is, if it still stands. */
+  readonly keep?: string | null | undefined;
+  /** Over this authenticator alone, `null` for none, and with `goesOn` in the place of the session it names. */
+  readonly factor?: { readonly expected: string | null; readonly goesOn?: SessionSwap | undefined };
+}
+
+/**
+ * A patch and the end of the sessions opened before it, in ONE statement and under no lock of its own.
+ *
+ * It raises the account's epoch, and every session carries the one its own statement saw. So one stored at
+ * this very moment, which this statement cannot see and nobody will look for, is behind it once this
+ * commits: over for every reader (`STANDS`), at any isolation, and whether or not the process lives on. The
+ * delete is of rows, never of the right to them.
+ *
+ * The account's row is taken first, then ALL the person's sessions in one scan (`count(*)` reads `held` to its
+ * end), in the order a sweep over `user_id` deletes them in: one session before the others makes a ring with
+ * every sign-out everywhere. Which of them stand is asked of the rows once taken: a write that waited for
+ * another would judge the session that one kept by the stamp it had before.
+ */
+export function endingSessions(userId: string, { patch, keep, factor }: Ending): SqlFragment {
+  const { from, to, spends } = factor?.goesOn ?? {};
+  return sql`
+      with account as (
+        select id, session_epoch from x_users
+         where id = ${userId}
+           and (${factor === undefined} or mfa_secret is not distinct from ${factor?.expected ?? null}::text)
+           and (${spends === undefined} or ${spends ?? null}::text = any(recovery_code_hashes))
+           for no key update
+      ), theirs as (
+        select s.id, s.user_epoch from x_sessions s, account where s.user_id = account.id for update of s
       ), held as (
-        select id from x_sessions
-         where user_id = ${userId} and exists (select 1 from account)
-           for update
-      ), mine as (
-        delete from x_sessions
-         where id = ${goesOn?.from ?? null}::text and user_id = ${userId}
-           and (select count(*) from held) > 0
-        returning id
+        select theirs.id from theirs, account
+         where theirs.user_epoch is null or theirs.user_epoch >= account.session_epoch
       ), written as (
-        update x_users
-           set mfa_secret = ${next.mfaSecret}, recovery_code_hashes = ${[...next.recoveryCodeHashes]}
+        update x_users set ${patched(patch)}, session_epoch = session_epoch + 1
          where id = ${userId} and exists (select 1 from account)
-           and (${goesOn === undefined} or exists (select 1 from mine))
+           and (select count(*) from held where id = ${from ?? null}::text) >= ${from === undefined ? 0 : 1}
         returning *
-      ), others as (
-        delete from x_sessions
-         where user_id = ${userId} and id is distinct from ${goesOn?.from ?? null}::text
-           and exists (select 1 from written)
+      ), kept as (
+        update x_sessions set user_epoch = written.session_epoch from written, held
+         where x_sessions.id = held.id and held.id = ${keep ?? null}::text
+      ), ended as (
+        delete from x_sessions using written
+         where user_id = written.id and x_sessions.id is distinct from ${keep ?? null}::text
+        returning x_sessions.id
       ), opened as (
         insert into x_sessions (id, user_id, token_hash, created_at, absolute_expires_at,
-                                last_seen_at, ip, user_agent, mfa_satisfied)
+                                last_seen_at, ip, user_agent, mfa_satisfied, user_epoch)
         select ${to?.id ?? null}::text, written.id, ${to?.tokenHash ?? null}::text,
                ${to?.createdAt ?? null}::timestamptz, ${to?.absoluteExpiresAt ?? null}::timestamptz,
                ${to?.lastSeenAt ?? null}::timestamptz, ${to?.ip ?? null}::text,
-               ${to?.userAgent ?? null}::text, ${to?.mfaSatisfied ?? false}::boolean
-          from written where ${goesOn !== undefined}
+               ${to?.userAgent ?? null}::text, ${to?.mfaSatisfied ?? false}::boolean, written.session_epoch
+          from written where ${to !== undefined}
       )
-      select * from written`);
-  return row === null ? null : toUser(row);
+      select written.*, (select count(*)::int from ended where id is distinct from ${from ?? null}::text)
+             as sessions_ended
+        from written`;
 }
+
+/**
+ * The sessions the write did not see, asked for once it is committed: each is ended as any other, so that what
+ * hangs off it (a push device) ends too. And a release before the stamp still takes them for good: a replica of
+ * it beside this one, or an adapter with an INSERT of its own, stamps nothing and reads none.
+ */
+export const leftBehind = (userId: string): SqlFragment => sql`
+      select id from x_sessions
+       where user_id = ${userId}
+         and (user_epoch is null or user_epoch < (select session_epoch from x_users where id = user_id))`;
 
 /**
  * The row is locked, and the `where` is re-checked against the version a concurrent redemption just

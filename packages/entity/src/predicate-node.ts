@@ -51,24 +51,25 @@ export interface PredicateVia<Row = unknown> {
   readonly where: readonly PredicateNode[];
 }
 
+/** A tree over `Row`'s columns. A `via`'s inner `where` is over the target's, typed `unknown`. */
+export type PredicateNode<Row = unknown> =
+  PredicateLeaf<Row> | PredicateOr<Row> | PredicateAnd<Row> | PredicateVia<Row>;
+
 /**
- * No row of `entity` matching `where` has the row's `column` as its `target`: the parents with no
- * child, the invoices never paid. `via`'s negation, and not an `or` of it: a `NULL` in `column`
+ * What `andWhereNode` takes: a `PredicateNode`, or one with a `none` at any level. A type of its own,
+ * so that code which handles every kind of `PredicateNode` and no other still does.
+ *
+ * `none`: no row of `entity` matching `where` has the row's `column` as its `target`, the parents with
+ * no child, the invoices never paid. `via`'s negation, and not an `or` of it: a `NULL` in `column`
  * names nothing, so such a row is answered — `not in (select …)` would leave it out, and every row
  * with it as soon as one `target` is NULL.
  */
-export interface PredicateNone<Row = unknown> {
-  readonly none: PredicateVia<Row>['via'];
-  readonly where: readonly PredicateNode[];
-}
-
-/** A tree over `Row`'s columns. A `via`'s inner `where` is over the target's, typed `unknown`. */
-export type PredicateNode<Row = unknown> =
-  | PredicateLeaf<Row>
-  | PredicateOr<Row>
-  | PredicateAnd<Row>
-  | PredicateVia<Row>
-  | PredicateNone<Row>;
+export type PredicateTree<Row = unknown> =
+  | PredicateNode<Row>
+  | { readonly or: readonly PredicateTree<Row>[] }
+  | { readonly and: readonly PredicateTree<Row>[] }
+  | { readonly via: PredicateVia<Row>['via']; readonly where: readonly PredicateTree[] }
+  | { readonly none: PredicateVia<Row>['via']; readonly where: readonly PredicateTree[] };
 
 declare const scopedNode: unique symbol;
 

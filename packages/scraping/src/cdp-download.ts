@@ -34,19 +34,9 @@ export interface DownloadCatcher {
   capture(paused: unknown, session: CdpSessionLike): Promise<boolean>;
   /** Subscribes to the browser's download events, and turns Chrome's own write to disk off. */
   arm(session: CdpBrowserSessionLike): Promise<void>;
-  /**
-   * A TRIGGER happened on `page`, already in the tab book (`cdp-target.ts`). Every file of that
-   * tab begun before it is dropped: it belongs to an earlier trigger nobody asked about, or to a
-   * `download()` that already timed out, and handing it to this one is an answer off by one from
-   * then on. Another tab's file is that tab's, and stays.
-   */
+  /** A trigger happened on `page`, already in the tab book: what it had so far is let go. */
   mark(page: CdpPageLike): void;
-  /**
-   * The NEWEST file of `page` begun since its last trigger, every older one cleared — the file the
-   * last click produced, the same answer the offline drivers give — or
-   * `X_SCRAPE_DOWNLOAD_TIMEOUT`. A tab the run never took is its opener's: Chrome opens one for a
-   * `target="_blank"` file and closes it at once.
-   */
+  /** The file `page` is answered, by the one rule in `downloadCatcher`, or `X_SCRAPE_DOWNLOAD_TIMEOUT`. */
   next(
     page: CdpPageLike,
     timeoutMs: number,
@@ -146,40 +136,47 @@ export function downloadCatcher(init: {
   );
   const bodies = new Map<string, Uint8Array>();
   const { tabs } = init;
-  let triggered = init.page;
-  /** What Chrome said as a file began. Its stamp is taken then, never when its bytes are in hand. */
-  interface Begun {
-    readonly stamp: number;
-    /** Kept after it closes: a file its own click made is not its opener's from then on. */
-    readonly tab: SiteTab | undefined;
-    /** The tab of the last trigger, for a frame no tab the run holds is known by. */
-    readonly by: CdpPageLike;
+  /**
+   * One rule. A file is the tab's whose frame it BEGAN in, or its opener's while the run has not
+   * taken that tab: Chrome opens one for a `target="_blank"` file and closes it at once. Of the files
+   * begun since its last trigger and READ by now, a page is answered the one that began last, and
+   * from then on none that began before it. A newer one still being read is not waited for: it may be
+   * long, or never end. So of two files of one click the reading decides: the older first, both are
+   * answered, one a call; the newer first, the older is dropped, and nothing says so.
+   */
+  interface HeldFile {
+    readonly began: number;
+    readonly tab: SiteTab;
+    readonly file: ScrapeDownloadFile;
   }
-  const ready: (Begun & { readonly file: ScrapeDownloadFile })[] = [];
-  // Asked again each time: `popup()` may have handed the tab out since.
-  const ownerOf = (begun: Begun): CdpPageLike => tabs.heldBy(begun.tab) ?? begun.by;
-  const stale = (begun: Begun): boolean => begun.stamp < tabs.markOf(ownerOf(begun));
-  const drop = (which: (begun: Begun) => boolean): void => {
-    ready.splice(0, ready.length, ...ready.filter((each) => !which(each)));
+  /** In the order they began, whichever was read first. */
+  const files: HeldFile[] = [];
+  /** When the file a page was last answered began. */
+  const answered = new WeakMap<CdpPageLike, number>();
+  /** The page a tab's files are asked of. `popup()` may take the tab later: asked again each time. */
+  const pageOf = (tab: SiteTab): CdpPageLike => {
+    let holder = tab;
+    while (!holder.taken && holder.opener !== undefined) holder = holder.opener;
+    return holder.page ?? init.page;
   };
-  const finish = (begun: Begun, file: ScrapeDownloadFile): void => {
-    if (stale(begun)) return;
-    ready.push({ ...begun, file });
-    if (ready.length > MAX_HELD_DOWNLOADS) ready.shift();
+  const hold = (held: HeldFile): void => {
+    files.push(held);
+    files.sort((a, b) => a.began - b.began);
+    if (files.length > MAX_HELD_DOWNLOADS) files.shift();
   };
 
   /**
    * Who can read a `blob:`: a document of the origin that minted it, in the tab the file began in or
-   * the one the run has. That tab may be one the run has not taken yet, and the library still slow
-   * to tell of it. A `data:` address has no origin, and any page reads it.
+   * the one the run has. The library may still be slow to tell of that tab. A `data:` address has no
+   * origin, and any page reads it.
    */
-  const readerOf = async (begun: Begun, url: string): Promise<Pick<CdpPageLike, 'evaluate'>> => {
+  const readerOf = async (tab: SiteTab, url: string): Promise<Pick<CdpPageLike, 'evaluate'>> => {
     const origin = originOf(url);
     const among = (page: CdpPageLike | undefined): Pick<CdpPageLike, 'evaluate'> | undefined =>
       page && [page, ...page.frames()].find((each) => originOf(each.url()) === origin);
-    const owner = ownerOf(begun);
-    if (origin === undefined) return owner;
-    return among(owner) ?? among(await begun.tab?.loaded) ?? owner;
+    const holder = pageOf(tab);
+    if (origin === undefined) return holder;
+    return among(holder) ?? among(await tab.loaded) ?? holder;
   };
 
   // Every failure below becomes NO file, and so `X_SCRAPE_DOWNLOAD_TIMEOUT` at the caller: these
@@ -187,21 +184,23 @@ export function downloadCatcher(init: {
   // rejection is one Bun ends the process on.
   const begin = async (payload: unknown): Promise<void> => {
     const event = record(payload);
+    const began = tabs.tick();
     const tab = tabs.tabOf(event?.['frameId']);
-    const begun: Begun = { stamp: tabs.tick(), tab, by: triggered };
     const url = typeof event?.['url'] === 'string' ? event['url'] : '';
     const suggested = event?.['suggestedFilename'];
     const filename = typeof suggested === 'string' && suggested !== '' ? suggested : 'download';
     const captured = bodies.get(url);
     if (captured !== undefined) {
       bodies.delete(url);
-      finish(begun, { filename, bytes: captured });
+      hold({ began, tab, file: { filename, bytes: captured } });
       return;
     }
     if (!url.startsWith('blob:') && !url.startsWith('data:')) return;
-    const reader = await readerOf(begun, url);
+    const reader = await readerOf(tab, url);
     const encoded = await reader.evaluate(blobReadExpression(url, maxBytes));
-    if (typeof encoded === 'string') finish(begun, { filename, bytes: bytesOf(encoded, true) });
+    if (typeof encoded === 'string') {
+      hold({ began, tab, file: { filename, bytes: bytesOf(encoded, true) } });
+    }
   };
 
   return {
@@ -241,17 +240,18 @@ export function downloadCatcher(init: {
       await session.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true });
     },
     mark(page): void {
-      triggered = page;
-      drop(stale);
+      files.splice(0, files.length, ...files.filter(({ tab }) => pageOf(tab) !== page));
     },
     async next(page, timeoutMs, url, signal): Promise<ScrapeDownloadFile> {
       const budget = deadline(init.clock, timeoutMs, 'page.download()');
       for (;;) {
-        // Newest wins and the rest are cleared, so a second `download()` with no new trigger
-        // waits for a new file rather than answering with a stale sibling.
-        const newest = ready.findLast((each) => ownerOf(each) === page && !stale(each));
-        drop((each) => ownerOf(each) === page);
-        if (newest !== undefined) return newest.file;
+        const since = Math.max(tabs.markOf(page), answered.get(page) ?? 0);
+        const newest = files.findLast(({ began, tab }) => began > since && pageOf(tab) === page);
+        if (newest !== undefined) {
+          files.splice(files.indexOf(newest), 1);
+          answered.set(page, newest.began);
+          return newest.file;
+        }
         if (budget.expired()) throw downloadTimeout(timeoutMs, url);
         await init.clock.sleep(Math.min(POLL_MS, budget.remainingMs()), signal);
       }

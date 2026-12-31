@@ -11,6 +11,7 @@ import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import { namespaceFor, redisTier, usesDefaultRedisClient } from './redis';
 import { bucketsJoined, bucketsRead, fakeRedis, keysOf, tierFor } from './redis-fake-fixture';
+import { bumpGenerations } from './redis-fence';
 import { tag } from './tags';
 import { cacheStack } from './tiers';
 import { CACHE_CODEC_MARK } from './value-codec';
@@ -152,6 +153,40 @@ describe('redisTier', () => {
     expect(await tier.get('feed')).toBeUndefined();
   });
 
+  // A tag's wire form splits at its first colon, so read back `shop:post` is the row `post` of `shop`.
+  test.each([tag('shop:post'), tag('shop:post', '1')])(
+    'an entry whose entity holds a colon is a hit until its tag is busted: %o',
+    async (owned) => {
+      const client = fakeRedis();
+      let loads = 0;
+      const read = () =>
+        cacheStack([tierFor(client)]).read('feed', async () => ++loads, { tags: [owned] });
+      expect([await read(), await read(), await read()]).toEqual([1, 1, 1]);
+      await tierFor(client).invalidateTags([owned]);
+      expect([await read(), await read()]).toEqual([2, 2]);
+    },
+  );
+
+  test.each([[[tag('post'), tag('post', '1')]], [[tag('post', '1'), tag('post')]]])(
+    'an entry of a collection and one of its rows is overtaken by any other row: %o',
+    async (tags) => {
+      const client = fakeRedis();
+      await tierFor(client).set('feed', 'rows', { tags });
+      // The generations alone, as a bust leaves them that died before it deleted anything.
+      await bumpGenerations(client, 'x', [tag('post', '2')]);
+      expect(await tierFor(client).get('feed')).toBeUndefined();
+    },
+  );
+
+  test('an entry with a tag its fill never sampled is a miss', async () => {
+    const tier = tierFor(fakeRedis());
+    const fence = await tier.fence?.({ tags: [tag('post')] });
+    await tier.set('sampled', 'rows', { tags: [tag('post')] }, fence);
+    await tier.set('wider', 'rows', { tags: [tag('post'), tag('user')] }, fence);
+    expect((await tier.get('sampled'))?.value).toBe('rows');
+    expect(await tier.get('wider')).toBeUndefined();
+  });
+
   test('every value key leaves as its own single-key UNLINK, never a blocking DEL', async () => {
     // One key per command is slot-local on Redis Cluster and Dragonfly whatever the member's hash
     // slot; `UNLINK` frees the value off the server's main thread.
@@ -195,20 +230,27 @@ describe('redisTier', () => {
     expect(client.sent.filter((entry) => entry[0] === 'PTTL')).toEqual([['PTTL', 'x:c:k']]);
   });
 
-  test('the time a second look at the generations takes is off the lease, not added to it', async () => {
+  // Its tag named, the generations are asked beside the value; not named, once it is read.
+  test.each([
+    ['beside it', [tag('post')]],
+    ['after it', []],
+  ])('the time its generations take to answer, %s, is off the lease', async (_when, tags) => {
     const client = fakeRedis();
     const clock = frozenClock(10_000);
     await tierFor(client, { clock }).set('k', 'v', { ttlMs: 5_000, tags: [tag('post')] });
     const slow: RedisLike = {
       ...client,
-      get: async (key) => {
-        if (key.includes(':g:')) clock.advance(4_000);
-        return client.get(key);
+      send: async (command, args) => {
+        if (command === 'MGET') {
+          // The value and its lease are here by now, and time passes before this answer is.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          clock.advance(4_000);
+        }
+        return client.send(command, args);
       },
     };
     const before = clock.now().getTime();
-    // Its tag is not named, so the entry's own is asked for once it is read.
-    const entry = await tierFor(slow, { clock }).get('k');
+    const entry = await tierFor(slow, { clock }).get('k', tags);
     expect(clock.now().getTime()).toBeGreaterThan(before);
     expect(entry?.expiresAt).toBe(before + 5_000);
   });

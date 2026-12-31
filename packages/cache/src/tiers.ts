@@ -141,8 +141,8 @@ export interface TierInvalidation {
 export interface CacheTier {
   readonly name: TierName;
   /**
-   * `tags` are the ones the reader declares. A tier with a `fence` answers a miss for an entry a bust
-   * of one of them has overtaken and not yet deleted; an in-process tier has no use for them.
+   * `tags` are the ones the reader declares, a guess at the entry's own: a tier that has to ask
+   * whether those still stand asks beside the read. They decide nothing, and a tier may ignore them.
    */
   get<T>(key: string, tags?: readonly CacheTag[]): Promise<CacheEntry<T> | undefined>;
   /** `fence` is this tier's own sample from before the load, where the value came of one. */

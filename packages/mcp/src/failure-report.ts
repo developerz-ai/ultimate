@@ -52,12 +52,11 @@ export function refusedOnPurpose(error: unknown, code: string | undefined): bool
 
 /**
  * This server's fault, by the rule `@ultimat3/http` reports by: a 5xx, or a throw with no code.
- * A denial or a 4xx is the caller's, a client that hung up is nobody's, and a refusal made on
- * purpose is one that worked.
+ * A denial or a 4xx is the caller's, and a client that hung up is nobody's.
  */
 function isServerFault(error: unknown, code: string | undefined): boolean {
   if (callerLeft(error)) return false;
-  return code === undefined || errorLogLevel(statusFor(code), error) === 'error';
+  return code === undefined || statusFor(code) >= 500;
 }
 
 export interface FaultPlace {

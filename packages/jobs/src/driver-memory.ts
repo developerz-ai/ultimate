@@ -55,6 +55,13 @@ import { memoryStepStore } from './steps-memory';
 
 export interface MemoryJobDriverOptions {
   readonly clock?: Clock;
+  /**
+   * A store of your own has no transaction with the rows. `x jobs retry` drops a run's steps there one by
+   * one, the newest first, and moves the job last: when a delete fails, or an enqueue takes the key
+   * meanwhile, it is refused with the job still ended and the steps dropped so far to run again.
+   * The same retry goes on from there; where the step it named is gone and `unwinding` is not,
+   * `--from-step unwinding` does.
+   */
   readonly steps?: StepStore;
   /** Injectable for the same reason `steps` is: two drivers in one test sharing one ledger. */
   readonly backfills?: BackfillLedger;
@@ -148,8 +155,9 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     return holder === undefined || holder.id === record.id ? undefined : holder;
   };
 
-  const requeuing = memoryRequeue({
+  const requeue = memoryRequeue({
     ...{ jobs, steps, liveHolder, settle, resumed: enqueuing.resumed },
+    takesTime: options.steps !== undefined,
     now: () => nowMs(clock),
     forget(id) {
       enqueuing.forget(id);
@@ -161,7 +169,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     jobs,
     steps,
     clock,
-    requeue: requeuing.requeue,
+    requeue,
     liveHolder,
   });
 
@@ -201,11 +209,12 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       return rows;
     },
     async requeue(jobId, requeueOptions) {
-      let record = requeueable(jobId);
-      // Not moved: taken in between, which the next look says, or finished anew, and retried as what it is
-      // now — as the pg driver's.
-      while (!(await requeuing.requeue(record, requeueOptions?.fromStep)))
-        record = requeueable(jobId);
+      const record = requeueable(jobId);
+      if (!(await requeue(record, requeueOptions?.fromStep))) {
+        // Taken in between: the look says by whom, or another retry is at it — as the pg driver's.
+        requeueable(jobId);
+        throw new JobNotRequeueableError({ jobId, state: 'live' });
+      }
       signalEnqueued(record.queue);
       return jobs.get(jobId) ?? record;
     },
@@ -273,7 +282,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
         .filter((record) => !operator.isQueuePaused(record.queue));
       const claimable = open
         .filter((record) => {
-          if (record.runAt > at || requeuing.moving(record.id)) return false;
+          if (record.runAt > at) return false;
           if (record.state === 'ready' || record.state === 'delayed') return true;
           if (record.state === 'suspended') return true;
           // Lease expiry: a worker that died without ack releases its job here.

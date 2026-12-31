@@ -13,7 +13,6 @@ import { markScopeWrote } from './replica-scope';
 import { SIBLING_SCOPE_WAIT_MS, siblingTurn } from './sibling-turn';
 import { raw, type SqlFragment } from './sql';
 import { isRetryableState, sqlState } from './sqlstate';
-import { type AnswerQueue, createAnswerQueue } from './transaction-answer';
 import { serializationRetryDelayMs } from './transaction-backoff';
 import { type ScopeEffects, scopeEffects } from './transaction-effects';
 import { commitUnknown, siblingScopeTimeout, transactionAborted } from './transaction-errors';
@@ -33,8 +32,6 @@ export interface TxState {
   readonly connection: DbClient;
   /** This scope's `onCommit` and `onRollback`; a nested scope hands both to its parent on RELEASE. */
   readonly effects: ScopeEffects;
-  /** What the root's caller waits for (`beforeAnswer`) — shared by reference, like `live`. */
-  readonly answers: AnswerQueue;
   /** How the root ended — shared by reference, like `live`. */
   readonly outcome: TxOutcome;
   /** Shared by reference across nesting levels so savepoint names never collide. */
@@ -254,11 +251,7 @@ async function runNested<T>(
  * the retry loop can re-run it whole — a retry that reused the pin would be re-running against a
  * connection whose transaction is already gone.
  */
-async function runRoot<T>(
-  fn: (tx: DbTx) => Promise<T>,
-  options: TransactionOptions,
-  answers: AnswerQueue,
-): Promise<T> {
+async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOptions): Promise<T> {
   // Before the pin, and before `markScopeWrote`: a scope already abandoned opens nothing.
   refuseAbandoned();
   const client = options.client ?? baseClient();
@@ -298,7 +291,6 @@ async function runRoot<T>(
     tx,
     connection,
     effects,
-    answers,
     outcome,
     savepoints: { value: 0 },
     live: { value: true },
@@ -426,11 +418,7 @@ export async function withTransaction<T>(
   let last: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const answers = createAnswerQueue();
-      const result = await runRoot(fn, options, answers);
-      // The connection is back in the pool here, so what waits for one cannot be waiting for this.
-      await answers.drain();
-      return result;
+      return await runRoot(fn, options);
     } catch (error) {
       // Only a lost serialization race, and only that: everything else — a constraint, a timeout, a
       // dead socket, a throw from `fn` itself — is a failure re-running cannot change, and retrying

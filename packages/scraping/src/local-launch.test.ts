@@ -15,7 +15,9 @@ const stopped = new UltimateError({
   fix: 'x jobs show <id>   # the run itself',
 });
 
-const starting = (over: Partial<LocalLaunch> = {}) => {
+const starting = (
+  over: Partial<Pick<LocalLaunch, 'signal' | 'options' | 'launch' | 'end'>> = {},
+) => {
   const asked: Record<string, unknown>[] = [];
   const closed: string[] = [];
   const answer = Promise.withResolvers<CdpBrowserLike>();
@@ -33,6 +35,7 @@ const starting = (over: Partial<LocalLaunch> = {}) => {
       asked.push(options as Record<string, unknown>);
       return answer.promise;
     },
+    end: (late) => late.close(),
     ...over,
   });
   const profile = (): string => String(asked[0]?.['userDataDir']);

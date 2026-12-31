@@ -108,6 +108,8 @@ export interface StepRunnerOptions {
 
 export interface StepRunner {
   readonly step: StepApi;
+  /** Refuses a reserved name and a second use of one, as a step of the body's does: for the two below. */
+  claim(name: string): void;
   /** A step that asks until it is answered, the run parked in between: what `jobBatch` waits by. */
   readonly poll: PollStep;
   /** A step that records what it is about to do, and does that on every attempt: what it sends by. */
@@ -457,6 +459,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
 
   return {
     step,
+    claim: names.claim,
     poll: (name, ask, after) =>
       inFlight.track(name, () => polled(name, ask, after), { wakes: true }),
     draft: (name, fn) =>

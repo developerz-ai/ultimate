@@ -8,7 +8,8 @@
 ### Fixed
 
 - The documentation site and the demo app no longer go back to an older version when the checks of two merges finish out
-  of order: only the newest commit of `main` is published, and one publish at a time.
+  of order: a commit is published unless the published one is newer, one at a time. One that changes nothing they ship
+  is published too.
 - Watching an app: `docs/ops/03-observability.md` lists nine series it only named in its alert rules, among them the
   server's connections, the memory limit and whether the schema is applied. `docs/ops/04-datastores.md` now tells a full
   pool from a server that opens no connection: the two have different remedies.
@@ -22,5 +23,5 @@
 - Working on the framework: the weekly benchmark's pull request now changes the pages that state its figures too, so
   it is green as opened when every page could be rewritten, and says so when one could not.
 - Working on the framework: an issue the flake hunt filed closes itself once its test has stayed green for sixteen
-  shuffled runs of its suite, or its file is gone, and reopens when the test fails again. A hunt of which one run left
-  no report counts for nothing, and an issue a person wrote in is left alone.
+  shuffled runs of each suite, and reopens when the test fails again. A hunt of which one run left no report, or did not
+  get to its end, starts the count again, and an issue a person wrote in is left alone.

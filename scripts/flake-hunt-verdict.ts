@@ -1,6 +1,7 @@
-// When a flake issue is closed with nobody asked: its test has not failed for `QUIET_ROUNDS` rounds of
-// its suite, or its file left the tree. An issue anybody else wrote in is theirs. Closing is
-// cheap to be wrong about: `flake-hunt-file.ts` reopens it the next time its test fails.
+// When a flake issue is closed with nobody asked: its test failed in none of the last `QUIET_ROUNDS`
+// rounds of each suite, and the hunts that ran them prove it (`flake-hunt-history.ts`). An issue
+// anybody else wrote in is theirs. A test since deleted is quiet too, and needs no rule of its own.
+// Closing is cheap to be wrong about: `flake-hunt-file.ts` reopens it the next time its test fails.
 //
 // WHY 16. Read off the 24 hunts GitHub held on 2026-12-30, 2026-11-17 to 12-29: 86 orders of `unit`,
 // 84 of `live`, 93 tests that failed. A failing test failed again 313 times, and the longest quiet
@@ -11,10 +12,9 @@
 
 import { LABEL } from './flake-hunt-file';
 import type { Hunt } from './flake-hunt-history';
-import type { HuntSuite } from './flake-hunt-round';
 import { HUNT_SUITES } from './flake-hunt-round';
 
-/** Rounds of its suite, each in another order, a test must not fail in. The header says why 16. */
+/** Rounds of each suite, each in another order, a test must not fail in. The header says why 16. */
 export const QUIET_ROUNDS = 16;
 
 /** The hunt's own account, as GraphQL names it: an app, never a person of that name. */
@@ -25,11 +25,10 @@ interface Account {
 }
 interface Written {
   readonly createdAt: string;
-  readonly body: string;
   readonly author: Account | null;
   readonly editor: Account | null;
 }
-/** One issue as it stands now, everything said in it included. */
+/** One issue as it stands now, who wrote in it included. */
 export interface IssueNow extends Written {
   readonly state: string;
   readonly labels: { readonly nodes: readonly { readonly name: string }[] };
@@ -53,74 +52,30 @@ function others(issue: IssueNow): string | undefined {
   return undefined;
 }
 
-/** The suites the hunt named in what it filed: the table each filing opens with. */
-const suitesOf = (issue: IssueNow): readonly HuntSuite[] => {
-  const said = [issue, ...issue.comments.nodes].map((one) => one.body).join('\n');
-  return HUNT_SUITES.filter((suite) =>
-    new RegExp(`^\\| ${suite} \\| \\d+ \\| \\d+ \\|`, 'm').test(said),
-  );
-};
-
-/** The distinct orders of `suite` that ran to their end in the hunts after `since`. */
-const quietRounds = (hunts: readonly Hunt[], suite: HuntSuite, since: string): number =>
-  new Set(hunts.filter((hunt) => isAfter(hunt.at, since)).flatMap((hunt) => hunt.orders[suite]))
-    .size;
-
 const isAfter = (at: string, since: string): boolean => Date.parse(at) > Date.parse(since);
-const latest = (dates: readonly string[]): string =>
-  dates.reduce((a, b) => (isAfter(b, a) ? b : a), new Date(0).toISOString());
-
-const REOPENS =
-  'If it fails in a hunt again, the hunt reopens this issue by itself: nobody has to watch it.';
-
-/** What the checkout says of the issue's test. */
-export interface TestNow {
-  /** Its file is not in the tree: it cannot fail again. */
-  readonly gone?: string | undefined;
-  /**
-   * Its file lists no test of its name. No proof that it is gone: a test may be registered only where
-   * a service is up, and the names are asked where none is. It adds to the last word, nothing more.
-   */
-  readonly unlisted?: string | undefined;
-}
 
 /** Close it, with its last word, or keep it, with why. */
-export function verdictOn(
-  issue: IssueNow,
-  title: string,
-  hunts: readonly Hunt[],
-  test: TestNow = {},
-): Verdict {
+export function verdictOn(issue: IssueNow, title: string, hunts: readonly Hunt[]): Verdict {
   if (issue.state !== 'OPEN') return { keep: 'it is closed' };
   if (!issue.labels.nodes.some((one) => one.name === LABEL)) {
     return { keep: `it has no ${LABEL} label any more` };
   }
   const theirs = others(issue);
   if (theirs !== undefined) return { keep: theirs };
-  if (hunts.at(-1)?.failed.has(title)) return { keep: 'it failed in the newest hunt' };
-  if (test.gone !== undefined) return { close: `${test.gone} ${REOPENS}` };
-  const filed = suitesOf(issue);
-  if (filed.length === 0) return { keep: 'it names no suite' };
-  const failures = hunts.filter((hunt) => hunt.failed.has(title));
-  const suites = HUNT_SUITES.filter(
-    (suite) => filed.includes(suite) || failures.some((hunt) => hunt.failed.get(title)?.has(suite)),
+  // Each filing is a failure, so is one a hunt holds and nobody could file, and so may be any in a
+  // hunt that proves nothing: the count starts after the newest of them.
+  const since = [
+    ...[issue, ...issue.comments.nodes].map((one) => one.createdAt),
+    ...hunts.filter((hunt) => !hunt.proves || hunt.failed.has(title)).map((hunt) => hunt.at),
+  ].reduce((a, b) => (isAfter(b, a) ? b : a));
+  const after = hunts.filter((hunt) => isAfter(hunt.at, since));
+  const quiet = Math.min(
+    ...HUNT_SUITES.map((suite) => new Set(after.flatMap((hunt) => hunt.seeds[suite])).size),
   );
-  // Each filing is a failure, and so is one a hunt holds and nobody could file.
-  const said = [issue, ...issue.comments.nodes].map((one) => one.createdAt);
-  const failedAt = latest([...said, ...failures.map((hunt) => hunt.at)]);
-  const unreadAt = latest(hunts.filter((hunt) => hunt.unread).map((hunt) => hunt.at));
-  const since = latest([failedAt, unreadAt]);
-  const quiet = suites.map((suite) => [suite, quietRounds(hunts, suite, since)] as const);
-  const short = quiet.find(([, count]) => count < QUIET_ROUNDS);
-  if (short !== undefined) {
-    const after = isAfter(unreadAt, failedAt)
-      ? ` since the hunt of ${unreadAt.slice(0, 10)}, of which not every round could be read`
-      : '';
-    return { keep: `${short[1]} of ${QUIET_ROUNDS} quiet rounds of ${short[0]}${after}` };
-  }
-  const ran = quiet.map(([suite, count]) => `${count} rounds of \`${suite}\``).join(' and ');
-  const unlisted = test.unlisted === undefined ? '' : `${test.unlisted} `;
+  const day = since.slice(0, 10);
+  if (quiet < QUIET_ROUNDS)
+    return { keep: `${quiet} of ${QUIET_ROUNDS} quiet rounds since ${day}` };
   return {
-    close: `This last failed on ${failedAt.slice(0, 10)}. Since then ${ran} ran to their end, each in an order of its own, and it failed in none of them. ${unlisted}${REOPENS}`,
+    close: `Since ${day} each suite ran to its end ${quiet} times, each time in an order of its own, and this failed in none of them. If it fails in a hunt again, the hunt reopens this issue by itself: nobody has to watch it.`,
   };
 }

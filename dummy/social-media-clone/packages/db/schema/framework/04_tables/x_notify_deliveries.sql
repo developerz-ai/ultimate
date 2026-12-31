@@ -10,7 +10,5 @@ create table "x_notify_deliveries" (
   "at" timestamp with time zone default now() not null,
   "claim_id" uuid,
   "tenant_id" text,
-  "tenant_claim_id" uuid,
-  "own_id" uuid,
-  "orgless" boolean default false not null
+  "own_id" uuid
 );

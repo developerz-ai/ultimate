@@ -158,12 +158,12 @@ function payloadOf(
       // The whole point of reporting the framework's contract instead of a message: whoever is
       // paged reads the runnable fix next to the failure.
       // A fix interpolates the failing value as often as a cause does: same value redaction.
-      fix: redactedValue(report.fix, 'fix'),
+      fix: redactedValue(report.fix),
       // Always written, absent or not: `docs` is the contract's key, never `scope.extra`'s.
       docs: report.docs,
       ...(report.scope.requestId === undefined ? {} : { requestId: report.scope.requestId }),
       ...(report.scope.actorId === undefined ? {} : { actorId: report.scope.actorId }),
-      ...(report.stack === undefined ? {} : { stack: redactedValue(report.stack, 'stack') }),
+      ...(report.stack === undefined ? {} : { stack: redactedValue(report.stack) }),
       // Under its own key, so no name an error author picks can collide with one above.
       ...(report.meta === undefined ? {} : { meta: redactFields(report.meta) }),
     },
@@ -177,7 +177,7 @@ function exceptionOf(report: ErrorReport): Record<string, unknown> {
   return {
     type: report.code,
     // The cause is the string most likely to carry a value the app declared secret by shape.
-    value: redactedValue(`${report.title} — ${report.cause}`, 'cause'),
+    value: redactedValue(`${report.title} — ${report.cause}`),
     // `extra.stack` keeps the raw string for one release beside these (31.6.0); a monitor rule
     // reading it has that long to move.
     ...(frames.length === 0 ? {} : { stacktrace: { frames } }),

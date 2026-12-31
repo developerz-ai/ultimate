@@ -147,7 +147,7 @@ export function treeTypeahead(
   if (word === '') return undefined;
   const visible = visibleTreeIds(flat, open);
   const labels = new Map(flat.map((entry) => [entry.node.id, entry.node.label]));
-  const start = Math.max(visible.indexOf(current), 0) + (walks ? 1 : 0);
+  const start = Math.max(visible.indexOf(current) + (walks ? 1 : 0), 0);
   for (let step = 0; step < visible.length; step += 1) {
     const id = visible[(start + step) % visible.length];
     if (id !== undefined && (labels.get(id) ?? '').toLocaleLowerCase(locale).startsWith(word)) {

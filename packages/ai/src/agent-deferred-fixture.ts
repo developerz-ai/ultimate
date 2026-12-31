@@ -11,6 +11,7 @@ import type { AgentParked } from './agent-deferred';
 import { parkedOf } from './agent-deferred';
 import { inProcessTool } from './in-process-tool';
 import { definePrompt } from './prompt';
+import type { ProjectableAction } from './tools';
 
 export const askOwner = inProcessTool({
   name: 'askOwner',
@@ -27,6 +28,7 @@ export function declare(
     maxTurns?: number;
     maxToolResultChars?: number;
     compact?: 'off';
+    tools?: readonly ProjectableAction[];
     onCheckpoint?: (event: AgentCheckpoint) => void;
   } = {},
 ) {

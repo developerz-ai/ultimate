@@ -144,7 +144,7 @@ const cssProperty = (name: string): string =>
 const PROPERTY = /^(?:[-\w\u0080-\uffff]|\\[ -/:-@[-`{-~\u0080-\uffff])+$/;
 
 /** Where a CSS value may begin something that reaches past it: a string, an escape, a comment, a url. */
-const OPENS = /[;"'\\]|\/\*|url\(/i;
+const OPENS = /["'\\]|\/\*|url\(/i;
 
 /**
  * Those begun and ended in the value, as CSS reads them, and a comment that never ends, taken whole to
@@ -159,9 +159,10 @@ const CLOSED =
 /**
  * Whether `value` is the value of ONE declaration. `style={{ color: row.colour }}` over a row holding
  * `red;position:fixed;inset:0` wrote three, where the same object set in a browser sets none: its
- * `setProperty` takes one value or nothing. A `;` inside a string or a `url(data:…)` is the value.
+ * `setProperty` takes one value or nothing. A `;` inside a string, a bracket or a `url(data:…)` is the
+ * value.
  */
-function isOneValue(value: string): boolean {
+function isOneValue(name: string, value: string): boolean {
   // A `url(` before a string keeps its bracket: the one that closes it is still in the value.
   const bare = OPENS.test(value)
     ? value.replace(CLOSED, (piece, escaped?: string, endless?: string) => {
@@ -170,7 +171,9 @@ function isOneValue(value: string): boolean {
         return /^url\(\s*$/i.test(piece) ? '(' : ' ';
       })
     : value;
-  return !OPENS.test(bare) && isPaired(bare);
+  // `color:{a}top:0` is a rule and a declaration to CSS: only a custom property has a block for a value.
+  if (!name.startsWith('--') && bare.includes('{')) return false;
+  return !OPENS.test(bare) && isClosed(bare);
 }
 
 const OPENER: ReadonlyMap<string, string> = new Map([
@@ -179,12 +182,14 @@ const OPENER: ReadonlyMap<string, string> = new Map([
   ['}', '{'],
 ]);
 
-/** Whether each bracket ends in the value: CSS reads an open one on, over the declarations after it. */
-function isPaired(value: string): boolean {
+/** Whether each bracket ends in the value, which CSS reads on past it, and no `;` stands outside one. */
+function isClosed(value: string): boolean {
   const open: string[] = [];
-  for (const bracket of value.match(/[()[\]{}]/g) ?? []) {
-    const opener = OPENER.get(bracket);
-    if (opener === undefined) open.push(bracket);
+  for (const mark of value.match(/[()[\]{};]/g) ?? []) {
+    const opener = OPENER.get(mark);
+    if (mark === ';') {
+      if (open.length === 0) return false;
+    } else if (opener === undefined) open.push(mark);
     else if (open.pop() !== opener) return false;
   }
   return open.length === 0;
@@ -204,7 +209,7 @@ export function styleValue(value: unknown): string | null {
     )
     // Text once: an object may say another thing when asked again, and what was judged is what is written.
     .map(([name, item]) => [name, String(item)] as const)
-    .filter(([, text]) => isOneValue(text))
+    .filter(([name, text]) => isOneValue(name, text))
     .map(([name, text]) => `${cssProperty(name)}:${text}`);
   return parts.length === 0 ? null : parts.join(';');
 }

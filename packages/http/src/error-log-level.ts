@@ -1,9 +1,25 @@
-// Single responsibility: the log level of the one line the `error-map` stage writes per failed
-// request. Every 4xx was logged at `error`, so an alert keyed on error lines paged for a typo'd URL.
+// Classify the `error-map` log line without loading error rendering. Keep the shared delay
+// reader here so the response and classifier agree without adding a module to the boot graph.
 
-import { isUltimateError } from '@ultimat3/core';
-import { statusFor } from './error-status';
-import { retryAfterOf } from './retry-after';
+/**
+ * Reads `meta.retryAfterSeconds` as a whole-second `Retry-After` delay, or `undefined`.
+ * A getter or proxy trap must not take down the response or change the fault's log level.
+ */
+export function retryAfterOf(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  try {
+    const meta: unknown = (error as Record<string, unknown>)['meta'];
+    if (typeof meta !== 'object' || meta === null) return undefined;
+    const seconds: unknown = (meta as Record<string, unknown>)['retryAfterSeconds'];
+    // At 1e21, String(number) uses exponent notation, not the wire's digits-only delay.
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds >= 1e21)
+      return undefined;
+    // Match the limiter's one-second floor: `0` asks for an immediate retry, risking a stampede.
+    return Math.max(1, Math.ceil(seconds));
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Refusals that are routine by construction: `unauthenticated()` — a signed-in page asked by
@@ -12,49 +28,32 @@ import { retryAfterOf } from './retry-after';
  */
 const routine = new WeakSet<object>();
 
-const isRoutine = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && routine.has(error);
-
-/**
- * Marks a refusal this server makes ON PURPOSE, before it did any of the work. Returns the error.
- *
- * A 4xx is then logged at `info`. A 503 that says when to come back (`meta.retryAfterSeconds`, the
- * `Retry-After` header) is logged at `warn` and is no event for the error monitor: a breaker that is
- * open refuses every caller and nothing is broken here. A 503 with no delay, and any other 5xx, stay
- * faults whatever marked them: a refusal that works can name the moment it ends.
- *
- * And one that names it is no outcome of an `Idempotency-Key`: the request sent again under the same
- * key runs. So never mark what is thrown after a write that may have landed.
- *
- *   throw routineRefusal(new PartnerDegraded({ retryAfterSeconds }));
- */
+/** Marks this instance as deliberate: `info` for a 4xx, `warn` for a 503 with a retry delay. */
 export const routineRefusal = <E extends object>(error: E): E => {
   routine.add(error);
   return error;
 };
 
-const namesItsEnd = (error: unknown): boolean =>
-  isRoutine(error) && retryAfterOf(error) !== undefined;
+const isRoutine = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && routine.has(error);
 
 /**
- * A marked refusal that says when to come back: nothing was done, and the same request may be sent
- * then. Never one its caller is answered as a fault, any 5xx but the 503: the mark changes nothing there.
+ * Keep server faults at `error`, but a marked 503 with a usable delay asks the caller to retry
+ * on purpose, so it logs at `warn`. For 4xx, warn on 401/403/429 unless marked; log the rest at
+ * `info` because the problem document already explains the caller's mistake.
  */
-export const isRefusedForNow = (error: unknown): boolean => {
-  if (!namesItsEnd(error) || !isUltimateError(error)) return false;
-  const status = statusFor(error.code);
-  return status < 500 || status === 503;
-};
-
-/**
- * `error` for 5xx — the server failed — save the 503 a `routineRefusal` puts at `warn`. `warn` for
- * 401/403/429 — a refused credential, a refused permission or a limit, each worth seeing in bulk.
- * `info` for every other 4xx — the caller's own mistake, which the problem document already
- * explained to them — and for a `routineRefusal`. The error monitor asks this too: `error`, and
- * nothing else, is a fault it hears of (`recordFault`).
- */
-export const errorLogLevel = (status: number, error?: unknown): 'error' | 'warn' | 'info' => {
-  if (status >= 500) return status === 503 && isRefusedForNow(error) ? 'warn' : 'error';
+export const errorLogLevel = (
+  status: number,
+  error?: unknown,
+  retryAfter?: { readonly seconds: number | undefined },
+): 'error' | 'warn' | 'info' => {
+  if (
+    status === 503 &&
+    isRoutine(error) &&
+    (retryAfter === undefined ? retryAfterOf(error) : retryAfter.seconds) !== undefined
+  )
+    return 'warn';
+  if (status >= 500) return 'error';
   if (isRoutine(error)) return 'info';
   return status === 401 || status === 403 || status === 429 ? 'warn' : 'info';
 };

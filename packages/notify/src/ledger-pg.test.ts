@@ -39,7 +39,7 @@ describe('unit · postgres delivery ledger', () => {
   test('a returned row means this caller owns the delivery; no row means it already went out', async () => {
     const calls: Call[] = [];
     const owned = postgresDeliveryLedger({
-      executor: executorOf([[{ orgless: false }]], calls),
+      executor: executorOf([[{ attempts: 1 }]], calls),
       reclaimAfterMs: 60_000,
     });
     const answer = await owned.claim(claim, AT);

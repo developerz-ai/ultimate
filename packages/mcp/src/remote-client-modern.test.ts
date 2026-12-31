@@ -200,6 +200,39 @@ describe('x-mcp-header', () => {
     expect(asked).toEqual(['tools/call', 'tools/list', 'tools/list', 'tools/call']);
   });
 
+  // A refusal is read for a resend only as the revision writes it: HTTP 400, about this request.
+  test.each([
+    ['another request’s id', 400, (id: number) => id + 1, 1],
+    ['its id, but no 400', 200, (id: number) => id, 1],
+    ['its id', 400, (id: number) => id, 2],
+    ['no id', 400, () => null, 2],
+  ] as const)('a header mismatch with %s (HTTP %i)', async (_, status, idOf, sends) => {
+    let calls = 0;
+    const fetch = (_url: string, init: RequestInit): Promise<Response> => {
+      const { id = 0, method } = JSON.parse(String(init.body)) as Body;
+      const answer = (rest: object, init_: ResponseInit = {}) =>
+        Promise.resolve(Response.json({ jsonrpc: '2.0', id, ...rest }, init_));
+      if (method === 'server/discover') return answer({ result: {} });
+      if (method === 'tools/list') return answer({ result: { tools: [REGION_TOOL] } });
+      if (method !== 'tools/call') return answer({ error: { code: -32601, message: 'no' } });
+      calls += 1;
+      if (new Headers(init.headers).has('mcp-param-region'))
+        return answer({ result: { content: [] } });
+      return answer({ id: idOf(id), error: { code: -32020, message: 'no' } }, { status });
+    };
+    const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
+    await client.callTool('execute_sql', { region: 'us' }).catch(() => undefined);
+    expect(calls).toBe(sends);
+  });
+
+  test('a value that writes itself is mirrored as it is written', async () => {
+    const at = { toJSON: () => 'us-west1' };
+    const { client, calls } = modernOnly([REGION_TOOL], region);
+    await client.listTools();
+    expect(await client.callTool('execute_sql', { region: at })).toMatchObject({ isError: false });
+    expect(calls[0]?.get('mcp-param-region')).toBe('us-west1');
+  });
+
   test('mcpTools(): the lock keeps the marks, and the locked action calls the tool with them', async () => {
     const url = 'http://remote.test/mcp';
     const { client, fetch, calls } = modernOnly([REGION_TOOL], region);

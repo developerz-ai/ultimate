@@ -17,14 +17,14 @@
 
 ### Fixed
 
-- `@ultimat3/mcp`, `@ultimat3/ai`: a 503 your app refuses with on purpose (`routineRefusal`) is a `warn` line and no event
-  in the error monitor when an MCP client or an agent asks, as it is over HTTP.
+- `@ultimat3/mcp`, `@ultimat3/ai`: a 503 your app refuses with on purpose (`routineRefusal`) is a `warn` line
+  when an MCP client or an agent asks, as it is over HTTP. The error monitor still gets the MCP one.
   [A refusal on purpose](https://github.com/developerz-ai/ultimate/wiki/Actions#a-refusal-on-purpose-routinerefusal)
 - `@ultimat3/ai`: a structured answer cut at `maxTokens` while it streamed from the Anthropic API is `X_LLM_TRUNCATED`,
   and a refusal in the same place is `X_LLM_REFUSED`. Both could be reported as the provider being unavailable, which a
   job retries and pays for again.
-- `@ultimat3/ai`: an answer the Anthropic API ended because it broke its schema (`schema_enforcement_failed`, newer
-  models) is asked for once more. A second one is `X_AI_PROVIDER_UNEXPECTED` with the schema as its fix; it was
+- `@ultimat3/ai`: an answer the provider ended because it broke its schema (`schema_enforcement_failed`, newer
+  Anthropic models) is asked for once more. A second one is `X_AI_PROVIDER_UNEXPECTED` with the schema as its fix; it was
   `X_LLM_TRUNCATED`, telling you to double a ceiling the answer never reached. A job ends there, as it did.
 - `@ultimat3/ai`: `X_LLM_TRUNCATED` says when the context window was full. Raising `maxTokens` does not help there.
 - `@ultimat3/ai`: an agent's running total counts a call that was billed and then failed when the run went on past it.

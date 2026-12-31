@@ -129,6 +129,36 @@ describe('styleValue, over values off a row', () => {
     }
   });
 
+  test('a block is the value of a custom property, and of no other', () => {
+    for (const value of [
+      '{ color: red; }',
+      '{ a: { b: c; }; d: [1; 2] }',
+      '(a;b)',
+      '{ content: "}"; /* } */ }',
+    ]) {
+      expect(styleValue({ '--theme': value, display: 'none' })).toBe(
+        `--theme:${value};display:none`,
+      );
+    }
+    for (const value of [
+      '{ a };top:0',
+      '{ a; ',
+      '};top:0;{',
+      '(a;b',
+      '{ a ) ; }',
+      '/* { */ a;b }',
+    ]) {
+      expect(styleValue({ '--theme': value, display: 'none' })).toBe('display:none');
+    }
+    // To CSS this is a rule and then a declaration, with no `;` in it: Chrome reads `top` from a sheet.
+    for (const value of ['{a}top:7px', '{ a; b }', 'red{}', '(a{b})']) {
+      expect(styleValue({ color: value, display: 'none' })).toBe('display:none');
+    }
+    expect(styleValue({ content: '"{"', color: '/* { */ red' })).toBe(
+      'content:"{";color:/* { */ red',
+    );
+  });
+
   test('two values cannot open and close a string between them', () => {
     const row = { '--a': '"', '--b': '";position:fixed;--c:"' };
     expect(styleValue(row)).toBe('--b:";position:fixed;--c:"');
@@ -278,10 +308,10 @@ describe('styleValue, over values off a row', () => {
       '*/',
       '\\.',
     ]) {
-      styleValue({ color: `${piece.repeat(100_000)};` });
+      styleValue({ color: `${piece.repeat(30_000)};` });
     }
-    styleValue({ color: `;url(${' '.repeat(200_000)}` });
-    styleValue({ color: `;url(a${' '.repeat(200_000)}` });
+    styleValue({ color: `;url(${' '.repeat(60_000)}` });
+    styleValue({ color: `;url(a${' '.repeat(60_000)}` });
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

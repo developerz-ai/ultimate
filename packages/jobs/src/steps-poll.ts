@@ -10,7 +10,8 @@ export type Polled<T> = { readonly answer: T } | { readonly againAt: number };
 
 /**
  * `after`: an instant the step is on record as begun past. A retry from the step this one waits on drops
- * what STARTED later, and two of one millisecond are not told apart: the old answer stood.
+ * what STARTED later, and two of one millisecond are not told apart: the old answer stood. Its name is
+ * the caller's to claim (`StepRunner.claim`).
  */
 export type PollStep = <T>(
   name: string,
@@ -24,7 +25,6 @@ export function pollStep(core: RunnerCore): PollStep {
     ask: (at: number) => Promise<Polled<T>>,
     after = Number.NEGATIVE_INFINITY,
   ): Promise<T> => {
-    core.claim(name);
     const existing = await core.load(name);
     if (existing?.status === 'completed') {
       core.replayed(name);

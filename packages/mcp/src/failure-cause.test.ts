@@ -260,8 +260,8 @@ describe('the other surfaces that answer a fixed sentence', () => {
   });
 });
 
-// `routineRefusal()` over HTTP is one `warn` line and no event (`errorLogLevel`). Over MCP the same
-// throw was an error line and an event in the monitor, once per call for as long as the breaker was open.
+// `routineRefusal()` over HTTP is a `warn` line (`errorLogLevel`), and the monitor hears it as any 5xx.
+// Over MCP the same throw was an error line, once per call for as long as the breaker was open.
 describe('a 503 the app refuses on purpose', () => {
   const PARTNER = 'X_PARTNER_DEGRADED';
   const refusal = (meta?: Record<string, unknown>, code = PARTNER) =>
@@ -304,13 +304,13 @@ describe('a 503 the app refuses on purpose', () => {
     ['a tool', callTool, 'mcp.tool-call.failed'],
     ['a resource', readResource, 'mcp.resource-read.failed'],
     ['a prompt', getPrompt, 'mcp.prompt-get.failed'],
-  ] as const)('%s: one warn line that keeps the cause, and no event', async (_, ask, msg) => {
+  ] as const)('%s: one warn line that keeps the cause, and one event', async (_, ask, msg) => {
     await ask(routineRefusal(refusal(later)));
     const said = lines.filter((line) => line['msg'] === msg);
     expect(said.map((line) => line['level'])).toEqual(['warn']);
     expect(said[0]).toMatchObject({ code: PARTNER, cause: 'the partner breaker is open' });
     expect(failures()).toEqual([]);
-    expect(monitor.events).toEqual([]);
+    expect(monitor.events).toHaveLength(1);
   });
 
   test.each([

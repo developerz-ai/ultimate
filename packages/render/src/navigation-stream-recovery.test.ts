@@ -1,10 +1,18 @@
 // A streamed soft visit whose body breaks under the page on screen, over the fake DOM: loaded for
 // real when nothing else is on its way, left alone for a newer visit that takes the tab, recovered
-// once a newer visit stays, and never over a load the router already handed to the browser.
+// once a newer visit stays, and never over a load the router already handed to the browser. And one
+// whose scripts are still loading when a newer visit starts: its holes are its own until it is replaced.
 // Chrome: `packages/cli/e2e/stream-hole-recovery.e2e.test.ts`.
 import { afterEach, expect, test } from 'bun:test';
-import { click, currentRouter, page, stopRouter, tab } from './navigation-controller-fixture';
-import { type FakeDocument, htmlAnswer, parsed, settle } from './navigation-dom-fixture';
+import {
+  click,
+  currentRouter,
+  type Handler,
+  page,
+  stopRouter,
+  tab,
+} from './navigation-controller-fixture';
+import { FakeDocument, h, htmlAnswer, parsed, settle } from './navigation-dom-fixture';
 import { NAVIGATED_EVENT } from './navigation-rules';
 import { STREAM_FLUSH_MARK } from './stream-scripts';
 
@@ -31,6 +39,16 @@ function streamed(key: string, doc: FakeDocument) {
   return {
     response: new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
     seen,
+    /** A whole chunk, unless the router already stopped reading. */
+    write: (chunk: string) => {
+      if (!seen.cancelled) controller?.enqueue(encoder.encode(`${chunk}${STREAM_FLUSH_MARK}`));
+    },
+    /** The request was aborted: what is read next rejects. */
+    die: () => {
+      if (seen.cancelled) return;
+      seen.cancelled = true;
+      controller?.error(new DOMException('aborted', 'AbortError'));
+    },
     /** The torn chunk, unless the router already stopped reading: then there is no one to tear. */
     breakIt: () => {
       if (!seen.cancelled) controller?.enqueue(encoder.encode(`<p>torn${STREAM_FLUSH_MARK}`));
@@ -161,4 +179,109 @@ test('a streamed POST for another principal, left by a GET its navigated listene
   s.breakIt();
   await settle();
   expect(win.assigned).toEqual(['https://app.test/b']);
+});
+
+/**
+ * A tab on `/b`, whose head script is on its way and whose hole is open. Its body dies with its
+ * request, as a browser's does: a visit that aborts it leaves nothing to read.
+ */
+async function onStreamedPage(name: string, routes: Record<string, Handler>, url = '/b') {
+  const shell = page('S');
+  shell.head.append(h('script', { src: `/stalled-${name}.js` }));
+  const s = streamed('page:S', shell);
+  const request = { aborted: false };
+  const opened = tab({
+    '/b': (init) => {
+      init?.signal?.addEventListener('abort', () => {
+        request.aborted = true;
+        s.die();
+      });
+      return s.response;
+    },
+    ...routes,
+  });
+  void currentRouter()?.navigate(`https://app.test${url}`);
+  await settle();
+  expect(opened.doc.title).toBe('S');
+  const slow = opened.doc.head.querySelector(`script[src="/stalled-${name}.js"]`);
+  return {
+    ...opened,
+    request,
+    scriptArrives: async (): Promise<void> => {
+      (slow as unknown as { onload?: () => void }).onload?.();
+      await settle();
+    },
+    holeArrives: async (): Promise<void> => {
+      parsed.set('<body>rows', new FakeDocument([], [h('p', { id: 'rows' }, 'rows')]));
+      s.write('rows');
+      await settle();
+    },
+    filled: (): boolean => opened.doc.getElementById('rows') !== null,
+  };
+}
+
+test('left while its scripts load by a visit that stays (a 204): the holes are filled, nothing is loaded again', async () => {
+  const on = await onStreamedPage('stays', { '/c': () => new Response(null, { status: 204 }) });
+  click(on.win, 'to-c');
+  await settle();
+  await on.scriptArrives();
+  await on.holeArrives();
+  expect([on.filled(), on.win.assigned, on.request.aborted]).toEqual([true, [], false]);
+});
+
+test('left while its scripts load by a visit that lands later: filled until then, and not after', async () => {
+  const next = held(() => htmlAnswer('page:C', page('C')));
+  const on = await onStreamedPage('lands', { '/c': () => next.response });
+  click(on.win, 'to-c');
+  await settle();
+  await on.scriptArrives();
+  await on.holeArrives();
+  expect([on.filled(), on.request.aborted]).toEqual([true, false]);
+  next.release();
+  await settle();
+  expect([on.doc.title, on.filled(), on.request.aborted]).toEqual(['C', false, true]);
+  expect(on.win.assigned).toEqual([]);
+});
+
+test('replaced while its scripts load: its request ends there and then, and nothing is recovered', async () => {
+  const on = await onStreamedPage('gone', { '/c': () => htmlAnswer('page:C', page('C')) });
+  click(on.win, 'to-c');
+  await settle();
+  expect([on.doc.title, on.request.aborted]).toEqual(['C', true]);
+  await on.scriptArrives();
+  await on.holeArrives();
+  expect([on.filled(), on.win.assigned]).toEqual([false, []]);
+});
+
+test('stopped while its scripts load: the request ends, and no hole is filled', async () => {
+  const on = await onStreamedPage('stopped', {});
+  currentRouter()?.stop();
+  await on.scriptArrives();
+  await on.holeArrives();
+  expect([on.filled(), on.win.assigned, on.request.aborted]).toEqual([false, [], true]);
+});
+
+test('the modal its own address names opens over it, and the holes beneath are filled', async () => {
+  const modal = page('M');
+  modal.head.append(h('meta', { name: 'ultimate-presentation', content: 'modal' }));
+  const routes = { '/m': () => htmlAnswer('modal:M', modal) };
+  const on = await onStreamedPage('modal', routes, '/b#/m');
+  await on.scriptArrives();
+  expect(on.doc.querySelector('dialog')).not.toBeNull();
+  await on.holeArrives();
+  expect([on.filled(), on.win.assigned, on.request.aborted]).toEqual([true, [], false]);
+});
+
+test('a newer visit still on its way keeps that modal from opening; one that stayed does not', async () => {
+  for (const settled of [false, true]) {
+    const next = held(() => new Response(null, { status: 204 }));
+    const routes = { '/c': () => next.response, '/m': () => new Response(null, { status: 204 }) };
+    const on = await onStreamedPage(`reconcile-${settled}`, routes, '/b#/m');
+    click(on.win, 'to-c');
+    if (settled) next.release();
+    await settle();
+    await on.scriptArrives();
+    expect(on.calls.includes('GET /m soft')).toBe(settled);
+    stopRouter();
+  }
 });

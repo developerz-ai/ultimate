@@ -1,6 +1,6 @@
 // An index of a framework table that is large: the migrate step builds it while the table is written
 // to, where a plain build stops every write until it is done. Held half way here by an open write, so
-// no clock decides whether it is still building; a table is large by the size the catalog has for it.
+// no clock decides whether it is still building; the table is large, and nothing analyzed it since.
 //
 // Skips unless `TEST_DATABASE_URL` is set — never `DATABASE_URL`: this file creates and drops a
 // database.
@@ -10,7 +10,7 @@ import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { PostgresClient, PostgresClientOptions } from '@ultimat3/db';
 import { postgresClient, raw } from '@ultimat3/db';
 import { applyLockedSchema } from './framework-schema-apply';
-import { LARGE_TABLE_PAGES } from './framework-schema-plan';
+import { LARGE_TABLE_BYTES } from './framework-schema-plan';
 
 const url = Bun.env['TEST_DATABASE_URL'];
 const describeLive = url === undefined ? describe.skip : describe;
@@ -46,9 +46,20 @@ const connect = (profile: PostgresClientOptions['profile'] = {}): PostgresClient
 };
 let db: PostgresClient;
 
-/** Until the next index build on it, which counts its pages again. */
-const markLarge = () =>
-  db.execute(raw(`update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = '${TABLE}'`));
+/** Rows past the size on disk, which the catalog's own count, as old as the last analyze, denies. */
+const fill = async (): Promise<void> => {
+  await db.execute(
+    raw(
+      `insert into ${TABLE} (id, email)
+       select gen_random_uuid(), repeat('x', 900) || n || '@example.test' from generate_series(1, 10000) n`,
+    ),
+  );
+  await db.execute(raw(`update pg_class set relpages = 0 where relname = '${TABLE}'`));
+  const [size] = await db.query<{ readonly bytes: number }>(
+    raw(`select pg_relation_size('${TABLE}')::int as bytes`),
+  );
+  expect(size?.bytes ?? 0).toBeGreaterThan(LARGE_TABLE_BYTES);
+};
 
 beforeEach(async () => {
   await admin(`drop database if exists ${PROBE_DB} with (force)`);
@@ -57,7 +68,7 @@ beforeEach(async () => {
   db = connect();
   await applyLockedSchema(db);
   await db.execute(raw(`drop index ${INDEX}`));
-  await markLarge();
+  await fill();
 }, TIMEOUT_MS);
 
 afterEach(async () => {
@@ -201,7 +212,6 @@ describeLive('live · an index of a large framework table', () => {
     async () => {
       expect(await applied(db)).toBe('applied');
       await db.execute(raw(`alter table ${TABLE} drop constraint ${UNIQUE}`));
-      await markLarge();
       await addUser(1, 'same');
       await addUser(2, 'same');
       expect(await applied(db)).toBe('X_FRAMEWORK_SCHEMA_FAILED');

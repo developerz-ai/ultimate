@@ -1,5 +1,6 @@
-// The generated cases of a `none` hop's guard on a real server AND memory: one answer to every read,
-// one to every write, the same rows left after it. Skips unless `TEST_DATABASE_URL` is set.
+// The generated cases of a `none` hop on a real server AND memory: one answer to every read,
+// one to every write, the same rows left after it. Then every column builder's values, inserted and
+// asked for. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
@@ -12,21 +13,28 @@ import {
   statementsOf,
 } from '@ultimat3/db';
 import { database, memoryDriver } from './database';
-import { CASES, type NoneBlindDb, noneBlindEntities, seed } from './none-blind-fixture';
-import { SLIPS, seedWorld, TREES, WORLD_POSTS } from './none-blind-tree-fixture';
+import {
+  CASES,
+  type NoneBlindDb,
+  noneBlindEntities,
+  seed,
+  spelledCases,
+  spelledEntity,
+} from './none-blind-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
 const adminUrl = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof adminUrl === 'string' && adminUrl.length > 0;
 
-describe.skipIf(!hasPostgres)('live · postgres · a none hop that can find no row', () => {
+describe.skipIf(!hasPostgres)('live · postgres · every form of a none hop', () => {
   let client: PostgresClient;
   const { posts, likes } = noneBlindEntities();
+  const spelled = spelledEntity();
   const memory = database({ posts, likes }, { driver: memoryDriver() });
   const postgres = database({ posts, likes }, { driver: postgresDriver() });
   const drop = async (): Promise<void> => {
-    for (const { $table } of [likes, posts]) {
+    for (const { $table } of [likes, posts, spelled]) {
       await client.execute(raw(`drop table if exists "${$table}" cascade`));
     }
   };
@@ -36,7 +44,7 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop that can find no r
     setDbClient(client);
     await drop();
     const migration = generateMigration({
-      entities: [posts.$describe(), likes.$describe()],
+      entities: [posts.$describe(), likes.$describe(), spelled.$describe()],
       name: 'live none blind',
       now: new Date('2026-12-30T00:00:00.000Z'),
     });
@@ -80,27 +88,9 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop that can find no r
     expect(onPostgres.written).toBe(one.write ?? onPostgres.read);
   });
 
-  test('every tree of hops is read alike, at every depth a plan takes', async () => {
-    await seedWorld(memory);
-    await seedWorld(postgres);
-    const apart: string[] = [];
-    for (const tree of TREES) {
-      for (const { name, slip, meant } of SLIPS.slice(0, 2)) {
-        for (const leaf of [slip, meant]) {
-          const read = async (db: NoneBlindDb): Promise<string> => {
-            const rows = await db.posts
-              .andWhereNode(tree.at(leaf[tree.on]) as never)
-              .orderBy('id')
-              .limit(WORLD_POSTS)
-              .all();
-            return rows.map((row) => row.id).join();
-          };
-          if ((await read(postgres)) !== (await read(memory))) apart.push(`${name}: ${tree.name}`);
-        }
-      }
-    }
-    expect(apart).toEqual([]);
-  }, 60_000);
+  describe('a row written with a value a write takes is found by it', () => {
+    spelledCases(spelled, () => postgresDriver());
+  });
 });
 
 afterAll(() => {

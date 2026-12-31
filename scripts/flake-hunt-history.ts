@@ -1,7 +1,6 @@
 // The rounds of the hunts GitHub still holds, read back out of their artifacts: what says how many
-// orders of a suite have run since a test last failed. Only hunts of `main` that ended, and only what
-// a round wrote: a run whose documents expired says nothing. One that could not be read, or that lacks
-// a round, is kept as that, for the round nobody has may be the one that failed.
+// orders of a suite have run since a test last failed. Only hunts of `main` that ended. A hunt proves
+// something when every round of it is here and ran to its end; any other may hold a failure nobody saw.
 
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp, and no rm of a directory.
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -21,33 +20,28 @@ import type { Finding } from './lib/log';
 export interface Hunt {
   /** When it started. */
   readonly at: string;
-  /** Not every round of it could be read: it proves nothing, and may hide a failure. */
-  readonly unread: boolean;
-  /** Each title a round of it failed under, and the suites that did. */
-  readonly failed: ReadonlyMap<string, ReadonlySet<HuntSuite>>;
-  /** The seeds of the rounds that ran to their end. A seed replayed by hand is one order. */
-  readonly orders: Readonly<Record<HuntSuite, readonly number[]>>;
+  /** Every round `flake-hunt.yml` runs is here, and ran to its end: a test it does not name passed. */
+  readonly proves: boolean;
+  /** Each title a round of it failed under. */
+  readonly failed: ReadonlySet<string>;
+  /** The seeds its rounds ran under. One replayed by hand is one order. */
+  readonly seeds: Readonly<Record<HuntSuite, readonly number[]>>;
 }
-
-/** Every round `flake-hunt.yml` runs is among `rounds`: an upload that failed leaves the others. */
-const isWhole = (rounds: readonly RoundDoc[]): boolean =>
-  HUNT_SUITES.every((suite) =>
-    HUNT_ROUNDS.every((n) => rounds.some((one) => one.suite === suite && one.round === n)),
-  );
 
 export function huntOf(at: string, rounds: readonly RoundDoc[]): Hunt {
-  const failed = new Map<string, Set<HuntSuite>>();
-  for (const round of rounds) {
-    for (const title of titlesOf(round))
-      failed.set(title, (failed.get(title) ?? new Set()).add(round.suite));
-  }
-  const [unit, live] = HUNT_SUITES.map((suite) =>
-    rounds.filter((round) => round.suite === suite && round.complete).map((round) => round.seed),
-  );
-  return { at, unread: !isWhole(rounds), failed, orders: { unit: unit ?? [], live: live ?? [] } };
+  const seedsOf = (suite: HuntSuite): readonly number[] =>
+    rounds.filter((one) => one.suite === suite).map((one) => one.seed);
+  return {
+    at,
+    proves: HUNT_SUITES.every((suite) =>
+      HUNT_ROUNDS.every((n) =>
+        rounds.some((one) => one.suite === suite && one.round === n && one.complete),
+      ),
+    ),
+    failed: new Set(rounds.flatMap(titlesOf)),
+    seeds: { unit: seedsOf('unit'), live: seedsOf('live') },
+  };
 }
-
-export const unreadHunt = (at: string): Hunt => huntOf(at, []);
 
 export interface History {
   readonly hunts: readonly Hunt[];
@@ -72,23 +66,23 @@ const rows = (output: string): readonly Record<string, unknown>[] | undefined =>
     : undefined;
 };
 
-/** One run's hunt, out of its downloaded documents: undefined when they expired, unread when it left none. */
+/** One run's hunt, out of its downloaded documents: with none left to download it proves nothing. */
 async function huntIn(
   { id, at }: { readonly id: number; readonly at: string },
   root: string,
   ledger: Ledger,
   gh: Gh,
-): Promise<Hunt | Finding | undefined> {
+): Promise<Hunt | Finding> {
   const listed = await gh(
     ['api', `repos/{owner}/{repo}/actions/runs/${id}/artifacts?per_page=100`, '--jq', '.artifacts'],
     root,
   );
   const artifacts = listed.ok ? rows(listed.output) : undefined;
   if (artifacts === undefined) return refusedCall(ledger, `list the rounds of run ${id}`, listed);
-  const left = artifacts.filter((one) => String(one['name']).startsWith(PREFIX));
-  // A run whose every upload failed is a hunt nobody can read, not one that never was.
-  if (left.length === 0) return unreadHunt(at);
-  if (left.every((one) => one['expired'] !== false)) return undefined;
+  const held = artifacts.some(
+    (one) => String(one['name']).startsWith(PREFIX) && one['expired'] === false,
+  );
+  if (!held) return huntOf(at, []);
   const dir = await mkdtemp(join(tmpdir(), 'flake-hunt-rounds-'));
   try {
     const args = ['run', 'download', String(id), '--pattern', `${PREFIX}*`, '--dir', dir];
@@ -106,7 +100,7 @@ async function huntIn(
   }
 }
 
-/** Every hunt of `main` whose rounds GitHub still holds, oldest first, the unreadable ones as such. */
+/** Every hunt of `main` in the days GitHub keeps its rounds: one that cannot be read proves nothing. */
 export async function pastHunts(
   root: string,
   ledger: Ledger,
@@ -117,7 +111,7 @@ export async function pastHunts(
   const runs = listed.ok ? rows(listed.output) : undefined;
   if (runs === undefined) {
     // Which hunts there were is what is not known: as if the newest of them could not be read.
-    const hunts = [unreadHunt(new Date(now).toISOString())];
+    const hunts = [huntOf(new Date(now).toISOString(), [])];
     return { hunts, findings: [refusedCall(ledger, 'list the hunts of main', listed)] };
   }
   const hunts: Hunt[] = [];
@@ -126,12 +120,11 @@ export async function pastHunts(
     if (typeof databaseId !== 'number' || typeof createdAt !== 'string') continue;
     if (now - Date.parse(createdAt) > KEPT_DAYS * 86_400_000) continue;
     const hunt = await huntIn({ id: databaseId, at: createdAt }, root, ledger, gh);
-    if (hunt === undefined) continue;
-    if ('at' in hunt && 'orders' in hunt) hunts.push(hunt);
+    if ('proves' in hunt) hunts.push(hunt);
     else {
       findings.push(hunt);
-      hunts.push(unreadHunt(createdAt));
+      hunts.push(huntOf(createdAt, []));
     }
   }
-  return { hunts: hunts.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), findings };
+  return { hunts, findings };
 }

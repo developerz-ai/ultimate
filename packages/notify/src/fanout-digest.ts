@@ -181,16 +181,17 @@ async function flushDigest<Params>(
           answer.skipped += 1;
           continue;
         }
+        // The window, not the event: a digest is one delivery for many events, so its identity, in the
+        // ledger and at a provider, is the slot plus the window it closed. Two different windows for the
+        // same recipient are two deliveries and must not dedupe into one. THIS recipient's end, never
+        // the run's maximum: two runs whose maxima coincide would share one key.
+        const key = `digest:${slotFor(recipient.id).group}:${String(endsAt)}`;
         const sent = await attemptDelivery(
           {
             ledger: notifyStores().ledger,
-            // The window, not the event: a digest is one delivery for many events, so its ledger
-            // identity is the slot plus the window it closed. Two different windows for the same
-            // recipient are two deliveries and must not dedupe into one. THIS recipient's end,
-            // never the run's maximum: two runs whose maxima coincide would share one key.
             claim: {
               notifier: plan.name,
-              key: `digest:${slotFor(recipient.id).group}:${String(endsAt)}`,
+              key,
               recipient: recipient.id,
               channel: channel.name,
               tenant: walk.tenant,
@@ -199,10 +200,11 @@ async function flushDigest<Params>(
             channel: channel.name,
             recipients: 1,
             ctx,
-            send: (abort, orgless = true) =>
+            send: (abort) =>
               channel.deliver({
                 ...{ ctx, recipient, event: newest, batch: events, signal: abort },
-                orglessKey: orgless && walk.begunBefore,
+                // 33.4 named a digest by its newest event, and may have sent this one.
+                dedupeKey: walk.begunBefore ? newest.key : key,
                 tenantOf: (event) => plan.tenantFor(event.params),
               }),
           },

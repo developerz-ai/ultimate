@@ -39,16 +39,18 @@ Tier 1. Tagged caching + THE invalidation graph.
 - **The Redis tier keeps a second fence, for the FLEET** (`CacheTier.fence`, `tier-fence.ts`,
   `redis-fence.ts`): a bust `SET`s a leased generation BEFORE it reads its buckets; `stack.read`
   samples before `load()` and asks AFTER the tier's `set`. `busted` withdraws the whole fill,
-  `unprovable` (Redis unreachable, past `FENCE_PROOF_WINDOW_MS`, an unsampled joiner tag) skips
-  that tier only. Plain `SET`/`GET`, never a script — so `redis-fence.test.ts` proves it on the
+  `unprovable` (Redis unreachable, a generation lost, an unsampled joiner tag) skips
+  that tier only. Plain `SET`/`MGET`, never a script — so `redis-fence.test.ts` proves it on the
   fake. Tags only; `drop`/`write` by key still fence one process. **`stack.write` takes both fences
   itself** (`write-race.test.ts`): `fill` re-asks after the LAST rung, and awaits the fleet sample only at
   the tier that has one.
-- **An entry keeps the generations it was built under (`g`), and a `get` with tags checks them**
-  (`overtaken`, `redis-fence.ts`): a bust moves its generation, then deletes; a fill `SET`s, then asks its
-  fence. What is read in between is a MISS, never an outer entry's or an LRU's for a `ttlMs`. Pipelined
-  with the `GET`, so no round trip. An absent generation proves nothing (expired). `set` with no `fence`
-  samples as of now; a fence whose sample was refused leaves `g` empty, never one read after the load. `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.
+- **An entry is a hit only while every generation of ITS tags is there and the same** (`g`, `since`,
+  `redis-fence.ts`). A fill begins the ones that are missing (`openGenerations`), a bust replaces them
+  first, and one that is gone is a miss. So no sweep, delete or lease is needed for it to hold: those are
+  memory, and what a 33.4 pod reads. `a` is asked first, beside the `GET` (every bust moves it), the rows only
+  once it moved. `g` is by KEY, never recomputed from `t`: `parseTag` reads `shop:post` as a row. `set`
+  with no `fence` samples as of now, never for a fence whose sample was refused.
+  `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.
 - **A refused `set` in `fill` is followed by a `del` in that tier.** `LruCache.set` called
   directly still leaves the entry it refused to replace.
 - One graph. `graph.ts` exports functions over module state and **no constructor**; no second registry.
@@ -146,8 +148,8 @@ Tier 1. Tagged caching + THE invalidation graph.
   (`roundTrips` in the fixture counts them).
 - **A `set` joins its buckets BEFORE it writes the value, and re-checks membership after**; only a
   literal `null` from `ZSCORE` counts as busted-in-the-air (`lostMembership`).
-- **Every command the tier sends names ONE key** (the lease `EVAL` included), and bucket keys carry
-  a `{entity}` hash tag — slot-local on Redis Cluster and Dragonfly by construction.
+- **Every command names ONE key, or one entity's generations** (`MGET`, the lease `EVAL`); buckets and
+  generations carry a `{entity}` hash tag — slot-local on Redis Cluster and Dragonfly by construction.
 - **Every tag set carries a lease that only grows** — `REDIS_TAG_LEASE_SCRIPT`, the tier's one
   script (`GT` alone leaves a fresh bucket immortal).
 - **`redisTier({ maxValueBytes })`, default 1 MiB of encoded UTF-8, is `X_CACHE_TOO_LARGE`** —
@@ -222,7 +224,7 @@ Tier 1. Tagged caching + THE invalidation graph.
 | `fence.ts` | the invalidation fence a fill (here or in `query`) checks before it publishes |
 | `tier-leading.ts` | which fence each in-flight load holds, and whether a reader may join it |
 | `tier-fence.ts` | `TierFence`/`FenceVerdict`, and how a fill samples and asks a shared tier's fence |
-| `redis-fence.ts` | the leased generation keys a bust writes and a fill watches, and whether one has overtaken an entry |
+| `redis-fence.ts` | the leased generation keys a fill begins and a bust replaces, and whether an entry still stands by its own |
 | `redis-buckets.ts` | the tag → keys sorted-set layout: join + prune + lease, paged read, `UNLINK`, sweep |
 | `set-options.ts` | how two callers' `CacheSetOptions` combine, and the `null`-load TTL |
 | `tier-failures.ts` | `bestEffort()`, and the `cache.tier_failure` event for each refusal it absorbs |

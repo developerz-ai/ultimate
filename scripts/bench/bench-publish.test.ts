@@ -162,8 +162,8 @@ describe.skipIf(process.platform === 'win32')('unit · bench.yml · publish', ()
     },
   );
 
-  test('nothing measured, or nothing moved: no branch and no pull request', async () => {
-    expect(await publish({ figures: '' })).toMatchObject({ ok: true, asked: '' });
+  test('nothing moved, or a file that is not there: no branch and no pull request', async () => {
     expect(await publish({ figures: 'old' })).toMatchObject({ ok: true, asked: '' });
+    expect(await publish({ figures: '' })).toMatchObject({ ok: false, asked: '' });
   });
 });

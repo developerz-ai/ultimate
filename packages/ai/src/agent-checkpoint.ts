@@ -46,10 +46,10 @@ export function checkpointer<A>(
       pending: pending.map((call) => call.id),
     });
     span.addEvent('agent.checkpoint', { 'agent.checkpoint.turn': turn });
+    // A copy, as the handle already is: the loop sends these messages next and its park names these
+    // calls, so an app that edits what it was shown, say to hide a field, changes neither.
     const appended = messages.slice(messages.length - added);
-    await hook(
-      { turn, transcript, run, appended, ...(pending.length === 0 ? {} : { pending }) },
-      args,
-    );
+    const shown = structuredClone({ run, appended, ...(pending.length === 0 ? {} : { pending }) });
+    await hook({ turn, transcript, ...shown }, args);
   };
 }

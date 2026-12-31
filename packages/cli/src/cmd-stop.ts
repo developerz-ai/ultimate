@@ -9,7 +9,7 @@ import { stopSpec } from './cmd-stop-spec';
 import type { CliCommand, CommandContext } from './command';
 import { clearStaleLock } from './dev-lock';
 import { type DevLock, isProcessAlive, runsHere, writtenLock } from './dev-lock-file';
-import { claimsOneAtATime, heldElsewhere, stopThereFix, whoElsewhere } from './dev-lock-presence';
+import { heldElsewhere, pidsAreHere, stopThereFix, whoElsewhere } from './dev-lock-presence';
 import { elapsedClockMs } from './elapsed-clock';
 import { BadFlagError } from './errors';
 import { MIN_RELEASE_MS } from './hold';
@@ -17,6 +17,7 @@ import { msg } from './messages';
 import type { CommandResult } from './output';
 import { flagString } from './parse';
 import { resolveServices } from './runtime-bindings';
+import { quoteArg } from './shell-quote';
 
 /** How often the wait asks whether the pid has left. */
 const POLL_MS = 50;
@@ -44,6 +45,18 @@ export class DevStopElsewhereError extends UltimateError {
       cause: `x stop may not signal ${whoElsewhere(lock)}, the x dev this checkout's lock names: a pid means nothing outside its own host`,
       fix: stopThereFix(lock),
       meta: { pid: lock.pid, host: lock.host },
+    });
+  }
+}
+
+/** A pid and nothing else (33.4 and before, on Windows): that number may be anybody's by now. */
+export class DevStopUnsureError extends UltimateError {
+  constructor(lock: DevLock) {
+    super({
+      code: 'X_DEV_STOP_DENIED',
+      cause: `x stop may not signal pid ${String(lock.pid)}: the lock an older x dev wrote says neither which machine that is on nor when it started, so it may be another process by now`,
+      fix: `curl -sI ${quoteArg(lock.url)}   # it answers: end that x dev where it runs, with Ctrl-C; nothing answers: delete dev.lock in the state directory (.x)`,
+      meta: { pid: lock.pid },
     });
   }
 }
@@ -114,18 +127,6 @@ async function supervisorOf(
 }
 
 /**
- * Whether an `x dev` of another host holds `lock`, whose pid is not that `x dev` here. When none
- * does, `clear` removes it; both under the guard a claim is made in, or one just made in a container
- * over this folder was removed for a pid nobody has here.
- */
-const clearUnlessElsewhere = (stateDir: string, lock: DevLock, clear: boolean): Promise<boolean> =>
-  claimsOneAtATime(stateDir, async () => {
-    if (await heldElsewhere(stateDir, lock)) return true;
-    if (clear) clearStaleLock(stateDir, lock);
-    return false;
-  });
-
-/**
  * Signal the `x dev` the lock names and wait until it is gone. That is its supervisor where it has
  * one: the child alone may be on its way out for a restart, and a signal it hears then stopped
  * nothing, because the supervisor started the next (2026-12-24). A dead pid whose lock survived was
@@ -141,14 +142,18 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   const supervisor = await supervisorOf(lock, alive);
   const held = await runsHere(lock, lock, alive);
   if (!held && supervisor === undefined) {
-    // Nothing is signalled. A reused pid's lock is cleared, under `preflight`'s own guards and only
-    // while it still holds the bytes judged here (`stealStale`): `x stop` returning means nothing
-    // holds the directory, and a lock left behind kept answering "stale" until the next `x dev`.
-    const stale = alive(lock.pid);
-    if (await clearUnlessElsewhere(input.stateDir, lock, stale)) {
-      throw new DevStopElsewhereError(lock);
-    }
-    return stale ? { stopped: false, stale } : { stopped: false };
+    if (await heldElsewhere(input.stateDir, lock)) throw new DevStopElsewhereError(lock);
+    // It was killed, or its container was, or this machine started again: the next `x dev` clears it.
+    if (!pidsAreHere(lock) || !alive(lock.pid)) return { stopped: false };
+    // Nothing is signalled. The lock is cleared, under `preflight`'s own guard and only while it
+    // still holds the bytes judged here (`stealStale`): `x stop` returning means nothing holds the
+    // directory, and a lock left behind kept answering "stale" until the next `x dev`.
+    clearStaleLock(input.stateDir, lock);
+    return { stopped: false, stale: true };
+  }
+  // Of a supervisor the start time matched.
+  if (supervisor === undefined && lock.machine === undefined && lock.started === undefined) {
+    throw new DevStopUnsureError(lock);
   }
   const windows = (input.platform ?? process.platform) === 'win32';
   const started = elapsedClockMs();
@@ -168,8 +173,8 @@ export async function stopDev(input: StopInput): Promise<StopResult> {
   }
   // Whichever of them it names by now, under the same guard: a claim made since is another's.
   const left = writtenLock(input.stateDir);
-  if (left !== undefined && !alive(left.pid)) {
-    await clearUnlessElsewhere(input.stateDir, left, true);
+  if (left !== undefined && pidsAreHere(left) && !alive(left.pid)) {
+    clearStaleLock(input.stateDir, left);
   }
   return { stopped: true, pid: lock.pid, port: lock.port, waitedMs: waited(), drained: !windows };
 }

@@ -58,6 +58,30 @@ describe(testName('unit', 'time passing for a conformance check'), () => {
     expect(alone).toBe(false);
   });
 
+  test('two at once share the clock, and the last one to end puts it back', async () => {
+    const outer = captureDeterminism();
+    restoreDeterminism();
+    try {
+      const first = Promise.withResolvers<void>();
+      const second = Promise.withResolvers<void>();
+      const one = withPassingTime(() => first.promise);
+      const two = withPassingTime(async ({ skip }) => {
+        const at = Date.now();
+        await second.promise;
+        skip(60_000);
+        return Date.now() - at;
+      });
+      first.resolve();
+      await one;
+      expect(isDeterminismInstalled()).toBe(true);
+      second.resolve();
+      expect(await two).toBe(60_000);
+      expect(isDeterminismInstalled()).toBe(false);
+    } finally {
+      restoreCapturedDeterminism(outer);
+    }
+  });
+
   test('stops a clock nobody froze, for the check alone', async () => {
     const outer = captureDeterminism();
     restoreDeterminism();

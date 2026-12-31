@@ -1,7 +1,15 @@
 // What an issue is told of a run: no credential the run printed, and still every test that failed.
 
-import { describe, expect, test } from 'bun:test';
-import { issueFailures, issueFinding, issueTail } from './issue-text';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { tempTrees } from '../../packages/testing/src/temp-tree';
+import { issueFailures as failuresIn, issueFinding, issueTail } from './issue-text';
+
+const trees = tempTrees();
+afterAll(() => trees.dispose());
+/** The tree the run was of. */
+const root = await trees.make('issue-text-');
+for (const file of ['a', 'b']) await Bun.write(`${root}/src/${file}.test.ts`, '');
+const issueFailures = (output: string) => failuresIn(output, root);
 
 const SECRET = 'hunter2-long';
 const URL_WITH_ONE = `postgres://app:${SECRET}@db.test/a`;
@@ -41,6 +49,36 @@ describe('unit · what an issue is told of a run', () => {
     expect(failed.map((one) => one.file)).toEqual(['src/a.test.ts', 'src/b.test.ts']);
     expect(failed[1]?.excerpt).toBe('Expected: 1\nat postgres://app:[redacted]@db.test/a');
     expect(JSON.stringify(failed)).not.toContain(SECRET);
+  });
+
+  // A credential of several lines, one of which reads like the header of a test file.
+  test('a line of the value that reads like a header does not end it, and names no file of the tree', () => {
+    const output = [
+      'src/a.test.ts:',
+      'API_KEY="first line',
+      'src/nowhere.test.ts:',
+      `second ${SECRET}`,
+      '(fail) a > one [2ms]',
+      'src/b.test.ts:',
+      'Expected: 1',
+      '(fail) b > two [2ms]',
+    ].join('\n');
+    const failed = issueFailures(output);
+    expect(JSON.stringify(failed)).not.toContain(SECRET);
+    expect(failed.map((one) => one.test)).toEqual(['a > one', 'b > two']);
+    expect(failed[1]?.excerpt).toBe('Expected: 1');
+  });
+
+  // A test that runs tests prints the headers of files of its own.
+  test('a failure is filed under the file it is in, with the lines above a header that names none', () => {
+    const output = 'src/a.test.ts:\nExpected: 1\nsrc/nowhere.test.ts:\nReceived: 2\n(fail) a > one';
+    expect(issueFailures(output)).toEqual([
+      {
+        file: 'src/a.test.ts',
+        test: 'a > one',
+        excerpt: 'Expected: 1\nsrc/nowhere.test.ts:\nReceived: 2',
+      },
+    ]);
   });
 
   test('an ordinary failure is told as it was printed', () => {

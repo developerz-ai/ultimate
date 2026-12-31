@@ -195,6 +195,38 @@ describe('a lost connection', () => {
     expect(events.length).toBe(2 * dialled.length);
   });
 
+  test('a first dial that lands while the old sessions end is ended, and one is left to its asker', async () => {
+    const { listeners, events, sessions, waits, fire } = rig();
+    await listeners.listen('a', () => undefined);
+    const landing = Promise.withResolvers<void>();
+    waits.listen = landing.promise;
+    const heard: string[] = [];
+    const asked = listeners.listen('b', (payload) => heard.push(payload));
+    const ended = Promise.withResolvers<void>();
+    waits.unlisten = ended.promise;
+    listeners.lost();
+    await fire();
+    // `a` is being ended. The dial of `b` answers now, on the connection that is left.
+    waits.listen = undefined;
+    landing.resolve();
+    const b = await asked;
+    waits.unlisten = undefined;
+    ended.resolve();
+    await Bun.sleep(0);
+    expect(events).toEqual([
+      'listen a',
+      'listen b',
+      'unlisten a',
+      'unlisten b',
+      'listen a',
+      'listen b',
+    ]);
+    await b.unlisten();
+    expect(events.filter((event) => event.endsWith(' b'))).toHaveLength(4);
+    sessions.at(-1)?.notify('once');
+    expect(heard).toEqual(['once']);
+  });
+
   test('a first dial that a new pool overtook is proven all the same', async () => {
     const { listeners, events, sessions, waits, fire } = rig(async () => {
       sessions.at(-1)?.notify('');

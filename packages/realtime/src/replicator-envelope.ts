@@ -178,12 +178,17 @@ type RunWord = Pick<ChangeEnvelope, 'from' | 'carries'>;
  */
 export class SeqGapDetector {
   readonly #next = new Map<string, number>();
-  /** Replicator runs read — the producers a NEW replicator run succeeds. */
-  readonly #runs = new Set<string>();
-  /** The highest replicator lsn this node has read: every change at or below it has been seen. */
-  #chain: string | null = null;
-  /** The tables of the run read last, as it said them; `undefined` from one that does not say. */
-  #carries: string | undefined;
+  /**
+   * Replicator runs read — the producers a NEW replicator run succeeds — each with the tables it said
+   * it carries; `undefined` for one that has not said.
+   */
+  readonly #runs = new Map<string, string | undefined>();
+  /**
+   * The highest replicator lsn this node has read, and the run that brought it there: every change at
+   * or below it has been seen, of the tables THAT run carries. A word of another run that comes late
+   * and lower moves neither.
+   */
+  #chain: { readonly lsn: string; readonly run: string } | null = null;
 
   /** `true` when at least one message between the last one and this one was never delivered. */
   observe(envelope: ChangeEnvelope): boolean {
@@ -194,9 +199,8 @@ export class SeqGapDetector {
     const succeeds =
       replicator && expected === undefined && this.#runs.size > 0 && !this.#chains(envelope, seq);
     if (replicator) {
-      this.#carry(envelope, expected === undefined);
-      this.#runs.add(producer);
-      this.#settle(succeeds, envelope.change.lsn);
+      this.#read(envelope);
+      this.#settle(succeeds, producer, envelope.change.lsn);
     }
     // Never backwards: a redelivery must not lower the bar and turn the next legitimate message
     // into a gap of its own.
@@ -214,10 +218,9 @@ export class SeqGapDetector {
     const expected = this.#next.get(producer);
     const gap =
       expected === undefined ? this.#runs.size > 0 && !this.#chains(handover, seq) : seq > expected;
-    this.#carry(handover, expected === undefined);
-    this.#runs.add(producer);
+    this.#read(handover);
     this.#next.set(producer, Math.max(expected ?? 0, seq + 1));
-    this.#settle(gap, handover.through);
+    this.#settle(gap, producer, handover.through);
     return gap;
   }
 
@@ -236,28 +239,27 @@ export class SeqGapDetector {
       expected === undefined
         ? this.#chains(tail, sent + 1) || (tail.beat === true && this.#runs.size === 0)
         : sent < expected;
-    this.#carry(tail, expected === undefined);
-    this.#runs.add(producer);
-    this.#settle(!placed, tail.through ?? null);
+    this.#read(tail);
+    this.#settle(!placed, producer, tail.through ?? null);
     return !placed;
   }
 
   /** A new timeline, said by the run that opened it: only what `producer` sends from here counts. */
   restart(producer: string): void {
     this.forget();
-    this.#runs.add(producer);
+    this.#runs.set(producer, undefined);
     this.#next.set(producer, 1);
   }
 
   /** A run's first word resuming at or below what this node has already seen, of the same tables. */
   #chains({ from, carries }: RunWord, seq: number): boolean {
     if (from === undefined || seq !== 1 || this.#chain === null) return false;
-    return from <= this.#chain && carries === this.#carries;
+    return from <= this.#chain.lsn && carries === this.#runs.get(this.#chain.run);
   }
 
   /** Not every word of a run says its tables; one that does not leaves what the run said before. */
-  #carry({ carries }: RunWord, first: boolean): void {
-    if (first || carries !== undefined) this.#carries = carries;
+  #read({ producer, carries }: { readonly producer: string | null } & RunWord): void {
+    if (producer !== null) this.#runs.set(producer, carries ?? this.#runs.get(producer));
   }
 
   /**
@@ -265,8 +267,10 @@ export class SeqGapDetector {
    * the position may be a new timeline's, below the old one's — a chain kept above it would answer
    * "seen" for changes nobody sent. Otherwise it only rises.
    */
-  #settle(gap: boolean, lsn: string | null): void {
-    if (gap || (lsn !== null && (this.#chain === null || lsn > this.#chain))) this.#chain = lsn;
+  #settle(gap: boolean, run: string, lsn: string | null): void {
+    if (lsn === null) {
+      if (gap) this.#chain = null;
+    } else if (gap || this.#chain === null || lsn > this.#chain.lsn) this.#chain = { lsn, run };
   }
 
   /** Producers this node has read. Bounded by replicator restarts, so it is swept on a drain. */
@@ -274,6 +278,5 @@ export class SeqGapDetector {
     this.#next.clear();
     this.#runs.clear();
     this.#chain = null;
-    this.#carries = undefined;
   }
 }

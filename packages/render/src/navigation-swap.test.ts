@@ -183,7 +183,7 @@ describe('runScripts', () => {
     await runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
       ran,
-      (fresh, inert) => inert.replaceWith(fresh),
+      () => true,
     );
     expect(doc.ran).toEqual(['/boot.js', 'hydrate()', '/fail.js']);
     expect([...ran].sort()).toEqual([
@@ -209,6 +209,7 @@ describe('runScripts, over a script that never answers', () => {
     const done = runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
       ran,
+      () => true,
     ).then(
       () => 'done',
       (error: unknown) => (error as DOMException).name,
@@ -302,7 +303,7 @@ describe('runScripts over a streamed document', () => {
     await runScripts(
       body.querySelectorAll('script') as unknown as HTMLScriptElement[],
       new Set(),
-      (fresh, inert) => inert.replaceWith(fresh),
+      () => true,
     );
     expect(doc.ran).toEqual([REVEAL_BODY, 'runtime()', REVEAL_CALL, 'hole-runtime()']);
     expect(body.querySelector('script[async]')?.getAttribute('type')).toBe('module');

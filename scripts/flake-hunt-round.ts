@@ -111,18 +111,25 @@ const reachedTheEnd = (
 
 const isSuite = (value: unknown): value is HuntSuite => HUNT_SUITES.some((one) => one === value);
 
-/**
- * A round's `--json` document read back: its `data` is the RoundDoc `run` wrote. One written before
- * rounds said whether they were complete is taken for complete only when it was green.
- */
+const holds = (value: unknown, keys: readonly string[], type: 'string' | 'number'): boolean =>
+  keys.every((key) => typeof rec(value)?.[key] === type);
+const isRound = (value: unknown): value is RoundDoc => {
+  const { suite, failures, findings } = rec(value) ?? {};
+  return (
+    isSuite(suite) &&
+    holds(value, ['seed', 'round'], 'number') &&
+    holds(value, ['rerun', 'tail'], 'string') &&
+    Array.isArray(failures) &&
+    failures.every((one) => holds(one, ['file', 'test', 'excerpt'], 'string')) &&
+    Array.isArray(findings) &&
+    findings.every((one) => holds(one, ['code', 'cause'], 'string'))
+  );
+};
+
+/** A round's `--json` document read back: its `data` is the RoundDoc `run` wrote, or it is none. */
 export function roundFrom(text: string): RoundDoc | undefined {
-  const data = rec(rec(jsonDocument(text))?.['data']);
-  if (data === undefined || !isSuite(data['suite']) || typeof data['seed'] !== 'number') {
-    return undefined;
-  }
-  if (!Array.isArray(data['failures'])) return undefined;
-  const complete = data['complete'] === true || (!('complete' in data) && data['ok'] === true);
-  return { ...(data as unknown as RoundDoc), complete };
+  const data = rec(jsonDocument(text))?.['data'];
+  return isRound(data) ? data : undefined;
 }
 
 const runner: Runner = (command, cwd) => run(command, { cwd, timeoutMs: ROUND_TIMEOUT_MS });
@@ -163,7 +170,9 @@ export async function huntRound(input: {
     round,
     ok,
     complete: ok || reachedTheEnd(steps, data?.['files']),
-    failures: output.flatMap((text) => (typeof text === 'string' ? issueFailures(text) : [])),
+    failures: output.flatMap((text) =>
+      typeof text === 'string' ? issueFailures(text, input.root) : [],
+    ),
     findings: [
       ...list(doc['findings']).flatMap(findingOf),
       ...steps.flatMap((step) => list(step?.['findings']).flatMap(findingOf)),

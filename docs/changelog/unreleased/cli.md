@@ -21,9 +21,10 @@
 - A project folder shared with a container: `x stop` and `x dev` on the host took the container's running `x dev` for a dead one. Both now name the container and print the command that stops it there ([x stop](https://github.com/developerz-ai/ultimate/wiki/CLI-Reference-Project)).
 - An `x dev` stopped before its server had loaded exits 0, not 143.
 - A `pwa` screenshot or shortcut icon with a query (`/assets/wide.png?v=2`) was a 404 in the manifest: it gets its hashed address, the query behind it.
-- `PORT=abc` in an env file: `x dev` answered with a `docker run` line. The fix is now the command that finds the value.
+- `PORT=abc` in an env file: `x dev` answered with a `docker run` line. The fix is now the command that finds the line, and neither it nor the refusal prints what is set there. `TRUSTED_PROXY_HOPS` is refused without its value too.
 - `X_APP_IMPORT_UNRESOLVED` says which file a relative import likely meant: a typo away, or the same name one directory up or down.
 - An `isr` page that answers `noStore(data, { keepStored: true })` leaves the stored copy in place.
 - `x i18n check` reads the key of the mail block `blocks.link`.
 - A page that threw under `x dev` before it reached its `defineRoute` handed its islands to the next page loaded, which then reported a missing island file that was never its own.
 - `x shot` with an earlier page still loading took its picture before the new page had finished: images could be missing. It waits for the page it asked for.
+- An embedded database whose lock file belongs to another user, as a container running as root leaves it, was opened with no lock. It is now locked like any other.

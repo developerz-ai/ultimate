@@ -86,7 +86,6 @@ export {
   median,
   memoryYieldHistory,
 } from './expect';
-export type { FailureLevel, FailureLevels } from './failure-level';
 export { BURNS_SESSION, errorCode, NEVER_RETRIED } from './failures';
 export { queryHtml } from './html-query';
 export type { HttpRequestInit, HttpTransportInit, ScrapeHttp, ScrapeResponse } from './http';

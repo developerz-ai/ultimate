@@ -109,6 +109,17 @@ describe.each([
     });
   });
 
+  test('a schema the call broke is refused, streamed and not, with no call handed over', async () => {
+    const missed = turn('schema_enforcement_failed', true);
+    const refused = { code: 'X_AI_PROVIDER_UNEXPECTED', reason: 'schema_enforcement_failed' };
+    expect(await read(missed)).toEqual({ seen: ['text'], calls: undefined, code: refused.code });
+    const request = { messages: [{ role: 'user' as const, content: 'x' }], maxTokens: 100_000 };
+    const error: unknown = await missed.provider
+      .generate({ model: missed.model, ...request })
+      .catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject({ code: refused.code, meta: { reason: refused.reason } });
+  });
+
   test('a stream lost before its end marker hands over none', async () => {
     expect(await read(turn(stop.finished, false))).toEqual({
       seen: ['text'],

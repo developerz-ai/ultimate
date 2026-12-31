@@ -2,7 +2,7 @@
 // and whose they are by then. A promise the body forgot to await still registers on its scope later on:
 // a released savepoint's are its parent's, and one rolled back has no commit to follow.
 
-import { effectFailed } from './transaction-answer';
+import { logger, renderThrowable } from '@ultimat3/core';
 import { storage, type TxOutcome } from './transaction-guard';
 
 type Effect = () => void;
@@ -18,13 +18,13 @@ export interface ScopeEffects {
   rolledBack(): void;
 }
 
-/** Best-effort, all of them: the transaction ended as it did, and one that throws changes neither. */
+/** Best-effort, all of them: the transaction ended as it did, and one that throws is a line. */
 function run(after: 'commit' | 'rollback', effects: readonly Effect[]): void {
   for (const effect of effects) {
     try {
       effect();
     } catch (error) {
-      effectFailed(after, error);
+      logger.error('db.transaction.effect_failed', { after, error: renderThrowable(error) });
     }
   }
 }

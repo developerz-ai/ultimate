@@ -136,6 +136,32 @@ describe('a condition with no value to compare admits no row', () => {
     expect(asked({ ...org, or: undefined } as unknown as ScopeNode)).toHaveLength(1);
   });
 
+  test('a key that says `undefined` is not handed on: a reader that asks `in` would take it for a shape', () => {
+    const empty = {
+      or: undefined,
+      and: undefined,
+      via: undefined,
+      none: undefined,
+      where: undefined,
+    };
+    const keysOf = (node: unknown): string[] =>
+      policyScope(
+        scoped(can('post:read'), () => [{ ...empty, ...(node as object) } as unknown as ScopeNode]),
+        member(),
+      )?.map((one) => Object.keys(one).sort().join()) ?? [];
+    expect(keysOf({ column: 'orgId', op: 'eq', value: 'o1' })).toEqual(['column,op,value']);
+    expect(keysOf({ column: 'tags', op: 'in', value: ['a'] })).toEqual(['column,op,value']);
+    expect(keysOf({ column: 'orgId', op: 'neq', value: undefined })).toEqual(['column,op,value']);
+    expect(keysOf({ column: 'deletedAt', op: 'is-null' })).toEqual(['column,op']);
+    expect(keysOf({ or: [] })).toEqual(['or']);
+    // Past the type: entity's negated hop.
+    const hop = { column: 'id', entity: 'blocks', target: 'userId' };
+    expect(keysOf({ none: hop, where: [{ column: 'a', op: 'eq', value: 1 }] })).toEqual([
+      'none,where',
+    ]);
+    expect(keysOf({ none: hop })).toEqual(['none']);
+  });
+
   test('at every depth: in an or, an and, and behind a hop', () => {
     const missing: ScopeNode = { column: 'orgId', op: 'gt', value: undefined };
     const via = { column: 'authorId', entity: 'friendships', target: 'friendId' };
@@ -173,6 +199,13 @@ describe('a condition with no value to compare admits no row', () => {
     const handed = asked(hop(complete));
     expect(handed as unknown).toEqual([{ none, where: complete }]);
     expect(Object.isFrozen(handed?.[0])).toBe(true);
+    // Whoever holds the tree writes another target into it: the read keeps the one it was asked with.
+    none.target = 'id';
+    expect(handed as unknown).toEqual([
+      { none: { ...none, target: 'blockedId' }, where: complete },
+    ]);
+    // The caller's own object is theirs, and is not frozen under them.
+    expect(Object.isFrozen(none)).toBe(false);
   });
 
   test('neq is handed on as it was written, at every depth: a public page keeps the rows it shows', () => {

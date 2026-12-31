@@ -7,7 +7,7 @@
 // built again as data, by the kinds listed in `asData`. A kind nobody listed leaves as its fields
 // and never as itself, so an object that hides something hides it from the reader too.
 
-import { isSecret } from '@ultimat3/core';
+import { ERROR_RETRY_KINDS, hasErrorCode, isSecret } from '@ultimat3/core';
 import type { ScrapeSecrets } from './secrets';
 import { redactorOf, SECRET_PLACEHOLDER } from './secrets';
 
@@ -15,8 +15,11 @@ type Key = string | symbol;
 
 /** Read off every error, own or inherited: a `stack` may be either. */
 const ERROR_TEXT = ['message', 'stack', 'cause'] as const;
-/** What the retry classifier reads: a secret spelled like part of a code must not break it. */
-const FRAMEWORK_WORD = /^(?:X_[A-Z0-9_]+|terminal|retryable|retry-after)$/;
+/** The names a reader of an error asks for. A secret that is one of these words is not in them. */
+const FIELD_NAMES: ReadonlySet<Key> = new Set(
+  'name message stack cause code retry title fix callerFix docs meta sourceError errors'.split(' '),
+);
+const RETRIES: ReadonlySet<unknown> = new Set(ERROR_RETRY_KINDS);
 /** Objects built per failure. One larger than this is dropped whole rather than let through. */
 const MAX_OBJECTS = 2_000;
 
@@ -42,8 +45,18 @@ const define = (owner: object, key: Key, value: unknown, enumerable: boolean): b
 const isEnumerable = (owner: object, key: Key): boolean =>
   Reflect.getOwnPropertyDescriptor(owner, key)?.enumerable === true;
 
+/**
+ * What the retry classifier reads: a code this process knows, or a kind of retry. Neither came from
+ * a site, and a secret spelled like part of one must not turn a refused login into a retry.
+ */
+const isClassified = (key: Key, value: unknown): boolean =>
+  key === 'code'
+    ? typeof value === 'string' && hasErrorCode(value)
+    : key === 'retry' && RETRIES.has(value);
+
 /** A field's own name, the same one when it holds no secret. */
 const safeKey = (key: Key, pass: Pass): Key => {
+  if (FIELD_NAMES.has(key)) return key;
   const name = typeof key === 'symbol' ? (key.description ?? '') : key;
   const clean = pass.clean(name);
   if (clean === name) return key;
@@ -78,9 +91,8 @@ function safeError(error: Error, pass: Pass): Error {
   for (const key of fieldsOf(error)) {
     const value = read(error, key);
     if (value === undefined && !Object.hasOwn(error, key)) continue;
-    const word = typeof value === 'string' && FRAMEWORK_WORD.test(value);
     // Its methods stay, as those of its class do: they are how it is rendered.
-    const kept = typeof value === 'function' || (word && (key === 'code' || key === 'retry'));
+    const kept = typeof value === 'function' || isClassified(key, value);
     const next = kept ? value : safeValue(value, pass);
     const name = safeKey(key, pass);
     if (safe === error && name === key && next === value) continue;
@@ -114,7 +126,9 @@ function safeFields(value: object, pass: Pass): object {
   pass.seen.set(value, copy);
   for (const key of Reflect.ownKeys(value)) {
     if (key === 'length' && Array.isArray(value)) continue;
-    define(copy, safeKey(key, pass), safeValue(read(value, key), pass), isEnumerable(value, key));
+    const item = read(value, key);
+    const safe = isClassified(key, item) ? item : safeValue(item, pass);
+    define(copy, safeKey(key, pass), safe, isEnumerable(value, key));
   }
   return copy;
 }

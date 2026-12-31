@@ -6,6 +6,7 @@ import { readStringFrom } from './cdp-arm';
 import type { CdpPageLike } from './cdp-port';
 import type { DialogAnswer, DialogRing, PageDialog, ResolvedDialogAnswers } from './dialogs';
 import { answerFor, asDialogType, DEFAULT_DIALOG_ANSWERS } from './dialogs';
+import { launcherIncomplete } from './error-throws-session';
 import { boundedRing, clamped } from './rings';
 
 export interface DialogAnswerer {
@@ -31,7 +32,7 @@ const asDialog = (payload: unknown): DialogLike | undefined => {
     : undefined;
 };
 
-export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
+export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswerer {
   const ring = boundedRing<PageDialog>();
   let answers = DEFAULT_DIALOG_ANSWERS;
   let chosen = false;
@@ -46,8 +47,8 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
   const answerer: DialogAnswerer = {
     ring,
     choose(next): void {
-      answers = next;
       if (!chosen) takeOver();
+      answers = next;
       chosen = true;
     },
     answer(type, message): DialogAnswer {
@@ -56,6 +57,7 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
       return said;
     },
     arm(page): void {
+      const isShared = (): boolean => (page.listenerCount?.('dialog') ?? 1) > 1;
       const listen = (payload: unknown): void => {
         const dialog = asDialog(payload);
         if (dialog === undefined) return;
@@ -63,7 +65,7 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
         const message = readStringFrom(payload, 'message') ?? '';
         // A launcher that answers dialogs itself has done so since before this driver did, and may
         // still be deciding. It keeps them until the run says otherwise.
-        if (!chosen && (page.listenerCount?.('dialog') ?? 1) > 1) {
+        if (!chosen && isShared()) {
           list(type, message);
           return;
         }
@@ -75,9 +77,12 @@ export function dialogAnswerer(clock: SleepClock): DialogAnswerer {
       };
       page.on('dialog', listen);
       // The first handler to answer is the one that is heard, and a launcher's was there first: it
-      // said no while this one listed yes.
+      // said no while this one listed yes. One that cannot be removed is a run that cannot choose.
       takeOver = () => {
-        if (page.removeAllListeners === undefined) return;
+        if (!isShared()) return;
+        if (page.removeAllListeners === undefined) {
+          throw launcherIncomplete(driver, ['page.removeAllListeners']);
+        }
         page.removeAllListeners('dialog');
         page.on('dialog', listen);
       };

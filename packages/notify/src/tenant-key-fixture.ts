@@ -64,25 +64,17 @@ export function ownedByOrg(where: string, stores: () => OwnedStores): void {
     expect(await send(claimOf('a'))).toBe('sent');
   });
 
-  test(`${where}: a claim over one that named no org says so until it is sent`, async () => {
-    const { ledger } = stores();
-    const claimed = async (claim: DeliveryClaim, at: Date) => {
-      const answer = await ledger.claim(claim, at);
-      if (answer.outcome !== 'owned') return expect.unreachable(answer.outcome);
-      expect(await ledger.settle(claim, 'failed', at, answer.claimId)).toBe(true);
-      return answer.orgless;
-    };
+  // The fan-out names the org it has, and `undefined` where there is none.
+  test(`${where}: an org that takes over a row of nobody's keeps it as its own`, async () => {
     minted += 1;
-    expect(await claimed(claimOf(), AT)).toBe(false);
-    expect([await claimed(claimOf('b'), AT), await claimed(claimOf('b'), AT)]).toEqual([
-      true,
-      true,
-    ]);
-    // Another org's delivery is its own, and was never tried by anybody else.
-    expect([await claimed(claimOf('a'), AT), await claimed(claimOf('a'), AT)]).toEqual([
-      false,
-      false,
-    ]);
+    const { ledger } = stores();
+    const nobody = { ...claimOf(), tenant: undefined };
+    const first = await ledger.claim(nobody, AT);
+    if (first.outcome !== 'owned') return expect.unreachable(first.outcome);
+    expect(await ledger.settle(nobody, 'failed', AT, first.claimId)).toBe(true);
+    expect(await send(claimOf('b'))).toBe('delivered');
+    expect(await send(claimOf('a'))).toBe('delivered');
+    expect([await send(claimOf('b')), await send(claimOf('a'))]).toEqual(['sent', 'sent']);
   });
 
   // An event key is the app's own text, and may be its caller's: an id a webhook sent, a slug.

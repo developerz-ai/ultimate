@@ -157,12 +157,26 @@ describe('unit · flake-hunt · a round that got to its end', () => {
     expect(await complete(output)).toBe(false);
   });
 
-  test('read back, a document older than the field is complete only when it was green', () => {
-    const old = (ok: boolean): string =>
-      JSON.stringify({ data: { suite: 'unit', seed: 5, round: 1, ok, failures: [] } });
-    expect(roundFrom(old(true))?.complete).toBe(true);
-    expect(roundFrom(old(false))?.complete).toBe(false);
-    expect(roundFrom('{"data":{"suite":"e2e","seed":5,"failures":[]}}')).toBeUndefined();
+  test('what a round wrote is read back as it was', async () => {
+    const runner = async () => result(red('Ran 3 tests across 3 files.'), 1);
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.failures).toHaveLength(1);
+    expect(roundFrom(JSON.stringify({ data: doc }))).toEqual(doc);
+  });
+
+  // `close` and `file` read each of these fields: a document without one crashed them.
+  test.each([
+    ['another suite', { suite: 'e2e' }],
+    ['no round', { round: undefined }],
+    ['a failure that is none', { failures: [null] }],
+    ['a failure with no name', { failures: [{ file: 'a.test.ts', excerpt: '' }] }],
+    ['no findings', { findings: undefined }],
+    ['no rerun line', { rerun: undefined }],
+  ])('%s: it is no round document', (_why, over) => {
+    const empty = { failures: [], findings: [], rerun: '', tail: '' };
+    const data = { suite: 'unit', seed: 5, round: 1, ok: true, complete: true, ...empty };
+    expect(roundFrom(JSON.stringify({ data }))).toBeDefined();
+    expect(roundFrom(JSON.stringify({ data: { ...data, ...over } }))).toBeUndefined();
     expect(roundFrom('not a document')).toBeUndefined();
   });
 });

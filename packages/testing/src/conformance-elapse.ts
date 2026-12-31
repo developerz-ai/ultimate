@@ -45,17 +45,24 @@ const within = async <T>(work: Promise<T>, ms: number): Promise<T | 'late'> => {
   }
 };
 
-/** Runs `work` on a stopped clock and puts the process's back as it was, however it ended. */
+/** How many are under way, and the clock from before the first: a process has one, whoever moves it. */
+let open = 0;
+let before: ReturnType<typeof captureDeterminism> | undefined;
+
+/** Runs `work` on a stopped clock; the last one to end puts the process's back as it was. */
 export async function withPassingTime<T>(
   work: (time: PassingTime) => Promise<T>,
   graceMs: number = GRACE_MS,
 ): Promise<T> {
-  const before = captureDeterminism();
-  if (!before.installed) {
-    installDeterminism({ now: Date.now() });
-    // The clock alone: a bus names its inboxes off `Math.random`, and a seed is the same each time.
-    Math.random = before.random;
+  if (open === 0) {
+    before = captureDeterminism();
+    if (!before.installed) {
+      installDeterminism({ now: Date.now() });
+      // The clock alone: a bus names its inboxes off `Math.random`, and a seed is the same each time.
+      Math.random = before.random;
+    }
   }
+  open += 1;
   const skip = (ms: number): void => void advanceClock(ms);
   const began = realPerformanceNow();
   try {
@@ -78,6 +85,7 @@ export async function withPassingTime<T>(
       },
     });
   } finally {
-    restoreCapturedDeterminism(before);
+    open -= 1;
+    if (open === 0 && before !== undefined) restoreCapturedDeterminism(before);
   }
 }

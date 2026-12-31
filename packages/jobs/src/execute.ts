@@ -254,7 +254,7 @@ export async function executeJob(options: ExecuteJobOptions): Promise<JobExecuti
       });
     const batchSeams: BatchSeams = {
       ...{ job: handle.name, claimed, driver },
-      ...{ step: runner.step, poll: runner.poll, draft: runner.draft },
+      ...{ claim: runner.claim, poll: runner.poll, draft: runner.draft },
       outputMaxBytes: stepOutputCeiling(handle.stepOutputMaxBytes).maxBytes,
       lookMaxMs: handle.eventPollMs,
       now: () => nowMs(options.clock),

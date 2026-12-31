@@ -12,7 +12,7 @@ import { transcriptOf } from './agent-continue';
 import { ANSWER, INPUT, Input, model, Output } from './agent-continue-fixture';
 import { parkedOf } from './agent-deferred';
 import { askOwner } from './agent-deferred-fixture';
-import { DEFERRED } from './deferred-tool';
+import { Deferral } from './deferred-tool';
 import { useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
 import type { AiMessage } from './provider';
@@ -153,7 +153,7 @@ describe('a failed run’s handle', () => {
     const stop = new AbortController();
     const asking = tool('askOwner', () => {
       stop.abort();
-      return Promise.resolve(DEFERRED);
+      return Promise.resolve(new Deferral({}));
     });
     let charged = 0;
     const charge = tool('charge', () => Promise.resolve(++charged));

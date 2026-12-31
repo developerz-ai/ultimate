@@ -19,11 +19,10 @@ import { StepOutputTooLargeError } from './errors-steps';
 import { JobIntrospectionUnsupportedError } from './inspect-unsupported';
 import type { JobHandle } from './job';
 import type { PlannedEnqueueOptions } from './job-enqueue-many';
-import { ENQUEUE_CHUNK, sendRequests } from './job-enqueue-many';
+import { chunked, sendRequests } from './job-enqueue-many';
 import type { JobEnding, JobTally } from './job-tally';
 import { jobsFacade } from './outbox';
 import { currentStep, jobRunSeams } from './step-scope';
-import type { StepApi } from './steps-api';
 import type { Draft, DraftStep } from './steps-draft';
 import type { PollStep } from './steps-poll';
 
@@ -45,7 +44,8 @@ export interface BatchSeams {
   readonly job: string;
   readonly claimed: Pick<ClaimedJob, 'id' | 'tenantId' | 'idempotencyKey'>;
   readonly driver: JobDriver;
-  readonly step: StepApi;
+  /** Neither `poll` nor `draft` claims its name: a batch claims all of its own before it sends. */
+  readonly claim: (name: string) => void;
   readonly poll: PollStep;
   readonly draft: DraftStep;
   readonly outputMaxBytes: number;
@@ -101,6 +101,9 @@ type Shared = Omit<EnqueueRequest, 'id' | 'runId' | 'input' | 'idempotencyKey' |
 /** What is to be sent, whole, before any of it is: the requests, their common part said once. */
 interface Listed {
   readonly shared: Shared | undefined;
+  /** By id, those the queue has answered for. Never sent again: over and deleted, an id is nobody's. */
+  readonly queued: readonly string[];
+  /** The rest. */
   readonly jobs: readonly {
     readonly id: string;
     readonly key: string;
@@ -190,7 +193,7 @@ function listOf(
   }
   const jobs = [...byKey.values()];
   // As a replay will read it: what the queue holds is JSON too, so both attempts send one thing.
-  const text = JSON.stringify({ shared, jobs });
+  const text = JSON.stringify({ shared, queued: [], jobs });
   const size = Buffer.byteLength(text);
   if (size > BATCH_LIST_MAX_BYTES) {
     const child = shared?.name ?? job;
@@ -199,20 +202,10 @@ function listOf(
   return JSON.parse(text) as Listed;
 }
 
-/**
- * `listed` with `ids` from its `from`th job on: the rows that do the work, where a job of another caller
- * holds the key. Itself when nothing moved.
- */
-function withIds(listed: Listed, ids: readonly (string | undefined)[], from = 0): Listed {
-  const jobs = listed.jobs.map((one, at) => {
-    const id = ids[at - from] ?? one.id;
-    return id === one.id ? one : { ...one, id };
-  });
-  return jobs.some((one, at) => one !== listed.jobs[at]) ? { ...listed, jobs } : listed;
-}
-
 /** The jobs that are to end: two keys may have led to one row. */
-const idsOf = ({ jobs }: Listed): readonly string[] => [...new Set(jobs.map((one) => one.id))];
+const idsOf = ({ queued, jobs }: Listed): readonly string[] => [
+  ...new Set([...queued, ...jobs.map((one) => one.id)]),
+];
 
 /** Asked once the holders are known, whose ids may be longer than ours. */
 function assertFits({ job, outputMaxBytes, now }: BatchSeams, batch: string, listed: Listed): void {
@@ -222,15 +215,6 @@ function assertFits({ job, outputMaxBytes, now }: BatchSeams, batch: string, lis
   throw new StepOutputTooLargeError({ job, step, bytes, maxBytes: outputMaxBytes });
 }
 
-const statements = (listed: Listed) =>
-  Array.from({ length: Math.ceil(listed.jobs.length / ENQUEUE_CHUNK) }, (_, at) => ({
-    from: at * ENQUEUE_CHUNK,
-    requests: requestsOf({
-      ...listed,
-      jobs: listed.jobs.slice(at * ENQUEUE_CHUNK, (at + 1) * ENQUEUE_CHUNK),
-    }),
-  }));
-
 /**
  * Send, in one step. The list goes on the step's record before the first job goes out, each with its
  * id, and every later attempt sends that list: `inputs` is not asked again, for by then it may leave
@@ -238,8 +222,11 @@ const statements = (listed: Listed) =>
  *
  * So a job another caller has queued under one of the keys stands in the list by ITS id. Known only from
  * the send's answer, it was forgotten by a send that failed later on: that job finished, its key was
- * free, and the retry sent the input again. It is looked up before the list is put down, and written
- * down at once where a send still answers another id.
+ * free, and the retry sent the input again. So it is looked up before the list is put down.
+ *
+ * What a statement was answered for leaves the list for its ids, which is on record before the next one
+ * goes out: a retry sends the rest. A crash before that is on record sends that one statement again,
+ * under the same ids.
  */
 async function send<I>(
   seams: BatchSeams,
@@ -251,7 +238,7 @@ async function send<I>(
 ): Promise<Sent> {
   const { driver } = seams;
   const plan = async (): Promise<Listed> => {
-    let listed: Listed = { shared: undefined, jobs: [] };
+    let listed: Listed = { shared: undefined, queued: [], jobs: [] };
     const options: PlannedEnqueueOptions = {
       // A row staged in a transaction is not there until it commits, and this step ends before that.
       outbox: false,
@@ -268,27 +255,20 @@ async function send<I>(
     );
     return listed;
   };
-  let kept = draft.kept;
-  const keep = async (listed: Listed): Promise<Listed> => {
-    if (listed !== kept) await draft.keep(listed);
-    kept = listed;
-    return listed;
-  };
-  let listed = kept ?? (await plan());
-  for (const { from, requests } of statements(listed)) {
-    listed = withIds(listed, (await driver.holderIds?.(requests)) ?? [], from);
+  let listed = draft.kept ?? (await plan());
+  const jobs: Listed['jobs'][number][] = [];
+  for (const some of chunked(listed.jobs)) {
+    const held = (await driver.holderIds?.(requestsOf({ ...listed, jobs: some }))) ?? [];
+    jobs.push(...some.map((one, at) => ({ ...one, id: held[at] ?? one.id })));
   }
+  listed = { ...listed, jobs };
   if (draft.kept === undefined) assertFits(seams, name, listed);
-  await keep(listed);
-  for (const { from, requests } of statements(listed)) {
-    const answers = await sendRequests(driver, requests);
-    listed = await keep(
-      withIds(
-        listed,
-        answers.map((one) => one.id),
-        from,
-      ),
-    );
+  await draft.keep(listed);
+  for (const some of chunked(jobs)) {
+    const answers = await sendRequests(driver, requestsOf({ ...listed, jobs: some }));
+    const queued = [...listed.queued, ...some.map((one, at) => answers[at]?.id ?? one.id)];
+    listed = { ...listed, queued, jobs: listed.jobs.slice(some.length) };
+    await draft.keep(listed);
   }
   const ids = idsOf(listed);
   const { missing } = await tally(ids);
@@ -347,6 +327,13 @@ export async function jobBatch<I>(
       ? Number.POSITIVE_INFINITY
       : finiteDurationMs(options.timeout, `jobBatch('${name}')`, 'timeout');
 
+  const { onFailure } = options;
+  // Before anything is sent: met later on, a name another step has left the jobs at work and the run dead.
+  for (const step of [`${name}:enqueue`, name]) seams.claim(step);
+  if (onFailure !== undefined) {
+    for (const step of [`${name}:first-failure`, `${name}:on-failure`]) seams.claim(step);
+  }
+
   const sent = await seams.draft(`${name}:enqueue`, (draft: Draft<Listed>) =>
     send(seams, tally, name, child, inputs, draft),
   );
@@ -382,13 +369,12 @@ export async function jobBatch<I>(
       after,
     );
 
-  const { onFailure } = options;
   let told = onFailure === undefined;
   const tell = async (soFar: JobBatchResult): Promise<void> => {
     if (told || onFailure === undefined || !hasFailed(soFar)) return;
     told = true;
     // Its answer is nobody's: on the record, one past `stepOutputMax` failed the run.
-    await seams.step.run(`${name}:on-failure`, async () => {
+    await seams.draft(`${name}:on-failure`, async () => {
       await onFailure(soFar);
     });
   };

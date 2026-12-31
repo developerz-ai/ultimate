@@ -89,7 +89,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   `X_APPROXIMATE_COUNT_FILTERED`; `null` for an unanalysed table.
 - **`aggregateBy`**: rules in `aggregate-by.ts`; `Repo`-optional.
 - **`series`, views**: `time-bucket.ts` (zone rules, measured), `view-repo.ts` (read-only).
-- **A predicate TREE rides in `plan.where` as one `Predicate`** whose op is no `Operator` (`'or' | 'and' | 'via' | 'none'`, `predicate-node.ts`; `andWhereNode` the one door): every seam passes it along, an unaware executor refuses it. **A `via` is scoped through its TARGET's `scopedPlan` in `readPlan`** (`via-scope.ts`, marked; an unmarked hop is refused by both drivers); memory resolves it to an `in` (`memory-via.ts`). `TREE_CHECKS` in the suite. **`none` is its own op, never a flag on `via`**; a blind one is refused in a write (`none-blind.ts`).
+- **A predicate TREE rides in `plan.where` as one `Predicate`** whose op is no `Operator` (`'or' | 'and' | 'via' | 'none'`, `predicate-node.ts`; `andWhereNode` the one door): every seam passes it along, an unaware executor refuses it. **A `via` is scoped through its TARGET's `scopedPlan` in `readPlan`** (`via-scope.ts`, marked; an unmarked hop is refused by both drivers); memory resolves it to an `in` (`memory-via.ts`). `TREE_CHECKS` in the suite. **`none` is its own op, never a flag on `via`**; a write takes a short list in it (`none-blind.ts`).
 - **`json()` / `arrayOf()` are filterable** (`containment.ts`); no jsonpath operator. †
 - **A GIN index is declarable** (`using: 'gin'`); never unique or ordered. †
 

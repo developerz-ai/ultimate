@@ -26,6 +26,7 @@ describe('unit · the host list as resolver rules', () => {
 
   test.each([
     ['an asterisk inside a name', 'shop*.test', 'http://shopevil.test/'],
+    ['the any-host rule with a space around it', ' * ', 'http://shop.test/'],
     ['a second one', '*.sh*p.test', 'http://a.shoop.test/'],
     ['one with no dot behind it', '*shop.test', 'http://evilshop.test/'],
     ['any name of this machine', '*.localhost', 'http://x.localhost/'],

@@ -91,8 +91,10 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
     let refusing = true;
     const blipped: RedisLike = {
       ...held,
-      get: (key) =>
-        refusing && key.includes(':g:') ? Promise.reject(new TypeError('a blip')) : held.get(key),
+      send: (command, args) =>
+        refusing && command === 'MGET'
+          ? Promise.reject(new TypeError('a blip'))
+          : held.send(command, args),
     };
     let row = 'old rows';
     const fill = cacheStack([tierOn(blipped)]).read(
@@ -118,6 +120,42 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
 
     expect(read).toBe('new rows');
     expect(lru.cache.get('unsampled')?.value).toBe('new rows');
+  });
+
+  // Its process is gone: swept out of the buckets, so no later bust finds it, and not deleted.
+  test('nor is one whose bust died on its way ever an answer again, though its generation is lost', async () => {
+    const reader = connect();
+    await cacheStack([tierOn(reader)]).read('orphan', async () => 'old rows', FEED);
+    const { held, reached, release } = heldAt('UNLINK');
+    // Held where it died. Its own deadline may end it first on a slow machine.
+    const died = tierOn(held)
+      .invalidateTags(FEED.tags)
+      .catch(() => undefined);
+    await reached;
+    const bucket = `${PREFIX}:t2:{post}`;
+    expect(await reader.send('ZSCORE', [bucket, `${PREFIX}:c:orphan`])).toBeNull();
+
+    await reader.send('DEL', [`${PREFIX}:g:{post}:a`]);
+    await cacheStack([tierOn(reader)]).read('beside', async () => 'rows', FEED);
+    expect(await stored('orphan')).toBe('old rows');
+    const read = await cacheStack([tierOn(connect())]).read('orphan', async () => 'new rows', FEED);
+    expect(read).toBe('new rows');
+    release();
+    await died;
+  });
+
+  test('its generation outlives it on the server, and two fills at once begin one', async () => {
+    const [one, two] = [connect(), connect()];
+    const only = { ttlMs: 300_000, tags: [tag('lease')] };
+    await Promise.all([
+      cacheStack([tierOn(one)]).read('l1', async () => 'rows', only),
+      cacheStack([tierOn(two)]).read('l2', async () => 'rows', only),
+    ]);
+    const left = async (key: string) => Number(await one.send('PTTL', [`${PREFIX}:${key}`]));
+    expect(await left('g:{lease}:a')).toBeGreaterThan((await left('c:l1')) + 60_000);
+    for (const key of ['l1', 'l2']) {
+      expect((await tierOn(two).get(key, only.tags))?.value).toBe('rows');
+    }
   });
 
   test('built after the bust, it is a hit on every server while the generation lives', async () => {

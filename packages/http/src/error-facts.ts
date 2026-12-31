@@ -22,6 +22,8 @@ import { declaredStatusFor, statusFor } from './error-status';
 import { HTTP_ERROR_TITLES } from './errors';
 import { type ProblemMeta, problemMetaKeysFor, wireMeta } from './problem-meta';
 
+export { retryAfterOf } from './error-log-level';
+
 /** Everything a renderer (problem+json, overlay, terminal) needs from a throwable. */
 export interface ErrorFacts {
   readonly code: string;
@@ -136,8 +138,8 @@ const MAX_PROBLEM_ISSUES = MAX_ISSUES;
  * recovered per-field errors by splitting `cause` on `'; '`, which is guesswork the moment a
  * message contains the separator.
  *
- * Total, for `retryAfterOf`'s reason (`retry-after.ts`): `meta` is a property read on a value this
- * package did not build, in the frame that decides what the caller sees.
+ * Total, like `retryAfterOf`: `meta` is a property read on a value this package did not build,
+ * in the frame that decides what the caller sees.
  *
  * ALL-OR-NOTHING, and that is the load-bearing rule. A client that finds `issues` uses it INSTEAD
  * of `cause`, so a partly-read list is a rejection the user never sees and a form that reports
@@ -150,8 +152,7 @@ const MAX_PROBLEM_ISSUES = MAX_ISSUES;
  * and routinely carries the rejected VALUE; `packages/schema/src/describe-value.ts` exists because
  * a password-strength rule once wrote mistyped passwords into the log index.
  *
- * Module-private, unlike `retryAfterOf`: that one has a second caller (`stages.ts` writes it onto
- * the header) and this one has exactly one, `toProblem`. An exported reader nobody outside calls
+ * Module-private: only `toProblem` needs the issue list. An exported reader nobody outside calls
  * is a public API that promises support it has never been asked for.
  */
 function issuesOf(error: unknown): readonly ValidationIssue[] | undefined {
@@ -202,8 +203,8 @@ function issuesOf(error: unknown): readonly ValidationIssue[] | undefined {
 /**
  * The declared `meta` keys of a throwable, carried, or `undefined`. The declaration is read by
  * the CODE — never by the class, which the framework cannot see across a bundle — and the walk
- * itself is `wireMeta`'s. Total, for `retryAfterOf`'s reason: `meta` is a property read on a
- * value this package did not build, in the frame that decides what the caller sees.
+ * itself is `wireMeta`'s. Total, like `retryAfterOf`: `meta` is a property read on a value this
+ * package did not build, in the frame that decides what the caller sees.
  */
 function metaOf(error: unknown, code: string): ProblemMeta | undefined {
   const keys = problemMetaKeysFor(code);
@@ -228,7 +229,7 @@ function metaOf(error: unknown, code: string): ProblemMeta | undefined {
 export const problemTypeFor = (code: string): string => `urn:ultimate:error:${singleLine(code)}`;
 
 /**
- * Core's `errorRetry`, total, for `retryAfterOf`'s reason: `retry` is a getter read on a value this
+ * Core's `errorRetry`, total like `retryAfterOf`: `retry` is a getter read on a value this
  * package did not build, in the frame that decides what the caller sees. Refusing to be read is
  * `terminal`, which is what the same value's unclassified failure answers.
  */

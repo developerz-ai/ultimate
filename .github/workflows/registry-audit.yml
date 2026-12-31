@@ -48,8 +48,8 @@ jobs:
       # From the merge of a release to its publish, 15 to 20 minutes, npm lacks what main stamps, and
       # that is no drift: #923, #1096 and #1864 were each filed in those minutes, and named a repair by
       # hand that would have raced the workflow doing it. So the audit waits for the three runs a
-      # release passes through. Always two quiet looks, half a minute apart: one run starts the next, 1
-      # to 3 s after it ended (16 releases), and a single look can fall between them. A list GitHub
+      # release passes through. Always two quiet looks, half a minute apart: one run starts the next, 7 s
+      # after it ended at most (350 pushes), and a single look can fall between them. A list GitHub
       # refuses, or a run past the half hour, is audited over: the alarm decides then. So is a list
       # that stops halfway: `gh` waits for the rest of an answer for ever, and the step's own limit,
       # past the longest wait, ends it there with the job's last ten minutes left for the audit.

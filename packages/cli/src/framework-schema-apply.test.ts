@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import type { DbClient } from '@ultimat3/db';
 import { pgliteClient, raw, sql } from '@ultimat3/db';
 import { applyLockedSchema, ensureSchema } from './framework-schema-apply';
-import { LARGE_TABLE_PAGES } from './framework-schema-plan';
+import { LARGE_TABLE_BYTES } from './framework-schema-plan';
 import { nextStamp, STAMP_RELATION } from './framework-schema-stamp';
 
 describe('unit · ensureSchema', () => {
@@ -57,15 +57,57 @@ describe('unit · ensureSchema', () => {
     PGLITE_BOOT_MS,
   );
 
+  type Execute = DbClient['execute'];
+  /** `on`, whatever is executed on it or on a session reserved from it handed to `execute` first. */
+  const sending = <T extends DbClient>(
+    on: T,
+    execute: (on: DbClient, fragment: Parameters<Execute>[0]) => ReturnType<Execute>,
+  ): T =>
+    new Proxy(on, {
+      get(target, key) {
+        if (key === 'execute') return (fragment: Parameters<Execute>[0]) => execute(on, fragment);
+        // A reserved session has none, and is asked whether it does.
+        if (key === 'reserve' && key in target)
+          return async () => sending(await client.reserve(), execute);
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+  /** Rows past the size, which the catalog's own count has not heard of: no analyze, no vacuum. */
+  const fill = async (): Promise<void> => {
+    await client.execute(
+      raw(
+        `insert into x_admin_audit
+           (id, at, request_id, actor_id, actor_roles, operation, kind, entity, permission, outcome, reason, diff)
+         select gen_random_uuid(), now(), 'r', 'someone', '[]', 'edit', 'write', 'posts', 'posts:edit',
+                'ok', repeat('x', 1000), '{}'
+           from generate_series(1, 10000)`,
+      ),
+    );
+    await client.execute(raw(`update pg_class set relpages = 0 where relname = 'x_admin_audit'`));
+    const [size] = await client.query<{ readonly bytes: number }>(
+      raw(`select pg_relation_size('x_admin_audit')::int as bytes`),
+    );
+    expect(size?.bytes ?? 0).toBeGreaterThan(LARGE_TABLE_BYTES);
+  };
+
   test(
-    'an index of a large table is built concurrently on the embedded database too',
+    'an index of a large table is built concurrently, whatever the last analyze counted',
     async () => {
       await ensureSchema(client);
+      await fill();
       await client.execute(raw('drop index x_admin_audit_org_idx'));
-      await client.execute(
-        raw(`update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = 'x_admin_audit'`),
+      const builds: string[] = [];
+      await applyLockedSchema(
+        sending(client, (on, fragment) => {
+          builds.push(fragment.text);
+          return on.execute(fragment);
+        }),
       );
-      await applyLockedSchema(client);
+      expect(builds.filter((text) => text.includes('x_admin_audit_org_idx'))).toEqual([
+        expect.stringMatching(/^create index concurrently /),
+      ]);
       const rows = await client.query<{ readonly valid: boolean }>(
         sql`select indisvalid as valid from pg_index where indexrelid = to_regclass('x_admin_audit_org_idx')`,
       );
@@ -92,42 +134,28 @@ describe('unit · ensureSchema', () => {
         `update pg_index set indisvalid = false where indexrelid = '${index}'::regclass`,
       );
       await ensureSchema(client);
-      await client.execute(
-        raw(`update pg_class set relpages = ${LARGE_TABLE_PAGES} where relname = 'x_admin_audit'`),
-      );
+      await fill();
       await client.execute(invalidate);
       await client.execute(raw(`comment on table ${STAMP_RELATION} is null`));
       const deadlock = (): Error =>
         Object.assign(new TypeError('deadlock detected'), { code: '40P01' });
       let failed = 0;
       let held = false;
-      const unlucky = <T extends DbClient>(on: T): T => {
-        const execute: DbClient['execute'] = async (fragment) => {
-          if (held && fragment.text.startsWith('do $$ begin lock table')) {
-            held = false;
-            throw deadlock();
-          }
-          if (failed >= failing || !fragment.text.startsWith('create index concurrently')) {
-            return await on.execute(fragment);
-          }
-          failed += 1;
-          held = true;
-          await on.execute(fragment);
-          await on.execute(invalidate);
+      const unlucky = sending(client, async (on, fragment) => {
+        if (held && fragment.text.startsWith('do $$ begin lock table')) {
+          held = false;
           throw deadlock();
-        };
-        return new Proxy(on, {
-          get(target, key) {
-            if (key === 'execute') return execute;
-            // A reserved session has none, and is asked whether it does.
-            if (key === 'reserve' && key in target)
-              return async () => unlucky(await client.reserve());
-            const value: unknown = Reflect.get(target, key);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      };
-      const ended = await applyLockedSchema(unlucky(client), {
+        }
+        if (failed >= failing || !fragment.text.startsWith('create index concurrently')) {
+          return await on.execute(fragment);
+        }
+        failed += 1;
+        held = true;
+        await on.execute(fragment);
+        await on.execute(invalidate);
+        throw deadlock();
+      });
+      const ended = await applyLockedSchema(unlucky, {
         retries: 2,
         sleep: async () => {},
       }).then(

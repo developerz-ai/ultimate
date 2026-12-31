@@ -1,221 +1,271 @@
-// Whose a file is and which click a tab answers, once there is more than one tab. The order of the
-// messages is Chrome 159's, watched: a tab is told of as it opens, the library's `popup` comes with
-// its document, and a download names the frame it began in.
+// Whose a file is and which click a tab answers, once there is more than one tab. Each row is an
+// interleaving: the messages are Chrome 159's, a tab told of as it opens, the library's `popup` with
+// its document, a download by the frame it began in, a script's file read some time after it began.
 
 import { describe, expect, test } from 'bun:test';
 import { noWaitClock } from '@ultimat3/core';
+import type { FakeCdpBrowser } from './cdp-fake-fixture';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { CdpPageLike } from './cdp-port';
 import { tabBook } from './cdp-tab-book';
 import { cdpTarget } from './cdp-target';
 import { errorCode } from './failures';
+import type { ScrapeTarget } from './target';
 
 const HOME = 'https://shop.test/';
-const HTML = '<button id="a">a</button><button id="b">b</button>';
+const HTML = '<button id="a">a</button>';
+/** What `= none` waits for, in real milliseconds, and what an answer is given. */
+const [SHORT, LONG] = [30, 5_000];
 
-const codeOf = (promise: Promise<unknown>): Promise<string | undefined> =>
-  promise.then(
-    () => undefined,
-    (thrown: unknown) => errorCode(thrown) ?? String(thrown),
-  );
+const turn = (): Promise<void> => new Promise((next) => setImmediate(next));
 
-/** A session on tab `T1`, and the tabs a site opens from it. */
-const site = async (rules: readonly string[] = ['shop.test']) => {
-  const browser = fakeCdpBrowser({ url: HOME, html: HTML });
-  const target = await cdpTarget({
-    browser,
-    page: await browser.newPage(),
-    rules: { allowHosts: rules },
-    clock: noWaitClock,
-  });
-  const opens = (targetId: string, openerId = 'T1'): void =>
-    browser.emitBrowser('Target.targetCreated', {
-      targetInfo: { targetId, type: 'page', openerId },
-    });
-  /** The library's own event, 400 ms later on a slow page. */
-  const told = async (
-    targetId: string,
-    init: Partial<Parameters<typeof fakeCdpBrowser>[0]> = {},
-    asked: Promise<unknown> = Promise.resolve(),
-  ): Promise<void> => {
-    const url = `${HOME}${targetId}`;
-    const page = await fakeCdpBrowser({ url, html: HTML, ...init }).newPage();
-    browser.emitPage('popup', {
-      ...page,
+/** A session on tab `T1`, driven a step at a time. A tab's own frame has its name, a child `A/ad`. */
+const site = async () => {
+  const fakes = new Map<string, FakeCdpBrowser>();
+  const reads = new Map<string, ReturnType<typeof Promise.withResolvers<string>>>();
+  const page = async (name: string, over: Partial<CdpPageLike> = {}): Promise<CdpPageLike> => {
+    const fake = fakeCdpBrowser({ url: `${HOME}${name}`, html: HTML });
+    fakes.set(name, fake);
+    const inner = await fake.newPage();
+    return {
+      ...inner,
+      frames: () =>
+        [name, `${name}/ad`].flatMap((_id) => inner.frames().map((frame) => ({ ...frame, _id }))),
+      evaluate: (expression) => {
+        const read = /blob:https:\/\/shop\.test\/(\w+)/.exec(expression)?.[1];
+        return read === undefined
+          ? inner.evaluate(expression)
+          : (reads.get(read)?.promise ?? expect.unreachable(`${read} never began`));
+      },
       createCDPSession: async () => ({
-        send: async (method: string) => {
-          await asked;
-          return method === 'Target.getTargetInfo' ? { targetInfo: { targetId } } : {};
-        },
+        send: async (method: string) =>
+          method === 'Target.getTargetInfo' ? { targetInfo: { targetId: name } } : {},
         detach: () => Promise.resolve(),
       }),
-    });
+      ...over,
+    };
   };
-  const popup = (timeoutMs = 100, signal?: AbortSignal) =>
-    target.popup?.({ timeoutMs, signal }) ?? expect.unreachable('this target has no popup()');
-  const downloads = (name: string, frameId: string): Promise<void> =>
-    browser.emitDownload({
-      url: `${HOME}${name}`,
-      filename: name,
-      body: name,
-      disposition: 'attachment',
-      frameId,
-    });
-  const fileOf = async (from: typeof target): Promise<string | undefined> =>
-    from.download({ timeoutMs: 100 }).then(
-      (file) => file.filename,
-      (thrown: unknown) => errorCode(thrown),
-    );
-  return { browser, target, opens, told, popup, downloads, fileOf };
+  const first = await page('T1');
+  const browser = fakes.get('T1') ?? expect.unreachable('no first tab');
+  const targets = new Map<string, ScrapeTarget>([
+    [
+      'T1',
+      await cdpTarget({ browser, page: first, rules: { allowHosts: ['*'] }, clock: noWaitClock }),
+    ],
+  ]);
+  const target = (name: string): ScrapeTarget =>
+    targets.get(name) ?? expect.unreachable(`${name} was never taken`);
+  const openers = new Map<string, string>();
+  const told = async (name: string, over?: Partial<CdpPageLike>): Promise<void> => {
+    const popup = await page(name, over);
+    fakes.get(openers.get(name) ?? 'T1')?.emitPage('popup', popup);
+    await turn();
+  };
+  const popup = async (from: string, timeoutMs: number, signal?: AbortSignal): Promise<string> => {
+    const ask = target(from).popup ?? expect.unreachable('this target has no popup()');
+    try {
+      const tab = await ask({ timeoutMs, signal });
+      const name = tab.url().slice(HOME.length);
+      targets.set(name, tab);
+      return name;
+    } catch (error) {
+      return errorCode(error) === 'X_SCRAPE_TIMEOUT' ? 'none' : String(error);
+    }
+  };
+  const download = (from: string, timeoutMs: number): Promise<string> =>
+    target(from)
+      .download({ timeoutMs })
+      .then(
+        ({ filename }) => filename,
+        (error) => (errorCode(error) === 'X_SCRAPE_DOWNLOAD_TIMEOUT' ? 'none' : String(error)),
+      );
+  const asked: Promise<string>[] = [];
+  const verbs: Readonly<Record<string, (what: string, where: string) => unknown>> = {
+    click: (tab) => target(tab).click('#a'),
+    open: (name, opener) => {
+      openers.set(name, opener);
+      browser.emitBrowser('Target.targetCreated', {
+        targetInfo: { targetId: name, type: 'page', openerId: opener },
+      });
+    },
+    told: (name) => told(name),
+    close: (name) => browser.emitBrowser('Target.targetDestroyed', { targetId: name }),
+    file: (name, frameId) =>
+      browser.emitDownload({ url: HOME + name, filename: name, body: name, frameId }),
+    begin: (name, frameId) => {
+      reads.set(name, Promise.withResolvers<string>());
+      const url = `blob:https://shop.test/${name}`;
+      return browser.emitDownload({ url, filename: name, body: '', frameId });
+    },
+    read: (name) => reads.get(name)?.resolve(btoa(name)),
+    ask: (tab) => void asked.push(popup(tab, LONG)),
+    got: async (name) => expect(await asked.shift()).toBe(name),
+    'popup()': async (from, name) => {
+      expect(`${from}: ${await popup(from, name === 'none' ? SHORT : LONG)}`).toBe(
+        `${from}: ${name}`,
+      );
+    },
+    'late popup()': async (from, name) => expect(await popup(from, SHORT)).toBe(name),
+    'download()': async (from, name) => {
+      const file = await download(from, name === 'none' ? SHORT : LONG);
+      expect(`${from}: ${file}`).toBe(`${from}: ${name}`);
+    },
+  };
+  /** `click T1; open A in T1; T1 popup() = A`: the verb, what, and where it is or what it answers. */
+  const play = async (script: string): Promise<void> => {
+    for (const step of script.split(';').map((each) => each.trim())) {
+      const asks = /^(\S+) ((?:late )?\w+\(\)) = (\S+)$/.exec(step);
+      const [verb = '', what = '', , where = 'T1'] =
+        asks === null ? step.split(' ') : [asks[2], asks[1], '=', asks[3]];
+      const act = verbs[verb] ?? expect.unreachable(`no such step: ${step}`);
+      await act(what, where);
+      await turn();
+    }
+  };
+  return { browser, play, popup, told };
 };
 
-const NONE = 'X_SCRAPE_DOWNLOAD_TIMEOUT';
+const TAKEN = 'click T1; open A in T1; told A; T1 popup() = A';
 
-describe('unit · a file is the tab`s it began in', () => {
-  test('the opener is not given a file its popup made, by a click or by itself', async () => {
-    const { target, opens, told, popup, downloads, fileOf } = await site();
-    await target.click('#a');
-    opens('T2');
-    await told('T2');
-    const tab = await popup();
-    await tab.click('#a');
-    await downloads('clicked.csv', 'T2');
-    expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'clicked.csv']);
-    await downloads('by-itself.csv', 'T2');
-    await downloads('of-the-opener.csv', 'T1');
-    expect([await fileOf(target), await fileOf(tab)]).toEqual([
-      'of-the-opener.csv',
-      'by-itself.csv',
-    ]);
-  });
-
-  test('a file the popup made before the run took it is still the popup`s', async () => {
-    const { target, opens, told, popup, downloads, fileOf } = await site();
-    await target.click('#a');
-    opens('T2');
-    await downloads('early.csv', 'T2');
-    await told('T2');
-    const tab = await popup();
-    expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'early.csv']);
-  });
-
-  test('a tab nobody took is its opener`s: Chrome opens and closes one for a file link', async () => {
-    const { browser, target, opens, told, popup, downloads, fileOf } = await site();
-    await target.click('#a');
-    opens('T2');
-    await told('T2');
-    const tab = await popup();
-    await tab.click('#b');
-    opens('T3', 'T2');
-    await downloads('blank.csv', 'T3');
-    browser.emitBrowser('Target.targetDestroyed', { targetId: 'T3' });
-    expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'blank.csv']);
-  });
-
-  test('a file whose tab closed before the run read it is still that tab`s', async () => {
-    const { browser, target, opens, told, popup, downloads, fileOf } = await site();
-    await target.click('#a');
-    opens('T2');
-    await told('T2');
-    const tab = await popup();
-    await tab.click('#a');
-    await downloads('receipt.csv', 'T2');
-    browser.emitBrowser('Target.targetDestroyed', { targetId: 'T2' });
-    expect([await fileOf(target), await fileOf(tab)]).toEqual([NONE, 'receipt.csv']);
-  });
-
-  test('one made by script is read in a tab of its own origin, before the run took it too', async () => {
-    const { browser, target, opens, told, popup, fileOf } = await site(['shop.test', 'pay.test']);
-    const url = 'blob:https://pay.test/5f0c';
-    const saved = (frameId: string) =>
-      browser.emitDownload({ url, filename: 'receipt.txt', body: '', frameId });
-    await target.click('#a');
-    opens('T2');
-    // The file begins while the library has not told of the tab yet: only `T2` can read it.
-    await saved('T2');
-    await told('T2', { url: 'https://pay.test/', blobs: { [url]: 'made in the tab' } });
-    const tab = await popup();
-    const file = await tab.download({ timeoutMs: 100 });
-    expect(new TextDecoder().decode(file.bytes)).toBe('made in the tab');
-    expect(await fileOf(target)).toBe(NONE);
-  });
-
-  test('a click in one tab does not drop the file another waits for', async () => {
-    const { target, opens, told, popup, downloads, fileOf } = await site();
-    await target.click('#a');
-    opens('T2');
-    await told('T2');
-    const tab = await popup();
-    await target.click('#a');
-    await downloads('kept.csv', 'T1');
-    await tab.click('#b');
-    expect([await fileOf(tab), await fileOf(target)]).toEqual([NONE, 'kept.csv']);
-    // Its own next trigger does.
-    await downloads('dropped.csv', 'T1');
-    await target.click('#b');
-    expect(await fileOf(target)).toBe(NONE);
+describe('unit · a file is the tab`s it began in, and the one that began last is the answer', () => {
+  test.each([
+    [
+      'its popup made it, by a click',
+      `${TAKEN}; click A; file f in A; T1 download() = none; A download() = f`,
+    ],
+    [
+      'each tab has its own',
+      `${TAKEN}; file f in A; file g in T1; T1 download() = g; A download() = f`,
+    ],
+    [
+      'the popup made it before the run took it',
+      'click T1; open A in T1; file f in A; told A; T1 popup() = A; T1 download() = none; A download() = f',
+    ],
+    [
+      'a tab nobody took',
+      `${TAKEN}; click A; open B in A; file f in B; close B; T1 download() = none; A download() = f`,
+    ],
+    [
+      'its tab has closed since',
+      `${TAKEN}; click A; file f in A; close A; T1 download() = none; A download() = f`,
+    ],
+    [
+      'a frame of the first tab, after a click in the popup',
+      `${TAKEN}; click A; file f in T1/ad; A download() = none; T1 download() = f`,
+    ],
+    [
+      'a frame of the popup, before the run took it',
+      'click T1; open A in T1; told A; file f in A/ad; T1 popup() = A; T1 download() = none; A download() = f',
+    ],
+    ['a frame nobody knows', 'click T1; file f in elsewhere; T1 download() = f'],
+    [
+      'two, the older read last',
+      'click T1; begin a in T1; begin b in T1; read b; read a; T1 download() = b; T1 download() = none',
+    ],
+    [
+      'two, the older read after the answer',
+      'click T1; begin a in T1; begin b in T1; read b; T1 download() = b; read a; T1 download() = none',
+    ],
+    [
+      'two, the newer read after the answer',
+      'click T1; begin a in T1; begin b in T1; read a; T1 download() = a; read b; T1 download() = b',
+    ],
+    [
+      'begun before a click, read after it',
+      'click T1; begin a in T1; click T1; read a; T1 download() = none',
+    ],
+    [
+      'a click in one tab, a file in the other',
+      `${TAKEN}; file f in T1; click A; A download() = none; T1 download() = f; file g in T1; click T1; T1 download() = none`,
+    ],
+    [
+      'the opener is answered first, then the tab is taken',
+      'click T1; open A in T1; file f in A; file g in T1; T1 download() = g; told A; T1 popup() = A; A download() = f',
+    ],
+  ])('%s', async (_what, script) => {
+    await (await site()).play(script);
   });
 });
 
-describe('unit · a tab answers the trigger that opened it', () => {
-  test('one slow to load, told of after the next click, is not that click`s', async () => {
-    const { target, opens, told, popup } = await site();
-    await target.click('#a');
-    opens('SLOW');
-    await target.click('#b');
-    await told('SLOW');
-    expect(await codeOf(popup())).toBe('X_SCRAPE_TIMEOUT');
-    opens('NEXT');
-    await told('NEXT');
-    expect((await popup()).url()).toBe(`${HOME}NEXT`);
-  });
-
-  test('two of one click are answered as they opened, whichever loads first', async () => {
-    const { target, opens, told, popup } = await site();
-    await target.click('#a');
-    opens('A');
-    opens('B');
-    await told('B');
-    await new Promise((next) => setImmediate(next));
-    // `B` is there and known for the second tab, and the library has not told of `A` yet.
-    const first = popup(5_000);
-    await told('A');
-    expect([(await first).url(), (await popup()).url()]).toEqual([`${HOME}A`, `${HOME}B`]);
-  });
-
-  test('one that never loads costs the wait, not the tab behind it; a closed one costs neither', async () => {
-    const { browser, target, opens, told, popup } = await site();
-    await target.click('#a');
-    opens('EMPTY');
-    opens('B');
-    await told('B');
-    expect((await popup(60)).url()).toBe(`${HOME}B`);
-    await target.click('#a');
-    opens('FILE');
-    opens('C');
-    await told('C');
-    browser.emitBrowser('Target.targetDestroyed', { targetId: 'FILE' });
-    expect((await popup(60_000)).url()).toBe(`${HOME}C`);
+describe('unit · a tab answers the trigger that opened it, in the order they opened, once', () => {
+  test.each([
+    [
+      'one slow to load is not the next click`s',
+      'click T1; open S in T1; click T1; told S; T1 popup() = none; open N in T1; told N; T1 popup() = N',
+    ],
+    [
+      'the second loads first',
+      'click T1; open A in T1; open B in T1; told B; ask T1; told A; got A; T1 popup() = B; T1 popup() = none',
+    ],
+    ['the first never loads', 'click T1; open E in T1; open B in T1; told B; T1 late popup() = B'],
+    [
+      'the first closed before it loaded',
+      'click T1; open F in T1; open B in T1; told B; ask T1; close F; got B',
+    ],
+    [
+      'the first closed before it was asked for',
+      'click T1; open A in T1; told A; open B in T1; told B; close A; T1 popup() = B; T1 popup() = none',
+    ],
+    ['told of after it closed', 'click T1; open A in T1; close A; told A; T1 popup() = none'],
+    [
+      'it opened one before the run took it',
+      'click T1; open A in T1; told A; open C in A; told C; T1 popup() = A; T1 popup() = none; A popup() = C',
+    ],
+    [
+      'a file taken in between',
+      'click T1; open A in T1; file f in T1; T1 download() = f; told A; T1 popup() = A',
+    ],
+    [
+      'asked for twice at once',
+      'click T1; open A in T1; told A; open B in T1; told B; ask T1; ask T1; got A; got B',
+    ],
+    [
+      'ten of one click',
+      `click T1; ${Array.from('ABCDEFGHIJ', (name) => `open ${name} in T1; told ${name}`).join('; ')}; T1 popup() = A; T1 popup() = B`,
+    ],
+    [
+      'a browser that tells of no tab',
+      'click T1; told A; told B; T1 popup() = A; T1 popup() = B; file f in A; T1 download() = none; A download() = f',
+    ],
+  ])('%s', async (_what, script) => {
+    await (await site()).play(script);
   });
 
   test('a run stopped while the browser is asked which tab it is has no tab', async () => {
-    const { target, opens, told, popup } = await site();
-    await target.click('#a');
-    opens('T2');
-    await told('T2', {}, new Promise(() => undefined));
+    const { play, popup, told } = await site();
+    await play('click T1; open A in T1');
+    await told('A', { createCDPSession: () => new Promise(() => undefined) });
     const stop = new AbortController();
-    const waiting = codeOf(popup(60_000, stop.signal));
+    const waiting = popup('T1', 60_000, stop.signal);
     stop.abort(new Error('stopped'));
     expect(await waiting).toContain('stopped');
-    expect(await codeOf(popup(60))).toBe('X_SCRAPE_TIMEOUT');
+    expect(await popup('T1', SHORT)).toBe('none');
   });
 
-  test('a browser that names no tab answers by when it was told, as before', async () => {
-    const { browser, target, popup } = await site();
-    await target.click('#a');
-    browser.emitPage('popup', await fakeCdpBrowser({ url: `${HOME}x`, html: HTML }).newPage());
-    expect((await popup()).url()).toBe(`${HOME}x`);
+  test('a page that names no tab answers by when it was told', async () => {
+    const { play, told } = await site();
+    await play('click T1');
+    for (const name of ['A', 'B']) {
+      await told(name, { createCDPSession: () => Promise.reject(new Error('not allowed')) });
+    }
+    await play('T1 popup() = A; T1 popup() = B');
   });
+});
+
+test('unit · a file made by script is read in a tab of its own origin, before the run took it too', async () => {
+  const url = 'blob:https://pay.test/5f0c';
+  const { browser, play, told } = await site();
+  await play('click T1; open A in T1');
+  // It begins while the library has not told of the tab yet: only `A` can read it.
+  await browser.emitDownload({ url, filename: 'receipt', body: '', frameId: 'A' });
+  const asked: string[] = [];
+  await told('A', {
+    frames: () => [],
+    url: () => (asked.length === 0 ? 'https://pay.test/' : `${HOME}A`),
+    evaluate: (expression) => Promise.resolve(void asked.push(expression)).then(() => btoa('made')),
+  });
+  expect(asked.join()).toContain(url);
+  await play('T1 popup() = A; T1 download() = none; A download() = receipt');
 });
 
 describe('unit · the tab in front', () => {
@@ -231,13 +281,14 @@ describe('unit · the tab in front', () => {
     const like = { createCDPSession: () => Promise.resolve(session) } as unknown as CdpPageLike;
     return { like, calls };
   };
+  const first = { on: () => undefined, frames: () => [] } as unknown as CdpPageLike;
 
   test('a refused focus lets its session go, and is asked for again by the next verb', async () => {
     let refuse = true;
     const { like, calls } = page(() =>
       refuse ? Promise.reject(new Error('Target closed')) : Promise.resolve({}),
     );
-    const tabs = tabBook({} as CdpPageLike);
+    const tabs = tabBook(first);
     await tabs.toFront(like);
     refuse = false;
     await tabs.toFront(like);
@@ -246,7 +297,7 @@ describe('unit · the tab in front', () => {
   });
 
   test('a tab the site opens while one is brought forward is not forgotten', async () => {
-    const tabs = tabBook({} as CdpPageLike);
+    const tabs = tabBook(first);
     const { like, calls } = page(() => {
       if (calls.length === 1) tabs.opened('T2', 'T1');
       return Promise.resolve({});
