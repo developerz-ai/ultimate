@@ -119,7 +119,8 @@ export class NatsKvSet implements TransportSet {
   ): Promise<void> {
     const { bucket } = this.#options;
     if (!isDeviceKey(key)) {
-      // Query on the publishing client, not on dial: an operator can edit a live stream.
+      // Query on the publishing client, not on dial. Operators must pause and drain writers
+      // around stream age edits: JetStream cannot atomically check max_age with a publish.
       const ceiling = await kvMaxAgeMs(client, bucket);
       if (ttlMs > ceiling) {
         const stream = kvStream(bucket);

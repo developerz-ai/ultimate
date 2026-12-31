@@ -361,6 +361,64 @@ describe('selectTransport', () => {
     }
   });
 
+  test.each([
+    { retention: 'interest' },
+    { retention: 'workqueue' },
+    { max_msgs: 1, discard: 'old' },
+    { max_bytes: 1024, discard: 'old' },
+  ])('refuses early eviction at a valid retained age: %j', async (config) => {
+    const broker = new FakeNatsBroker();
+    const client = broker.client();
+    await client.request(
+      '$JS.API.STREAM.CREATE.KV_channel_positions',
+      new TextEncoder().encode(
+        JSON.stringify({
+          name: 'KV_channel_positions',
+          subjects: ['$KV.channel_positions.>'],
+          max_age: 86_400_000_000_000,
+          ...config,
+        }),
+      ),
+    );
+    const { transport } = selectTransport(
+      { NATS_URL: URL, NATS_RETAINED_KV_BUCKET: 'channel_positions' },
+      { connect: fakeNatsConnect(broker) },
+    );
+    try {
+      await expect(transport.shared.entries('channel-position:room')).rejects.toMatchObject({
+        code: 'X_TRANSPORT_PROTOCOL',
+      });
+    } finally {
+      await transport.close();
+      await client.close();
+    }
+  });
+
+  test.each([
+    ['shop_positions', 'shop.positions'],
+    ['channel_positions', 'channel_positions'],
+  ])('the suggested retained name avoids presence %s', (presence, retained) => {
+    const error = caught(() =>
+      selectTransport({
+        NATS_URL: URL,
+        NATS_KV_BUCKET: presence,
+        NATS_RETAINED_KV_BUCKET: retained,
+      }),
+    );
+    expect(isUltimateError(error)).toBe(true);
+    if (!isUltimateError(error)) return expect.unreachable('expected a coded refusal');
+    const candidate = /NATS_RETAINED_KV_BUCKET=([a-zA-Z0-9_-]+)/.exec(error.fix)?.[1];
+    expect(candidate).toBeDefined();
+    expect(candidate).not.toBe(presence);
+    expect(() =>
+      selectTransport({
+        NATS_URL: URL,
+        NATS_KV_BUCKET: presence,
+        NATS_RETAINED_KV_BUCKET: candidate,
+      }),
+    ).not.toThrow();
+  });
+
   test('an invalid or equal companion is refused before connecting', () => {
     const broker = new FakeNatsBroker();
     for (const retained of ['bad.name', 'shop']) {

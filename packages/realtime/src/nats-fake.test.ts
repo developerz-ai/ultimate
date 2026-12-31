@@ -192,6 +192,27 @@ describe('streams', () => {
     expect((await direct()).status).toBe(404);
   });
 
+  test('raising max_age cannot resurrect an expired message without an intervening read', async () => {
+    const clock = frozenClock(0);
+    const broker = new FakeNatsBroker({ clock });
+    const client = broker.client();
+    await bucket(client, { max_age: 60_000_000_000 });
+    await put(client, 'expired', 'gone', new Map([['Nats-TTL', '90']]));
+    clock.advance(61_000);
+    await client.request(
+      `$JS.API.STREAM.UPDATE.${STREAM}`,
+      bytes(
+        JSON.stringify({
+          ...broker.streamConfig(STREAM),
+          max_age: 90_000_000_000,
+        }),
+      ),
+    );
+    clock.advance(9_000);
+    expect((await get(client, 'expired')).status).toBe(404);
+    expect(await lastOf(client, '*', { until: (m) => m.status !== 0 })).toEqual([]);
+  });
+
   test('the same name over different subjects is refused, as a real server refuses it', async () => {
     const broker = new FakeNatsBroker();
     const client = broker.client();

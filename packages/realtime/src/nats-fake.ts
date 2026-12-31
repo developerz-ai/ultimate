@@ -46,6 +46,7 @@ export interface FakeNatsOptions {
 }
 
 interface StoredMessage {
+  readonly stream: string;
   readonly subject: string;
   readonly payload: Uint8Array;
   /** The write's own headers, keys lowercased — a later read hands `KV-Operation` back from here. */
@@ -396,6 +397,8 @@ export class FakeNatsBroker {
       });
     }
     const maxAge = numberOr(config['max_age'], 0);
+    // An age increase cannot revive messages already expired under the previous config.
+    if (update) this.#current();
     this.#streams.set(name, {
       name,
       config,
@@ -420,6 +423,7 @@ export class FakeNatsBroker {
     this.#seq += 1;
     if (stream.history1) this.#messages = this.#messages.filter((m) => m.subject !== subject);
     this.#messages.push({
+      stream: stream.name,
       subject,
       payload,
       headers: written,
@@ -457,7 +461,7 @@ export class FakeNatsBroker {
   #current(): readonly StoredMessage[] {
     const now = this.#clock.now().getTime();
     this.#messages = this.#messages.filter((stored) => {
-      const age = this.#streamFor(stored.subject)?.maxAgeMs;
+      const age = this.#streams.get(stored.stream)?.maxAgeMs;
       return (
         (stored.expiresAt === undefined || stored.expiresAt > now) &&
         (age === undefined || stored.writtenAt + age > now)

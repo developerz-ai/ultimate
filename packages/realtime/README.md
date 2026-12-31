@@ -1124,9 +1124,14 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `presenceTtlMs` supplies the registry TTL and a creation floor for a new presence bucket. Each
   NATS presence write or live refresh checks the stream's current `max_age` before writing. An
   oversized TTL is refused with `X_TRANSPORT_PROTOCOL`; no existing stream is resized.
+  Pause and drain every writer before changing stream age, then resume writers after the edit.
+  Metadata checks and publishes are not atomic, so concurrent age edits are unsupported.
   Channel positions use `NATS_RETAINED_KV_BUCKET` (direct option `retainedBucket`), defaulting to
   `<NATS_KV_BUCKET>_retained`. Every role reading or advancing positions must agree on the same
   effective bucket. Use a distinct override if the default belongs to another app.
+  Retained streams require `retention: limits` and no finite stream-wide cap unless `discard: new`.
+  Reads revalidate this configuration. Keep `NATS_LEGACY_SUBJECTS` on until all position writers
+  use the retained bucket; equal tokens compare as `unknown` while the bridge is on.
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for

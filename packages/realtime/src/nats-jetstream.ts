@@ -39,9 +39,10 @@ export function assertBucket(bucket: string): void {
   assertBucketName(bucket, false);
 }
 
-export function assertBucketName(bucket: string, retained: boolean): void {
+export function assertBucketName(bucket: string, retained: boolean, presence?: string): void {
   if (!BUCKET.test(bucket)) {
-    const suggested = bucket.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const normalized = bucket.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const suggested = normalized === presence ? `${normalized}_retained` : normalized;
     throw new TransportProtocolError({
       transport: 'nats',
       stage: 'bucket',
@@ -212,7 +213,7 @@ function assertPositionRetention(
       transport: 'nats',
       stage: 'retained bucket',
       detail: `stream ${stream} ${reason}`,
-      fix: 'export NATS_RETAINED_KV_BUCKET=channel_positions   # choose an unused bucket and set it on every position reader and writer',
+      fix: `export NATS_RETAINED_KV_BUCKET=${renderFixShellArg(`${stream.slice(3)}_retained`, 'channel_positions_retained')}   # verify this bucket is unused and distinct from presence; set it on every position reader and writer`,
     });
   }
 }

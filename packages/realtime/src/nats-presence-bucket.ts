@@ -1,6 +1,7 @@
-// NATS provisions only the KV buckets each role uses. A reconnect can land on a different cluster,
-// so a lazy assertion is valid only until the client reconnects.
+// NATS provisions only the KV buckets each role uses. Retained reads revalidate configuration:
+// a live stream edit must fail explicitly rather than look like an expired position.
 
+import { renderFixShellArg } from '@ultimat3/core';
 import { POSITION_KEY_PREFIX, POSITION_RETENTION_MS } from './channel-position';
 import { TransportProtocolError } from './errors';
 import type { TransportSet } from './fanout';
@@ -54,41 +55,37 @@ interface NatsBucketOptions extends NatsKvSetOptions {
 export class NatsPresenceBucket {
   readonly shared: TransportSet;
   readonly #presence: BucketAssertion;
-  readonly #retained: BucketAssertion;
 
   constructor(options: NatsBucketOptions) {
     const { bucket, presenceTtlMs } = options;
     assertBucket(bucket);
     const companion = options.retainedBucket ?? `${bucket}_retained`;
-    assertBucketName(companion, true);
+    assertBucketName(companion, true, bucket);
     if (companion === bucket) {
       throw new TransportProtocolError({
         transport: 'nats',
         stage: 'retained bucket',
         detail: `presence and channel positions cannot share bucket ${bucket}`,
-        fix: 'export NATS_RETAINED_KV_BUCKET=channel_positions   # choose a distinct bucket and set it on every position reader and writer',
+        fix: `export NATS_RETAINED_KV_BUCKET=${renderFixShellArg(`${bucket}_retained`, 'channel_positions_retained')}   # verify this bucket is unused; set it on every position reader and writer`,
       });
     }
     this.#presence = new BucketAssertion(
       (client) => ensureKvBucket(client, bucket, presenceTtlMs),
       options.when === 'first-use',
     );
-    this.#retained = new BucketAssertion(
-      (client) => ensureRetainedKvBucket(client, companion, POSITION_RETENTION_MS),
-      true,
-    );
-    const set = (name: string, assertion: BucketAssertion) =>
+    const set = (name: string, retained = false) =>
       new NatsKvSet({
         ...options,
         bucket: name,
         client: async () => {
           const client = await options.client();
-          await assertion.onUse(client);
+          if (retained) await ensureRetainedKvBucket(client, name, POSITION_RETENTION_MS);
+          else await this.#presence.onUse(client);
           return client;
         },
       });
-    const presence = set(bucket, this.#presence);
-    const retained = set(companion, this.#retained);
+    const presence = set(bucket);
+    const retained = set(companion, true);
     const route = (key: string) => (key.startsWith(POSITION_KEY_PREFIX) ? retained : presence);
     this.shared = {
       put: (key, member, value, ttlMs) => route(key).put(key, member, value, ttlMs),
@@ -103,7 +100,6 @@ export class NatsPresenceBucket {
   }
 
   onReconnect(client: NatsClient, failed: (error: unknown) => void): void {
-    this.#retained.onReconnect(client, failed);
     this.#presence.onReconnect(client, failed);
   }
 }

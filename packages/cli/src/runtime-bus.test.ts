@@ -361,7 +361,14 @@ describe('selectBus(), the bus namespace', () => {
           policy: allow('public'),
           events: true,
         });
+        using puts = spyOn(web.transport.shared, 'put');
         const position = await captureChannelPosition(feed, {});
+        expect(puts).toHaveBeenCalledWith(
+          `channel-position:${feed.topic({})}`,
+          'position',
+          position,
+          86_400_000,
+        );
         const entries = await sync.transport.shared.entries(`channel-position:${feed.topic({})}`);
         expect(entries[0]?.value).toBe(position);
         expect(broker.streams).toEqual(['KV_rooms', 'KV_room_positions']);

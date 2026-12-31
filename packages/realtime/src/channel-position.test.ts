@@ -17,6 +17,7 @@ test('independent NATS nodes share initialized positions and subscriber-free pub
   const options = {
     url: 'nats://bus.test:4222',
     bucket: 'positions',
+    legacySubjects: false,
     clock,
     connect: fakeNatsConnect(broker),
   };

@@ -280,7 +280,7 @@ describe('NatsTransport', () => {
       clock.advance(30_000);
       expect(await node.shared.entries('presence.room')).toEqual([]);
       const afterPresence = await comparePosition(node, name, position);
-      expect(afterPresence).toEqual({ verdict: 'unchanged', position });
+      expect(afterPresence).toEqual({ verdict: 'unknown' });
       clock.advance(POSITION_RETENTION_MS - 30_001);
       expect(await capturePosition(node, name)).toBe(position);
       clock.advance(1);
