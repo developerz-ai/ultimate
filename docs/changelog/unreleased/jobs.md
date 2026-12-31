@@ -1,6 +1,6 @@
 ### Highlights
 
-- A job can send thousands of others and go on when the last of them has ended: `await jobBatch('mails', sendInvoice, inputs)` is one line of its body, and it survives a crash.
+- **A job can send thousands of others and go on when the last of them has ended.** `await jobBatch('mails', sendInvoice, inputs)` is one line of its body, and it survives a crash.
 
 ### Added
 

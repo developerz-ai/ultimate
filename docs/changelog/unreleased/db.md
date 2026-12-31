@@ -1,7 +1,6 @@
 ### Highlights
 
-- `aggregateBy(['method', 'status'], { n: { fn: 'count' }, gross: { fn: 'sum', column: 'amount' } })` answers several measures per group in one statement, with `{ bucket }` for a day, a week or a month beside the columns.
-- `andWhereNode({ none: … })` finds the rows with no related row: invoices never paid, people who never signed in.
+- **A report in one statement.** `aggregateBy(['method', 'status'], { n: { fn: 'count' }, gross: { fn: 'sum', column: 'amount' } })` answers several measures per group, with `{ bucket }` for a day, a week or a month beside the columns, and `andWhereNode({ none: … })` finds the rows with no related row: invoices never paid, people who never signed in.
 
 ### Added
 

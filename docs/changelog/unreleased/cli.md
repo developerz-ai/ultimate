@@ -1,7 +1,3 @@
-### Highlights
-
-- **`x stop` finds an `x dev` whose server is still loading**: it used to answer that none runs, and the server then came up. Only the instant before `x dev` takes its lock is left.
-
 ### Added
 
 - A new shipped guard, `hardcoded-secret`: a credential its issuer marks with a prefix (AWS, GitHub, Stripe live, Slack, npm, Anthropic, OpenAI, SendGrid, a private key), written into the code, a workflow or a committed env file. It reports only in an app that is there already and fails a new one; the value is never printed. `"hardcoded-secret": "off"` in `guards/shipped.json` turns it off ([Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading)).
@@ -16,6 +12,7 @@
 
 ### Fixed
 
+- `@ultimat3/cli`: `x stop` finds an `x dev` whose server is still loading. It used to answer that none runs, and the server then came up. Only the instant before `x dev` takes its lock is left.
 - A dependency patched with `bun patch` failed the image build: the Dockerfile `x new` writes dropped the `patches/` files before its install. `x upgrade` adds them to a `docker/Dockerfile` that still has the shipped line.
 - `x deploy` with an image that cannot be found: the fix is the `x build` that makes it, or the `docker login` for the registry its name has, not the same command again.
 - A project folder shared with a container: `x stop` and `x dev` on the host took the container's running `x dev` for a dead one. Both now name the container and print the command that stops it there ([x stop](https://github.com/developerz-ai/ultimate/wiki/CLI-Reference-Project)).

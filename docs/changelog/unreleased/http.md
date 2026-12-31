@@ -1,9 +1,3 @@
-### Highlights
-
-- **A refusal you mean is no longer an error.** Throw `routineRefusal(error)` where your app answers 503 with a delay,
-  because a breaker is open for example: the line is `warn`.
-  [A refusal on purpose](https://github.com/developerz-ai/ultimate/wiki/Actions#a-refusal-on-purpose-routinerefusal)
-
 ### Added
 
 - `@ultimat3/http`: exports `routineRefusal` and `errorLogLevel`. A 503 that carries
