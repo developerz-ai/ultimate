@@ -315,6 +315,25 @@ describe('two navigations at once: a page whose scripts are still loading, and a
     expect(win.assigned).toEqual(['https://app.test/c']);
   });
 
+  test('a tab handed to the browser for what turns out a download gets the rest of its scripts', async () => {
+    const { win, doc, answer } = await onSlowPage({
+      // A route the router does not show: the browser asks for it, and saves what it answers.
+      '/c': () => new Response(null, { status: 204, headers: { 'x-ultimate-location': '/c' } }),
+    });
+    click(win, 'to-c');
+    await settle();
+    expect(win.assigned).toEqual(['https://app.test/c']);
+    await answer();
+    expect(ranOf(doc)).toEqual(AFTER);
+  });
+
+  test('a stopped router places no more of them, and tells no landing', async () => {
+    const { doc, landed, answer } = await onSlowPage({});
+    currentRouter()?.stop();
+    await answer();
+    expect([ranOf(doc), landed]).toEqual([[], []]);
+  });
+
   test('a modal closed while its scripts load places no more of them', async () => {
     const asModal = slowPage();
     asModal.head.append(h('meta', { name: 'ultimate-presentation', content: 'modal' }));

@@ -20,6 +20,7 @@ interface Step {
   readonly if?: string;
   readonly uses?: string;
   readonly run?: string;
+  readonly with?: Readonly<Record<string, unknown>>;
   readonly 'continue-on-error'?: boolean;
   readonly 'timeout-minutes'?: number;
 }
@@ -112,6 +113,14 @@ describe('unit · the audit stays non-gating, and its failure is what files the 
     expect(badge?.if).toBe("steps.audit.outcome == 'failure'");
     expect(badge?.run).toBe('exit 1');
   });
+});
+
+// The event's commit stamps the version before the release the first step waited for, which npm serves
+// by then: an alarm about a release that went well.
+test('unit · the tree audited is the branch after the wait, never the event`s commit', () => {
+  const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  expect(steps.indexOf(checkout as Step)).toBeGreaterThan(0);
+  expect(checkout?.with?.['ref']).toBe(['$', '{{ github.ref }}'].join(''));
 });
 
 describe('unit · the issue step provisions the label before its first gh issue call', () => {

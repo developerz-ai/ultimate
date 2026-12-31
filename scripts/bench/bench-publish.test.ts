@@ -33,12 +33,11 @@ const git = Bun.which('git') ?? 'git';
 async function publish(over: {
   readonly figures?: string;
   readonly plant?: (artifact: string) => Promise<unknown>;
-  readonly pages?: string;
   readonly open?: string;
 }) {
   const dir = await trees.make('bench-publish-');
   const [repo, artifact] = [join(dir, 'repo'), join(dir, 'temp/bench-results')];
-  const { figures = 'new', plant, pages = 'success', open = '' } = over;
+  const { figures = 'new', plant, open = '' } = over;
   for (const file of files) await Bun.write(join(repo, file), 'old\n');
   await Bun.write(join(repo, 'README.md'), 'old\n');
   await Bun.write(join(repo, 'hook'), '');
@@ -51,7 +50,6 @@ async function publish(over: {
     OPEN: open,
     RUNNER_TEMP: join(dir, 'temp'),
     PUBLISHED: published,
-    PAGES: pages,
     GH_TOKEN: 'token-of-the-job',
     GITHUB_REPOSITORY: 'o/r',
     GITHUB_RUN_ID: '7',
@@ -105,20 +103,13 @@ describe.skipIf(process.platform === 'win32')('unit · bench.yml · publish', ()
     expect(answer.asked).toContain('workflow run ci.yml --ref bench/re-measured');
     expect(answer.asked).toContain('pr create --head bench/re-measured');
     expect(answer.asked).toContain('https://github.test/o/r/actions/runs/7');
-    expect(answer.asked).toContain('A green `verify` is all it needs.');
+    expect(answer.asked).toContain('A green `verify` is all it needs;');
   });
 
   test('one already open is rewritten, never doubled', async () => {
     const { asked } = await publish({ open: '12' });
     expect(asked).toContain('pr edit 12 --body');
     expect(asked).not.toContain('pr create');
-  });
-
-  test('a page that could not be written is published with the rest, and the text says so', async () => {
-    const { committed, asked } = await publish({ pages: 'failure' });
-    expect(committed).toHaveLength(files.length);
-    expect(asked).toContain('**One page could not be updated**');
-    expect(asked).not.toContain('is all it needs');
   });
 
   test('git configuration, a hook and any other file in the artifact stay where they were unpacked', async () => {

@@ -56,9 +56,13 @@ const site = async () => {
   const target = (name: string): ScrapeTarget =>
     targets.get(name) ?? expect.unreachable(`${name} was never taken`);
   const openers = new Map<string, string>();
-  const told = async (name: string, over?: Partial<CdpPageLike>): Promise<void> => {
+  const told = async (
+    name: string,
+    over?: Partial<CdpPageLike>,
+    from = openers.get(name) ?? 'T1',
+  ): Promise<void> => {
     const popup = await page(name, over);
-    fakes.get(openers.get(name) ?? 'T1')?.emitPage('popup', popup);
+    fakes.get(from)?.emitPage('popup', popup);
     await turn();
   };
   const popup = async (from: string, timeoutMs: number, signal?: AbortSignal): Promise<string> => {
@@ -240,6 +244,21 @@ describe('unit · a tab answers the trigger that opened it, in the order they op
     stop.abort(new Error('stopped'));
     expect(await waiting).toContain('stopped');
     expect(await popup('T1', SHORT)).toBe('none');
+  });
+
+  test('one the browser tells of while its opener is still being asked for is one tab', async () => {
+    const { play, told } = await site();
+    const named = Promise.withResolvers<void>();
+    const session = {
+      send: () => named.promise.then(() => ({ targetInfo: { targetId: 'A' } })),
+      detach: () => Promise.resolve(),
+    };
+    await play('click T1; open A in T1');
+    await told('A', { createCDPSession: async () => session });
+    await told('B', {}, 'A');
+    await play('open B in A; file f in B');
+    named.resolve();
+    await play('T1 popup() = A; A popup() = B; B download() = f');
   });
 
   test('a page that names no tab answers by when it was told', async () => {

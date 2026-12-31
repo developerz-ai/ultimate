@@ -158,31 +158,25 @@ describe.skipIf(!hasPostgres)('live · postgres · a none hop', () => {
     ]);
   });
 
-  test('a filtered write takes it, and only this tenant’s rows move', async () => {
-    for (const db of [memory, postgres]) {
-      const chain = () => db.invoices.andWhereNode({ none: unpaid, where: [] });
-      expect(await inOrg(ORG, () => chain().updateAll({ label: 'due' }))).toBe(2);
-      const theirs = await inOrg(OTHER, () => db.invoices.orderBy('id').limit(5).all());
-      expect(theirs.map((row) => row.label)).toEqual(['theirs']);
-      expect(await inOrg(ORG, () => chain().deleteAll())).toBe(2);
-      expect(await inOrg(ORG, () => db.invoices.count())).toBe(2);
-      await inOrg(ORG, () =>
-        db.invoices.insertAll([INVOICES[2], INVOICES[3]].flatMap((row) => row ?? [])),
-      );
-    }
+  test('a list with nobody in it finds nobody, so a read answers every row', async () => {
+    const nobody = { none: unpaid, where: [{ column: 'status', op: 'in', value: [] }] } as const;
+    await labels(nobody, ['paid', 'refused', 'deleted payment', 'never']);
   });
 
-  test('a write whose hop can find no row is refused: it would reach every one', async () => {
+  test('a filtered write is refused, a hop into another tenant’s rows included', async () => {
     for (const db of [memory, postgres]) {
-      const blind = () =>
-        db.invoices
-          .andWhereNode({ none: unpaid, where: [{ column: 'id', op: 'eq', value: 'me' }] })
-          .deleteAll();
-      const code = await inOrg(ORG, blind).then(
-        () => 'written',
-        (error: unknown) => (isUltimateError(error) ? error.code : String(error)),
-      );
-      expect(code).toBe('X_WRITE_UNFILTERED');
+      for (const where of [[], [{ column: 'orgId', op: 'in', value: [OTHER] }]]) {
+        const chain = () => db.invoices.andWhereNode({ none: unpaid, where } as InvoiceNode);
+        for (const write of [() => chain().deleteAll(), () => chain().updateAll({ label: 'x' })]) {
+          const code = await inOrg(ORG, async () => await write()).then(
+            () => 'written',
+            (error: unknown) => (isUltimateError(error) ? error.code : String(error)),
+          );
+          expect(code).toBe('X_WRITE_UNFILTERED');
+        }
+      }
+      expect(await inOrg(ORG, () => db.invoices.where({ label: 'x' }).count())).toBe(0);
+      expect(await inOrg(ORG, () => db.invoices.count())).toBe(4);
     }
   });
 

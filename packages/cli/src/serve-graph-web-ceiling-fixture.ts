@@ -390,8 +390,8 @@
  * for `validateArgs`, and `mcp/src/result-json.ts` separates preview serialization failures
  * from execution failures. Both are web-only.
  * Raised 1978 to 1979, measured 1979 (#2196): the action preflight module on `MIGRATE_CEILING`.
- * raised 1979 → 2020, measured 2020 (2026-12-31, the 33.5.0 sweep): the thirty-seven on
+ * raised 1979 → 2019, measured 2019 (2026-12-31, the 33.5.0 sweep): the thirty-six on
  * `SERVING_ROLE_CEILING`, a remote MCP server of either revision (`mcp/src/remote-era.ts`,
  * `mcp/src/remote-headers.ts`, `mcp/src/remote-list.ts`) and `pwa/src/own-icons.ts`, the icons an app drew.
  */
-export const WEB_ROLE_CEILING = 2020;
+export const WEB_ROLE_CEILING = 2019;

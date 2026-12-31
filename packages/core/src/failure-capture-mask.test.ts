@@ -74,18 +74,19 @@ test.each([765432, '765432'])('a scalar rewritten to REDACTED lists replay paths
   });
 });
 
-test('rendered dates use their field paths and list replay masks', () => {
+test('rendered dates and bytes use their field paths and list replay masks', () => {
   redactValues([
     {
-      pattern: /^2041-02-03T04:05:06\.000Z$/g,
+      pattern: /^(?:2041-02-03T04:05:06\.000Z|\[41 bytes\])$/g,
       replace: REDACTED,
-      when: (_text, path) => path.length === 1 && path[0] === 'capturedDate',
+      when: (_text, path) => path.length === 1 && String(path[0]).startsWith('captured'),
     },
   ]);
   const date = new Date('2041-02-03T04:05:06Z');
-  expect(captureValue({ capturedDate: date, keptDate: date })).toEqual({
-    value: { capturedDate: REDACTED, keptDate: date.toISOString() },
-    masked: ['capturedDate'],
+  const capturedBytes = new Uint8Array(41);
+  expect(captureValue({ capturedDate: date, keptDate: date, capturedBytes })).toEqual({
+    value: { capturedDate: REDACTED, keptDate: date.toISOString(), capturedBytes: REDACTED },
+    masked: ['capturedDate', 'capturedBytes'],
   });
 });
 

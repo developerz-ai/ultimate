@@ -10,9 +10,9 @@ import type { Secret } from '@ultimat3/core';
 import { renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat3/core';
 import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
-import { beforeCut } from './rings';
-import type { Written } from './secret-spellings';
-import { stretchesOf, writtenForms } from './secret-spellings';
+import { cutAt } from './rings';
+import type { Needle } from './secret-spellings';
+import { needlesOf, stretchesOf } from './secret-spellings';
 
 export interface ScrapeSecrets {
   readonly names: readonly string[];
@@ -119,55 +119,38 @@ export const MIN_REDACTABLE_LENGTH = 4;
  * secret that contains another one, or begins inside it, does not leave its tail behind.
  */
 export function redactSecrets(text: string, secrets: ScrapeSecrets | undefined): string {
-  return replaced(text, formsIn(secrets));
+  return redactorOf(secrets)?.(text) ?? text;
 }
 
 /** `redactSecrets` for many texts of one bag, or nothing when that bag has no value to redact. */
-export function redactorOf(secrets: ScrapeSecrets): ((text: string) => string) | undefined {
-  const forms = formsIn(secrets);
-  return forms.length === 0 ? undefined : (text) => replaced(text, forms);
-}
-
-/** What was worked out for each value of a bag: a ring is two hundred texts, a value one. */
-const known = new WeakMap<ScrapeSecrets, Map<string, readonly Written[]>>();
-
-/** Every form of every value in the bag. */
-function formsIn(secrets: ScrapeSecrets | undefined): readonly Written[] {
-  if (secrets === undefined) return [];
-  const forms = known.get(secrets) ?? new Map<string, readonly Written[]>();
-  known.set(secrets, forms);
+export function redactorOf(
+  secrets: ScrapeSecrets | undefined,
+): ((text: string) => string) | undefined {
+  if (secrets === undefined) return undefined;
   const values = secrets.names.map((name) => revealSecret(secrets.get(name)));
-  return [...new Set([...values, ...(concealed.get(secrets) ?? [])])].flatMap((value) => {
-    if (value.length < MIN_REDACTABLE_LENGTH) return [];
-    const found = forms.get(value) ?? writtenForms(value, MIN_REDACTABLE_LENGTH);
-    forms.set(value, found);
-    return found;
-  });
+  const needles = [...new Set([...values, ...(concealed.get(secrets) ?? [])])]
+    .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
+    .flatMap((value) => needlesOf(value, MIN_REDACTABLE_LENGTH));
+  return needles.length === 0 ? undefined : (text) => replaced(text, needles);
 }
 
 /**
  * `text` with one placeholder for each stretch the values cover, those that overlap taken as one.
  * All are found before any is replaced: replaced one after another, the first hid the rest of a
- * longer one. `cut`: the text was held to a cap, so the beginning of one at its end counts.
+ * longer one. A text held to its cap may have been cut THROUGH a value, and what is left of it is no
+ * whole value to look for: so the beginning of one, at the cut, goes as well.
  */
-function replaced(text: string, forms: readonly Written[], cut = false): string {
+function replaced(text: string, needles: readonly Needle[]): string {
+  const cut = cutAt(text);
+  const kept = cut === undefined ? text : text.slice(0, cut);
+  const stretches = [...stretchesOf(kept, needles, cut !== undefined)];
   let out = '';
   let done = 0;
-  for (const { from, to } of [...stretchesOf(text, forms, cut)].sort((a, b) => a.from - b.from)) {
+  for (const { from, to } of stretches.sort((a, b) => a.from - b.from)) {
     if (from >= done) out += text.slice(done, from) + SECRET_PLACEHOLDER;
     done = Math.max(done, to);
   }
   return out + text.slice(done);
-}
-
-/**
- * A ring entry's text. One held to its cap may have been cut THROUGH a value, and what is left of
- * it is no whole value to look for: so the beginning of one, at the cut, goes as well.
- */
-function safeEntry(text: string, secrets: ScrapeSecrets | undefined): string {
-  const forms = formsIn(secrets);
-  const cut = beforeCut(text);
-  return cut === undefined ? replaced(text, forms) : `${replaced(cut, forms, true)}…`;
 }
 
 /**
@@ -176,49 +159,48 @@ function safeEntry(text: string, secrets: ScrapeSecrets | undefined): string {
  * happened yet cannot redact a line already recorded — so the pass belongs where the entries are
  * read, which is also the one place every driver shares.
  *
- * Each returns the entry UNCHANGED when nothing matched, so a run with no secrets declared pays
- * one comparison per entry and allocates nothing.
+ * Each returns the entry UNCHANGED when nothing matched, and the very list when a run has nothing
+ * to redact.
  */
+const redacted = <T>(
+  entries: readonly T[],
+  secrets: ScrapeSecrets | undefined,
+  ...fields: readonly (keyof T)[]
+): readonly T[] => {
+  const clean = redactorOf(secrets);
+  if (clean === undefined) return entries;
+  return entries.map((entry) => {
+    const safe = fields.flatMap((field) => {
+      const text = entry[field];
+      const next = typeof text === 'string' ? clean(text) : text;
+      return next === text ? [] : [[field, next]];
+    });
+    return safe.length === 0 ? entry : { ...entry, ...Object.fromEntries(safe) };
+  });
+};
+
 export const safeConsole = (
   lines: readonly ConsoleLine[],
   secrets: ScrapeSecrets | undefined,
-): readonly ConsoleLine[] =>
-  lines.map((line) => {
-    const text = safeEntry(line.text, secrets);
-    return text === line.text ? line : { ...line, text };
-  });
+): readonly ConsoleLine[] => redacted(lines, secrets, 'text');
 
 /** A password pasted into a query string is the case name-based redaction cannot see at all. */
 export const safeNetwork = (
   entries: readonly NetworkEntry[],
   secrets: ScrapeSecrets | undefined,
-): readonly NetworkEntry[] =>
-  entries.map((entry) => {
-    const url = safeEntry(entry.url, secrets);
-    return url === entry.url ? entry : { ...entry, url };
-  });
+): readonly NetworkEntry[] => redacted(entries, secrets, 'url');
 
 /** The stack too: a framework that prints the argument it threw on puts the value in both. */
 export const safePageErrors = (
   errors: readonly PageError[],
   secrets: ScrapeSecrets | undefined,
-): readonly PageError[] =>
-  errors.map((error) => {
-    const message = safeEntry(error.message, secrets);
-    const stack = error.stack === undefined ? undefined : safeEntry(error.stack, secrets);
-    if (message === error.message && stack === error.stack) return error;
-    return { ...error, message, ...(stack === undefined ? {} : { stack }) };
-  });
+): readonly PageError[] => redacted(errors, secrets, 'message', 'stack');
 
 /** A site that quotes the credential back at its visitor does it in an alert as well. */
 export const safeDialogs = (
   dialogs: readonly PageDialog[],
   secrets: ScrapeSecrets | undefined,
-): readonly PageDialog[] =>
-  dialogs.map((dialog) => {
-    const message = safeEntry(dialog.message, secrets);
-    return message === dialog.message ? dialog : { ...dialog, message };
-  });
+): readonly PageDialog[] => redacted(dialogs, secrets, 'message');
 
 /** Where an `<input` tag opens. Its end is found by `inputTagEnd`, never by `[^>]*>`. */
 const INPUT_OPEN = /<input\b/gi;

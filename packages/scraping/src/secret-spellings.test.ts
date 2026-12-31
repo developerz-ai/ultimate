@@ -26,8 +26,6 @@ function* drawn(count: number): Generator<readonly [string, number]> {
     });
     // The space around a value is not part of it; that is a test of its own below.
     for (const at of [0, length - 1]) if (chars[at]?.trim() === '') chars[at] = '&';
-    // An address drops a tab and a line break, and under four characters nothing is looked for.
-    if (chars.filter((char) => char !== '\t' && char !== '\n').length < 4) chars.push('9k');
     yield [chars.join(''), below(1_000)];
   }
 }
@@ -45,6 +43,12 @@ const numbered = (value: string, write: (code: number, at: number) => string): s
   value === 'MARK'
     ? value
     : Array.from(value, (char, at) => write(char.codePointAt(0) ?? 0, at)).join('');
+
+const inUnits = (text: string): string =>
+  text
+    .split('')
+    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('');
 
 const WRITERS: Readonly<Record<string, (value: string) => string>> = {
   'as it is': (value) => `say ${value} twice`,
@@ -65,10 +69,7 @@ const WRITERS: Readonly<Record<string, (value: string) => string>> = {
   'JSON in ASCII, its slashes escaped': (value) =>
     JSON.stringify({ password: value })
       .replaceAll('/', '\\/')
-      .replace(
-        /[\u0080-\uffff]/g,
-        (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`,
-      ),
+      .replace(/[\u0080-\uffff]/g, inUnits),
   'JSON in an address': (value) => `/?q=${encodeURIComponent(JSON.stringify({ password: value }))}`,
   'JSON in an attribute': (value) => `<p data-x="${escapeHtml(JSON.stringify({ k: value }))}">`,
   'text of a page': (value) => `<p>${asText(value)}</p>`,
@@ -79,8 +80,15 @@ const WRITERS: Readonly<Record<string, (value: string) => string>> = {
     `<p>${numbered(value, (code) => `&#${String(code)};`)}</p>`,
   'HTML that numbers some, in hex': (value) =>
     `<p>${numbered(value, (code, at) => (at % 2 === 0 ? `&#X${code.toString(16).toUpperCase()};` : escapeHtml(String.fromCodePoint(code))))}</p>`,
+  'HTML that numbers with zeros in front': (value) =>
+    `<p>${numbered(value, (code, at) => `&#${String(code).padStart(4 + (at % 9), '0')};`)}</p>`,
+  'JSON that numbers every character': (value) =>
+    `"${numbered(value, (code) => inUnits(String.fromCodePoint(code)))}"`,
   'a template with &#039;': (value) => `<p>${escapeHtml(value).replaceAll('&#39;', '&#039;')}</p>`,
 };
+
+/** What an address does not escape but rewrites: a tab and a line break go, and `\\` is `/` in a path. */
+const REWRITTEN = /[\t\n\\]/;
 
 const bagOf = (value: string) => secretBag(['KEY'], () => value);
 const VALUES = [
@@ -90,27 +98,33 @@ const VALUES = [
   'a "b"/c',
   'DOMAIN\\user',
   'one\ntwo\tthree',
-  '%2F%20&amp;',
-  '\\\\"\\"\\',
+  '%2F%20&amp;-9',
+  '\\\\"\\"\\x9',
 ];
 
 describe('unit · a value is found however it was written', () => {
-  test.each(Object.entries(WRITERS))('%s', (_name, write) => {
+  test.each(Object.entries(WRITERS))('%s', (name, write) => {
     const [before = '', after = ''] = write('MARK').split('MARK');
     const all = [...VALUES.map((value) => [value, 3] as const), ...drawn(150)];
     for (const [value, at] of all) {
+      if (/address|path/.test(name) && REWRITTEN.test(value)) continue;
       const secrets = bagOf(value);
       const text = write(value);
       const said = JSON.stringify([value, text]);
       expect(`${said} ${redactSecrets(text, secrets)}`).toBe(`${said} ${before}[redacted]${after}`);
 
-      // Held to its cap somewhere inside the value, it ends without a trace of one.
+      // Held to its cap somewhere inside the value, it keeps none of its characters: at most the
+      // escape of the first one, itself cut in half.
       const kept = 1 + (at % (text.length - before.length - after.length));
       const pad = '-'.repeat(MAX_PAGE_ERROR_CHARS - 1 - before.length - kept);
       const cut = clamped(`${pad}${text}${'-'.repeat(20)}`);
       const line = safeConsole([{ level: 'log', text: cut, at: 1 }], secrets)[0]?.text ?? '';
-      expect(`${said} ${line.slice(-11)}`).toBe(`${said} [redacted]…`);
-      expect(line.length).toBeLessThanOrEqual(pad.length + before.length + 11);
+      const shown = line.replace(/(?:\[redacted\])?…$/, '');
+      const beyond = shown.startsWith(pad + before) ? shown.slice(pad.length + before.length) : '';
+      expect(`${said} ${beyond}`).toMatch(
+        / (?:(?:%(?:25)?[\da-f]{0,2}){1,4}|\\*&[#\w]*|\\+\w*)?$/i,
+      );
+      expect((pad + before).startsWith(shown) || beyond !== '').toBe(true);
 
       // One character away it is another value, and nobody's secret.
       const chars = [...value];

@@ -20,7 +20,7 @@
 import type { Logger, SleepClock } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import { authFailed, promptUnanswered, scrapeSessionExpired } from './error-throws';
-import type { ScrapePage } from './page';
+import type { RunPage, ScrapePage } from './page';
 import { asRunPage } from './page-over-target';
 import type { ScrapeSecrets } from './secrets';
 import {
@@ -66,7 +66,7 @@ export interface AuthContext<I> {
   readonly input: I;
   /** The job run logging in — the id the run's events, steps and prompts are keyed by. */
   readonly runId: string;
-  readonly page: Required<ScrapePage>;
+  readonly page: ScrapePage;
   /**
    * The declared secrets, boxed. A login body needs the credential it is about to type, and
    * without this field there was no way to reach one — the README's own first example could not
@@ -82,13 +82,13 @@ export interface ScrapeAuth<I> {
    * Drives the browser through the login. Runs ONLY when there is no valid session — never on
    * every run, and never as a retry of a refused credential.
    */
-  login(context: AuthContext<I>): Promise<void>;
+  login(context: AuthContext<I> & RunPage): Promise<void>;
   /**
    * The cheap probe: is the restored session still good? Site knowledge, so the author declares
    * it and the framework decides what to do with the answer. Omitted means a restored session is
    * trusted until something else fails.
    */
-  validate?(context: AuthContext<I>): Promise<boolean>;
+  validate?(context: AuthContext<I> & RunPage): Promise<boolean>;
   /** Where sessions live. Omitted means no reuse at all — every run logs in. */
   readonly store?: ScrapeSessionStore | undefined;
   /**
@@ -300,10 +300,10 @@ export interface EnsureAuthInput<I> extends AuthPlanInput<I> {
 export async function ensureAuthenticated<I>(args: EnsureAuthInput<I>): Promise<boolean> {
   const auth = args.auth;
   if (auth === undefined) return false;
-  const context: AuthContext<I> = {
+  const context: AuthContext<I> & RunPage = {
     input: args.input,
     runId: args.runId,
-    page: asRunPage(args.page),
+    page: asRunPage(args.page, 'session'),
     secrets: args.secrets,
     prompt: args.prompt,
   };

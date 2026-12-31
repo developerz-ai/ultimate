@@ -91,6 +91,8 @@ describe('generateWebManifest', () => {
   test.each([
     ['/deck', '/deck/../admin'],
     ['/', '//elsewhere.test/'],
+    ['/', 'http://x.invalid/deck'],
+    ['http://x.invalid/', '/deck'],
   ])('and scope %s does not hold %s, whatever it begins with', (scope, startUrl) => {
     expect(() => generateWebManifest({ ...base, scope, startUrl })).toThrow(
       PwaManifestInvalidError,

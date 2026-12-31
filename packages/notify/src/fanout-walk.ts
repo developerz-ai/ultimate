@@ -23,11 +23,6 @@ export interface Walk<Params> {
   readonly ctx: Ctx;
   /** The org this run's rows are kept for (`tenant-key.ts`); absent for `tenant: 'none'`. */
   readonly tenant: string | undefined;
-  /**
-   * 33.4 or older began this run, and an attempt of it may have reached a provider under a key of that
-   * release: every later one keeps to it (`dedupeKey`), where no org is named.
-   */
-  readonly begunBefore: boolean;
   /** The job run's id, which every retry of it keeps — what names this run's digest appends. */
   readonly runId: string;
   readonly step: StepApi;

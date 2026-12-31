@@ -113,20 +113,15 @@ console.log(kept.pid)`,
   );
 
   // Root's in a container over the folder, 0644: opened with no lock, two had one database open.
-  test.skipIf(process.getuid?.() === 0)(
-    'lock files only their owner may write are the same lock',
-    async () => {
-      const dir = dataDir();
-      const first = await holdDataDir(dir);
-      for (const suffix of ['.lock', '.next']) chmodSync(`${dir}${suffix}`, 0o444);
-      expect((await refusalOf(holdDataDir(dir, undefined, 0))).code).toBe('X_DB_LOCK_TIMEOUT');
-      expect(await dataDirWanted(dir)).toBe(false);
-      first.release();
-      const second = await holdDataDir(dir, undefined, 0);
-      expect((await refusalOf(holdDataDir(dir, undefined, 0))).code).toBe('X_DB_LOCK_TIMEOUT');
-      second.release();
-    },
-  );
+  test.skipIf(process.getuid?.() === 0)('a lock this user may not write is refused', async () => {
+    const dir = dataDir();
+    const first = await holdDataDir(dir);
+    chmodSync(`${dir}.lock`, 0o444);
+    const refused = await refusalOf(holdDataDir(dir, undefined, 0));
+    expect(refused.code).toBe('X_DEV_STATE_UNWRITABLE');
+    expect(refused.fix).toStartWith(`ls -ld ${dir}.lock   # make it writable by this user`);
+    first.release();
+  });
 
   test('a holder sees a waiter, and only while one waits', async () => {
     const dir = dataDir();

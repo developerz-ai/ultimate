@@ -27,8 +27,8 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     why: 'why: the app calls it with a tree; it takes a `PredicateTree`, which is every `PredicateNode` and one with a `none` in it. `PredicateNode` itself is what it was',
   },
   '@ultimat3/entity#ReadAggregates.aggregate': {
-    code: '76e0fc61',
-    why: "why: the app calls it with measures; it takes a `MeasureInput`, which is every `ChainMeasure` and 'countDistinct', and answers each of 33.4 with the type it did. `MeasureFn` itself is what it was",
+    code: '1e23cec3',
+    why: "why: the app calls it with measures; the form of 33.4 stands word for word, first, so each of its measures answers with the type it did; one more takes a `MeasureInput`, 'countDistinct' among them. `MeasureFn` itself is what it was",
   },
   '@ultimat3/realtime/server#GrantBook': {
     code: 'ddc2eaccfaa3242f',
@@ -46,17 +46,21 @@ export const WIDENED: Readonly<Record<string, Widened>> = Object.freeze({
     code: '5b4c77611516bfe2',
     why: 'why: what it answers is the `ScrapePage` it answered, with every optional member there; a caller that names the type still compiles',
   },
-  '@ultimat3/scraping#ScrapeRunArgs.page': {
-    code: '132a76c7',
-    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
+  '@ultimat3/scraping#ScrapeDefinition.run': {
+    code: '5a840f27',
+    why: 'why: the app writes it and the framework calls it: its page has the four members that are optional on a `ScrapePage`, and a function that takes the `ScrapeRunArgs` of 33.4, which is what it was, still assigns',
   },
-  '@ultimat3/scraping#AuthContext.page': {
-    code: '132a76c7',
-    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
+  '@ultimat3/scraping#ScrapeAuth.login': {
+    code: 'c519eb00',
+    why: 'why: the app writes it and the framework calls it: its page has the four members that are optional on a `ScrapePage`, and a function that takes the `AuthContext` of 33.4, which is what it was, still assigns',
   },
-  '@ultimat3/scraping#RecoveryAttempt.page': {
-    code: '132a76c7',
-    why: 'why: the framework builds it and the app reads it: `page` is still a `ScrapePage`, with the four members that are optional there said to be there. Only code that builds one with a page of its own type has to say so',
+  '@ultimat3/scraping#ScrapeAuth.validate': {
+    code: '?c5bfa4a8',
+    why: 'why: the app writes it and the framework calls it: its page has the four members that are optional on a `ScrapePage`, and a function that takes the `AuthContext` of 33.4, which is what it was, still assigns',
+  },
+  '@ultimat3/scraping#RecoveryHook': {
+    code: '86bad6c7550be85e',
+    why: 'why: the app writes it and the framework calls it: its page has the four members that are optional on a `ScrapePage`, and a function that takes the `RecoveryAttempt` of 33.4, which is what it was, still assigns',
   },
   '@ultimat3/scraping/cdp#FoundChromeOptions': {
     code: '1613d94df29dbf06',

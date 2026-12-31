@@ -33,23 +33,20 @@ export function contentRefusal(error: McpRemoteRefusedError, method: string): bo
   );
 }
 
-/**
- * `HeaderMismatch`: a modern server, saying the request's headers are not the ones it owes. As a 400
- * only, which says nothing ran: the call is sent again on it, and in a 200 the number is the tool's.
- */
+/** `HeaderMismatch`: a modern server, saying the request's headers are not the ones it owes. */
 export const headersRefused = (error: McpRemoteRefusedError): boolean =>
-  error.meta?.['status'] === 400 && error.meta?.['rpcCode'] === HEADER_MISMATCH;
+  error.meta?.['rpcCode'] === HEADER_MISMATCH;
 
 /**
  * The code a 400's body states, where it says more than the status — `-32020` to `-32099`, the range
  * the specification keeps for a modern server's own errors, which the revision asks a client to read
  * before it takes a 400 for a legacy server; and `-32602`, which may be about the call alone
- * (`contentRefusal`). Any other body says nothing, and the status stands: one that names another
- * request's `id` too. None, or `null`, is JSON-RPC's "it could not be read", and is this request's.
+ * (`contentRefusal`). Any other body says nothing, and the status stands. The `id` is not read: a
+ * common server SDK answers its 400s under a fixed one of its own.
  */
-export function statedErrorCode(body: unknown, id: unknown): number | undefined {
-  if (!isJsonObject(body) || (body['id'] ?? id) !== id) return undefined;
-  const code = isJsonObject(body['error']) ? body['error']['code'] : undefined;
+export function statedErrorCode(body: unknown): number | undefined {
+  const error = isJsonObject(body) ? body['error'] : undefined;
+  const code = isJsonObject(error) ? error['code'] : undefined;
   if (typeof code !== 'number') return undefined;
   return code === INVALID_PARAMS || (code <= -32_020 && code >= -32_099) ? code : undefined;
 }

@@ -81,6 +81,7 @@
 - `@ultimat3/policy`: a scope that compares a JSON column to an object with a missing value in it,
   `{ org: actor?.orgId }`, asked for `{}` and showed the rows that hold that. It shows no row now
   ([Policies](https://github.com/developerz-ai/ultimate/wiki/Policies-And-Authz#scope--a-policys-database-filter)).
-- Wiki: how to give an account back that somebody else got into. The order the page used to give let them stay:
-  close it first, open it last. An admin who disables the account meanwhile is not overruled
+- Wiki: the recipe for closing and reopening an account somebody else got into is gone, because its order let them
+  stay. The page says what the framework gives, `disableUser` first and what to end while the account is closed,
+  and that proving whose it is belongs to your app
   ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#giving-an-account-back)).

@@ -1,12 +1,13 @@
 // The fake `Bun.redis` the redis test files drive, and the wire readers they assert with. It holds
 // values and sorted sets as state, because those are plain commands; it never interprets Lua, and
-// every claim about what a script DOES lives in `redis.live.test.ts`. Not exported from
+// every claim about what a script DOES lives in a `*.live.test.ts`. Not exported from
 // `index.ts` — a test double shaped around this package's own assertions, not public API.
 
 import { CacheDriverUnavailableError } from './errors';
 import type { RedisLike, RedisTierOptions } from './redis';
 import { redisTier } from './redis';
 import { REDIS_TAG_LEASE_SCRIPT } from './redis-buckets';
+import { REDIS_BUST_SCRIPT } from './redis-fence';
 import type { CacheTier } from './tiers';
 
 export interface FakeRedis extends RedisLike {
@@ -181,6 +182,11 @@ export function fakeRedis(): FakeRedis {
         case 'ZCARD':
           return Promise.resolve(zsets.get(key)?.size ?? 0);
         case 'EVAL':
+          // A bust's stamps are what every fence test reads; `redis-overtaken.live.test.ts` runs the script.
+          if (args[0] === REDIS_BUST_SCRIPT) {
+            for (const moved of keysOf([command, ...args])) values.set(moved, String(args.at(-2)));
+            return Promise.resolve(1);
+          }
           // Nothing reads the lease script's reply, so a constant here asserts nothing about it.
           // Any other script is a claim this fake cannot check — refused, loudly, with a code.
           if (args[0] === REDIS_TAG_LEASE_SCRIPT) return Promise.resolve(1);

@@ -83,15 +83,15 @@ describe('redactValues · registration screen', () => {
 });
 
 describe('redactValues · the sinks', () => {
-  test('rendered dates in fields and error metadata retain their selector paths', () => {
+  test('rendered dates and bytes in fields and error metadata retain their selector paths', () => {
     const lines: string[] = [];
     const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
     redactValues([
       {
-        pattern: /^2040-02-03T04:05:06\.000Z$/g,
+        pattern: /^(?:2040-02-03T04:05:06\.000Z|\[40 bytes\])$/g,
         replace: '[date]',
         when: (_text, path) =>
-          (path.length === 1 && path[0] === 'rvdate') ||
+          (path.length === 1 && (path[0] === 'rvdate' || path[0] === 'rvbytes')) ||
           (path.length === 4 &&
             path[0] === 'rvdateError' &&
             path[1] === 'meta' &&
@@ -103,6 +103,7 @@ describe('redactValues · the sinks', () => {
     log.error('failed', {
       rvdate: date,
       rvdateKept: date,
+      rvbytes: new Uint8Array(40),
       rvdateError: new UltimateError({
         code: 'X_ENVELOPE_FIXTURE',
         cause: 'fixture failed',
@@ -113,6 +114,7 @@ describe('redactValues · the sinks', () => {
     expect(JSON.parse(lines[0] ?? '')).toMatchObject({
       rvdate: '[date]',
       rvdateKept: date.toISOString(),
+      rvbytes: '[date]',
       rvdateError: { meta: { dates: ['[date]', date.toISOString()] } },
     });
   });

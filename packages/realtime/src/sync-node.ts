@@ -187,17 +187,18 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
    * was authorized for as long as it stayed open — and an active client's socket never idles out,
    * because every inbound frame touches it.
    */
-  const reauthenticate = (): Promise<void> => {
+  const reauthenticate = async (): Promise<void> => {
     // One pass at a time. The interval does not wait for the pass it started: after a deploy every
     // grant expires in one window, a pass over them can outlast the interval, and each overlapping
     // tick then refreshed the same grants again and re-snapshotted the same subscriptions.
     // The limit is looked at beside it: a silent authenticator holds a pass up for hours.
-    if (reauthPass !== null) return reauthLimit.enforce();
-    reauthPass = reauthPassOnce().finally(() => {
-      reauthPass = null;
-    });
-    // After the pass and no part of it: what closing waits for must not hold up the next one.
-    return reauthPass.then(() => reauthLimit.enforce());
+    if (reauthPass === null) {
+      reauthPass = reauthPassOnce().finally(() => {
+        reauthPass = null;
+      });
+      await reauthPass;
+    }
+    reauthLimit.enforce();
   };
 
   const onActor = actorChangeHandler({

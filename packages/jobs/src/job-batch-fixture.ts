@@ -52,8 +52,6 @@ export function batches(driverName: string, harness: BatchHarness): void {
     const world: {
       /** Called once the batch is sent, before that is on the record. */
       onSent?: () => Promise<unknown>;
-      /** Called once the first look at the failures is on the record. */
-      onFirstLook?: () => Promise<unknown>;
       /** Called with each statement's worth of jobs, before they are sent. */
       onChunk?: () => Promise<unknown>;
       /** Called once such a statement is committed, before the sender hears of it. */
@@ -71,17 +69,12 @@ export function batches(driverName: string, harness: BatchHarness): void {
         ...store.steps,
         put: async (record, by) => {
           const { onSent } = world;
-          const completed = record.status === 'completed';
-          if (completed && record.name === 'letters:enqueue' && onSent !== undefined) {
+          const { name, status } = record;
+          if (status === 'completed' && name === 'letters:enqueue' && onSent !== undefined) {
             delete world.onSent;
             await onSent();
           }
           await store.steps.put(record, by);
-          const { onFirstLook } = world;
-          if (completed && record.name === 'letters:first-failure' && onFirstLook !== undefined) {
-            delete world.onFirstLook;
-            await onFirstLook();
-          }
         },
       },
     };
@@ -177,15 +170,11 @@ export function batches(driverName: string, harness: BatchHarness): void {
 
   test(`${driverName}: a crash before the sending is on record sends nothing twice, and forgets nothing`, async () => {
     let lists = 0;
-    const told: JobBatchResult[] = [];
     // What is still open: a job that ends takes its own part off the list, as an invoice sent does.
-    const { world, sent, after, fails, work, drain } = await shop(
-      () => {
-        lists += 1;
-        return lists === 1 ? ['a', 'bad', 'c'] : ['new'];
-      },
-      { onFailure: (soFar) => void told.push(soFar) },
-    );
+    const { world, sent, after, fails, work, drain } = await shop(() => {
+      lists += 1;
+      return lists === 1 ? ['a', 'bad', 'c'] : ['new'];
+    });
     fails.add('bad');
     const died = Promise.withResolvers<void>();
     world.onSent = () => {
@@ -202,7 +191,6 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(await drain('send')).toEqual([]);
     expect(sent.filter((line) => !line.startsWith('undo')).toSorted()).toEqual(['a', 'bad', 'c']);
     expect(after).toMatchObject([{ total: 3, completed: 2, failed: 1 }]);
-    expect(told).toHaveLength(1);
   });
 
   test(`${driverName}: a batch half sent when the store fails is the same batch on the retry`, async () => {
@@ -323,28 +311,15 @@ export function batches(driverName: string, harness: BatchHarness): void {
     });
   }
 
-  test(`${driverName}: a failure between the two looks is told by the last`, async () => {
-    const told: JobBatchResult[] = [];
-    const { world, after, fails, work, drain } = await shop(['bad'], {
-      ...{ timeout: '10m', onFailure: (soFar: JobBatchResult) => void told.push(soFar) },
-    });
-    fails.add('bad');
-    expect(await work('month')).toBe('suspended');
-    // Out of time with nothing failed; then the job fails, before the last look is taken.
-    world.onFirstLook = () => drain('send');
-    await harness.elapse(600_001);
-    expect(await work('month')).toBe('completed');
-    expect(after).toMatchObject([{ total: 1, failed: 1, unfinished: 0 }]);
-    expect(told).toEqual(after);
-  });
-
   test(`${driverName}: retried from its sending step, the batch is listed and sent again`, async () => {
     let lists = 0;
-    const { sent, after, fails, work, drain, retryFrom } = await shop(() => {
+    const { world, sent, after, fails, work, drain, retryFrom } = await shop(() => {
       lists += 1;
       return ['bad', 'ok'];
     });
     fails.add('bad');
+    // A send takes time, as it does in the world: the wait behind it starts later, and goes with it.
+    world.onChunk = () => harness.elapse(1);
     await work('month');
     await drain('send');
     await harness.elapse(5_000);
@@ -359,27 +334,6 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(lists).toBe(2);
     expect(sent.filter((part) => part === 'ok')).toHaveLength(2);
     expect(after[1]).toEqual({ ...counted, total: 2, completed: 2 });
-  });
-
-  test(`${driverName}: retried from its first look, though both looks were taken at one instant`, async () => {
-    const told: JobBatchResult[] = [];
-    const { driver, world, after, fails, drain, retryFrom, answer } = await shop(['bad', 'ok'], {
-      onFailure: (soFar) => void told.push(soFar),
-    });
-    fails.add('bad');
-    // Over before the first look, so the wait behind it begins and ends in the same millisecond.
-    world.onSent = () => drain('send');
-    expect(await drain('month')).toEqual(['completed']);
-    const failed = after[0]?.failures[0]?.id ?? expect.unreachable('one had failed');
-    fails.clear();
-    if (driver.introspect === undefined) return;
-    await driver.introspect.requeue(failed, { fromStep: 'mail' });
-    await drain('send');
-    await harness.elapse(1);
-    await retryFrom('letters:first-failure');
-    await drain('month');
-    expect(await answer()).toEqual({ ...counted, total: 2, completed: 2 });
-    expect(told).toHaveLength(1);
   });
 
   test(`${driverName}: retried from its wait, the batch asks after the jobs it sent and sends none`, async () => {
@@ -400,19 +354,13 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(after[1]).toEqual({ ...counted, total: 2, completed: 2 });
   });
 
-  test(`${driverName}: a failure is told once while the rest go on, and named at the end`, async () => {
-    const told: JobBatchResult[] = [];
-    const { sent, after, fails, work, drain } = await shop(['bad', 'too', 'long', 'ok'], {
-      onFailure: (soFar) => void told.push(soFar),
-    });
+  test(`${driverName}: the rest go on past a failure, which is named at the end`, async () => {
+    const { sent, after, fails, work, drain } = await shop(['bad', 'too', 'long', 'ok']);
     fails.add('bad');
     expect(await work('month')).toBe('suspended');
     await drain('send');
     await harness.elapse(5_000);
     expect(await work('month')).toBe('suspended');
-    expect(told).toMatchObject([{ total: 4, failed: 1, completed: 2, unfinished: 1 }]);
-    expect(told[0]?.failures).toMatchObject([{ key: 'bad', state: 'dead' }]);
-    expect(told[0]?.failures[0]?.error).toContain('bad: smtp down');
     expect(sent).toContain('undo bad');
 
     await harness.elapse(DAY_MS);
@@ -421,8 +369,9 @@ export function batches(driverName: string, harness: BatchHarness): void {
     await drain('send');
     await harness.elapse(DAY_MS);
     expect(await drain('month')).toEqual(['completed']);
-    expect(told).toHaveLength(1);
     expect(after).toMatchObject([{ total: 4, failed: 1, completed: 3, unfinished: 0 }]);
+    expect(after[0]?.failures).toMatchObject([{ key: 'bad', state: 'dead' }]);
+    expect(after[0]?.failures[0]?.error).toContain('bad: smtp down');
   });
 
   test(`${driverName}: a cancelled job has ended, and one another caller queued is awaited too`, async () => {

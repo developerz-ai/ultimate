@@ -126,7 +126,7 @@ export function buildConcurrently(
   concurrent.up.push(createIndex(table, index, true));
   // On the way back the keys are on THIS index, and the one it replaced is there again by then.
   if (index.unique && concurrent.underKeys.held(table, index.columns)) {
-    const back = swapUnderKeys(table, index.name, [dropIndexIfExists(index.name)]);
+    const back = swapUnderKeys(table, index, [dropIndexIfExists(index.name)]);
     pushReversed(concurrent.down, back);
   } else concurrent.down.push(dropIndexConcurrently(index.name));
   concurrent.deferred.push({ table, name: index.name, builds: builtBy(index) });
@@ -255,7 +255,7 @@ export function removeConcurrently(
   concurrent: ConcurrentPlan,
 ): void {
   if (recorded.unique && concurrent.underKeys.held(table, recorded.columns)) {
-    const moved = swapUnderKeys(table, recorded.name, dropRecorded(table, recorded));
+    const moved = swapUnderKeys(table, recorded, dropRecorded(table, recorded));
     concurrent.contract.push(...moved);
   } else dropRecordedConcurrently(table, recorded, concurrent.contract);
   concurrent.contractDown.push(createIndex(table, asDeclared(recorded), true));
@@ -305,10 +305,10 @@ function redefinedUnderKeys(
   const takeName = renameIndex(next, index.name);
   concurrent.up.push(createIndex(table, { ...index, name: next }, true));
   concurrent.contract.push(
-    ...swapUnderKeys(table, recorded.name, [...dropRecorded(table, recorded), takeName]),
+    ...swapUnderKeys(table, recorded, [...dropRecorded(table, recorded), takeName]),
   );
   concurrent.contractDown.push(createIndex(table, { ...asDeclared(recorded), name: next }, true));
-  const back = swapUnderKeys(table, index.name, [dropIndexIfExists(index.name), takeName]);
+  const back = swapUnderKeys(table, index, [dropIndexIfExists(index.name), takeName]);
   pushReversed(concurrent.down, back);
   concurrent.deferred.push({ table, name: index.name, recorded, builds: builtBy(index) });
   return true;

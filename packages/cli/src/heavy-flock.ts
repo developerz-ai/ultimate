@@ -6,8 +6,6 @@
 // ledger is OFF on Windows: `x heavy status` says so and the core cap still applies. An honest gap
 // beats a pid file that reintroduces the stale-lock race this module exists to remove.
 
-// why: flock needs a real descriptor, and Bun ships no descriptor-level file API.
-import { openSync } from 'node:fs';
 import { HeavyLedgerUnavailableError } from './heavy-errors';
 
 const LOCK_SH = 1;
@@ -67,22 +65,6 @@ async function bind(platform: string): Promise<FlockBinding> {
     }
   }
   return { ok: false, reason: `no libc with flock(2) loaded (${spec.libs.join(', ')})` };
-}
-
-/**
- * A descriptor to lock `path` by. Another user's file, that of root in a container say, may only be
- * read here, and flock takes that as well. Never first: over NFS an exclusive lock wants to write.
- */
-export function openToLock(path: string, flags: 'a' | 'r+'): number {
-  try {
-    return openSync(path, flags);
-  } catch (error) {
-    try {
-      return openSync(path, 'r');
-    } catch {
-      throw error;
-    }
-  }
 }
 
 /** The process's one binding, loaded on first use. */

@@ -232,7 +232,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
   async replaceSecondFactor(
     userId: string,
     expected: string | null,
-    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    { mfaSecret, recoveryCodeHashes }: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
     goesOn?: SessionSwap,
   ): Promise<AuthUser | null> {
     const user = this.#users.get(userId);
@@ -246,7 +246,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
     }
     this.#deleteSessionsWhere((session) => session.userId === userId);
     if (goesOn !== undefined) this.#sessions.set(goesOn.to.id, { ...goesOn.to, userId });
-    const written: AuthUser = { ...user, ...next };
+    const written: AuthUser = { ...user, mfaSecret, recoveryCodeHashes };
     this.#users.set(userId, written);
     return written;
   }

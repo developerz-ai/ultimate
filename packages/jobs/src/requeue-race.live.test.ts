@@ -1,6 +1,6 @@
-// A retry that waits on its row while a cancel and its refund commit: the statement reads the run's steps
-// from the moment it began, and the row it then locks is newer. Two sessions of a real server, because the
-// embedded one has a single one. Skips unless `TEST_DATABASE_URL`.
+// A retry that waits on its row while a cancel and its refund commit, or another retry and its whole run:
+// the statement reads the run's steps from the moment it began, and the row it then locks is newer. Two
+// sessions of a real server, because the embedded one has a single one. Skips unless `TEST_DATABASE_URL`.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
@@ -13,7 +13,7 @@ import { SQL_JOBS_TABLE } from './driver-pg-ddl';
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 const PROBE_DB = probeDatabaseName('x_jobs_requeue_race_live');
 
-describe.skipIf(url === '')('live · postgres · a retry beside a cancel', () => {
+describe.skipIf(url === '')('live · postgres · a retry whose row moves on meanwhile', () => {
   let admin: PostgresClient;
   let client: PostgresClient;
   let driver: JobDriver;
@@ -43,8 +43,12 @@ describe.skipIf(url === '')('live · postgres · a retry beside a cancel', () =>
     await admin.close();
   });
 
-  /** A charged run that ended as `ended`; `retry` waits on its row until a cancel has undone it. */
-  const besideACancel = async <T>(
+  /**
+   * A charged run that ended as `ended`; `retry` waits on its row until a cancel has undone it, or
+   * another retry has charged anew and run to its end.
+   */
+  const beside = async <T>(
+    other: 'cancel' | 'run',
     ended: 'dead' | 'cancelled',
     retry: (id: string) => Promise<T> | undefined,
   ) => {
@@ -56,12 +60,15 @@ describe.skipIf(url === '')('live · postgres · a retry beside a cancel', () =>
     const run = (text: string, values: readonly unknown[] = []) => session.query({ text, values });
     const completed = `insert into x_job_steps (run_id, name, status, output, started_at)
                        values ($1, $2, 'completed', $3::jsonb, now())`;
+    const end = 'update x_jobs set state = $2, updated_at = now() where id = $1::uuid';
     await run(completed, [runId, 'charge', '"paid"']);
-    await run('update x_jobs set state = $2 where id = $1::uuid', [id, ended]);
+    await run(end, [id, ended]);
     await run('begin');
-    await run(`update x_jobs set state = 'cancelled', updated_at = now() where id = $1`, [id]);
-    const retried = Promise.resolve(retry(id));
-    retried.catch(() => undefined);
+    await run(end, [id, other === 'cancel' ? 'cancelled' : 'done']);
+    const code = Promise.resolve(retry(id)).then(
+      () => undefined,
+      (error: unknown) => (error as { code?: string }).code,
+    );
     const waiting = `select count(*)::int as n from pg_stat_activity
                       where datname = current_database() and wait_event_type = 'Lock'`;
     for (let looks = 0; ; looks += 1) {
@@ -69,27 +76,49 @@ describe.skipIf(url === '')('live · postgres · a retry beside a cancel', () =>
       if ((row?.n ?? 0) > 0) break;
       if (looks > 5_000) expect.unreachable('the retry never waited for the row');
     }
-    await run(completed, [runId, 'unwinding', '{"error":"stopped","cancelled":true}']);
-    await run(completed, [runId, 'compensate:charge', 'null']);
+    if (other === 'cancel') {
+      await run(completed, [runId, 'unwinding', '{"error":"stopped","cancelled":true}']);
+      await run(completed, [runId, 'compensate:charge', 'null']);
+    } else {
+      await run('delete from x_job_steps where run_id = $1', [runId]);
+      await run(completed, [runId, 'charge', '"paid anew"']);
+    }
     await run('commit');
-    const steps = async () => (await driver.steps.list(runId)).map((step) => step.name);
-    return { answer: await retried, steps };
+    const steps = async () =>
+      (await driver.steps.list(runId)).map((step) => [step.name, step.output]);
+    return { id, code: await code, steps };
   };
 
   for (const ended of ['dead', 'cancelled'] as const) {
-    test(`of a run that had ended ${ended}: the refunded charge is made anew`, async () => {
-      const { answer, steps } = await besideACancel(ended, (id) => driver.introspect?.requeue(id));
-      expect(answer?.state).toBe('ready');
+    test(`undone by a cancel, a run that had ended ${ended} is not moved; asked again, all of it is`, async () => {
+      const retry = (id: string) => driver.introspect?.requeue(id);
+      const { id, code, steps } = await beside('cancel', ended, retry);
+      expect(code).toBe('X_JOB_NOT_REQUEUEABLE');
+      expect((await retry(id))?.state).toBe('ready');
       // Forward again, with neither the charge nor its undo on record.
       expect(await steps()).toEqual([]);
     });
   }
 
+  test('retried and run to its end by another, it is not run once more', async () => {
+    const { id, code, steps } = await beside('run', 'dead', (job) =>
+      driver.introspect?.requeue(job, { fromStep: 'charge' }),
+    );
+    expect(code).toBe('X_JOB_NOT_REQUEUEABLE');
+    expect((await driver.introspect?.job(id))?.state).toBe('done');
+    expect(await steps()).toEqual([['charge', 'paid anew']]);
+  });
+
   test('in bulk: the run is left for the next call, which says so and moves it whole', async () => {
-    const retry = () => driver.introspect?.requeueMany({ state: 'cancelled' });
-    const { answer, steps } = await besideACancel('cancelled', retry);
-    expect(answer).toEqual({ affected: 0, remaining: 1 });
-    expect(await retry()).toEqual({ affected: 1, remaining: 0 });
+    const answers: unknown[] = [];
+    const retry = async () =>
+      answers.push(await driver.introspect?.requeueMany({ state: 'cancelled' }));
+    const { steps } = await beside('cancel', 'cancelled', retry);
+    await retry();
+    expect(answers).toEqual([
+      { affected: 0, remaining: 1 },
+      { affected: 1, remaining: 0 },
+    ]);
     expect(await steps()).toEqual([]);
   });
 });

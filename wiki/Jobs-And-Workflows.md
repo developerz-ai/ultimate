@@ -449,11 +449,8 @@ export const invoiceMonth = job({
   retry: { attempts: 3 },
   async run({ input, step }) {
     const { orgId, month } = input;
-    const sent = await jobBatch(
-      'mails',
-      invoiceMail,
-      async () => (await openInvoices(orgId, month)).map((invoiceId) => ({ orgId, invoiceId })),
-      { onFailure: () => tellAccounting(`${month}: a mail failed, the others go on`) },
+    const sent = await jobBatch('mails', invoiceMail, async () =>
+      (await openInvoices(orgId, month)).map((invoiceId) => ({ orgId, invoiceId })),
     );
     await step.run('report', () => tellAccounting(`${sent.completed} of ${sent.total} sent`));
   },
@@ -463,10 +460,9 @@ export const invoiceMonth = job({
 | `jobBatch(name, child, inputs, options?)` | Rule |
 |---|---|
 | where | a line of a job's `run`, beside `step.run`. In a step or outside a job it is `X_JOB_DECLARATION_INVALID` |
-| `name` | a step's name: unique in the run, stable across deploys. The batch takes `<name>:enqueue` too and, with `onFailure`, `<name>:first-failure` and `<name>:on-failure`. One that a step before it has is `X_STEP_DUPLICATE`, with nothing sent |
+| `name` | a step's name: unique in the run, stable across deploys. The batch takes `<name>:enqueue` too. One that a step before it has is `X_STEP_DUPLICATE`, with nothing sent |
 | `inputs` | the children's inputs, or a function that answers them, asked once: the list is on the run's record before the first job is sent. At most 10,000 (`MAX_ENQUEUE_BATCH`) and 32 MiB of JSON: send ids, not documents. Two inputs of one `idempotencyKey` are one job, and one that another caller has queued already is waited for too |
-| the callback | the next line. It is reached once every child has ended, however each did, and what it does goes in a `step.run` |
-| `onFailure(soFar)` | called once, at the first look that finds a child failed for good or cancelled: while the others work, or at the last look. A step, so at least once across a crash. A `terminal` error thrown from it fails the parent, which stops waiting |
+| what follows | the next line. It is reached once every child has ended, however each did, and what it does goes in a `step.run` |
 | `timeout` | stop waiting then. The children go on and are counted `unfinished`. Without one there is no end but theirs: a paused queue holds the batch until it is resumed |
 | the answer | `{ total, completed, failed, cancelled, unfinished, gone, failures }`. `failures` names the first 50, in the order they were sent: `{ id, key, state, error }`, `key` the child's `idempotencyKey`. `gone` is a child whose row was deleted since |
 
@@ -476,10 +472,11 @@ export const invoiceMonth = job({
 | How it knows they have ended | the parent is parked, holding no worker, and reads its children's rows: after 1 s, then after a tenth of the time that has passed, 5 minutes at most. A batch of 10 minutes is noticed within one. Declare `eventPoll` on the parent for a shorter maximum |
 | A child another caller has queued already | the batch joins that job. Which one it is goes on the record before anything is sent, so a crash, or a send that fails half way, does not queue the input again once that job has finished |
 | What can still run twice | an input that another caller queues in the instant between that look and the send, when the worker also dies before it reads the answer and that job has ended by the retry: once for each of the two that sent it. And the last statement of up to 1,000 children, when the worker died before its answer was on record: the retry sends those again under the same ids, and one whose row has been deleted by then is a new job. Make the child safe to repeat, as every job |
+| To hear of a failure while the others work | [`onSettled`](#operating-a-queue) on the child: it is called for each as it fails for good. The batch names them once all have ended |
 | A child that is retried, sleeps, or undoes its steps | has not ended. Nor has one that waits behind a cancelled run of its key: it starts when that run is undone, however long that takes |
 | The parent is cancelled, or fails | its children go on |
 | What a child returned | is not kept by the queue. A child writes its result to a table, and the parent reads it there |
-| Some failed: retry those alone | `x jobs retry <child>` for each, then `x jobs retry <parent> --from-step <name>`: it waits for the same jobs again and sends none. With `onFailure`, `--from-step <name>:first-failure`, and it may be called again. A child's retry alone changes nothing of a batch that has ended: the answer is on the record |
+| Some failed: retry those alone | `x jobs retry <child>` for each, then `x jobs retry <parent> --from-step <name>`: it waits for the same jobs again and sends none. A child's retry alone changes nothing of a batch that has ended: the answer is on the record |
 | Do the whole batch again | `x jobs retry <parent> --from-step <name>:enqueue`: `inputs` is asked again and every input is a new job, the ones that had completed too. One whose key a live job holds joins that job. `x jobs retry` of a parent that was cancelled and undone does the same, when a step it undid came before the batch |
 | Two batches, or a batch and a sleep, in one `Promise.all` | works as [steps side by side](#steps-side-by-side) do |
 | Drivers | Postgres, Redis and memory. A driver of your own without `tally` is refused with `X_JOB_INTROSPECTION_UNSUPPORTED`, before anything is sent |
@@ -577,7 +574,7 @@ Every operator capability is a member of `JobIntrospection` (`driver.introspect`
 | paged listing | `list({ queue, name, state, idPrefix, createdFrom, createdTo, tenantId, limit, after \| before })` — keyset, newest first: `after: jobCursor(lastRow)` is the next page, `before: jobCursor(firstRow)` the previous one; `tenantId` keeps one org's rows | `MAX_JOB_PAGE` 200 rows a page; more, or a cursor no page produced, is `X_JOB_PAGE_INVALID`; `after` with `before` is `X_INVARIANT` |
 | delete | `remove(id)`; `removeMany({ state, queue?, name?, tenantId? })` | a running job is `X_JOB_NOT_REMOVABLE`; bulk touches `MAX_BULK_ROWS` 1,000 and answers `{ affected, remaining }` |
 | bulk retry | `requeueMany({ state, queue?, name?, tenantId? })` | the same bound, spent only on rows it can move; a row whose key a live job holds stays and is not counted in `remaining`, so calling until it is zero ends |
-| retry one | `requeue(id, { fromStep? })` — a finished job only | a live job is `X_JOB_NOT_REQUEUEABLE`, a key a live job holds `X_JOB_DUPLICATE`, an id nobody queued `X_JOB_NOT_FOUND`; `fromStep` drops that step and the later ones with the row's own move |
+| retry one | `requeue(id, { fromStep? })` — a finished job only | a live job is `X_JOB_NOT_REQUEUEABLE`, a key a live job holds `X_JOB_DUPLICATE`, an id nobody queued `X_JOB_NOT_FOUND`; `fromStep` drops that step and the ones that started later with the row's own move; one of the same millisecond stays. An undo (`compensate:<name>`) is no place to start: `X_JOB_NOT_REQUEUEABLE` |
 | cancel | `cancel(id, reason?)` — a live job only (ready, delayed, running, suspended) | a done, failed, dead or cancelled row is left as it ended; `cancelJob` / `x jobs cancel` answer `X_JOB_NOT_CANCELLABLE` |
 | run a delayed job now | `promote(id)`; `promoteMany({ state, queue?, name?, tenantId? })` | only a job waiting on its `runAt` — `state` is one of `PROMOTABLE_STATES` (`delayed`, or `ready` backing off before a retry); the bulk bound as above |
 | queue pause | `pauseQueue(q)` / `resumeQueue(q)` / `pausedQueues()` | a paused queue is never claimed, fleet-wide, within one poll; enqueues still land |

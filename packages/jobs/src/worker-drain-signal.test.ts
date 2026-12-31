@@ -20,6 +20,7 @@ import {
   throwIfAborted,
   UltimateError,
 } from '@ultimat3/core';
+import { paced } from '@ultimat3/core/test-pace';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import type { JobDriver, NackOptions, QueueStats } from './driver';
 import { memoryJobDriver } from './driver-memory';
@@ -114,7 +115,7 @@ async function rig(after: (ctx: Ctx) => void | Promise<void>): Promise<Rig> {
  * to unwind in before its row is handed back, 400 ms here. At 300 ms it was 60, and a machine that
  * paused for that long counted the attempt as handed back, one pass in forty.
  */
-const DEADLINE_MS = 2_000;
+const DEADLINE_MS = paced(2_000);
 /**
  * Where core's in-flight wait ends: a fifth of the budget is its hooks' reserve, and the cut-off
  * measures back from that instant (`ShutdownReason.inflightUntil`), not from the deadline.

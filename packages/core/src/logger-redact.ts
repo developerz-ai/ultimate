@@ -271,7 +271,7 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
       message: redactedValue(value.message, appendRedactionPath(path, 'message')),
     };
   }
-  if (ArrayBuffer.isView(value)) return describeBytes(value);
+  if (ArrayBuffer.isView(value)) return redactedValue(describeBytes(value), path);
   if (depth >= 6) return '[depth-limit]';
   if (Array.isArray(value)) {
     return value.map((item, index) =>

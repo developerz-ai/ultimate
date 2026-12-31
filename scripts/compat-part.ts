@@ -116,7 +116,7 @@ export async function runPart(input: {
     ...base,
     ok: record(doc)['ok'] === true && spawned.ok,
     failures: red.flatMap((step) =>
-      typeof step['output'] === 'string' ? issueFailures(step['output'], input.root) : [],
+      typeof step['output'] === 'string' ? issueFailures(step['output']) : [],
     ),
     findings: [
       ...asFindings(record(doc)['findings']),

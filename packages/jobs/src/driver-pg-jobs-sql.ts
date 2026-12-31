@@ -119,11 +119,11 @@ select ${JOB_ROW_COLUMNS}
  *
  * $2 is `fromStep`, or null. The row moves only as the version this statement began on (`xmin`): its
  * lock is newer than what it reads of the steps, and a cancel and a refund that committed in between were
- * in the row and not in them, so the charge stood. A row that moved on matches nothing, and the driver
- * asks again. The steps are dropped HERE, off the row this
- * statement moved (`requeue-steps.ts` says which). They were a statement of their own,
- * sent first: a requeue that then matched nothing (the row raced to live) had already deleted a running
- * job's steps, and a crash between the two left a dead letter with its steps gone and no retry queued.
+ * in the row and not in them, so the charge stood. A row that moved on matches nothing, and the retry is
+ * refused. The steps are dropped HERE, off the row this statement moved (`requeue-steps.ts` says which).
+ * They were a statement of their own, sent first: a requeue that then matched nothing (the row raced to
+ * live) had already deleted a running job's steps, and a crash between the two left a dead letter with
+ * its steps gone and no retry queued.
  */
 export const SQL_JOB_REQUEUE = `
 with finished as (

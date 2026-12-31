@@ -51,8 +51,7 @@ export const fence = (lang: string, text: string): string => {
   return `${ticks}${lang}\n${text}\n${ticks}`;
 };
 
-/** The finding a refused `gh` call is, under the ledger's own code and fix. */
-export const refusedCall = (ledger: Ledger, what: string, result: RunResult): Finding => ({
+const failed = (ledger: Ledger, what: string, result: RunResult): Finding => ({
   code: ledger.code,
   cause: `gh could not ${what}: ${result.output.replace(/\s+/g, ' ').trim().slice(0, 500) || `exit ${result.code}`}`,
   fix: ledger.fix,
@@ -88,7 +87,7 @@ const ensureLabel = async (ledger: Ledger, root: string, gh: Gh): Promise<Findin
   );
   if (label.ok) return undefined;
   const exists = await gh(['api', `repos/{owner}/{repo}/labels/${ledger.label}`], root);
-  return exists.ok ? undefined : refusedCall(ledger, `create the ${ledger.label} label`, label);
+  return exists.ok ? undefined : failed(ledger, `create the ${ledger.label} label`, label);
 };
 
 const actionFor = (
@@ -112,21 +111,6 @@ const actionFor = (
         `reopened #${issue.number}: ${plan.title}`,
       ];
 };
-
-/** Close one issue by its number, `comment` its last word: for a caller that judged that very issue. */
-export async function closeIssue(
-  issue: { readonly number: number; readonly title: string },
-  comment: string,
-  root: string,
-  ledger: Ledger,
-  gh: Gh = ghRun,
-): Promise<Filed> {
-  const args = ['issue', 'close', String(issue.number), '--comment', comment];
-  const result = await gh(args, root);
-  return result.ok
-    ? { filed: [`closed #${issue.number}: ${issue.title}`], findings: [] }
-    : { filed: [], findings: [refusedCall(ledger, `close #${issue.number}`, result)] };
-}
 
 /**
  * File every plan, and close the open issue of every `resolved` title with its body as the closing
@@ -163,10 +147,7 @@ export async function fileIssues(
   );
   const known = listed.ok ? knownIssues(listed.output) : undefined;
   if (known === undefined) {
-    return {
-      filed: [],
-      findings: [refusedCall(ledger, `list the ${ledger.label} issues`, listed)],
-    };
+    return { filed: [], findings: [failed(ledger, `list the ${ledger.label} issues`, listed)] };
   }
   const steps: (readonly [readonly string[], string, string])[] = plans.map((plan) => [
     ...actionFor(plan, ledger.label, known.get(plan.title)),
@@ -183,7 +164,7 @@ export async function fileIssues(
   for (const [args, done, title] of steps) {
     const result = await gh(args, root);
     if (result.ok) filed.push(done);
-    else findings.push(refusedCall(ledger, `file "${title}"`, result));
+    else findings.push(failed(ledger, `file "${title}"`, result));
   }
   return { filed, findings };
 }

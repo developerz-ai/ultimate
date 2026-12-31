@@ -166,7 +166,9 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
     ['on the index that leaves', 'id', 'posts_a_key'],
   ])('a key left NOT VALID by hand, %s, stays so', (_name, key, index) => {
     const at = (each: IndexDescriptionLike) => ({ ...posts(each), primaryKey: [key] });
-    const legacy = { name: 'legacy', index, ok: false, said: 'since 2019' };
+    // Whatever somebody wrote on a key is theirs, and says nothing to a migration.
+    const said = '[x db migrate validates this key] since 2019';
+    const legacy = { name: 'legacy', index, ok: false, said };
     const keys = async () => {
       const rows = await client.query<{ readonly name: string }>(
         raw(
@@ -188,8 +190,8 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
         'create table old_tags (c text)',
         `insert into old_tags values ('gone')`,
         'alter table old_tags add constraint legacy foreign key (c) references posts (a) not valid',
-        `comment on constraint legacy on old_tags is 'since 2019'`,
-        `comment on constraint tags_c_fkey on tags is 'ours'`,
+        `comment on constraint legacy on old_tags is '${said}'`,
+        `comment on constraint tags_c_fkey on tags is 'ours [x db migrate validates this key] '`,
       ]) {
         await client.execute(raw(statement));
       }

@@ -1,10 +1,9 @@
 // One flake-hunt round: `x test <suite>` with Bun shuffling file and test order from a recorded
 // seed, read back into the failing tests, the seed and the exact rerun line. Bun's own
 // `--randomize --seed` does the shuffle (Bun 1.4: file order AND test order, reproducible per
-// seed), so no file list is reordered here and the suite is the one the gate selects. A round says
-// whether it got to its end: only one that did is proof that a test not named in it passed.
+// seed), so no file list is reordered here and the suite is the one the gate selects.
 
-import { ANSI, type FailedTest } from './flake-hunt-parse';
+import type { FailedTest } from './flake-hunt-parse';
 import { jsonDocument } from './lib/health-narrow';
 import { issueFailures, issueFinding, issueTail } from './lib/issue-text';
 import type { Finding } from './lib/log';
@@ -13,8 +12,6 @@ import { run } from './lib/run';
 
 export const HUNT_SUITES = ['unit', 'live'] as const;
 export type HuntSuite = (typeof HUNT_SUITES)[number];
-/** The rounds of each suite in one hunt: `flake-hunt.yml`'s matrix. */
-export const HUNT_ROUNDS = [1, 2, 3, 4] as const;
 
 /** A whole round of the slowest suite on one free runner, measured ~15 min; this is a hang. */
 const ROUND_TIMEOUT_MS = 50 * 60_000;
@@ -28,8 +25,6 @@ export interface RoundDoc {
   readonly seed: number;
   readonly round: number;
   readonly ok: boolean;
-  /** Every file of the suite ran to its end: a test this round does not name did not fail in it. */
-  readonly complete: boolean;
   readonly failures: readonly FailedTest[];
   readonly findings: readonly Finding[];
   /** The command that replays this round in this order. */
@@ -83,55 +78,6 @@ const findingOf = (value: unknown): Finding[] => {
     : [];
 };
 
-/** Bun's last line of a process, `Ran 4 tests across 3 files.`: the files it got through. */
-const CLOSING = /^Ran \d+ tests? across (\d+) files?\./gm;
-/** Bun's line for a file whose worker died: the tests after it in that file never ran. */
-const CRASHED = /\(worker crashed: /;
-
-/**
- * Whether a red run reached the end of its suite: its processes closed over every file it selected,
- * none said a file never ran, and no worker died. A count that is not there is no proof.
- */
-const reachedTheEnd = (
-  steps: readonly (Record<string, unknown> | undefined)[],
-  files: unknown,
-): boolean => {
-  const printed = steps.map((step) => (typeof step?.['output'] === 'string' ? step['output'] : ''));
-  const closed = printed
-    .flatMap((text) => [...text.replace(ANSI, '').matchAll(CLOSING)])
-    .reduce((sum, [, count]) => sum + Number(count), 0);
-  return (
-    typeof files === 'number' &&
-    files > 0 &&
-    closed >= files &&
-    steps.every((step) => step?.['neverRan'] === undefined) &&
-    !printed.some((text) => CRASHED.test(text))
-  );
-};
-
-const isSuite = (value: unknown): value is HuntSuite => HUNT_SUITES.some((one) => one === value);
-
-const holds = (value: unknown, keys: readonly string[], type: 'string' | 'number'): boolean =>
-  keys.every((key) => typeof rec(value)?.[key] === type);
-const isRound = (value: unknown): value is RoundDoc => {
-  const { suite, failures, findings } = rec(value) ?? {};
-  return (
-    isSuite(suite) &&
-    holds(value, ['seed', 'round'], 'number') &&
-    holds(value, ['rerun', 'tail'], 'string') &&
-    Array.isArray(failures) &&
-    failures.every((one) => holds(one, ['file', 'test', 'excerpt'], 'string')) &&
-    Array.isArray(findings) &&
-    findings.every((one) => holds(one, ['code', 'cause'], 'string'))
-  );
-};
-
-/** A round's `--json` document read back: its `data` is the RoundDoc `run` wrote, or it is none. */
-export function roundFrom(text: string): RoundDoc | undefined {
-  const data = rec(jsonDocument(text))?.['data'];
-  return isRound(data) ? data : undefined;
-}
-
 const runner: Runner = (command, cwd) => run(command, { cwd, timeoutMs: ROUND_TIMEOUT_MS });
 
 export async function huntRound(input: {
@@ -156,23 +102,17 @@ export async function huntRound(input: {
       fix: rerunCommand(suite, seed, undefined),
     };
     const rerun = rerunCommand(suite, seed, undefined);
-    const nothing = { ok: false, complete: false, failures: [], findings: [unreadable] };
-    return { suite, seed, round, ...nothing, rerun, tail };
+    return { suite, seed, round, ok: false, failures: [], findings: [unreadable], rerun, tail };
   }
   const steps = list(doc['steps']).map(rec);
   const output = steps.map((step) => (step?.['ok'] === false ? step['output'] : undefined));
-  const data = rec(doc['data']);
-  const reproduce = data?.['reproduce'];
-  const ok = doc['ok'] && spawned.ok;
+  const reproduce = rec(doc['data'])?.['reproduce'];
   return {
     suite,
     seed,
     round,
-    ok,
-    complete: ok || reachedTheEnd(steps, data?.['files']),
-    failures: output.flatMap((text) =>
-      typeof text === 'string' ? issueFailures(text, input.root) : [],
-    ),
+    ok: doc['ok'] && spawned.ok,
+    failures: output.flatMap((text) => (typeof text === 'string' ? issueFailures(text) : [])),
     findings: [
       ...list(doc['findings']).flatMap(findingOf),
       ...steps.flatMap((step) => list(step?.['findings']).flatMap(findingOf)),

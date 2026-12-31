@@ -11,7 +11,6 @@ import { outboundResponse } from '@ultimat3/core/outbound';
 import { contentRefusal, eraRefusal, headersRefused, statedErrorCode } from './remote-era';
 import type { McpRemoteFailure } from './remote-errors';
 import { McpRemoteAuthRequiredError, McpRemoteRefusedError } from './remote-errors';
-import type { ParamHeader } from './remote-headers';
 import { paramHeaderValues } from './remote-headers';
 import type { RemoteToolList } from './remote-list';
 import { listRemoteTools } from './remote-list';
@@ -106,7 +105,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
    * Each listed tool's `x-mcp-header` parameters: what a modern call to it owes in headers. The LAST
    * whole list's and no more: names are the remote's to choose, so an older list's would pile up.
    */
-  let mirrored: RemoteToolList['owed'] = new Map();
+  let owed: RemoteToolList['owed'] = new Map();
   /** The one handshake in flight: concurrent calls that need a session share it, never race two. */
   let negotiating: Promise<void> | undefined;
   const refused = (
@@ -188,8 +187,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     }
     if (!answer.ok) {
       const status = answer.status;
-      const code =
-        status === 400 ? statedErrorCode(parseJson(await answer.text()), body['id']) : undefined;
+      const code = status === 400 ? statedErrorCode(parseJson(await answer.text())) : undefined;
       if (code === undefined) throw refused(`answered HTTP ${String(status)}`, 'status', status);
       const said = `answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`;
       throw rpcRefusal(said, code, status);
@@ -205,7 +203,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: Sent,
+    sent?: { id?: number },
   ): Promise<Record<string, unknown>> => {
     const id = state.next++;
     if (sent !== undefined) sent.id = id;
@@ -216,12 +214,10 @@ export function mcpClient(options: McpClientOptions): McpClient {
       headers = { 'mcp-protocol-version': LEGACY };
       if (typeof state.session === 'string') headers['mcp-session-id'] = state.session;
     } else {
-      // As the body will say it: a value that writes itself (`toJSON`) is mirrored as written, and
-      // one the caller changes while the token is fetched is the same in both.
-      const written = JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
-      const args = written['arguments'];
-      const values = paramHeaderValues(sent?.owed ?? [], isJsonObject(args) ? args : {});
-      ({ body, headers } = modernRequest(MODERN, id, method, written, values));
+      const { name, arguments: args } = params;
+      const marks = method === 'tools/call' ? owed.get(String(name)) : undefined;
+      const values = paramHeaderValues(marks ?? [], isJsonObject(args) ? args : {});
+      ({ body, headers } = modernRequest(MODERN, id, method, params, values));
     }
     const answer = await post(body, headers, signal);
     heard(answer.type, answer.text);
@@ -350,7 +346,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: Sent,
+    sent?: { id?: number },
   ): Promise<Record<string, unknown>> => {
     listen();
     if (state.era === undefined && negotiating === undefined) {
@@ -392,50 +388,38 @@ export function mcpClient(options: McpClientOptions): McpClient {
     }
   };
 
-  /** One whole list, and what each of its tools owes: a caller's own, whatever a sibling lists. */
-  const list = async (signal: AbortSignal | undefined): Promise<RemoteToolList> => {
-    const listed = await listRemoteTools({
-      server: options.name,
-      page: (cursor) => call('tools/list', cursor === undefined ? {} : { cursor }, signal),
-      modern: () => state.era === 'modern',
-      refused,
-    });
-    mirrored = listed.owed;
-    return listed;
-  };
-
   return {
     name: options.name,
     url: options.url,
-    listTools: async (listOptions = {}) => (await list(listOptions.signal)).tools,
+    async listTools({ signal } = {}) {
+      const listed = await listRemoteTools({
+        server: options.name,
+        page: (cursor) => call('tools/list', cursor === undefined ? {} : { cursor }, signal),
+        modern: () => state.era === 'modern',
+        refused,
+      });
+      owed = listed.owed;
+      return listed.tools;
+    },
     close() {
       if (typeof listener === 'object') listener.close();
       listener = 'closed';
     },
     async callTool(tool, args, callOptions = {}) {
       const { signal } = callOptions;
-      const known = mirrored.get(tool);
-      // Held by the call from here on: a list that lands meanwhile changes the next call, not this.
-      const sent: Sent = known === undefined ? {} : { owed: known };
-      const params = { name: tool, arguments: args };
+      const sent: { id?: number } = {};
+      // As JSON once, for every send and for the headers: a value that writes itself (`toJSON`) is
+      // mirrored as written, and what the caller changes meanwhile is in neither.
+      const written = JSON.stringify({ name: tool, arguments: args });
+      const params = JSON.parse(written) as Record<string, unknown>;
       try {
-        const result = await call('tools/call', params, signal, sent).catch(async (error) => {
-          if (!(error instanceof McpRemoteRefusedError) || !headersRefused(error)) throw error;
-          if (known !== undefined) {
-            // Listed already, so its schema MOVED: a lock has to be held to that, not this retry.
-            // Forgotten unless a newer list has it: the next call then lists for itself.
-            if (mirrored.get(tool) === known) mirrored.delete(tool);
-            options.onToolsChanged?.();
-            throw error;
-          }
-          // Called before it was listed: the list says which headers it owes, and it is sent again.
-          const owed = (await list(signal)).owed.get(tool);
-          if (owed === undefined) throw error;
-          sent.owed = owed;
-          return call('tools/call', params, signal, sent);
-        });
+        const result = await call('tools/call', params, signal, sent);
         return { isError: result['isError'] === true, text: resultText(result) };
       } catch (error) {
+        // The list this client has is not the server's: a lock is held to the new one, not to a retry.
+        if (error instanceof McpRemoteRefusedError && headersRefused(error)) {
+          options.onToolsChanged?.();
+        }
         // Only an abort that interrupted a request already sent is news to the server.
         if (signal?.aborted === true && state.era === 'legacy' && sent.id !== undefined) {
           cancelled(tool, sent.id);
@@ -462,10 +446,4 @@ export function mcpClient(options: McpClientOptions): McpClient {
       });
     });
   }
-}
-
-/** What one call keeps across its sends: the id last used, and the headers its tool owes. */
-interface Sent {
-  id?: number;
-  owed?: readonly ParamHeader[];
 }

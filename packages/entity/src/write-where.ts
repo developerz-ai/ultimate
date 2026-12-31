@@ -5,11 +5,10 @@
 
 import type { EntityCore } from './entity';
 import { describeCommand, EntityError, patchEmpty, writeUnfiltered } from './errors';
-import { noneRefused } from './none-blind';
 import { equalsNoValue } from './operand-value';
 import type { RowUpdate } from './patch-increment';
 import { namedColumns, readPlan } from './plan';
-import { isGroup, orMembers } from './predicate-node';
+import { isGroup, isHop, orMembers, viaValue } from './predicate-node';
 import { operandKind } from './predicate-operand';
 import { settledWhere } from './predicate-screen';
 import type { FilteredWriteOptions } from './repo';
@@ -51,7 +50,7 @@ const verbOf = (op: string): 'updateAll' | 'deleteAll' =>
 /**
  * The first predicate `test` picks, at any depth of a group. A hop is not walked: a `via`'s inner
  * level is a READ of another table, whose `undefined` cannot widen this write's rows past the hop,
- * and a `none`'s is judged by `nodePredicate` and `none-blind.ts`.
+ * and a `none` is in no write (`noneInWrite`).
  */
 const firstLeaf = (
   where: readonly Predicate[],
@@ -136,6 +135,30 @@ const lostEveryKey =
       fix: `db.${entity.$name}.where(…).andWhere('${leaf.column}', '${leaf.op}', { key: value })   # ${REST_KEPT}: check the value is defined before the write; {} says the empty object, where that is meant`,
     });
 
+/** Whether a `none` stands anywhere in `where`, past a group and a `via` too. */
+const holdsNone = (where: readonly Predicate[]): boolean =>
+  where.some(
+    (each) =>
+      each.op === 'none' ||
+      (isGroup(each) && holdsNone(orMembers(each))) ||
+      (isHop(each) && holdsNone(viaValue(each).where)),
+  );
+
+/**
+ * "Every one with none" is every row as soon as the hop finds nobody, by a typo, a contradiction, a
+ * tenant that is not the caller's or a value stored another way, and nothing here can prove that it
+ * finds one. So a read answers a `none`, and a write takes the keys of the rows somebody looked at.
+ */
+const noneInWrite = <Row>(entity: EntityCore<Row>, op: string): EntityError => {
+  const verb = verbOf(op);
+  const write = `${verb}(${verb === 'updateAll' ? 'patch' : ''})`;
+  return new EntityError({
+    code: 'X_WRITE_UNFILTERED',
+    cause: `${entity.$name}.where(…).${verb}() — its filter has a none hop, which holds for every row when it finds no related one, and then the write would reach every row the rest of the chain matches`,
+    fix: `db.${entity.$name}.where(…).inBatches(1000)   # where(…) is the whole refused chain, its none hop too. Look at the rows it reads, then db.${entity.$name}.where({ ${entity.$primaryKey.join(', ')} }).${write} for each one that is meant`,
+  });
+};
+
 /**
  * The fix spelled as the call the author wrote. `X_WRITE_UNFILTERED` is one situation whichever
  * spelling hit it, so it stays one code; only the line to paste differs.
@@ -170,13 +193,9 @@ export const writeWherePlan = <Row>(
   // A tree that holds for every row is no filter: `andWhereNode({ and: [] }).deleteAll()` would
   // reach the tenant's whole table exactly as an empty chain would, so it is refused as one.
   if (where.every(boundsNothing)) throw unfiltered(entity, op, options?.where !== undefined);
+  if (holdsNone(where)) throw noneInWrite(entity, op);
   const { where: _chain, ...rest } = options ?? {};
-  const plan = readPlan(entity, { ...rest, where }, op);
-  // Once the plan has judged its columns and operands, and over what the caller wrote: the tenant a
-  // hop is scoped to is no filter of the caller's.
-  const unsure = noneRefused(entity, verbOf(op), where);
-  if (unsure !== undefined) throw unsure;
-  return plan;
+  return readPlan(entity, { ...rest, where }, op);
 };
 
 /**

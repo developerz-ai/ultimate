@@ -15,6 +15,7 @@ import { resolveActor } from './policy-bridge';
 import {
   hasAuthenticator,
   holdsCode,
+  presentedAs,
   proveSecondFactor,
   recoveryHashOf,
   sameFactor,
@@ -95,14 +96,13 @@ export async function confirmTotpEnrolment(
   // Sealed before anything ends: no master key, or no secret, is refused with the sessions intact.
   const mfaSecret = await sealedTotpSecret(secret, keys, 'confirmTotpEnrolment');
   const now = auth.clock.now();
-  const verdict = verifyTotp({ secret, code: code.replaceAll(' ', ''), at: now });
+  const verdict = verifyTotp({ secret, code: presentedAs(code), at: now });
   if (!verdict.ok || verdict.step === null) return null;
   const { step } = verdict;
   if (hasAuthenticator(user) && shown !== null) {
     // After the new code is checked, so a typo there spends neither the current one nor a recovery code. That
     // one goes with the write, which may still be refused or fail, and the last of them opens nothing twice.
-    const options = { ...keys, ip, newStep: step, leavesRecoveryCode: true };
-    const guess = await proveSecondFactor(auth, user, shown, options);
+    const guess = await proveSecondFactor(auth, user, shown, { ...keys, ip }, step);
     if (guess === 'rejected') throw currentCodeOwed('rejected');
     if (guess === 'spent') return null;
   } else {

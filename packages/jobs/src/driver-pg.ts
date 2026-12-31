@@ -22,7 +22,7 @@ import type {
   QueueDemand,
   QueueStats,
 } from './driver';
-import { DEFAULT_QUEUE, REQUEUEABLE_STATES } from './driver';
+import { DEFAULT_QUEUE } from './driver';
 import { pgClaim } from './driver-pg-claim-sql';
 import { SQL_QUEUE_DEMAND } from './driver-pg-demand-sql';
 import { pgEnqueueMany, pgHolderIds } from './driver-pg-enqueue-many';
@@ -74,6 +74,7 @@ import { pgTenantJobs } from './job-status-pg';
 import { pgTally } from './job-tally-pg';
 import type { HeldLease, LeaseStore } from './leases';
 import { noQueueFix } from './no-queue';
+import { assertRequeueable } from './requeue-steps';
 import type { StepStore } from './steps';
 
 /** How often `enqueue` sends its insert before it calls a refusal an index fault, not a race. */
@@ -247,10 +248,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       // The one answer both drivers give an id nobody queued — it was `X_DRIVER_UNAVAILABLE`
       // here, from a driver that was answering perfectly well.
       if (current === undefined) throw new JobNotFoundError({ jobId, driver: 'pg' });
-      // Both refusals BEFORE anything is deleted or updated — a refused requeue changes nothing.
-      if (!REQUEUEABLE_STATES.has(current.state)) {
-        throw new JobNotRequeueableError({ jobId, state: current.state });
-      }
+      // Every refusal BEFORE anything is deleted or updated — a refused requeue changes nothing.
+      assertRequeueable(current, requeueOptions?.fromStep);
       const refuseTaken = async (): Promise<void> => {
         const params = [current.name, current.tenantId ?? null, current.idempotencyKey, jobId];
         const [holder] = await exec().query<{ id: string }>(SQL_JOB_LIVE_HOLDER, params);
@@ -260,14 +259,13 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
       // ONE statement moves the row and drops its steps: nothing is deleted for a requeue that
       // did not land.
       const params = [jobId, requeueOptions?.fromStep ?? null];
-      let [row] = await exec().query<JobRow>(SQL_JOB_REQUEUE, params);
+      const [row] = await exec().query<JobRow>(SQL_JOB_REQUEUE, params);
       if (row === undefined) {
-        // Read as finished and free a moment ago: an enqueue took the key, or another requeue the row.
+        // Read as finished and free a moment ago: an enqueue took the key, or another caller the row.
+        // Not asked again: that caller's retry may have run to its end by now, and this would be one more.
         await refuseTaken();
-        // Finished all the same, and not as this began: retried as what it is now.
-        [row] = await exec().query<JobRow>(SQL_JOB_REQUEUE, params);
+        throw new JobNotRequeueableError({ jobId, state: 'live' });
       }
-      if (row === undefined) throw new JobNotRequeueableError({ jobId, state: 'live' });
       return toJobRecord(row);
     },
     async cancel(jobId, reason) {

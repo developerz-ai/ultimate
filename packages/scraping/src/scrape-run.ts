@@ -31,6 +31,7 @@ import { scrapeLogger, withStepEvent } from './events';
 import { guardYield } from './expect';
 import { failureLevel } from './failure-level';
 import { burnsSession, errorCode, neverRetried } from './failures';
+import type { RunPage } from './page';
 import { asRunPage } from './page-over-target';
 import { pageTimeoutMs } from './page-timeout';
 import { DEFAULT_NAVIGATION_RATE, scrapePacer } from './rate';
@@ -182,6 +183,7 @@ export async function runScrape<I, Row>(
     throw thrown;
   });
   sessionProxy = session.proxy;
+  const page = asRunPage(session.page, driver.name);
   // The VERSION of the stored record this run is on — the one it found (restorable or not), or the
   // one it persisted after its own login. A burn or a tombstone on the way out compares against
   // it, so a record another run on the key saved meanwhile is not destroyed by this run's failure
@@ -200,14 +202,14 @@ export async function runScrape<I, Row>(
             ...plan,
             input: args.input,
             runId: args.runId,
-            page: session.page,
+            page,
             secrets,
             restored,
             prompt: scrapePrompt({
               scrape: definition.name,
               handler: definition.prompt,
               input: args.input,
-              page: session.page,
+              page,
               runId: args.runId,
               clock,
               signal: args.ctx.signal,
@@ -224,13 +226,20 @@ export async function runScrape<I, Row>(
       // store that stays down, one per attempt. Logged, like the burn and the tombstone below.
       if (loggedIn) {
         await recordSessionOutcome('session.save', logger, async () => {
-          seen = (await persistSession(plan, session.page)) ?? seen;
+          seen = (await persistSession(plan, page)) ?? seen;
         });
       }
     }
 
     step = 'body';
-    const raw = await bodyWithRecovery(definition, args, session, logger, artifact, secrets);
+    const raw = await bodyWithRecovery(
+      definition,
+      args,
+      { http: session.http, page },
+      logger,
+      artifact,
+      secrets,
+    );
     step = 'extract';
     const rows = raw.map((row): Row => {
       try {
@@ -245,11 +254,11 @@ export async function runScrape<I, Row>(
       expect: definition.expect,
       history: definition.history,
     });
-    const refused = session.page.network().filter((entry) => entry.refused !== undefined).length;
+    const refused = page.network().filter((entry) => entry.refused !== undefined).length;
     // The ring is bounded, so `refused` is a FLOOR and this is what says so. Reporting the count
     // alone made a run that blocked 5,000 images print 200 and discarded the one number
     // (`Ring.dropped`) that exists to say "you are not seeing it all".
-    const networkDropped = session.page.networkDropped();
+    const networkDropped = page.networkDropped();
     const used = usage.snapshot(session.browserCost);
     // info: a scrape is a scheduled, rate-bounded run, and this summary (rows, the refused floor, its cost) is its one record.
     logger.info('scrape.ok', { rows: rows.length, refused, ...usageFields(used) });
@@ -325,7 +334,7 @@ async function recordSessionOutcome(
 async function bodyWithRecovery<I, Row>(
   definition: ScrapeDefinition<I, Row>,
   args: JobRunArgs<I>,
-  session: ScrapeSession,
+  { http, page }: Pick<ScrapeSession, 'http'> & RunPage,
   logger: ReturnType<typeof scrapeLogger>,
   artifact: ReturnType<typeof artifactWriter>,
   secrets: ReturnType<typeof secretBag>,
@@ -333,8 +342,8 @@ async function bodyWithRecovery<I, Row>(
   const body = (): Promise<readonly unknown[]> =>
     definition.run({
       input: args.input,
-      page: asRunPage(session.page),
-      http: session.http,
+      page,
+      http,
       step: args.step,
       ctx: args.ctx,
       secrets,
@@ -355,7 +364,7 @@ async function bodyWithRecovery<I, Row>(
     if (definition.recover === undefined || neverRetried(thrown)) throw thrown;
     const recovered = await runRecovery(definition.recover, {
       scrape: definition.name,
-      page: asRunPage(session.page),
+      page,
       failure: thrown,
       attempt: args.attempt,
     });

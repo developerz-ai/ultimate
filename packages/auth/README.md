@@ -516,10 +516,18 @@ interface Posted {
 }
 
 /** That form, posted. `actor` is `ctx.actor`, never an id it carried; `ip` is the caller's. */
-export async function finishEnrolment(actor: Actor, ip: string | null, { setup, ...proof }: Posted) {
-  const secret = await openText(setup, setupOf(actor));   // X_SEAL_INVALID: not this session's, start again
+export async function finishEnrolment(actor: Actor, ip: string | null, posted: Posted) {
+  const secret = await openText(posted.setup, setupOf(actor));   // X_SEAL_INVALID: not this session's, start again
   try {
-    const enrolled = await confirmTotpEnrolment(auth, { actor, secret, ip, ...proof });
+    // Field by field: spread, a posted `secret` or `actor` would take the place of these.
+    const enrolled = await confirmTotpEnrolment(auth, {
+      actor,
+      secret,
+      ip,
+      code: posted.code,
+      currentCode: posted.currentCode,
+      currentPassword: posted.currentPassword,
+    });
     if (enrolled === null) return { again: 'code' };   // wrong or spent, nothing changed: same `setup`, next code
     // Send the cookie: the session id was rotated, the old one is dead. Show the codes ONCE.
     return { cookie: enrolled.cookie, recoveryCodes: enrolled.recoveryCodes };

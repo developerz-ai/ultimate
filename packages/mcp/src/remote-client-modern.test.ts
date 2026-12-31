@@ -86,7 +86,7 @@ function modernOnly(
 const refusalOf = (promise: Promise<unknown>) =>
   promise.then(
     () => expect.unreachable('the call must refuse'),
-    (error: unknown) => error as { code: string; meta?: Record<string, unknown> },
+    (error: unknown) => error as { code: string; fix: string; meta?: Record<string, unknown> },
   );
 
 describe('the `_meta` a modern request must carry', () => {
@@ -121,11 +121,15 @@ describe('x-mcp-header', () => {
     expect(asked).toEqual(['tools/list', 'tools/call']);
   });
 
-  test('a call made before any list learns the headers from the refusal, and is sent once more', async () => {
+  test('a call made before any list is refused once, and the fix is to list', async () => {
     const { client, asked } = modernOnly([REGION_TOOL], region);
-    const args = { region: 'us-west1' };
-    expect(await client.callTool('execute_sql', args)).toMatchObject({ isError: false });
-    expect(asked).toEqual(['tools/call', 'tools/list', 'tools/call']);
+    const refused = await refusalOf(client.callTool('execute_sql', { region: 'us-west1' }));
+    expect(refused).toMatchObject({ meta: { status: 400, rpcCode: -32020 } });
+    expect(refused.fix).toStartWith('await client.listTools()');
+    expect(asked).toEqual(['tools/call']);
+    await client.listTools();
+    const answer = await client.callTool('execute_sql', { region: 'us-west1' });
+    expect(answer.isError).toBe(false);
   });
 
   test('a list that went stale is not trusted for this call: refused, and announced as changed', async () => {
@@ -161,68 +165,6 @@ describe('x-mcp-header', () => {
     await client.callTool('execute_sql', { region: 'us' });
     await client.callTool('renamed', { region: 'us' });
     expect(calls.map((headers) => headers.get('mcp-param-region'))).toEqual(['us', null, 'us']);
-  });
-
-  // The call reads what IT listed: a sibling's list landing in between must not take that away.
-  test('a call listing for itself keeps its headers when another list replaces them at once', async () => {
-    const asked: string[] = [];
-    let release = (): void => {};
-    const both = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const lists = [[REGION_TOOL], [{ ...REGION_TOOL, name: 'renamed' }]];
-    let listed = (): void => {};
-    const listing = new Promise<void>((resolve) => {
-      listed = resolve;
-    });
-    const fetch = async (_url: string, init: RequestInit): Promise<Response> => {
-      const { id, method } = JSON.parse(String(init.body)) as Body;
-      asked.push(method);
-      const ok = (result: object) => Response.json({ jsonrpc: '2.0', id, result });
-      if (method === 'tools/list') {
-        listed();
-        const tools = lists.shift() ?? [];
-        if (lists.length === 0) release();
-        await both;
-        return ok({ tools });
-      }
-      if (new Headers(init.headers).get('mcp-param-region') === 'us') return ok({ content: [] });
-      const error = { code: -32020, message: 'no' };
-      return Response.json({ jsonrpc: '2.0', id, error }, { status: 400 });
-    };
-    const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
-    const call = client.callTool('execute_sql', { region: 'us' });
-    // Whichever is first: a call that no longer lists for itself fails here, instead of hanging.
-    await Promise.race([listing, call]);
-    const [answer, tools] = await Promise.all([call, client.listTools()]);
-    expect(answer).toMatchObject({ isError: false });
-    expect(tools.map((tool) => tool.name)).toEqual(['renamed']);
-    expect(asked).toEqual(['tools/call', 'tools/list', 'tools/list', 'tools/call']);
-  });
-
-  // A refusal is read for a resend only as the revision writes it: HTTP 400, about this request.
-  test.each([
-    ['another request’s id', 400, (id: number) => id + 1, 1],
-    ['its id, but no 400', 200, (id: number) => id, 1],
-    ['its id', 400, (id: number) => id, 2],
-    ['no id', 400, () => null, 2],
-  ] as const)('a header mismatch with %s (HTTP %i)', async (_, status, idOf, sends) => {
-    let calls = 0;
-    const fetch = (_url: string, init: RequestInit): Promise<Response> => {
-      const { id = 0, method } = JSON.parse(String(init.body)) as Body;
-      const answer = (rest: object, init_: ResponseInit = {}) =>
-        Promise.resolve(Response.json({ jsonrpc: '2.0', id, ...rest }, init_));
-      if (method === 'server/discover') return answer({ result: {} });
-      if (method === 'tools/list') return answer({ result: { tools: [REGION_TOOL] } });
-      if (method !== 'tools/call') return answer({ error: { code: -32601, message: 'no' } });
-      calls += 1;
-      if (new Headers(init.headers).has('mcp-param-region'))
-        return answer({ result: { content: [] } });
-      return answer({ id: idOf(id), error: { code: -32020, message: 'no' } }, { status });
-    };
-    const client = mcpClient({ name: 'peer', url: 'http://remote.test/mcp', dial: 'named', fetch });
-    await client.callTool('execute_sql', { region: 'us' }).catch(() => undefined);
-    expect(calls).toBe(sends);
   });
 
   test('a value that writes itself is mirrored as it is written', async () => {

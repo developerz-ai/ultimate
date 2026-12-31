@@ -77,12 +77,17 @@ export type MeasureValueOf<Row, M> = M extends { readonly fn: 'count' }
         ? Row[K] | null
         : never;
 
-/** `MeasureValueOf` of every measure, by its name. */
-type MeasureValues<Row, M> = {
-  readonly [N in keyof M]: M[N] extends { readonly fn: 'countDistinct' }
+/** Each function and each column `M` may name, one at a time: any of their answers. */
+type AnyValueOf<Row, M> = M extends { readonly fn: infer F; readonly column?: infer K }
+  ? F extends 'count' | 'countDistinct'
     ? number
-    : MeasureValueOf<Row, M[N]>;
-};
+    : K extends keyof Row
+      ? MeasureValueOf<Row, { readonly fn: F; readonly column: K }>
+      : never
+  : never;
+
+/** Every measure's answer, by its name. */
+type MeasureValues<Row, M> = { readonly [N in keyof M]: AnyValueOf<Row, M[N]> };
 
 /** What `aggregateBy` may group by: a column of its own, or a money column's currency. */
 export type GroupColumn<Row, S extends SealedKeySet = NoSealedKeys> =
@@ -105,12 +110,15 @@ type GroupValue<Row, P> = P extends keyof Row ? Row[P] : string | null;
 /**
  * One group of `aggregateBy`: its columns' values, its bucket when one was asked, its measures. `C` is
  * the list of columns as it was written. A column that may not be in it, `[key]` or an array built
- * elsewhere, is optional on the row: the answer holds the columns asked for and no other. Nor is one
- * with the name of a measure, which is that measure: a call that asks for both is refused.
+ * elsewhere, is optional on the row: the answer holds the columns asked for and no other. One with the
+ * name of a measure, or of the bucket, is that measure or bucket: a call that asks for both is refused.
  */
 export type AggregateByRow<Row, C extends readonly string[], M, B> = C extends unknown
   ? { readonly [P in SurelyIn<C> & string]: GroupValue<Row, P> } & {
-      readonly [P in Exclude<C[number], SurelyIn<C> | NamesOf<M>>]?: GroupValue<Row, P>;
+      readonly [P in Exclude<
+        C[number],
+        SurelyIn<C> | NamesOf<M> | (B extends AggregateBucket ? 'bucket' : never)
+      >]?: GroupValue<Row, P>;
     } & MeasureValues<Row, M> &
       (B extends AggregateBucket ? { readonly bucket: Date } : unknown)
   : never;
@@ -155,13 +163,13 @@ export interface ReadAggregates<Row, S extends SealedKeySet = NoSealedKeys> {
    * `countBy(col, { where })` is the grouped form: a group none of whose rows satisfy `where` is
    * present with 0, which is what tells it from `andWhere(…).countBy(col)`.
    */
+  aggregate<M extends Readonly<Record<string, ChainMeasure<Row, S>>>>(
+    measures: M,
+  ): Promise<{ readonly [N in keyof M]: MeasureValueOf<Row, M[N]> }>;
+  /** With a distinct count among them. A form of its own: the one above answers as it always did. */
   aggregate<M extends Readonly<Record<string, MeasureInput<Row, S>>>>(
     measures: M,
-  ): Promise<{
-    readonly [N in keyof M]: M[N] extends { readonly fn: 'countDistinct' }
-      ? number
-      : MeasureValueOf<Row, M[N]>;
-  }>;
+  ): Promise<AggregateByRow<Row, readonly [], M, undefined>>;
   /**
    * `aggregate`'s measures once per group, in ONE statement: the breakdown by several columns that
    * a `countBy` per column, or a fold over every row, is the hand-written form of —
@@ -284,8 +292,9 @@ const distinctByGroups = async (
   { column = '', where = [] }: AskedMeasures[string],
   args: Parameters<Repo['count']>[0],
 ): Promise<number> => {
-  const groups = await repo.countBy(column, args, { where });
-  return [...groups].filter(([value, rows]) => value !== null && rows > 0).length;
+  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with.
+  const groups = await repo.countBy(column, { ...args, where: [...(args?.where ?? []), ...where] });
+  return [...groups.keys()].filter((value) => value !== null).length;
 };
 
 export const readAggregates = <Row, S extends SealedKeySet>(

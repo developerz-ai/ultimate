@@ -163,6 +163,13 @@ export function requeueUndone(driverName: string, harness: RequeueUndoneHarness)
 
   test(`${driverName}: a dead run retried plainly goes on undoing, and never forward`, async () => {
     const { driver, effects, id, drain, state } = await shop(false);
+    // From the undo itself, it refunded the charge a second time.
+    await expect(
+      driver.introspect?.requeue(id, { fromStep: 'compensate:charge' }),
+    ).rejects.toMatchObject({
+      code: 'X_JOB_NOT_REQUEUEABLE',
+      fix: expect.stringContaining('--from-step unwinding'),
+    });
     await driver.introspect?.requeue(id);
     await drain();
     expect(await state()).toBe('dead');

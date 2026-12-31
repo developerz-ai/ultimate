@@ -14,10 +14,14 @@ describe('unit · the host list as resolver rules', () => {
 
   test("'*' still never finds this machine or the metadata address, unless named beside it", () => {
     const any = hostResolverRules(['*']);
-    expect(any).toContain('MAP localhost ~NOTFOUND');
+    for (const name of ['localhost', '*.localhost', 'localhost.', '*.localhost.']) {
+      expect(any).toContain(`MAP ${name} ~NOTFOUND`);
+    }
     expect(any).toContain('MAP 169.254.169.254 ~NOTFOUND');
     expect(any).not.toContain('MAP * ');
-    expect(hostResolverRules(['*', 'localhost'])).not.toContain('MAP localhost ');
+    const named = hostResolverRules(['*', 'localhost']);
+    expect(named).not.toContain('MAP localhost ');
+    expect(named).toContain('MAP localhost. ');
   });
 
   test('a rule that would start another rule is left out, so it opens nothing', () => {

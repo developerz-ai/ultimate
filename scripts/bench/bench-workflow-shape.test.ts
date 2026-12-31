@@ -105,16 +105,12 @@ describe('unit · the pull request carries the pages that state its figures', ()
     expect([...published].sort()).toEqual([...new Set([...results, ...pages])].sort());
   });
 
-  test('the pages are written once everything is measured, and reach `publish` unwritten too', () => {
+  test('the pages are written once everything is measured, and before the upload', () => {
     const write = steps.findIndex((step) => step.run?.includes('scripts/bench-claims.ts --write'));
     const last = steps.findLastIndex((step) => step.run?.includes('--out '));
+    expect(write).toBeGreaterThanOrEqual(0);
     expect(write).toBeGreaterThan(last);
     expect(write).toBeLessThan(steps.length - 1);
-    expect(steps[write]?.id).toBe('pages');
-    expect(workflow.jobs?.['bench']?.outputs).toEqual({
-      pages: `\${{ steps.pages.outcome }}`,
-    });
-    expect(pr?.env?.['PAGES']).toBe(`\${{ needs.bench.outputs.pages }}`);
   });
 });
 
@@ -185,7 +181,7 @@ describe('unit · a first hour measures a release the registry already serves', 
   });
 
   // The figures cross jobs as one artifact, uploaded by a red first hour too. Behind a red registry
-  // wait `pages` is skipped, and so is `publish`: the artifact in the run is an earlier attempt's.
+  // wait, or when the upload itself fails, the artifact in the run is an earlier attempt's.
   test('the results reach the publishing job, red first hour or not', () => {
     const upload = steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     const download = publish?.steps?.find((step) =>
@@ -203,8 +199,10 @@ describe('unit · a first hour measures a release the registry already serves', 
       path: `\${{ runner.temp }}/bench-results`,
     });
     expect(publish?.needs).toBe('bench');
-    const came = (outcome: string): string => `needs.bench.outputs.pages == '${outcome}'`;
-    expect(publish?.if).toBe(`\${{ always() && (${came('success')} || ${came('failure')}) }}`);
+    expect(workflow.jobs?.['bench']?.outputs).toEqual({
+      uploaded: `\${{ steps.${upload?.id}.outcome }}`,
+    });
+    expect(publish?.if).toBe(`\${{ always() && needs.bench.outputs.uploaded == 'success' }}`);
   });
 
   test('no always() step runs past a red wait, on a results file this job did not write', () => {

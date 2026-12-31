@@ -48,8 +48,9 @@ export function draftStep(
     const draft: Draft<D> = {
       kept,
       keep: async (output) => {
-        await core.put({ ...began, output });
+        // First: a write that lost its reply may have landed, and the failure's own goes over it.
         kept = output;
+        await core.put({ ...began, output });
       },
     };
     return writes.execute(name, began, () => fn(draft), { keeps: () => kept });

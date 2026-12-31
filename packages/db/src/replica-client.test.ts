@@ -43,6 +43,9 @@ describe('which client may be a standby', () => {
     expect([primary, replica].map(isExpectedStandby)).toEqual([false, true]);
     replicatedClient(primary, primary);
     expect(isExpectedStandby(primary)).toBe(false);
+    // Promoted, and paired again as what it is now.
+    replicatedClient(replica, replica);
+    expect(isExpectedStandby(replica)).toBe(false);
   });
 });
 

@@ -68,7 +68,7 @@ bigger**: 29.4.0 left 165 MB, 106 packages and 261 app files. The first `bun run
 all five runs, median 27.6s. On 29.4.0 it was red (`budgets`,
 `X_BUDGET_UNMEASURED`, because nothing had built yet); the step has built first since plan 101's slice 21.
 
-**Requests per second** ([`http-hello.ts`](../http-hello.ts)): the last run's scaffold under `x dev`
+**Requests per second** ([`http-hello.ts`](../http-hello.ts), on a 4-core AMD EPYC 9V74, 16 GB): the last run's scaffold under `x dev`
 — every role in one process, embedded Postgres, a development server and not the production image —
 loaded by one client at concurrency 16, five 30 s runs back to back, every answer 2xx. The
 scaffold's read bucket was raised for the run in its own `apps/web/app/http.ts` (the shipped one

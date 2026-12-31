@@ -5,14 +5,14 @@
 
 // why: flock needs a real descriptor, and Bun ships no descriptor-level file API; it reads no link
 // and answers '' for a file of /proc, which says it is empty.
-import { closeSync, readFileSync, readlinkSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readlinkSync } from 'node:fs';
 // why: Bun names the host nowhere.
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { basename, dirname, join } from 'node:path';
 import { renderThrowable, stringField } from '@ultimat3/core';
 import { DevLockUnreadableError } from './dev-lock-errors';
-import { flockBinding, openToLock } from './heavy-flock';
+import { flockBinding } from './heavy-flock';
 import { quoteArg } from './shell-quote';
 
 export const PRESENCE_FILE = 'dev.lock.held';
@@ -105,6 +105,18 @@ export const lockedHost = (): LockedHost =>
  */
 export const pidsAreHere = (lock: LockedHost): boolean =>
   lock.machine === undefined || lock.machine === machineId();
+
+/**
+ * Another user's file, that of root in a container say, may only be read here, and flock takes that
+ * as well. Never first: over NFS an exclusive lock wants to write.
+ */
+function openToLock(path: string, flags: 'a' | 'r+'): number {
+  try {
+    return openSync(path, flags);
+  } catch {
+    return openSync(path, 'r');
+  }
+}
 
 /** What this process holds, by state directory. */
 const held = new Map<string, number>();

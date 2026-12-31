@@ -193,7 +193,7 @@ keys' move into the same step, `As of 2026-12`:
 |---|---|
 | `create unique index concurrently if not exists …`: the new shape, beside the old one. Under the old name it is built as `<name>_next`, or `<name>_next2` where that name is taken | nothing |
 | one `do` block: the keys that stand on the old index off it, the index dropped (and `<name>_next` renamed), the same keys back `not valid` | reads and writes of those tables for a moment, under `lock_timeout`. It scans no row |
-| one more: `alter table … validate constraint …` for each of them that was validated before. Until then its comment says so, and a key you left `not valid` stays that way | no read and no write |
+| one more: `alter table … validate constraint …` for each key to those columns. One you left `not valid` over rows that break it stays that way | no read and no write |
 
 The block is one transaction, so both rules hold for every write there is. It asks the server which keys
 stand on the index, so a key keeps the name the database has for it, whatever the declaration would call it. The step can run again from

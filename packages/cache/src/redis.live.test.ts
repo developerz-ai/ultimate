@@ -1,4 +1,4 @@
-// The only proof the lease script is Lua, and that the sorted-set commands the fake holds as state
+// The only proof the two scripts are Lua, and that the sorted-set commands the fake holds as state
 // mean the same on a real server — RESP3's `WITHSCORES` shape, `(` bounds, the prune. Every other
 // test hands `EVAL` to a fake that cannot run a script, so its body is inert text there. A real
 // server is the only thing that has an opinion about a script.
@@ -390,7 +390,7 @@ describe.skipIf(!hasRedis)(
         const tags = [tag('liveoutlive', '1'), tag('liveoutlive', '2')];
         await tierOn(client).set('liveoutlive-feed', 'rows', { ttlMs: 600_000, tags });
 
-        for (const each of ['a', 'c', 'r:1', 'r:2']) {
+        for (const each of ['c', 'r:1', 'r:2']) {
           const pttl = await count(client, 'PTTL', `${PREFIX}:g:{liveoutlive}:${each}`);
           expect(pttl).toBeGreaterThan(600_000);
         }

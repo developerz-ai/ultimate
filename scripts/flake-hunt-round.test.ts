@@ -3,7 +3,7 @@
 // the document's own `reproduce`, and a document that never parsed refused as unreadable.
 
 import { describe, expect, test } from 'bun:test';
-import { huntRound, isSeed, randomSeed, rerunCommand, roundFrom } from './flake-hunt-round';
+import { huntRound, isSeed, randomSeed, rerunCommand } from './flake-hunt-round';
 import type { RunResult } from './lib/run';
 
 const result = (output: string, code = 1): RunResult => ({
@@ -111,73 +111,6 @@ describe('unit · flake-hunt · one round', () => {
       runner: async () => result('{"ok":true,"command":"test"}', 1),
     });
     expect(doc.ok).toBe(false);
-  });
-});
-
-describe('unit · flake-hunt · a round that got to its end', () => {
-  // As `x test --json` answers a red run of three files, a worker killed or not (Bun 1.5).
-  const red = (closing: string, over: object = {}, files: unknown = 3): string =>
-    JSON.stringify({
-      ok: false,
-      command: 'test',
-      steps: [
-        { name: 'unit', ok: false, output: `a.test.ts:\n(fail) a [1ms]\n\n${closing}`, ...over },
-      ],
-      data: { files, reproduce: 'x test unit' },
-    });
-  const complete = async (output: string, code = 1): Promise<boolean> =>
-    (
-      await huntRound({
-        root: '.',
-        suite: 'unit',
-        seed: 5,
-        round: 1,
-        runner: async () => result(output, code),
-      })
-    ).complete;
-
-  test('a green round, and a red one whose processes closed over every file', async () => {
-    expect(await complete('{"ok":true,"command":"test"}', 0)).toBe(true);
-    expect(await complete(red('Ran 3 tests across 3 files. [22.00ms]'))).toBe(true);
-    const batches = 'Ran 2 tests across 2 files. [1ms]\nbun test v1.5.0\nRan 1 test across 1 file.';
-    expect(await complete(red(batches))).toBe(true);
-  });
-
-  test.each([
-    ['a batch died before its last line', red('Ran 2 tests across 2 files.')],
-    ['no process closed', red('')],
-    ['x test says a file never ran', red('Ran 3 tests across 3 files.', { neverRan: 1 })],
-    [
-      'a worker died in a file',
-      red('✗ c.test.ts (worker crashed: SIGKILL)\nRan 3 tests across 3 files.'),
-    ],
-    ['the document names no file count', red('Ran 3 tests across 3 files.', {}, null)],
-    ['there is no document', 'segmentation fault'],
-  ])('%s: it proves nothing', async (_why, output) => {
-    expect(await complete(output)).toBe(false);
-  });
-
-  test('what a round wrote is read back as it was', async () => {
-    const runner = async () => result(red('Ran 3 tests across 3 files.'), 1);
-    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
-    expect(doc.failures).toHaveLength(1);
-    expect(roundFrom(JSON.stringify({ data: doc }))).toEqual(doc);
-  });
-
-  // `close` and `file` read each of these fields: a document without one crashed them.
-  test.each([
-    ['another suite', { suite: 'e2e' }],
-    ['no round', { round: undefined }],
-    ['a failure that is none', { failures: [null] }],
-    ['a failure with no name', { failures: [{ file: 'a.test.ts', excerpt: '' }] }],
-    ['no findings', { findings: undefined }],
-    ['no rerun line', { rerun: undefined }],
-  ])('%s: it is no round document', (_why, over) => {
-    const empty = { failures: [], findings: [], rerun: '', tail: '' };
-    const data = { suite: 'unit', seed: 5, round: 1, ok: true, complete: true, ...empty };
-    expect(roundFrom(JSON.stringify({ data }))).toBeDefined();
-    expect(roundFrom(JSON.stringify({ data: { ...data, ...over } }))).toBeUndefined();
-    expect(roundFrom('not a document')).toBeUndefined();
   });
 });
 

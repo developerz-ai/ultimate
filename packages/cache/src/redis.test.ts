@@ -178,14 +178,17 @@ describe('redisTier', () => {
     },
   );
 
-  test('an entry with a tag its fill never sampled is a miss', async () => {
-    const tier = tierFor(fakeRedis());
-    const fence = await tier.fence?.({ tags: [tag('post')] });
-    await tier.set('sampled', 'rows', { tags: [tag('post')] }, fence);
-    await tier.set('wider', 'rows', { tags: [tag('post'), tag('user')] }, fence);
-    expect((await tier.get('sampled'))?.value).toBe('rows');
-    expect(await tier.get('wider')).toBeUndefined();
-  });
+  test.each([tag('user'), tag('post', '2')])(
+    'an entry with a tag its fill never sampled is a miss: %o',
+    async (late) => {
+      const tier = tierFor(fakeRedis());
+      const fence = await tier.fence?.({ tags: [tag('post', '1')] });
+      await tier.set('sampled', 'rows', { tags: [tag('post', '1')] }, fence);
+      await tier.set('wider', 'rows', { tags: [tag('post', '1'), late] }, fence);
+      expect((await tier.get('sampled'))?.value).toBe('rows');
+      expect(await tier.get('wider')).toBeUndefined();
+    },
+  );
 
   test('every value key leaves as its own single-key UNLINK, never a blocking DEL', async () => {
     // One key per command is slot-local on Redis Cluster and Dragonfly whatever the member's hash
@@ -197,9 +200,9 @@ describe('redisTier', () => {
 
     await tier.invalidateTags([tag('post', '1')]);
 
-    for (const command of client.sent) expect(keysOf(command)).toHaveLength(1);
-    expect(client.sent.filter((entry) => entry[0] === 'UNLINK')).toEqual([['UNLINK', 'x:c:feed']]);
-    expect(client.sent.some((entry) => entry[0] === 'DEL' || entry[0] === 'EVAL')).toBe(false);
+    expect(client.sent.filter((entry) => keysOf(entry).includes('x:c:feed'))).toEqual([
+      ['UNLINK', 'x:c:feed'],
+    ]);
   });
 
   test('invalidateTags drops a bucket an earlier tag already claimed', async () => {

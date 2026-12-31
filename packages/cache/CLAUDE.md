@@ -40,15 +40,15 @@ Tier 1. Tagged caching + THE invalidation graph.
   `redis-fence.ts`): a bust `SET`s a leased generation BEFORE it reads its buckets; `stack.read`
   samples before `load()` and asks AFTER the tier's `set`. `busted` withdraws the whole fill,
   `unprovable` (Redis unreachable, a generation lost, an unsampled joiner tag) skips
-  that tier only. Plain `SET`/`MGET`, never a script — so `redis-fence.test.ts` proves it on the
-  fake. Tags only; `drop`/`write` by key still fence one process. **`stack.write` takes both fences
-  itself** (`write-race.test.ts`): `fill` re-asks after the LAST rung, and awaits the fleet sample only at
-  the tier that has one.
+  that tier only. `redis-fence.test.ts` proves it on the fake. Tags only; `drop`/`write` by key still
+  fence one process. **`stack.write` takes both fences itself** (`write-race.test.ts`): `fill` re-asks
+  after the LAST rung, and awaits the fleet sample only at the tier that has one.
 - **An entry is a hit only while every generation of ITS tags is there and the same** (`g`, `since`,
   `redis-fence.ts`). A fill begins the ones that are missing (`openGenerations`), a bust replaces them
-  first, and one that is gone is a miss. So no sweep, delete or lease is needed for it to hold: those are
-  memory, and what a 33.4 pod reads. `a` is asked first, beside the `GET` (every bust moves it), the rows only
-  once it moved. `g` is by KEY, never recomputed from `t`: `parseTag` reads `shop:post` as a row. `set`
+  first, an entity's in ONE script: in two commands, either order let a fill keep old rows under a new
+  stamp. One that is gone is a miss. So no sweep, delete or lease is needed for it to hold: those are
+  memory, and what a 33.4 pod reads. All of them are asked, beside the `GET`; never one for the others.
+  `g` is by KEY, never recomputed from `t`: `parseTag` reads `shop:post` as a row. `set`
   with no `fence` samples as of now, never for a fence whose sample was refused.
   `redis-fence.test.ts`, `redis-overtaken.live.test.ts`.
 - **A refused `set` in `fill` is followed by a `del` in that tier.** `LruCache.set` called
@@ -137,7 +137,7 @@ Tier 1. Tagged caching + THE invalidation graph.
   new mark. A built-in no tag carries (`Error`, `RegExp`) warns once per kind (`cache.value.lossy`).
 - **`CacheTier.set` REJECTS, never throws synchronously** — `lruTier`/`memoTier` are
   `async` for that alone.
-- **A bust has no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset
+- **A bust deletes with no script.** `readBucket` pages `ZSCAN … COUNT 1000` — never a score/offset
   cursor: a concurrent prune of a read tie group, or a re-write re-scoring a read tie member, shifts
   an offset past live keys. `ZSCAN` returns every member present for the whole scan (the fake's
   `ZSCAN` keeps exactly that guarantee and nothing stronger). **Sweep BEFORE delete** (`As of
@@ -148,14 +148,14 @@ Tier 1. Tagged caching + THE invalidation graph.
   (`roundTrips` in the fixture counts them).
 - **A `set` joins its buckets BEFORE it writes the value, and re-checks membership after**; only a
   literal `null` from `ZSCORE` counts as busted-in-the-air (`lostMembership`).
-- **Every command names ONE key, or one entity's generations** (`MGET`, the lease `EVAL`); buckets and
+- **Every command names ONE key, or one entity's generations** (`MGET`, `EVAL`); buckets and
   generations carry a `{entity}` hash tag — slot-local on Redis Cluster and Dragonfly by construction.
-- **Every tag set carries a lease that only grows** — `REDIS_TAG_LEASE_SCRIPT`, the tier's one
-  script (`GT` alone leaves a fresh bucket immortal).
+- **Every tag set carries a lease that only grows** — `REDIS_TAG_LEASE_SCRIPT`, a script
+  (`GT` alone leaves a fresh bucket immortal).
 - **`redisTier({ maxValueBytes })`, default 1 MiB of encoded UTF-8, is `X_CACHE_TOO_LARGE`** —
   checked after encoding, before any bucket is joined; the LRU's `maxBytes`, on the shared rung.
 - **The fake holds plain commands as state and never runs Lua** (`redis-fake-fixture.ts`): values,
-  sorted sets, `UNLINK`. An `EVAL` other than the lease script throws. Every claim about what a
+  sorted sets, `UNLINK`. An `EVAL` other than the tier's two scripts throws. Every claim about what a
   script DOES belongs in `redis.live.test.ts`.
 - **The build is in the VALUE key only** (`valueKeyOf`; `APP_VERSION`, then `+` the `BUILD_ID` as booted,
   whichever there are), the tag buckets, index and fence are every build's (`namespaceFor`, always

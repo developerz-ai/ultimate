@@ -84,6 +84,15 @@ describe('a reason nobody knows is not truncation', () => {
     });
   });
 
+  // Every reason is read whatever its case, so a missed schema is too, and is named as the one word
+  // `llm()` sends the request again for.
+  test('a missed schema is one in capitals too', async () => {
+    await expect(over(call('{"a":1}'), 'SCHEMA_ENFORCEMENT_FAILED')).rejects.toMatchObject({
+      code: 'X_AI_PROVIDER_UNEXPECTED',
+      meta: { reason: 'schema_enforcement_failed' },
+    });
+  });
+
   test('streamed, the same reading', async () => {
     const frame = (o: object) => `data: ${JSON.stringify(o)}\n\n`;
     const text =

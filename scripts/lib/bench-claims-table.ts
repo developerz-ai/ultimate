@@ -144,7 +144,7 @@ const HTTP_CLAIMS: readonly BenchClaim[] = [
     file: RESULTS_HTTP_HOME,
     path: 'box.cpu',
     format: 'cpu',
-    pattern: /`ubuntu-latest` runner \(4-core ([^,]+), 16 GB/,
+    pattern: /\/http-hello\.ts\), on a 4-core ([^,]+), 16 GB/,
   },
   {
     label: "/'s median requests per second",

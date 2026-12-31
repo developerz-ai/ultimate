@@ -231,6 +231,13 @@ describe('defineEnv', () => {
     expect(checkEnv(sticky, { env: { TAG: 'v1' } }).ok).toBe(true);
   });
 
+  test('a pattern with a `test` of its own is asked by it', () => {
+    const pattern = Object.assign(/.*/, { test: (raw: string) => raw !== 'blocked' });
+    const named = { NAME: { type: 'string', pattern } } as const;
+    expect(checkEnv(named, { env: { NAME: 'blocked' } }).ok).toBe(false);
+    expect(checkEnv(named, { env: { NAME: 'open' } }).ok).toBe(true);
+  });
+
   // One wall-clock round measures the runner, not this function: a CI box running six test shards
   // timed 73ms against a 40ms ceiling for work that costs 0.5ms on a developer machine. Contention
   // only ever ADDS time, so the best of several rounds is the honest sample — under 16-way load the

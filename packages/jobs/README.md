@@ -254,7 +254,6 @@ export const pollFleet = job({
 |---|---|
 | `<name>:enqueue` | the step that sends. The whole list, each child with its id, is on its record before the first goes out (`steps-draft.ts`), and `inputs` is asked once. What a statement of 1,000 was answered for leaves the list for its ids before the next goes out, and a replay sends the rest: no child is sent twice, not one that has finished and been deleted either, and none is forgotten. A child another caller has queued stands in it by that job's id, looked up before the send (`JobDriver.holderIds`). What cannot be waited for is refused before one is sent: a list past 32 MiB, ids past `stepOutputMax`, a batch with the parent itself in it, one of these names taken by a step before it. `--from-step <name>:enqueue` drops the list, so it is made and sent anew |
 | `<name>` | the wait: one step record however often it looks. Each look is one `JobDriver.tally` (a read, on Redis one for every 1,000 ids), after 1 s and then after a tenth of the batch's age, `BATCH_LOOK_MAX_MS` (5 min) at most, or the parent's `eventPoll` where that is shorter. A child that waits behind a cancelled run of its key has no row yet, and is asked for by `JobDriver.behind` |
-| `<name>:first-failure`, `<name>:on-failure` | only with `onFailure`: the same wait, over at the first child that failed or was cancelled, and the call, made after the last look when only that one finds a failure |
 | `JobBatchResult` | `total`, `completed`, `failed`, `cancelled`, `unfinished`, `gone`, `failures` (`JobEnding`: `id`, `key`, `state`, `error`), the first `JOB_TALLY_ENDINGS` (50) |
 
 The children are asked and never count themselves: a cancel, a lease that lapsed on the last attempt and
@@ -1895,11 +1894,13 @@ failures does not retry in lockstep.
 Exhausted jobs are dead-lettered, never dropped: `x jobs retry <id>`. Only a finished job — dead,
 cancelled, failed or done — can be requeued: a live one is `X_JOB_NOT_REQUEUEABLE` (requeueing a
 running job used to run it twice), and one whose idempotency key a live job now holds is
-`X_JOB_DUPLICATE`. `--from-step <name>` drops that step and every step that started after it.
+`X_JOB_DUPLICATE`. `--from-step <name>` drops that step and every step that started after it; one that
+started in its very millisecond is not known to be later, and stays.
 
 A run whose steps were undone (`compensates: true`) never replays one of them as if it stood: a
 cancelled run goes forward from the first step its cancel undid, and `--from-step` takes every undone
-step along whichever one is named (`requeue-steps.ts`). A failed one retried plainly goes on undoing.
+step along whichever one is named (`requeue-steps.ts`). A failed one retried plainly goes on undoing. From
+an undo itself (`compensate:<name>`) there is no retry, `X_JOB_NOT_REQUEUEABLE`: it would refund twice.
 
 ```
 retrySchedule({ attempts: 5, backoff: 'exponential', delay: 1000 })

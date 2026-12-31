@@ -157,7 +157,7 @@ const pageOf = (claim: BenchClaim): string => claim.doc ?? CLAIMS_FILE;
 const mismatchFinding = (gap: BenchGap): Finding => ({
   code: 'X_BENCH_CLAIM_STALE',
   cause: `${pageOf(gap.claim)} states ${gap.stated ?? ''} for ${gap.claim.label} and ${gap.claim.file} measured ${gap.measured ?? ''}`,
-  fix: `bun run scripts/bench-claims.ts --write   # in ${pageOf(gap.claim)}, ${gap.claim.label}; and every other stale figure`,
+  fix: `bun run scripts/bench-claims.ts --write   # in ${pageOf(gap.claim)}, ${gap.claim.label}; it writes every stale figure, once stale figures are all that is reported`,
   at: pageOf(gap.claim),
 });
 
@@ -256,11 +256,14 @@ export async function benchClaimGaps(root: string): Promise<readonly BenchGap[]>
 export const benchClaimFindings = async (root: string): Promise<readonly Finding[]> =>
   (await benchClaimGaps(root)).map(benchGapFindingFor);
 
-/** Write each measured figure where a page states another; what no edit of a figure mends is left. */
-export async function writeBenchClaims(root: string): Promise<readonly string[]> {
-  const stale = (await benchClaimGaps(root)).filter((gap) => gap.kind === 'mismatch');
-  const pages = [...new Set(stale.map((gap) => pageOf(gap.claim)))];
-  for (const page of pages) {
+/**
+ * Write each measured figure where a page states another, and none of them beside a gap that no edit of
+ * a figure mends: a page would state half of this run and half of the last.
+ */
+export async function writeBenchClaims(root: string): Promise<void> {
+  const stale = await benchClaimGaps(root);
+  if (stale.some((gap) => gap.kind !== 'mismatch')) return;
+  for (const page of new Set(stale.map((gap) => pageOf(gap.claim)))) {
     const file = Bun.file(`${root}/${page}`);
     const text = stale
       .filter((gap) => pageOf(gap.claim) === page)
@@ -270,7 +273,6 @@ export async function writeBenchClaims(root: string): Promise<readonly string[]>
       );
     await Bun.write(file, text);
   }
-  return pages;
 }
 
 if (import.meta.main) {

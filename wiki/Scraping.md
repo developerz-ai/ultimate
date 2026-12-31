@@ -191,7 +191,8 @@ export const exportStatement = async (page: Required<ScrapePage>) => {
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
 | The page it came from | stays where it was. A verb on either tab brings that tab to the front first, because Chrome delivers no click to a tab behind another |
 | None opened | `X_SCRAPE_TIMEOUT`. A site that loads in the same tab opens none: read `page` |
-| In a helper of yours | `page: Required<ScrapePage>`, the type every run is handed. `ScrapePage` alone leaves `popup`, `answerDialogs`, `dialogs` and `dialogsDropped` optional, for a page of your own written before 33.5 |
+| In a helper of yours | `page: Required<ScrapePage>`, the type every run is handed. `ScrapePage` alone, also as `ScrapeRunArgs['page']`, leaves `popup`, `answerDialogs`, `dialogs` and `dialogsDropped` optional, for a page of your own written before 33.5 |
+| On a driver of your own from before 33.5 | `popup()` and `answerDialogs()` are `X_SCRAPE_LAUNCHER_INCOMPLETE`, and `dialogs()` is empty |
 
 `download()` is the tab's own, and one that has closed since still has its file. Of the files its last
 click made and that have arrived, it answers the one that began last, and none that began before that
@@ -301,7 +302,7 @@ A collapsed run is **not recorded**. Three broken runs at 2 rows would make the 
 | Session | A WebSocket or a load ahead of a click |
 |---|---|
 | `localBrowser()`, hosts by name | reaches the listed hosts and no other |
-| `localBrowser()`, with `'*'` | reaches any host but `localhost`, `127.0.0.1`, `0.0.0.0`, `::1` and `169.254.169.254`. Another private address is open: list the hosts by name |
+| `localBrowser()`, with `'*'` | reaches any host but `localhost` and the names under it, with a dot at the end or not, `127.0.0.1`, `0.0.0.0`, `::1` and `169.254.169.254`. Another private address is open: list the hosts by name |
 | `options: { args }` with a `--host-resolver-rules` or `--host-rules` of your own | yours is kept, and this one is not added |
 | through an exit, or `remoteBrowser()` | open: the exit's network, or the browser's, is the boundary |
 
@@ -349,28 +350,34 @@ run: async ({ page, secrets }) => {
 }
 ```
 
-**Redaction is by VALUE, on four surfaces**: `page.html()`, `page.console()`, `page.network()` URLs
-and `page.pageErrors()` — plus the HTTP leg's response body, which reaches an error `cause` and
-from there a dead-letter row that `x jobs show` prints. Three of those were unredacted until
-2026-08-25 while this package's own header promised all of them. **A value is found
-however its characters are written**, each one on its own: as it is, percent-encoded (`+` for a space
-included), escaped in JSON or a script, or escaped in HTML, by name or by number. `new URL()` escapes some characters and
-leaves others, a different set in each part of an address, so `hunter2/with space` arrives as
-`hunter2/with%20space`. Escaped twice is found too: an address in the query of another, JSON in an
-attribute. So is the value inside base64, as in a `Basic` header or a token's claims.
+**Redaction is by VALUE, on five surfaces**: `page.html()`, `page.console()`, `page.network()` URLs,
+`page.pageErrors()` and `page.dialogs()` — plus the HTTP leg's response body, which reaches an error
+`cause` and from there a dead-letter row that `x jobs show` prints. A value is found when each of its
+characters stands there in one of these forms, mixed or not:
 
-**So is the error the run ends with** (`As of 33.5`), whoever threw it: message, stack, cause, `fix`, `meta` and the errors behind it. A refusal quotes the address it refused, and a key in a query string was in the log line, the dead-letter row and what a `recover` hook reads. An error your body catches and writes down itself is not: log its `code`.
-
-A `recover` hook and the job are handed that same error: its class, `code`, `retry` and methods are
-what the body threw. In a run that holds a secret, **what the error carries arrives as data**, names of
-fields included:
-
-| It carried | It arrives as |
+| Form | `/` is |
 |---|---|
-| text, numbers, dates, arrays, plain objects, `Map`, `Set`, other errors | the same, redacted |
-| a `URL`, bytes, `Headers`, a query | its text, or its entries as a list |
-| a `Response` | `{ url, status, headers }`: its body is never kept, so read what you need before you throw |
-| an instance of a class | a plain object of its fields |
+| as it is | `/` |
+| percent-encoded, in either case; `+` for a space | `%2F` |
+| an HTML number, decimal or hex, with any zeros in front; `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` `&nbsp;` | `&#47;` `&#0047;` `&#x2F;` |
+| a JSON or script escape: `\u` and four digits, a backslash before a quote, a slash or a backslash, `\n` and its kind | `\u002F` `\/` |
+
+Escaped twice is found too: an address in the query of another, JSON in an attribute. So is the value
+inside base64, as in a `Basic` header or a token's claims. **No other encoding is.**
+
+**So is the error the run ends with** (`As of 33.5`), whoever threw it. A refusal quotes the address it refused, and a key in a query string was in the log line, the dead-letter row and what a `recover` hook reads. An error your body catches and writes down itself is not: log its `code`.
+
+In a run that holds a secret, a `recover` hook and the job are handed that error **said again**, never
+the object your body threw:
+
+| Thrown | Arrives as |
+|---|---|
+| a `ScrapeError`, or any `UltimateError` | a `ScrapeError`, or an `UltimateError`: `name`, `code`, `cause`, `fix`, `callerFix`, `docs`, `retry` and the frames of `stack`, and `meta` as `--json` prints it |
+| any other error, or an object with a `message` | an `Error` with its `name`, `message`, `code` when that is text, the frames of `stack`, and its cause as one line. Test `name`, not `instanceof` |
+| text | the text |
+
+What else your own error carries stays behind: put what a hook needs in the `meta` of an
+`UltimateError`. A run with no secret is handed the very error.
 
 A credential-bearing URL — a proxy exit, a provider's connect URL — hands the redaction set the
 whole URL, its password, its query, and only those query values and path segments that are
@@ -387,6 +394,7 @@ into a prompt, whether or not `secrets:` names it.
 | | |
 |---|---|
 | a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
+| what an address rewrites | a tab or a line break inside the value, which `new URL()` drops, and a `\` that it turns into `/` in a path |
 | a value typed in pieces, a code over six inputs | in a page that shows the pieces |
 | a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |
 

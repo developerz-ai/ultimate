@@ -5,11 +5,15 @@
 
 import { describe, expect, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
+import type { AuthContext, ScrapeAuth } from './auth';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { CdpBrowserLike, CdpPageLike, CompleteCdpBrowser, CompleteCdpPage } from './cdp-port';
 import { cdpTarget } from './cdp-target';
 import { htmlTarget } from './html-target';
+import type { ScrapePage } from './page';
 import type { PageRecording } from './recording';
+import type { RecoveryAttempt, RecoveryHook } from './recover';
+import type { ScrapeDefinition, ScrapeRunArgs } from './scrape';
 import type { ScrapeTarget } from './target';
 
 const URL_A = 'https://shop.test/search';
@@ -235,5 +239,31 @@ describe('unit · the launcher port: optional for an app, complete for the built
       true satisfies IsRequired<CompleteCdpBrowser, 'setCookie'>,
     ];
     expect(checks.length).toBe(11);
+  });
+});
+
+/** A page of an app's own, written against 33.4. */
+type OwnPage = Omit<ScrapePage, 'popup' | 'answerDialogs' | 'dialogs' | 'dialogsDropped'>;
+type Fits<From, To> = From extends To ? true : false;
+
+describe('unit · what a callback takes: an app`s own page fits, and the run`s has every verb', () => {
+  test('the named types are those of 33.4, and each callback is handed more', () => {
+    const checks: readonly boolean[] = [
+      true satisfies Fits<OwnPage, ScrapeRunArgs<unknown>['page']>,
+      true satisfies Fits<OwnPage, AuthContext<unknown>['page']>,
+      true satisfies Fits<OwnPage, RecoveryAttempt['page']>,
+      true satisfies Fits<
+        (args: ScrapeRunArgs<unknown>) => Promise<readonly unknown[]>,
+        ScrapeDefinition<unknown, unknown>['run']
+      >,
+      true satisfies Fits<(attempt: RecoveryAttempt) => boolean, RecoveryHook>,
+      true satisfies IsRequired<
+        Parameters<ScrapeDefinition<unknown, unknown>['run']>[0]['page'],
+        'popup'
+      >,
+      true satisfies IsRequired<Parameters<RecoveryHook>[0]['page'], 'dialogs'>,
+      true satisfies IsRequired<Parameters<ScrapeAuth<unknown>['login']>[0]['page'], 'popup'>,
+    ];
+    expect(checks.length).toBe(8);
   });
 });

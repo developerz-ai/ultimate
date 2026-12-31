@@ -30,7 +30,7 @@ import {
   bumpGenerations,
   keepGenerations,
   openGenerations,
-  readAny,
+  readGenerations,
   sampledBy,
   sampleGenerations,
   since,
@@ -143,11 +143,11 @@ interface StoredEntry {
   readonly v: unknown;
   readonly t: readonly string[];
   /**
-   * The generations it was built under (`Generations`), in full: `t` does not say which, since
+   * The generations it was built under (`Generations`), by key: `t` does not say which, since
    * `parseTag` reads `shop:post` as a row of `shop`. A release before 33.5 wrote none, and reads past it;
    * its entries are misses here where they carry a tag.
    */
-  readonly g?: Readonly<Record<string, Readonly<Record<string, string | null>>>>;
+  readonly g?: Readonly<Record<string, string | null>>;
 }
 
 /**
@@ -269,9 +269,9 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
      * `PTTL` rather than an `expiresAt` written into the payload: the server owns the clock, so
      * this survives skew between the node that wrote and the node that reads, and no stored
      * shape changes under a running deployment. Issued alongside the `GET` rather than after
-     * it — Bun pipelines them, so the expiry costs no extra round trip, and nor do the first
-     * question about each tag the reader declares. Those are a guess at the entry's own, which alone
-     * decide whether it `stands` (`since`): what the guess missed is asked once the entry is read.
+     * it — Bun pipelines them, so the expiry costs no extra round trip, and nor do the generations of
+     * the tags the reader declares. Those are a guess at the entry's own, which alone decide whether
+     * it `stands` (`since`): what the guess missed is asked once the entry is read.
      */
     async get<T>(key: string, tags: readonly CacheTag[] = []): Promise<CacheEntry<T> | undefined> {
       const stored = valueKey(key);
@@ -280,7 +280,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
         conn()
           .send('PTTL', [stored])
           .then((reply) => expiryFrom(reply, nowMs(clock))),
-        readAny(conn(), watchedBy(ns, tags).keys()),
+        readGenerations(conn(), watchedBy(ns, tags)),
       ]);
       if (raw === null) return undefined;
       // Expired between the two commands. Reported as a hit it would be a hit with no `expiresAt`,
@@ -325,7 +325,7 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
       const payload: StoredEntry = {
         v: value,
         t: tags.map(serializeTag),
-        ...(watched.size === 0 ? {} : { g: Object.fromEntries(builtUnder(sampled, watched)) }),
+        ...(watched.length === 0 ? {} : { g: Object.fromEntries(builtUnder(sampled, watched)) }),
       };
       // Before any bucket is joined: an unencodable or oversized value is refused with nothing
       // left behind.

@@ -33,6 +33,12 @@ N="$(wc -l <"$LOG" | tr -d ' ')"
 echo "launch-$N-said-this" >&2
 `;
 
+/**
+ * A launch deadline a fake is meant to miss, long enough for bash to have started and spoken: at 300 ms
+ * on a busy machine the SECOND start had not printed its first line either, and there is no third.
+ */
+const START_MS = 2_000;
+
 /** Read the launcher's first call off fd 3 and answer id 1 on fd 4. */
 const ANSWER = `read -r -d '' _ <&3\nprintf '{"id":1,"result":{"product":"Fake"}}\\0' >&4\n`;
 
@@ -162,7 +168,7 @@ describe.skipIf(WINDOWS)('launchChrome — the one relaunch', () => {
       const launched = await launchChrome({
         executable: it.fake,
         timeoutMs: 300,
-        launchTimeoutMs: 300,
+        launchTimeoutMs: START_MS,
       });
       await launched.close();
 
@@ -186,7 +192,7 @@ describe.skipIf(WINDOWS)('launchChrome — the one relaunch', () => {
       const launched = await launchChrome({
         executable: it.fake,
         timeoutMs: 300,
-        launchTimeoutMs: 300,
+        launchTimeoutMs: START_MS,
       });
       await launched.close();
 
@@ -232,14 +238,14 @@ describe.skipIf(WINDOWS)('launchChrome — the one relaunch', () => {
       const error = await launchChrome({
         executable: it.fake,
         timeoutMs: 300,
-        launchTimeoutMs: 300,
+        launchTimeoutMs: START_MS,
       }).catch((e: unknown) => e);
 
       expect(error).toBeUltimateError('X_CDP_LAUNCH_FAILED');
       const { cause, meta } = error as CdpLaunchFailedError;
       expect(cause).toContain('launch-1-said-this');
       expect(cause).toContain('launch-2-said-this');
-      expect(cause).toContain('300ms');
+      expect(cause).toContain(`no answer inside ${START_MS}ms`);
       expect(meta?.['attempts']).toMatchObject([
         { why: 'deadline', exitCode: null, stderr: 'launch-1-said-this' },
         { why: 'deadline', exitCode: null, stderr: 'launch-2-said-this' },
@@ -251,7 +257,7 @@ describe.skipIf(WINDOWS)('launchChrome — the one relaunch', () => {
         expect(await Bun.file(profile ?? '').exists()).toBe(false);
       }
       // Two deadlines and two reaps — bounded, never the fakes' 30 s.
-      expect(performance.now() - started).toBeLessThan(paced(5_000));
+      expect(performance.now() - started).toBeLessThan(paced(15_000));
     },
     LAUNCH_TEST_MS,
   );

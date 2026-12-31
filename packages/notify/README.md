@@ -368,7 +368,7 @@ export const runtime = { smsTransport: twilioSms({ from: '+15550100000' }) };
 | default | `memorySmsTransport()` in development/test; anywhere else the first send is `X_NOTIFY_SMS_TRANSPORT_MISSING` (terminal) — a heap that swallows a login code is not a default |
 | the text is a catalog key | `message` answers `{ key, params }`, rendered in `recipient.locale` (else the app's fallback) by `translatorFor` — never text |
 | E.164 or refused | `assertSmsNumber` before render or send: a local spelling is `X_NOTIFY_SMS_NUMBER_INVALID` (terminal), the number never in the cause. Every transport calls it too (the suite checks). No number is skipped and logged `notify.address_missing`, as mail |
-| one key per delivery | `smsIdempotencyKey(notifier, dedupeKey, channel, recipient)`, no number in it: the same on every attempt, whatever is muted in between. `dedupeKey` is the event's key and org, or the digest's window. In a rolling deploy from 33.4 a run keeps to the key of the release that began it, but an old pod knows its own alone: a run begun on a new pod and tried again on an old one can send its text twice |
+| one key per delivery | `smsIdempotencyKey(notifier, dedupeKey, channel, recipient)`, no number in it: the same on every attempt, whatever is muted in between. `dedupeKey` is the event's key and org, or the digest's window. 33.4 names a text by its event's key alone, so during a deploy from it one whose answer was lost, tried again by a pod of the other release, goes out twice (never under `tenant: 'none'`, a digest aside: that key is the same in both) |
 
 
 ## The inbox

@@ -19,6 +19,9 @@ export const HOST_MAP_SWITCHES: ReadonlySet<string> = new Set([
 const NEVER_ANY_HOST = [
   'localhost',
   '*.localhost',
+  // The same names to Chrome's resolver, and others to these rules.
+  'localhost.',
+  '*.localhost.',
   '127.0.0.1',
   '0.0.0.0',
   '::1',

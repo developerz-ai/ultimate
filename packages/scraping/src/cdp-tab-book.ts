@@ -112,11 +112,12 @@ export function tabBook(first: CdpPageLike): TabBook {
     arrived: number,
     opener: Promise<SiteTab | undefined>,
   ): Promise<SiteTab | undefined> => {
-    const id = await targetIdOf(page);
+    // Both before the look, and nothing awaited after it: the browser may tell of the tab meanwhile.
+    const [from, id] = await Promise.all([opener, targetIdOf(page)]);
     if (id !== undefined && closed.has(id)) return undefined;
     const tab =
       (id === undefined ? undefined : tabs.get(id)) ??
-      add(id ?? `told ${String(arrived)}`, (await opener) ?? root, arrived);
+      add(id ?? `told ${String(arrived)}`, from ?? root, arrived);
     tab.page = page;
     tab.load(page);
     return tab;

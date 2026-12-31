@@ -46,27 +46,22 @@ const relation = (name: string): string => `to_regclass(${literal(identifier(nam
 const each = (list: string): string =>
   `  foreach one in array coalesce(${list}, '{}') loop execute one; end loop;`;
 
-/**
- * Opens the comment of a key that was validated until the swap: the one record of it that is there when
- * the step runs again after a failure. A key left `not valid` on purpose, over rows that break it, has
- * none, and so is never validated. What the comment said is kept behind it, and is all of it after.
- */
-const MARK = literal('[x db migrate validates this key] ').text;
-const KEYS =
-  "pg_constraint cross join lateral obj_description(oid, 'pg_constraint') as said\n   where contype = 'f'";
+const KEYS = "pg_constraint where contype = 'f' and conparentid = 0";
 
 /**
  * The keys on the index `leaving` taken off, `between` run, and the same keys put back `not valid`: one
  * `do` block, so the runner's own short transaction holds all of it (`migration-step.ts`) under
- * `lock_timeout`. Nothing in it reads a row. Then those of them that were validated are again, in a
- * block that stops no write. Both can run twice, since the step starts again from its first statement
- * after a failure.
+ * `lock_timeout`. Nothing in it reads a row. Then each key to those columns is validated, in a block
+ * that stops no write. One that was valid is again: its rule held all along. One left `not valid` over
+ * rows that break it stays so, which is no failure of this step. So nothing is remembered of a key, and
+ * both can run twice: the step starts again from its first statement after a failure.
  */
 export function swapUnderKeys(
   table: string,
-  leaving: string,
+  leaving: { readonly name: string; readonly columns: readonly string[] },
   between: readonly string[],
 ): readonly string[] {
+  const columns = [...leaving.columns].sort().map((name) => literal(name).text);
   return [
     block(`declare
   drops text[];
@@ -77,17 +72,20 @@ begin
          array_agg(format('alter table %1$s add constraint %2$I %3$s; comment on constraint %2$I on %1$s is %4$L',
                           conrelid::regclass, conname,
                           pg_get_constraintdef(oid) || case when convalidated then ' not valid' else '' end,
-                          case when convalidated then ${MARK} || replace(coalesce(said, ''), ${MARK}, '') else said end))
-    into drops, adds from ${KEYS} and conparentid = 0 and conindid = ${relation(leaving)};
+                          obj_description(oid, 'pg_constraint')))
+    into drops, adds from ${KEYS} and conindid = ${relation(leaving.name)};
 ${each('drops')}
 ${between.map((statement) => `  ${statement}`).join('\n')}
 ${each('adds')}`),
     block(`declare
   one text;
 begin
-  for one in select format('alter table %1$s validate constraint %2$I; comment on constraint %2$I on %1$s is %3$L',
-                           conrelid::regclass, conname, nullif(replace(said, ${MARK}, ''), ''))
-    from ${KEYS} and confrelid = ${relation(table)} and starts_with(said, ${MARK})
-  loop execute one; end loop;`),
+  for one in select format('alter table %s validate constraint %I', conrelid::regclass, conname)
+    from ${KEYS} and not convalidated and confrelid = ${relation(table)}
+     and array(select attname::text from pg_attribute where attrelid = confrelid and attnum = any (confkey)
+               order by attname collate "C") = array[${columns.join(', ')}]
+  loop
+    begin execute one; exception when foreign_key_violation then null; end;
+  end loop;`),
   ];
 }

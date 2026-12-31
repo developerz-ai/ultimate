@@ -15,8 +15,9 @@ name: deploy-docs-site
 # filters on completion, never on the verdict — and by nothing else: never a push, a pull request
 # or a dispatch of its own. Only a qualifying run that concluded `success` starts the build (the
 # job's `if:`); a failed or cancelled one leaves this run a skipped job. It builds for exactly the
-# commit ci judged, and publishes it unless the site already shows a newer one, which the site itself
-# says (`never an older commit over the published one`, below).
+# commit ci judged, and publishes it only when that is the newest ci passed; an older one is skipped,
+# for the newer has it in it. A deploy that ended red is run again by hand (`gh run rerun <id>`), or put
+# right by the next commit.
 #
 # BY HAND = dispatch ci on main: `gh workflow run ci.yml --ref main`. There is no `workflow_dispatch` here, on purpose (#1391, code-scanning
 # #164/#165, actions/cache-poisoning/poisonable-step): a dispatch runs this workflow in the
@@ -35,8 +36,7 @@ on:
     types: [completed]
     branches: [main]
 
-# One deployment at a time, whatever started ci, and never cancel one mid-flight: what `build` reads
-# off the site holds until `deploy` ends only while no other run publishes beside it.
+# One deployment at a time, whatever started ci, and never cancel one mid-flight.
 concurrency:
   group: deploy-docs-site
   cancel-in-progress: false
@@ -127,35 +127,22 @@ jobs:
           echo "::error::${CHECK} concluded '${conclusion:-no verdict}' for ${SHA} (${REUSED_BY}: '${reused:-no verdict}') — not publishing."
           exit 1
 
-      # An older commit never replaces a newer one: ci runs end in any order, so its deploy may start
-      # after the newer one's. The site says which commit it shows (`revision.txt`, written below), and
-      # is asked here, inside the group that lets no other run publish meanwhile: Pages purges its cache
-      # before a deployment succeeds. Every other commit is published, the same one again included.
-      # Nothing is read out of an earlier run, and what changed is not asked: a deploy that failed
-      # half-way, or one skipped, is put right by the next. No answer, or one that names no commit, fails
-      # the run; a 404 is a site from before it said, or none yet. `deploy` asks again (`*due`, below).
+      # ci runs end in any order, so an older commit's deploy may start after the newer one's. Asked
+      # inside the group: one that turns green after this answer waits its turn, and is published next.
+      # `deploy` asks again (`*due`, below).
       - &due
-        name: never an older commit over the published one
+        name: the newest commit of main that ci passed
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.workflow_run.head_sha }}
-          SITE_ORIGIN: ${{ vars.DOCS_SITE_ORIGIN }}
         run: |
           set -euo pipefail
-          answer="$RUNNER_TEMP/revision.txt"
-          code="$(curl -sS --max-time 30 --retry 3 -o "$answer" -w '%{http_code}' "${SITE_ORIGIN%/}/revision.txt" || true)"
-          if [ "$code" = 404 ]; then
-            status='the first to say so'
-          elif [ "$code" = 200 ] && published="$(grep -xE '[0-9a-f]{40}' "$answer")"; then
-            status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${published}...${SHA}" --jq .status)"
-          else
-            echo "::error::${SITE_ORIGIN%/}/revision.txt answered ${code} and names no commit, so whether the site is newer than ${SHA} is unknown — not publishing. fix: gh run rerun ${GITHUB_RUN_ID}   # once the site answers"
-            exit 1
-          fi
+          newest="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${newest}...${SHA}" --jq .status)"
           due=true
           if [ "$status" = behind ]; then due=false; fi
-          echo "${SHA} against the published ${published:-site}: ${status}, due=${due}"
+          echo "${SHA} against ${newest}, the newest ci passed: ${status}, due=${due}"
           echo "due=${due}" >> "$GITHUB_OUTPUT"
 
       # Bun alone, never the setup composite: it restores ~/.bun/install/cache, an entry any job in
@@ -175,14 +162,12 @@ jobs:
 
       # `ULTIMATE_ENV=production`: robots.txt and llms.txt fail closed everywhere else, so a build
       # without it would tell every crawler to skip the site this exists to get indexed. CNAME is
-      # what Pages serves the custom domain from; the host is the origin's. `revision.txt` is what the
-      # next run asks the site for.
+      # what Pages serves the custom domain from; the host is the origin's.
       - name: x build --target static, at the production origin
         if: steps.due.outputs.due != 'false'
         working-directory: dummy/docs-site
         env:
           SITE_ORIGIN: ${{ vars.DOCS_SITE_ORIGIN }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
           ULTIMATE_ENV: production
         run: |
           set -euo pipefail
@@ -190,7 +175,6 @@ jobs:
           jq -r '.summary // empty' "${RUNNER_TEMP}/build.json"
           host="${SITE_ORIGIN#*://}"
           printf '%s\n' "${host%%/*}" > "${RUNNER_TEMP}/docs-site/CNAME"
-          printf '%s\n' "$SHA" > "${RUNNER_TEMP}/docs-site/revision.txt"
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: steps.due.outputs.due != 'false'

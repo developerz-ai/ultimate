@@ -1,24 +1,11 @@
-// How a secret value may be WRITTEN, one list of spellings per character. `URL.href` escapes some
-// characters and leaves others, each part of an address its own set, so no list of whole spellings
-// is ever complete. Read a character at a time, with every spelling of it followed at once: no
-// pattern goes back over a text, whatever a page holds.
+// How a secret value may be WRITTEN. One rule and no list of whole spellings: the text and the value
+// are both read as an address, HTML and JSON would read them, a character at a time and up to
+// `MOST_READINGS` times, and compared after each. Which of its characters a writer escaped, and how it
+// padded a number, is then no question. Base64 is the one other way a value is looked for.
 
-import { escapeHtml } from '@ultimat3/core';
-
-/** One spelling of one character. The letters of an escape are syntax: either case of them is it. */
-interface Spelling {
+/** One text to look for, and the characters beside it that carry some of its bits. */
+export interface Needle {
   readonly text: string;
-  readonly folds: boolean;
-}
-
-/** One value as a text may show it. */
-export interface Written {
-  /** Finds where its first characters may stand: the one thing a whole page is searched for. */
-  readonly start: RegExp;
-  readonly letters: readonly (readonly Spelling[])[];
-  /** The longest it can be written. */
-  readonly longest: number;
-  /** Characters of base64 beside it that carry some of its bits. */
   readonly before: number;
   readonly after: number;
 }
@@ -28,190 +15,165 @@ export interface Stretch {
   readonly to: number;
 }
 
-/** How many characters `start` looks for: past the origin that every link of a page begins with. */
-const START_LETTERS = 40;
-/**
- * The characters that also begin an escape of their own, so that a pattern has a choice to go back
- * on. `start` stops at the second: a choice made twice is a cost with a bound, whatever the text.
- */
-const OPENS_AN_ESCAPE = /^[\\&%]$/;
-/** Only HTML writes these otherwise, by number. Their case is the value's: `Hunter2` is not `hunter2`. */
-const PLAIN = /^[A-Za-z0-9]$/;
-const PUNCTUATION = /^[!-/:-@[-`{-~]$/;
-/** What a URL drops out of the text it is given. */
-const DROPPED = /^[\t\n\r]$/;
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\/]/g;
-
-const utf8 = new TextEncoder();
-const hex = (code: number, width: number): string => code.toString(16).padStart(width, '0');
-const percent = (text: string): string =>
-  [...text]
-    .map((char) =>
-      PLAIN.test(char)
-        ? char
-        : Array.from(utf8.encode(char), (byte) => `%${hex(byte, 2)}`).join(''),
-    )
-    .join('');
-const json = (text: string): string => JSON.stringify(text).slice(1, -1);
-
-/** What only one writer does with one character. */
-const ALSO: ReadonlyMap<string, readonly string[]> = new Map([
-  [' ', ['+']],
-  ["'", ['&apos;']],
-  ['\u00a0', ['&nbsp;']],
-  // The path of an address: `new URL()` turns it round.
-  ['\\', ['/']],
+/** Escaped twice, by an address in an address or JSON in HTML, and one escape of the value's own. */
+const MOST_READINGS = 3;
+const ESCAPE =
+  /%[c-f][\da-f](?:%[89ab][\da-f])+|%[0-7][\da-f]|\+|&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos|nbsp);|\\(?:u[\da-f]{4}|["\\/bfnrt])/gi;
+/** What is left of an escape that the text was cut in, a character of several bytes included. */
+const CUT_ESCAPE = /(?:(?:%[\da-f]{0,2}){1,4}|&[#\w]*|\\{1,3}(?:u[\da-f]{0,3})?)$/i;
+const NAMED: ReadonlyMap<string, string> = new Map([
+  ['+', ' '],
+  ['&amp;', '&'],
+  ['&lt;', '<'],
+  ['&gt;', '>'],
+  ['&quot;', '"'],
+  ['&apos;', "'"],
+  ['&nbsp;', '\u00a0'],
+  ['\\b', '\b'],
+  ['\\f', '\f'],
+  ['\\n', '\n'],
+  ['\\r', '\r'],
+  ['\\t', '\t'],
 ]);
 
-/** By number, as HTML may write any character. */
-const references = (char: string): readonly string[] => {
-  const code = char.codePointAt(0) ?? 0;
-  return [`&#${String(code)};`, `&#0${String(code)};`, `&#x${hex(code, 0)};`];
-};
-
-/** The ways one character is escaped once: in an address, in JSON or a script, in HTML. */
-const escapesOf = (char: string): readonly string[] => {
-  return [
-    percent(char),
-    json(char),
-    char
-      .split('')
-      .map((unit) => `\\u${hex(unit.charCodeAt(0), 4)}`)
-      .join(''),
-    escapeHtml(char),
-    ...references(char),
-    ...(PUNCTUATION.test(char) ? [`\\${char}`] : []),
-    ...(ALSO.get(char) ?? []),
-  ];
-};
-
-/**
- * Escaped once, or twice: an address in the query of another one, JSON in an attribute or in a line
- * of JSON. `drops`: a line break may be missing altogether.
- */
-function spellingsOf(char: string, drops: boolean): readonly Spelling[] {
-  const raw = { text: char, folds: false };
-  if (PLAIN.test(char)) return [raw, ...references(char).map((text) => ({ text, folds: true }))];
-  const once = escapesOf(char);
-  const twice = once.flatMap((escaped) => [percent(escaped), json(escaped), escapeHtml(escaped)]);
-  const texts = new Set([...once, ...twice].map((text) => text.toLowerCase()));
-  // A letter with an accent is one of its own "escapes" where the writer leaves it alone.
-  for (const own of [char, char.toLowerCase()]) texts.delete(own);
-  if (drops && DROPPED.test(char)) texts.add('');
-  return [raw, ...Array.from(texts, (text) => ({ text, folds: true }))];
+/** The character an escape stands for, or the escape itself when it stands for none. */
+function meaningOf(said: string): string {
+  const named = NAMED.get(said.toLowerCase());
+  if (named !== undefined) return named;
+  if (said.startsWith('%')) {
+    try {
+      return decodeURIComponent(said);
+    } catch {
+      return said;
+    }
+  }
+  if (said.startsWith('&')) {
+    const code = Number(`0${said.slice(2, -1)}`);
+    return code <= 0x10_ffff ? String.fromCodePoint(code) : said;
+  }
+  return said.length === 6
+    ? String.fromCharCode(Number.parseInt(said.slice(2), 16))
+    : said.slice(1);
 }
 
-const sourceOf = ({ text, folds }: Spelling): string => {
-  const literal = text.replace(REGEX_SPECIAL, '\\$&');
-  return folds
-    ? literal.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`)
-    : literal;
-};
+interface Reading {
+  readonly text: string;
+  /** Where a place in `text` is in the text that was read first. */
+  readonly was: (at: number) => number;
+}
 
-const written = (value: string, drops: boolean, before = 0, after = 0): Written => {
-  const chars = [...value];
-  const letters = chars.map((char) => spellingsOf(char, drops));
-  const choices = chars.flatMap((char, at) => (OPENS_AN_ESCAPE.test(char) ? [at] : []));
-  const start = letters
-    .slice(0, Math.min(START_LETTERS, (choices[1] ?? START_LETTERS) + 1))
-    .map((spellings) => `(?:${spellings.map(sourceOf).join('|')})`)
-    .join('');
-  const longest = letters.reduce(
-    (total, spellings) => total + Math.max(...spellings.map(({ text }) => text.length)),
-    0,
-  );
-  return { start: new RegExp(start, 'g'), letters, longest, before, after };
-};
+/** `text` with each of its escapes read once, or nothing when it has none. */
+function readOnce({ text, was }: Reading): Reading | undefined {
+  /** Each escape: where its character is now, how long that is, and where the escape was. */
+  const read: { readonly at: number; readonly end: number; from: number; to: number }[] = [];
+  let shorter = 0;
+  const next = text.replace(ESCAPE, (said: string, from: number) => {
+    const meaning = meaningOf(said);
+    const at = from - shorter;
+    const to = from + said.length;
+    read.push({ at, end: at + meaning.length, from, to });
+    shorter += said.length - meaning.length;
+    return meaning;
+  });
+  if (next === text) return undefined;
+  return {
+    text: next,
+    was(at): number {
+      let [low, high] = [0, read.length];
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if ((read[middle]?.at ?? 0) <= at) low = middle + 1;
+        else high = middle;
+      }
+      const last = read[low - 1];
+      if (last === undefined) return was(at);
+      return was(at < last.end ? last.from : last.to + at - last.end);
+    },
+  };
+}
+
+function readings(text: string): readonly Reading[] {
+  const all: Reading[] = [];
+  let next: Reading | undefined = { text, was: (at) => at };
+  while (next !== undefined && all.length <= MOST_READINGS) {
+    all.push(next);
+    next = readOnce(next);
+  }
+  return all;
+}
 
 /**
  * The value inside base64, as `Basic` credentials and a token's claims carry it. What stands before
  * it shifts it by none, one or two bytes, so there are three texts; the characters it shares with
  * its neighbours are not in them, and are the `before` and `after` of each.
  */
-function inBase64(value: string, floor: number): readonly Written[] {
-  const bytes = utf8.encode(value);
+function inBase64(value: string): readonly Needle[] {
+  const bytes = new TextEncoder().encode(value);
   return [0, 1, 2].flatMap((lead) => {
     const shifted = new Uint8Array(lead + bytes.length);
     shifted.set(bytes, lead);
     const whole = Math.floor((shifted.length * 8) / 6);
-    const text = btoa(Array.from(shifted, (byte) => String.fromCharCode(byte)).join('')).slice(
-      lead === 0 ? 0 : lead + 1,
-      whole,
-    );
-    if (text.length < floor) return [];
+    const text = shifted.toBase64().slice(lead === 0 ? 0 : lead + 1, whole);
+    const around = { before: lead === 0 ? 0 : 1, after: shifted.length % 3 === 0 ? 0 : 1 };
     const forAddresses = text.replaceAll('+', '-').replaceAll('/', '_');
-    return [...new Set([text, forAddresses])].map((each) =>
-      written(each, false, lead === 0 ? 0 : 1, shifted.length % 3 === 0 ? 0 : 1),
-    );
+    return [
+      { text, ...around },
+      { text: forAddresses, ...around },
+    ];
   });
 }
 
 /**
- * Every way `value` may stand in a text. `floor`: a form shorter than this is not looked for. The
- * space around the value is not part of it: an address drops it, and it tells a reader nothing.
+ * What to look for in a text that may show `value`, none of it shorter than `floor`. The space
+ * around the value is not part of it: an address drops it, and it tells a reader nothing.
  */
-export function writtenForms(value: string, floor: number): readonly Written[] {
+export function needlesOf(value: string, floor: number): readonly Needle[] {
   const trimmed = value.trim();
   const bare = trimmed.length >= floor ? trimmed : value;
-  const drops = bare.replace(/[\t\n\r]/g, '').length >= floor;
-  return [written(bare, drops), ...inBase64(bare, floor)];
+  const needles = [{ text: bare, before: 0, after: 0 }, ...inBase64(bare)].flatMap((needle) =>
+    readings(needle.text).map(({ text }) => ({ ...needle, text })),
+  );
+  const byText = new Map(needles.map((needle) => [needle.text, needle]));
+  return [...byText.values()].filter(({ text }) => text.length >= floor);
+}
+
+/** As it ends, and without the escape it may have been cut in, or the two: `\\&quo`. */
+const endsOf = (text: string): readonly string[] => {
+  const whole = text.replace(CUT_ESCAPE, '');
+  return [text, whole, whole.replace(CUT_ESCAPE, '')];
+};
+
+/** How many of the first characters of `needle` the text ends with. */
+function begunAtEnd(text: string, needle: string): number {
+  let length = Math.min(text.length, needle.length - 1);
+  while (length > 0 && !text.endsWith(needle.slice(0, length))) length -= 1;
+  return length;
 }
 
 /**
- * Where a value ends that begins at `from`, or nothing when none does. Every place a spelling so
- * far can have ended is kept, each once. `cut`: the text was held to a cap, so one it stops in the
- * middle of ends there.
+ * Every stretch of `text` that one of `needles` covers, in no order, overlaps and all. `cut`: the
+ * text was held to a cap, so one that only begins at its end counts.
  */
-function endFrom(
-  text: string,
-  from: number,
-  letters: Written['letters'],
-  cut: boolean,
-): number | undefined {
-  let ends = [from];
-  for (const spellings of letters) {
-    const next: number[] = [];
-    for (const at of ends) {
-      if (cut && at === text.length) return at;
-      for (const { text: said, folds } of spellings) {
-        if (said !== '' && text.charCodeAt(at) !== said.charCodeAt(0)) continue;
-        const end = at + said.length;
-        if (next.includes(end)) continue;
-        const there = text.slice(at, end);
-        const same = folds ? there.toLowerCase() : there;
-        if (cut && end > text.length && said.startsWith(same)) return text.length;
-        if (same === said) next.push(end);
-      }
-    }
-    if (next.length === 0) return undefined;
-    ends = next;
-  }
-  return Math.max(...ends);
-}
-
-/** Every stretch of `text` that one of `forms` covers, in no order, overlaps and all. */
 export function stretchesOf(
   text: string,
-  forms: readonly Written[],
+  needles: readonly Needle[],
   cut: boolean,
 ): readonly Stretch[] {
   const found: Stretch[] = [];
-  for (const { start, letters, longest, before, after } of forms) {
-    const add = (from: number, to: number): void => {
-      found.push({ from: Math.max(0, from - before), to: Math.min(text.length, to + after) });
-    };
-    start.lastIndex = 0;
-    for (let hit = start.exec(text); hit !== null; hit = start.exec(text)) {
-      const end = endFrom(text, hit.index, letters, false);
-      if (end !== undefined) add(hit.index, end);
-      // One may begin inside the last, so the next is looked for a character on.
-      start.lastIndex = hit.index + 1;
-    }
-    if (!cut) continue;
-    for (let from = Math.max(0, text.length - longest); from < text.length; from += 1) {
-      if (endFrom(text, from, letters, true) !== text.length) continue;
-      add(from, text.length);
-      break;
+  for (const { text: read, was } of readings(text)) {
+    const ends = cut ? endsOf(read) : [];
+    for (const { text: needle, before, after } of needles) {
+      const add = (from: number, to: number): void => {
+        const end = Math.min(read.length, to + after);
+        found.push({ from: was(Math.max(0, from - before)), to: was(end) });
+      };
+      for (let at = read.indexOf(needle); at !== -1; at = read.indexOf(needle, at + 1)) {
+        add(at, at + needle.length);
+      }
+      for (const end of ends) {
+        const begun = begunAtEnd(end, needle);
+        if (begun > 0) add(end.length - begun, read.length);
+      }
     }
   }
   return found;

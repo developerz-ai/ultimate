@@ -32,7 +32,7 @@ import { yieldHistoryMissing } from './error-throws';
 import type { YieldExpectation, YieldHistory } from './expect';
 import { maxDropFraction } from './expect';
 import type { ScrapeHttp } from './http';
-import type { ScrapePage } from './page';
+import type { RunPage, ScrapePage } from './page';
 import type { RecoveryHook } from './recover';
 import type { ResourceType } from './rings';
 import type { RobotsPolicy } from './robots';
@@ -44,7 +44,7 @@ import { takeFailedUsage } from './usage';
 export interface ScrapeRunArgs<I> {
   readonly input: I;
   /** Driver-blind. The same body runs on a browser, on a recording and on a string of HTML. */
-  readonly page: Required<ScrapePage>;
+  readonly page: ScrapePage;
   /**
    * The same session, over HTTP. Drive the browser through login and navigation, then pull the
    * bulk off the site's own JSON endpoints: the cookies, headers, proxy, host allow list, rate
@@ -150,7 +150,7 @@ export interface ScrapeDefinition<I, Row> {
    * `installClock`, `@ultimat3/core/adapter`) replaced it.
    */
   readonly clock?: SleepClock | undefined;
-  run(args: ScrapeRunArgs<I>): Promise<readonly unknown[]>;
+  run(args: ScrapeRunArgs<I> & RunPage): Promise<readonly unknown[]>;
   /**
    * The job's own `onSettled`, with what a scrape adds: a `completed` run hands over its
    * `ScrapeReport` — rows, artifacts and `usage` — and a run that ended any other way carries the

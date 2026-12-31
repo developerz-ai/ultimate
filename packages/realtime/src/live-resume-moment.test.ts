@@ -243,11 +243,18 @@ const random = (seed: number) => {
   };
 };
 
-test.each(['staff', 'some'])(
-  'after any changes, at any moment of a read, it shows windows there were and ends on the last (%s)',
-  async (who) => {
+/** 600 seeds a reader, a test for each 150: they are all work, and one test of them passed 5 s on a busy machine. */
+const SEEDS = 150;
+const BLOCKS = [0, SEEDS, 2 * SEEDS, 3 * SEEDS].flatMap((from) => [
+  ['staff', from] as const,
+  ['some', from] as const,
+]);
+
+test.each(BLOCKS)(
+  'after any changes, at any moment of a read, it shows windows there were and ends on the last (%s, seeds from %i)',
+  async (who, from) => {
     let replayed = 0;
-    for (let seed = 0; seed < 600; seed += 1) {
+    for (let seed = from; seed < from + SEEDS; seed += 1) {
       const next = random(seed);
       const some = new Set([...'abcdef'].filter(() => next(3) > 0));
       const at = world('rank', some);
@@ -291,7 +298,7 @@ test.each(['staff', 'some'])(
       if (back.kinds[0] === 'patch') replayed += 1;
     }
     // Most come while nothing is untold, and are sent what they missed as patches.
-    expect(replayed).toBeGreaterThan(300);
+    expect(replayed).toBeGreaterThan(SEEDS / 2);
   },
 );
 

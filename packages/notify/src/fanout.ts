@@ -34,8 +34,6 @@ export async function runFanout<Params>(
   const open = await step.run('open', async () => ({
     at: ctx.now().getTime(),
     recipients: input.recipients ?? [...(await plan.recipientsFor({ input: input.params, ctx }))],
-    // `null` and not absent for none: an `open` with no `tenant` in it is one 33.4 recorded.
-    tenant: plan.tenantFor(input.params) ?? null,
   }));
   // Deduplicated on the way OUT of the step rather than inside it, so an `open` checkpointed by an
   // earlier version — duplicates and all — is repaired on replay too, not only a fresh resolve.
@@ -55,21 +53,8 @@ export async function runFanout<Params>(
     at: new Date(open.at),
   };
   const tally: Tally = { delivered: 0, suppressed: 0, skipped: 0, replayed: 0, digested: 0 };
-  // An `open` that 33.4 recorded names no org. Asked for now: with none, this run took a delivery
-  // another org had made since under the same key for its own, and told nobody.
-  const tenant = open.tenant ?? plan.tenantFor(input.params);
-  const begunBefore = open.tenant === undefined;
-  const walk: Walk<Params> = {
-    plan,
-    event,
-    audience,
-    tenant,
-    begunBefore,
-    ctx,
-    runId,
-    step,
-    tally,
-  };
+  const tenant = plan.tenantFor(input.params);
+  const walk: Walk<Params> = { plan, event, audience, tenant, ctx, runId, step, tally };
 
   const agenda: Turn[] = plan.deliveries.map((delivery) => ({
     at: open.at + delivery.waitMs,
@@ -258,9 +243,7 @@ async function deliverChunk<Params>(
               channel.deliver({
                 ...{ ctx, recipient, event, batch: [event], signal: stop },
                 dedupeKey:
-                  walk.begunBefore || walk.tenant === undefined
-                    ? event.key
-                    : JSON.stringify([event.key, walk.tenant]),
+                  walk.tenant === undefined ? event.key : JSON.stringify([event.key, walk.tenant]),
               }),
           },
           abort,

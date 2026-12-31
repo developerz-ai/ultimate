@@ -5,6 +5,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type RecordingClient, recordingClient, setDbClient } from '@ultimat3/db';
 import { integer, money, text, timestamp, uuid } from './columns';
+import { MAX_GROUPS } from './count-by';
 import { entity } from './entity';
 import type { EntityError } from './errors';
 import { MAX_MEASURES, type MeasureFn } from './measures';
@@ -237,5 +238,18 @@ describe('refusals, before a row is read, in both drivers', () => {
     expect(asked).toEqual(['COUNT']);
     const error = await caught(() => tableFor(orders, before).aggregate({}));
     expect(error?.code).toBe('X_AGGREGATE_UNSUPPORTED');
+  });
+
+  test('its groups are those the filter leaves, so more than one answer holds are no refusal', async () => {
+    const many = Array.from({ length: MAX_GROUPS + 1 }, (_, n) =>
+      order(n, n === 0 ? 'paid' : 'open', `c${n}`, 1, 1),
+    );
+    const { aggregateBy: _, ...before } = memoryRepo(orders, many);
+    const where = [['status', 'eq', 'paid']] as const;
+    expect(
+      await tableFor(orders, before).aggregate({
+        paying: { fn: 'countDistinct', column: 'customer', where },
+      }),
+    ).toEqual({ paying: 1 });
   });
 });

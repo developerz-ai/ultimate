@@ -86,8 +86,11 @@ jobs:
       # `persist-credentials: false`: the checkout would otherwise leave the job's `issues: write`
       # token in .git/config through `bun install`, readable by every dependency's install script.
       # The issue step below passes its own `GH_TOKEN` and needs nothing from the checkout.
+      # `ref`: the branch as it is now. Without it the tree is the event's commit, older than the
+      # release the step above waited for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
 

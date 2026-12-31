@@ -14,10 +14,9 @@ name: deploy-social-demo
 # separate workflow on the same push is not a dependency (the `main-protection` ruleset requires only `verify`). A
 # `workflow_run` of ci.yml starts after the verdict exists, for exactly the commit it judged.
 #
-# No `paths:` filter — `workflow_run` has none, so every green ci.yml run on main starts this, and
-# publishes its commit unless the registry already holds a newer one (`never an older commit over the
-# published one`, below). Until 2026-12-31 a commit that changed nothing the image ships was passed over,
-# 46 of 342: that took a record of the last publish, and a run that failed after its push made it wrong.
+# No `paths:` filter — `workflow_run` has none, so every green ci.yml run on main starts this. Only the
+# newest commit that ci passed is published; an older one is skipped, for the newer has it in it. A
+# deploy that ended red is run again by hand (`gh run rerun <id>`), or put right by the next commit.
 run-name: deploy-social-demo ${{ github.event.workflow_run.head_sha || github.sha }}
 
 on:
@@ -30,7 +29,7 @@ on:
   workflow_dispatch:
 
 # Serialize, whatever started the run, and never cancel a publish mid-flight — a half-pushed manifest
-# is worse than a queue. What `build` reads of the registry holds only while no other run publishes.
+# is worse than a queue.
 concurrency:
   group: deploy-social-demo
   cancel-in-progress: false
@@ -171,41 +170,35 @@ jobs:
           echo "::error::${CHECK} concluded '${conclusion:-no verdict}' for ${SHA} (${REUSED_BY}: '${reused:-no verdict}', ${CHECK%% (*}: '${under:-none}') — not publishing. Dispatch this only for a commit ci.yml has passed."
           exit 1
 
-      # Third-party actions are SHA-pinned — the rule and its reason are in
-      # .github/actions/setup/action.yml. This workflow holds a registry credential.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # The DO API token is used as both username and password — that is what the registry expects.
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: registry.digitalocean.com
-          username: ${{ secrets.DOCR_TOKEN }}
-          password: ${{ secrets.DOCR_TOKEN }}
-
-      # An older commit never replaces a newer one: ci runs end in any order, so its deploy may start
-      # after the newer one's, and the updater rolls whatever was pushed last. The registry says what was
-      # published: `:latest`, the first tag of every push, names its commit (`BUILD_ID`). It is asked here,
-      # inside the group that lets no other run publish meanwhile. Every other commit is published, the
-      # same one again included. Nothing is read out of an earlier run, and what changed is not asked: a
-      # push whose run failed after it, or an image that never rolled out, is put right by the next
-      # commit. No answer, or an image that names no commit, fails the run.
-      - name: never an older commit over the published one
+      # ci runs end in any order, so an older commit's deploy may start after the newer one's, and the
+      # updater rolls whatever was pushed last. Asked inside the group: one that turns green after this
+      # answer waits its turn, and is published next.
+      - name: the newest commit of main that ci passed
         id: due
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.built.outputs.sha }}
         run: |
           set -euo pipefail
-          published="$(docker buildx imagetools inspect "${IMAGE}:latest" --format '{{json .Image}}' \
-            | jq -er '.config.Env[] | select(test("^BUILD_ID=sha-[0-9a-f]{7}$")) | ltrimstr("BUILD_ID=sha-")')" || {
-            echo "::error::${IMAGE}:latest names no commit, so whether it is newer than ${SHA} is unknown — not publishing. fix: gh run rerun ${GITHUB_RUN_ID}   # once the registry answers; the tag is gone: docker buildx imagetools create -t ${IMAGE}:latest ${IMAGE}:<the sha- tag the demo serves>"
-            exit 1
-          }
-          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${published}...${SHA}" --jq .status)"
+          newest="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${newest}...${SHA}" --jq .status)"
           due=true
           if [ "$status" = behind ]; then due=false; fi
-          echo "${SHA} against the published ${published}: ${status}, due=${due}"
+          echo "${SHA} against ${newest}, the newest ci passed: ${status}, due=${due}"
           echo "due=${due}" >> "$GITHUB_OUTPUT"
+
+      # Third-party actions are SHA-pinned — the rule and its reason are in
+      # .github/actions/setup/action.yml. This workflow holds a registry credential.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.due.outputs.due != 'false'
+
+      # The DO API token is used as both username and password — that is what the registry expects.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.due.outputs.due != 'false'
+        with:
+          registry: registry.digitalocean.com
+          username: ${{ secrets.DOCR_TOKEN }}
+          password: ${{ secrets.DOCR_TOKEN }}
 
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: steps.due.outputs.due != 'false'
@@ -216,12 +209,10 @@ jobs:
           push: true
           build-args: |
             BUILD_ID=${{ steps.built.outputs.short }}
-          # Pushed in this order. `:latest` first: a push cut off after the tag the updater rolls, and
-          # before the one the next run reads, would let an older commit over this one.
           tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ steps.built.outputs.sha }}
             ${{ env.IMAGE }}:${{ steps.built.outputs.short }}
+            ${{ env.IMAGE }}:${{ steps.built.outputs.sha }}
+            ${{ env.IMAGE }}:latest
           cache-from: type=gha,scope=ultimate-social
           cache-to: type=gha,scope=ultimate-social,mode=max
           # Both off deliberately: the attestation manifests they add confuse the image updater's
@@ -261,12 +252,4 @@ jobs:
         working-directory: dummy/social-media-clone
         env:
           BUILD: ${{ needs.build.outputs.short }}
-          GH_TOKEN: ${{ github.token }}
-          DEMO: https://social-media.ultimate.demo.developerz.ai
-        # This job re-run alone may come after a newer publish: its build is rightly gone by then.
-        run: |
-          live="$(curl -sS --max-time 30 -o /dev/null -w '%header{x-ultimate-build}' "$DEMO/readyz" || true)"
-          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/compare/${live#sha-}...${BUILD#sha-}" --jq .status)" = behind ]; then
-            echo "the demo serves ${live}, which is newer than ${BUILD}"; exit 0
-          fi
-          bunx x deploy verify --url https://social-media.ultimate.demo.developerz.ai --build "$BUILD" --timeout 10m --json
+        run: bunx x deploy verify --url https://social-media.ultimate.demo.developerz.ai --build "$BUILD" --timeout 10m --json

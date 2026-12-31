@@ -94,7 +94,8 @@ export function assertToolArguments(turn: {
   // A reason nobody knows is not truncation. A turn that is whole was read as a stop; one that is
   // not — arguments that do not parse — or one the endpoint itself called no answer, is refused
   // by name, with its bill, instead of being guessed at.
-  const unknown = turn.unknownFinish;
+  const raw = turn.unknownFinish;
+  const unknown = raw?.toLowerCase() === SCHEMA_MISS ? SCHEMA_MISS : raw;
   const noAnswer = unknown?.toLowerCase() === 'error' || unknown === SCHEMA_MISS;
   if (unknown !== undefined && (turn.malformed.length > 0 || noAnswer)) {
     throw new AiProviderUnexpectedError({

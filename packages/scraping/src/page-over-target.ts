@@ -269,10 +269,21 @@ export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required
   pageOver(target, ctx, { tainted: false });
 
 /**
- * A driver's page as a run is handed it. Every one is `pageOverTarget()`'s, or made from it, so it
- * has the verbs `ScrapePage` leaves optional.
+ * A driver's page as a run is handed it. One written for 33.4 lacks the verbs `ScrapePage` leaves
+ * optional: it is given a refusal for each that acts, and lists no dialog. Put on the page itself,
+ * whose methods may be its class's; on a copy of one that is frozen.
  */
-export const asRunPage = (page: ScrapePage): Required<ScrapePage> => page as Required<ScrapePage>;
+export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> =>
+  Object.assign(Object.isExtensible(page) ? page : { ...page }, {
+    popup: page.popup ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
+    answerDialogs:
+      page.answerDialogs ??
+      (() => {
+        throw targetIncomplete(driver, 'answerDialogs');
+      }),
+    dialogs: page.dialogs ?? (() => []),
+    dialogsDropped: page.dialogsDropped ?? (() => 0),
+  });
 
 /** `close()` answers the same promise twice and swallows its failure: a tab that is gone is closed. */
 function tabOver(target: ScrapeTarget, ctx: PageContext, state: PageState): ScrapeTab {

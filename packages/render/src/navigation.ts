@@ -354,7 +354,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         );
         const done = swapped;
         if (done === undefined) return;
-        onScreen = () => doc.body === done.body;
+        // Not the signal: a tab handed to the browser aborts it, and a download leaves this page here.
+        onScreen = () => doc.body === done.body && win.__xNavigation === router;
         if (method === 'POST' && answerMovesTab(facts)) {
           untrusted = true;
           forget();
@@ -369,7 +370,12 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         arrived(win.location.href);
         // Scripts and listeners ran: a newer page may have landed, or the router stopped.
         if (mine.signal.aborted) return;
-        if (unread !== null) fill(unread, mine, landed, method, scrolled);
+        // The holes, filled as they arrive: the shell painted without them.
+        if (unread !== null) {
+          fillHoles(doc, unread, ran, mine.signal, scrolled).catch(() =>
+            recover(landed, method, () => !mine.signal.aborted),
+          );
+        }
         unread = null;
         // A newer visit on its way brings a modal of its own.
         if (inflight === undefined || inflight === mine) reconcile();
@@ -404,19 +410,6 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     };
     if (inflight === undefined) due();
     else recoverOnSettle = due;
-  }
-
-  /** The holes of the page just shown, filled as they arrive: the shell painted without them. */
-  function fill(
-    rest: PageRest,
-    own: AbortController,
-    landed: string,
-    method: 'GET' | 'POST',
-    scrolled: (() => boolean) | undefined,
-  ): void {
-    fillHoles(doc, rest, ran, own.signal, scrolled).catch(() =>
-      recover(landed, method, () => !own.signal.aborted),
-    );
   }
 
   /**

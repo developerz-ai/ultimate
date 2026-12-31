@@ -222,10 +222,10 @@ export class PostgresAuthAdapter implements AuthAdapter {
   async replaceSecondFactor(
     userId: string,
     expected: string | null,
-    next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
+    { mfaSecret, recoveryCodeHashes }: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>,
     goesOn?: SessionSwap,
   ): Promise<AuthUser | null> {
-    const ending = { patch: next, factor: { expected, goesOn } };
+    const ending = { patch: { mfaSecret, recoveryCodeHashes }, factor: { expected, goesOn } };
     const row = await this.#endSessions('replaceSecondFactor', userId, ending);
     return row === null ? null : toUser(row);
   }

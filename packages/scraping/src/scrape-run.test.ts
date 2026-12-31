@@ -13,6 +13,8 @@ import type { ScrapeDriver } from './driver';
 import { resetScrapeDriver } from './driver';
 import { fakeBrowser } from './driver-fake';
 import { authFailed, blocked } from './error-throws';
+import { errorCode } from './failures';
+import type { ScrapePage } from './page';
 import type { ScrapeDefinition, ScrapeReport } from './scrape';
 import { runScrape } from './scrape-run';
 import type { ScrapeSessionStore, SessionState } from './session-state';
@@ -279,5 +281,56 @@ describe('unit · the robots read exits through the SAME proxy the session diall
     const robots = seen.find((entry) => String(entry['url']).endsWith('/robots.txt'));
     expect(robots).toBeDefined();
     expect('proxy' in (robots ?? {})).toBe(false);
+  });
+});
+
+describe('unit · a driver written for 33.4, whose page has no tabs and no dialogs', () => {
+  /** A page of its own class: the method is the class's, and so is the field it reads. */
+  class TheirPage {
+    readonly #said = 'theirs';
+    async text(): Promise<string> {
+      return this.#said;
+    }
+  }
+  const pages: Readonly<Record<string, (page: ScrapePage) => ScrapePage>> = {
+    'an object': (page) => page,
+    'a frozen object': (page) => Object.freeze(page),
+    'an instance of a class': ({ text: _text, ...page }) => Object.assign(new TheirPage(), page),
+  };
+
+  test.each(Object.entries(pages))('%s: refuses by code in every callback', async (_what, over) => {
+    const inner = fakeBrowser([{ url: URL_A, html: HTML }]);
+    const driver: ScrapeDriver = {
+      name: 'theirs',
+      async open(init) {
+        const session = await inner.open(init);
+        const { popup, answerDialogs, dialogs, dialogsDropped, ...page } = session.page;
+        return { ...session, page: over(page) };
+      },
+    };
+    const seen: unknown[] = [];
+    const ask = async (page: Required<ScrapePage>): Promise<void> => {
+      seen.push(await page.popup().catch(errorCode), page.dialogs(), page.dialogsDropped());
+      expect(() => page.answerDialogs({})).toThrow('the theirs driver has no answerDialogs()');
+    };
+    await runScrape(
+      define({
+        driver,
+        auth: { store: recordingStore(), login: ({ page }) => ask(page) },
+        recover: ({ page }) => ask(page).then(() => false),
+        run: async ({ page }) => {
+          await ask(page);
+          await page.goto(URL_A);
+          expect(await page.text('.row')).toMatch(/One|theirs/);
+          return Promise.reject(new TypeError('moved'));
+        },
+      }),
+      runArgs('org-1'),
+    ).then(
+      () => expect.unreachable('the run answered'),
+      (thrown) => expect(thrown).toMatchObject({ message: 'moved' }),
+    );
+    const one = ['X_SCRAPE_LAUNCHER_INCOMPLETE', [], 0];
+    expect(seen).toEqual([...one, ...one, ...one]);
   });
 });

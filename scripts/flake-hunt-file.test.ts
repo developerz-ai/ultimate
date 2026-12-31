@@ -12,7 +12,6 @@ const round = (over: Partial<RoundDoc>): RoundDoc => ({
   seed: 11,
   round: 1,
   ok: false,
-  complete: true,
   failures: [],
   findings: [],
   rerun: 'bun run x -- test unit -- --randomize --seed=11',

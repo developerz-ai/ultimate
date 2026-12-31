@@ -67,6 +67,21 @@ describe('unit · navigation', () => {
     expect(await over(going)).toBe(true);
   });
 
+  test.each([
+    ['of the page itself, after it was named', ['L2', 'L3']],
+    ['of the page being left, before it', ['L3', 'L2']],
+  ])('a frame that loads the same address is not the page: %s', async (_name, starts) => {
+    const { page, wire } = await leaving(() => DROPPED);
+    const going = page.goto(`${HOME}/next`);
+    for (const loaderId of starts) started(wire, '/next', loaderId);
+    committed(wire, 'L3', 'main');
+    load(wire);
+    expect(await over(going)).toBe(false);
+    committed(wire, 'L2');
+    load(wire);
+    expect(await over(going)).toBe(true);
+  });
+
   // No start said whose it was: a redirect by the browser itself starts under another address.
   test('a page that was there before the reply named it is done at the reply', async () => {
     const reply = Promise.withResolvers<Record<string, unknown>>();

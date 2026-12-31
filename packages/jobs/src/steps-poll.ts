@@ -8,23 +8,11 @@ import { StepSuspension } from './steps-suspension';
 /** An answer to keep, as JSON; or the instant to ask again. */
 export type Polled<T> = { readonly answer: T } | { readonly againAt: number };
 
-/**
- * `after`: an instant the step is on record as begun past. A retry from the step this one waits on drops
- * what STARTED later, and two of one millisecond are not told apart: the old answer stood. Its name is
- * the caller's to claim (`StepRunner.claim`).
- */
-export type PollStep = <T>(
-  name: string,
-  ask: (at: number) => Promise<Polled<T>>,
-  after?: number,
-) => Promise<T>;
+/** Its name is the caller's to claim (`StepRunner.claim`). */
+export type PollStep = <T>(name: string, ask: (at: number) => Promise<Polled<T>>) => Promise<T>;
 
 export function pollStep(core: RunnerCore): PollStep {
-  return async <T>(
-    name: string,
-    ask: (at: number) => Promise<Polled<T>>,
-    after = Number.NEGATIVE_INFINITY,
-  ): Promise<T> => {
+  return async <T>(name: string, ask: (at: number) => Promise<Polled<T>>): Promise<T> => {
     const existing = await core.load(name);
     if (existing?.status === 'completed') {
       core.replayed(name);
@@ -36,7 +24,7 @@ export function pollStep(core: RunnerCore): PollStep {
     const record = {
       runId: core.runId,
       name,
-      startedAt: existing?.startedAt ?? Math.max(at, after + 1),
+      startedAt: existing?.startedAt ?? at,
       attempts: (existing?.attempts ?? 0) + 1,
     };
     if ('answer' in polled) {

@@ -203,8 +203,7 @@ async function flushDigest<Params>(
             send: (abort) =>
               channel.deliver({
                 ...{ ctx, recipient, event: newest, batch: events, signal: abort },
-                // 33.4 named a digest by its newest event, and may have sent this one.
-                dedupeKey: walk.begunBefore ? newest.key : key,
+                dedupeKey: key,
                 tenantOf: (event) => plan.tenantFor(event.params),
               }),
           },

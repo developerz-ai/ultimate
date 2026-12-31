@@ -24,17 +24,18 @@ const LOAD = 'Page.loadEventFired';
 export async function navigated(input: NavigationInput): Promise<boolean> {
   const { connection, sessionId, url, left } = input;
   const href = URL.canParse(url) ? new URL(url).href : url;
-  let ours: unknown;
+  /** Its loader, and that of any frame told to load the same address: only the main one commits. */
+  const ours = new Set<unknown>();
   /** The main frame since the send, in order: the loader of each document it showed, and each load. */
   const seen: unknown[] = [];
   const there = Promise.withResolvers<true>();
   const arrived = (): boolean => {
-    const committed = ours === undefined ? -1 : seen.indexOf(ours);
+    const committed = seen.findIndex((loader) => ours.has(loader));
     return committed !== -1 && seen.includes(LOAD, committed);
   };
   const stops = [
     connection.on('Page.frameStartedNavigating', (event, from) => {
-      if (from === sessionId && event['url'] === href) ours = event['loaderId'];
+      if (from === sessionId && event['url'] === href) ours.add(event['loaderId']);
     }),
     connection.on('Page.frameNavigated', (event, from) => {
       const frame = event['frame'] as { parentId?: unknown; loaderId?: unknown } | undefined;
@@ -57,8 +58,9 @@ export async function navigated(input: NavigationInput): Promise<boolean> {
       throw new CdpCallFailedError({ method: `Page.navigate to ${url}`, detail: failed });
     }
     // Left out for a move within the document (`#section`), which loads nothing.
-    if (reply !== undefined && reply.result?.['loaderId'] === undefined) return true;
-    ours = reply?.result?.['loaderId'] ?? ours;
+    const named = reply?.result?.['loaderId'];
+    if (reply !== undefined && named === undefined) return true;
+    if (named !== undefined) ours.add(named);
     while (!arrived()) if (!(await connection.once(LOAD, sessionId, left()))) return arrived();
     return true;
   };

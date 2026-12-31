@@ -628,15 +628,9 @@ await db.posts
   `where`, in a list too, is refused in a read as well: it matches no row there, so every row here
   would be answered. So is one between two columns of different kinds, and in memory one into an entity
   no `database()` call gave the driver: neither ever finds a row.
-- **An `updateAll()` or `deleteAll()` takes a short list inside a `none`** (`none-blind.ts`): `eq`, `in`,
-  `gte`, `lte` with values a row written with them is found by, `is-null` where the column is nullable,
-  `is-not-null`; one condition a column, and none on `target` or a soft delete, which the hop compares
-  itself. The values are `uuid()`, `text()`, `enumerated()`, `tz()`, `locale()`, `url()`, `integer()`,
-  `bigint()`, `decimal()`, `boolean()`, `timestamp()` and `date()` ones, and none the column stores as
-  another: `HTTPS://…` in a `url()`, microseconds in a `timestamp()`. A group or a hop inside it, a
-  `none` under a `via` and every other operator is `X_WRITE_UNFILTERED`: a `none` that can find no row
-  spares none, and no guard can prove of any filter that it can. Read the rows first, then write by
-  key. A read takes every form, an empty list too.
+- **A `none` is for a read. An `updateAll()` or `deleteAll()` over one is `X_WRITE_UNFILTERED`**, wherever
+  in the tree it stands: a `none` that finds nobody spares nobody, and nothing can prove of a filter that
+  it finds somebody. Read the rows, then write by key.
 - `entity` is a registered entity NAME; `column`, `target` and every inner column must be declared
   and not sealed; at most `MAX_PREDICATE_DEPTH` (4) levels. Each refusal is
   `X_ENTITY_PREDICATE_NODE_INVALID`, on the chain line.

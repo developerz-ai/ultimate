@@ -92,8 +92,8 @@ whoever added one keeps it until you end it.
 | grants to OAuth clients (an MCP client, a partner) | kept: `oauth.revoke({ subject: userId })` on your [authorization server](#authorization-server) ends them all |
 | linked providers, Google or an SSO issuer | kept, and there is no function: `delete from x_accounts where user_id = '<id>'` |
 
-For an account somebody else got into, a reset is not enough: [give it back](#giving-an-account-back), which
-closes every one of these before it opens again.
+For an account somebody else got into, a reset is not enough: [close it first](#giving-an-account-back), then end
+every one of these.
 
 **The new password and the end of the sessions before it are one write** (`As of 2026-12`): in a transaction of
 yours or in none, at any isolation level. A process that dies there leaves the old password with its sessions, or
@@ -118,103 +118,15 @@ in with the new password and stays signed in, on any of your servers. `disableUs
 
 ### Giving an account back
 
-**Close it first, open it last** (`As of 2026-12`). Whoever else is in the account is there while you work. A
-password reset with a passkey removed after it lets that passkey in between the two, and the session it opens
-outlives the passkey. An authenticator cleared while a session of theirs is open is theirs again a moment
-later. While the account is disabled nothing opens it, so nothing is in between.
+**The framework closes the account. Whose it is, your app decides** (`As of 2026-12`). No call here proves who
+somebody is: a mailed link says who reads that inbox today, and whoever got in may have changed the address first.
 
-Check first that the address on the account is still the person's: whoever got in may have changed it, and
-the link goes there.
-
-```ts
-import {
-  type Auth,
-  type AuthorizationServer,
-  emailVerification,
-  revokeApiKey,
-  revokeUserSessions,
-  type VerificationRuntime,
-} from '@ultimat3/auth';
-import { db, sql, withTransaction } from '@ultimat3/db';
-
-/** What this recovery writes as `disabled_at`. No other disable writes it: theirs are whole milliseconds. */
-const mine = (closedAt: Date) => sql`${closedAt}::timestamptz + interval '1 microsecond'`;
-
-/** Ends every way in but the password and the authenticator, which `reopen` clears. */
-async function endCredentials(auth: Auth, id: string, oauth?: AuthorizationServer) {
-  await revokeUserSessions(auth, id, 'giving the account back');
-  for (const key of await auth.adapter.listApiKeys(id)) await revokeApiKey(auth.adapter, key.id);
-  for (const passkey of await auth.adapter.listPasskeys(id)) {
-    await auth.adapter.deletePasskey(id, passkey.id);
-  }
-  await oauth?.revoke({ subject: id });
-}
-
-/**
- * Closes the account and mails its address a link. `false`: somebody else disabled it, ask them first.
- * `closedAt`: now, stored with your record of this recovery before the call. Failed half way, call it again
- * with the same one. `oauth`: your authorization server, if you run one.
- */
-export async function closeAndProve(
-  auth: Auth,
-  mail: VerificationRuntime['mail'],
-  id: string,
-  closedAt: Date,
-  link: (token: string) => string, // your app's own email-verify page
-  oauth?: AuthorizationServer,
-): Promise<boolean> {
-  const closed = await db().one<{ readonly email: string }>(sql`
-    update x_users set disabled_at = ${mine(closedAt)}
-     where id = ${id} and (disabled_at is null or disabled_at = ${mine(closedAt)})
-    returning email`);
-  if (closed === null) return false;
-  await endCredentials(auth, id, oauth);
-  const runtime = { store: auth.adapter, clock: auth.clock, mail };
-  await emailVerification.issue(runtime, { identifier: closed.email, locale: 'en', link });
-  return true;
-}
-
-/**
- * Only once that link was consumed (`emailVerification.consume`), and the links below are gone. `false`: an
- * admin has disabled the account since, or enabled it. What they decided stands: ask them.
- */
-export async function reopen(
-  auth: Auth,
-  id: string,
-  closedAt: Date, // the one `closeAndProve` was given
-  oauth?: AuthorizationServer,
-): Promise<boolean> {
-  return await withTransaction(async (tx) => {
-    // First, and held to the end: whoever changes the account waits, so nothing is revoked that is not ours to.
-    const held = await tx.one(sql`
-      select id from x_users where id = ${id} and disabled_at = ${mine(closedAt)} for update`);
-    if (held === null) return false;
-    // Again: a request already under way at the first closing may have stored a passkey or a key after it.
-    await endCredentials(auth, id, oauth);
-    // No password: whoever else was in may have set one, and the person sets their own by reset.
-    await tx.execute(sql`
-      update x_users
-         set disabled_at = null, email_verified_at = ${auth.clock.now()},
-             password_hash = null, mfa_secret = null, recovery_code_hashes = '{}'
-       where id = ${id}`);
-    return true;
-  });
-}
-```
-
-Between the two calls, while nobody can sign in, delete every provider link: whoever else was in may have
-connected a provider of their own.
-
-```sql
-delete from x_accounts where user_id = '<id>';
-```
-
-Then the person sets a password by reset, or signs in by a mailed link, and adds an authenticator.
-
-**An admin's word stands** (`As of 2026-12`). Disabled before you close it or while it is closed, it stays closed;
-disabled in the moment it opens, it is closed again right after. Enabled meanwhile, `reopen` ends nothing: the
-person may be signed in by then. Each function asks whether the account is still as this recovery left it before
-it revokes anything. So never open it with `enableUser` or `updateUser`, which ask nothing.
+| What you have | What it does, and does not |
+|---|---|
+| `disableUser(auth, id, reason)` | first of all: ends every session and revokes the person's API keys. Nobody signs in to the account until it is enabled. Grants to OAuth clients go on: `oauth.revoke({ subject: id })` |
+| the calls in [the table above](#what-a-password-reset-ends-and-what-it-leaves) | end each credential a reset keeps, while the account is closed. A request already under way as you closed it may still store a passkey, a key or a provider link after that: look again before you open it |
+| `auth.adapter.updateUser(id, { passwordHash: null, mfaSecret: null, recoveryCodeHashes: [] })` | takes the password and the authenticator off. Once it is open the person sets a password by reset |
+| `enableUser(auth, id)` | opens it, and brings back no session and no key. It does not ask who disabled the account, nor why |
 
 ### Asking for a reset, without saying who has an account
 
@@ -266,7 +178,9 @@ the delete — a throw on an end event fails the revocation and leaves the sessi
 both — and answers its release. With `postgresAuthAdapter()` and `memoryAuthAdapter()` a password change, a
 disable and an added authenticator end the sessions in their own write and say so right after it: a throw fails the
 first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
-that very moment is announced after the commit, as `ended`. A rotation announces after minting the new session and before
+that very moment is announced after the commit, as `ended`. In a transaction of yours a listener is told before
+the COMMIT, as ever: what it writes with `db()` is undone by a rollback, what it does elsewhere is not.
+A rotation announces after minting the new session and before
 deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
 without session ids or credentials, and the rotation still succeeds, returning the replacement and
 deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
@@ -397,10 +311,10 @@ on the account, its owner signs in with it and confirms the address. With none, 
    delete from x_users where id = '<id>';
    ```
 
-4. **The row must stay:** [gives the account back](#giving-an-account-back): it is closed, its address
-   proven, and opened again. Setting `emailVerifiedAt` alone would leave a passkey, API key, session,
-   password or linked provider of whoever registered it working. The next provider sign-in then links
-   under the rules above.
+4. **The row must stay:** [closes the account](#giving-an-account-back), ends what whoever registered it left there,
+   and once the address is proven sets `emailVerifiedAt` and opens it. That stamp alone would leave a passkey, API
+   key, session, password or linked provider of theirs working. The next provider sign-in then links under the
+   rules above.
 
 ### An account an issuer made
 

@@ -50,13 +50,14 @@ export interface DeferredToolDef<TInput extends StandardSchemaV1>
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** A tool for `agent({ tools })` that is this process's alone. Declared once, at module scope. */
-export function inProcessTool<TInput extends StandardSchemaV1>(
-  def: InProcessToolDef<TInput>,
-): ProjectableAction;
 /** One whose answer comes later, from outside the run (`DeferredToolDef`). */
 export function inProcessTool<TInput extends StandardSchemaV1>(
   def: DeferredToolDef<TInput>,
+): ProjectableAction;
+/** A tool for `agent({ tools })` that is this process's alone. Declared once, at module scope. */
+// Last: `Parameters<typeof inProcessTool>` reads the last overload, and apps type a config by it.
+export function inProcessTool<TInput extends StandardSchemaV1>(
+  def: InProcessToolDef<TInput>,
 ): ProjectableAction;
 export function inProcessTool<TInput extends StandardSchemaV1>(
   def: InProcessToolDef<TInput> | DeferredToolDef<TInput>,

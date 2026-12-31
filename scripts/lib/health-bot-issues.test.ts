@@ -45,7 +45,7 @@ describe('row · no bot issue outlived its condition', () => {
     expect('issues' in out && out.issues?.map((one) => one.number)).toEqual([5]);
   });
 
-  test('an open flake-hunt issue is healthy after a green hunt: many quiet rounds close it, not one', () => {
+  test('a flake-hunt issue is a person to close: a green night is not a fix', () => {
     const flake = [issue(7, 'flake-hunt', '2026-11-01T00:00:00Z')];
     expect(verdict(flake)).toBe('healthy');
     expect(BOT_ALARMS['flake-hunt']).toBeNull();

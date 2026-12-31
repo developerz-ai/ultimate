@@ -14,14 +14,10 @@ const TOTP_SHAPE = new RegExp(`^[0-9]{${TOTP_DIGITS}}$`);
 
 export interface GuessOptions extends SealKeySource {
   readonly ip?: string | null | undefined;
-  /** The step of a code shown WITH this one, a new phone's: spent by this call as well. */
-  readonly newStep?: number | undefined;
-  /** A recovery code is checked and left: the write this guess is for takes it (`SessionSwap.spends`). */
-  readonly leavesRecoveryCode?: boolean | undefined;
 }
 
 /** As it is looked at: the spaces a person types are gone. */
-const presentedAs = (code: string): string =>
+export const presentedAs = (code: string): string =>
   typeof code === 'string' ? code.replaceAll(' ', '') : '';
 
 /** The hash of a recovery code, `null` for what an authenticator shows. */
@@ -42,12 +38,16 @@ export type Guess = 'proven' | 'rejected' | 'spent';
  * buckets a password guess spends. A code is good once: a TOTP step is claimed in `auth.totpReplay` and a
  * recovery code consumed by the adapter, each in one atomic step, so two requests carrying one code cannot
  * both pass, on any replica.
+ *
+ * `newStep` is a replacement's alone, the step of the code its new phone shows: spent here as well, and a recovery
+ * code is left for the write to take (`SessionSwap.spends`). No option: `completeMfa` hands on what it was given.
  */
 export async function proveSecondFactor(
   auth: Auth,
   user: AuthUser & { readonly mfaSecret: string },
   code: string,
   options: GuessOptions,
+  newStep?: number,
 ): Promise<Guess> {
   // Before anything is reserved: a stored value that is not sealed is the deployment's fault,
   // not a guess, and it is refused (`X_MFA_SECRET_UNSEALED`) rather than read.
@@ -67,7 +67,6 @@ export async function proveSecondFactor(
   };
 
   const now = auth.clock.now();
-  const { newStep } = options;
   const newSpent = async (): Promise<boolean> => {
     if (newStep === undefined) return false;
     return !(await spend(() => auth.totpReplay.claim(user.id, newStep, now)));
@@ -86,12 +85,10 @@ export async function proveSecondFactor(
   } else {
     // A guess that is none of the account's codes spends no step: `newStep` is claimed for whoever has one.
     if (!holdsCode(user, hash)) return 'rejected';
-    // Before the recovery code, which a person has ten of: a new code already used must not cost one.
     spent = await newSpent();
-    const taken = async (): Promise<boolean> =>
-      options.leavesRecoveryCode === true ||
-      (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
-    if (!spent && !(await taken())) return 'rejected';
+    const taken =
+      newStep !== undefined || (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
+    if (!taken) return 'rejected';
   }
   if (spent) {
     await attempt.release();

@@ -19,8 +19,10 @@ const POOLED =
 
 /** Clients paired as a read replica (`replicatedClient`): a standby is what they are for. */
 const replicas = new WeakSet<object>();
-export const expectStandby = (client: object): void => {
-  replicas.add(client);
+/** The last pairing says what a client is, and one that is both is a primary. */
+export const pairClients = (primary: object, replica: object): void => {
+  replicas.add(replica);
+  replicas.delete(primary);
 };
 export const isExpectedStandby = (client: object): boolean => replicas.has(client);
 

@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { Ledger } from './issue-ledger';
-import { closeIssue, fence, fileIssues, ledgerTitle } from './issue-ledger';
+import { fence, fileIssues, ledgerTitle } from './issue-ledger';
 import type { RunResult } from './run';
 
 const LEDGER: Ledger = {
@@ -88,22 +88,6 @@ describe('unit · issue ledger · a subject that went green', () => {
     expect(result.findings[0]?.cause).toBe(
       'gh could not list the compat issues: HTTP 502: Bad Gateway',
     );
-  });
-});
-
-describe('unit · issue ledger · one issue closed by its number', () => {
-  test('its comment is the last word, and a refusal names the issue', async () => {
-    const issue = { number: 9, title: 'compat: bun canary' };
-    const { asked, gh } = recording();
-    expect(await closeIssue(issue, 'quiet for a month', '.', LEDGER, gh)).toEqual({
-      filed: ['closed #9: compat: bun canary'],
-      findings: [],
-    });
-    expect(asked).toEqual(['issue close 9 --comment quiet for a month']);
-
-    const refused = await closeIssue(issue, 'q', '.', LEDGER, recording('close').gh);
-    expect(refused.filed).toEqual([]);
-    expect(refused.findings[0]?.cause).toBe('gh could not close #9: HTTP 502');
   });
 });
 

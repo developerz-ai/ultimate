@@ -3,7 +3,6 @@
 // issue whose test failed again is reopened: a flake that recurs was not fixed.
 
 import { isFixShellSafe } from '../packages/core/src/error-render';
-import type { FailedTest } from './flake-hunt-parse';
 import type { RoundDoc } from './flake-hunt-round';
 import type { Filed, Gh, IssuePlan, Ledger } from './lib/issue-ledger';
 import { fence, fileIssues as fileLedger, ledgerTitle } from './lib/issue-ledger';
@@ -15,8 +14,7 @@ export type { Gh, IssuePlan } from './lib/issue-ledger';
 export const LABEL = 'flake-hunt';
 const EXCERPT_MAX = 4000;
 
-/** Where the hunt's issues are kept: `flake-hunt-close.ts` closes them out of the same one. */
-export const FLAKE_LEDGER: Ledger = {
+const LEDGER: Ledger = {
   label: LABEL,
   color: 'fbca04',
   description: 'a test flake-hunt.yml saw fail under a shuffled order',
@@ -26,15 +24,6 @@ export const FLAKE_LEDGER: Ledger = {
 };
 
 const titleOf = (name: string): string => ledgerTitle(`flake: ${name}`);
-
-const testTitle = ({ file, test }: FailedTest): string => titleOf(`${file} > ${test}`);
-const isUnnamed = (round: RoundDoc): boolean => !round.ok && round.failures.length === 0;
-const unnamedTitle = ({ suite }: RoundDoc): string =>
-  titleOf(`${suite} run red with no failing test named`);
-
-/** The titles one round's failures are filed under. */
-export const titlesOf = (round: RoundDoc): readonly string[] =>
-  isUnnamed(round) ? [unnamedTitle(round)] : round.failures.map(testTitle);
 
 const bodyOf = (
   hits: readonly { readonly round: RoundDoc; readonly file?: string; readonly excerpt: string }[],
@@ -78,9 +67,11 @@ export function issuesFor(rounds: readonly RoundDoc[], runUrl: string | undefine
     byTitle.set(title, [...(byTitle.get(title) ?? []), hit]);
   };
   for (const round of rounds) {
-    for (const failure of round.failures) add(testTitle(failure), { round, ...failure });
-    if (isUnnamed(round)) {
-      add(unnamedTitle(round), {
+    for (const failure of round.failures) {
+      add(titleOf(`${failure.file} > ${failure.test}`), { round, ...failure });
+    }
+    if (!round.ok && round.failures.length === 0) {
+      add(titleOf(`${round.suite} run red with no failing test named`), {
         round,
         excerpt: [...round.findings.map((one) => `${one.code}: ${one.cause}`), round.tail].join(
           '\n',
@@ -96,4 +87,4 @@ export const fileIssues = (
   plans: readonly IssuePlan[],
   root: string,
   gh: Gh = ghRun,
-): Promise<Filed> => fileLedger(plans, root, FLAKE_LEDGER, gh);
+): Promise<Filed> => fileLedger(plans, root, LEDGER, gh);

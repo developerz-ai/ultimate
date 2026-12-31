@@ -48,7 +48,7 @@ function walk(
     const text = Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
     return walk(text, at, path, depth, masked);
   }
-  if (ArrayBuffer.isView(value)) return describeBytes(value);
+  if (ArrayBuffer.isView(value)) return walk(describeBytes(value), at, path, depth, masked);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
   if (Array.isArray(value)) {
     return value.map((entry, index) =>

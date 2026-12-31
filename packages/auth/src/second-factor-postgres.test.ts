@@ -101,6 +101,15 @@ describe.each<[string, () => AuthAdapter]>([
     expect(await ids(adapter)).toEqual([mine.id]);
   });
 
+  test('a second factor is two fields: an account read earlier, handed over whole, brings back no other', async () => {
+    const adapter = adapterOf();
+    const read = (await adapter.findUserById(ADA)) ?? expect.unreachable('the account');
+    await adapter.updateUser(ADA, { passwordHash: 'new', roles: ['admin'] });
+    const written = await adapter.replaceSecondFactor?.(ADA, null, { ...read, ...FIRST });
+    expect(written).toMatchObject({ ...FIRST, passwordHash: 'new', roles: ['admin'] });
+    expect(await adapter.findUserById(ADA)).toEqual(written ?? null);
+  });
+
   test('the session that goes on is the account’s, whoever the row handed over names', async () => {
     const adapter = adapterOf();
     const from = await opened(adapter);

@@ -42,7 +42,7 @@
 - `@ultimat3/mcp`: `mcpTools()` and `mcpClient()` reach a server that speaks only the 2026-07-28 revision. They left out a
   field the revision requires, and such a server refused every call.
 - `@ultimat3/mcp`: a remote tool that marks parameters with `x-mcp-header` can be called. Its values were not sent as
-  headers, so the server refused.
+  headers, so the server refused. With your own `mcpClient()`, call `listTools()` first.
   [Consuming another server](https://github.com/developerz-ai/ultimate/wiki/MCP-And-AI#consuming-another-server-mcptools)
 - `@ultimat3/mcp`: a remote tool that answers with a file or a link hands the model the text or the address. It read
   `[resource content]`.

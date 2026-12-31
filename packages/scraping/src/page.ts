@@ -245,6 +245,11 @@ export interface ScrapePage extends ScrapeFrame {
   pageErrorsDropped(): number;
 }
 
+/** What each callback of a run is handed beside its own fields: a page with every verb there. */
+export interface RunPage {
+  readonly page: Required<ScrapePage>;
+}
+
 /** A tab the site opened, from `page.popup()`: `await using tab = await page.popup()`. */
 export interface ScrapeTab extends Required<ScrapePage>, AsyncDisposable {
   /** Closes this tab alone. Twice is once, and one the site closed itself is closed already. */

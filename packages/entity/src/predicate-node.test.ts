@@ -156,12 +156,29 @@ describe('andWhereNode — refused before any driver', () => {
     const sameNote = { column: 'id', entity: 'predicate_node_notes', target: 'id' };
     const none = { none: apart, where: [] };
     for (const node of [none, { via: sameNote, where: [none] }, { or: [none] }]) {
-      expect(await codeOf(() => db.notes.andWhereNode(node as never).deleteAll())).toBe(INVALID);
+      expect(await codeOf(() => db.notes.andWhereNode(node as never).count())).toBe(INVALID);
     }
     const past = { none: sameNote, where: [{ via: apart, where: [] }] };
     expect(await codeOf(() => db.notes.andWhereNode(past as never).count())).toBe(INVALID);
     expect(await db.notes.andWhereNode({ via: apart, where: [] } as never).count()).toBe(0);
     expect(await db.notes.count()).toBe(1);
+  });
+
+  test('a none hop into an entity the memory driver was not given is refused, never read as empty', async () => {
+    const alone = database({ notes }, { driver: memoryDriver() });
+    const toPeople = { column: 'authorId', entity: people.$name, target: 'id' };
+    const same = { column: 'id', entity: notes.$name, target: 'id' };
+    const none = { none: toPeople, where: [] };
+    const past = { none: same, where: [{ via: toPeople, where: [] }] };
+    for (const node of [none, { or: [leaf, none] }, { via: same, where: [none] }, past]) {
+      const read = async () => await alone.notes.andWhereNode(node as never).count();
+      const said = await read().catch((error: unknown) => error);
+      expect(isUltimateError(said) ? [said.code, said.fix] : said).toEqual([
+        INVALID,
+        expect.stringContaining(people.$name),
+      ]);
+    }
+    expect(await alone.notes.andWhereNode({ via: toPeople, where: [] } as never).count()).toBe(0);
   });
 
   test('a custom store refuses a none hop: no capability answers one, and ignoring it would', async () => {

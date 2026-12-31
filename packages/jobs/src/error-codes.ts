@@ -131,7 +131,7 @@ export const JOB_ERROR_TITLES: Readonly<Record<JobOwnedErrorCode, string>> = {
   X_EXPORT_ROW_INVALID: 'row() answered something the declared columns do not carry',
   X_EXPORT_PART_TOO_LARGE: 'one page encoded to more bytes than a part may hold',
   X_JOB_DECLARATION_INVALID: 'the job declaration is missing or mis-declares a field',
-  X_JOB_NOT_REQUEUEABLE: 'the job is still live and cannot be requeued',
+  X_JOB_NOT_REQUEUEABLE: 'the job cannot be requeued as asked',
   X_JOB_KEY_BUSY: 'the concurrency key already holds its limit of runs',
   X_JOB_NOT_REMOVABLE: 'the job is running and cannot be removed',
   X_JOB_NOT_PROMOTABLE: 'the job is not waiting on its run time',

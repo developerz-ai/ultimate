@@ -460,8 +460,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
   return {
     step,
     claim: names.claim,
-    poll: (name, ask, after) =>
-      inFlight.track(name, () => polled(name, ask, after), { wakes: true }),
+    poll: (name, ask) => inFlight.track(name, () => polled(name, ask), { wakes: true }),
     draft: (name, fn) =>
       inFlight.track(name, () => compensations.track(() => drafted(name, fn)), { again: true }),
     usedNames: names.used,

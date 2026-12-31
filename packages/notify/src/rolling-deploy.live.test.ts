@@ -26,6 +26,7 @@ const PROBE_DB = probeDatabaseName('x_notify_deploy_live');
 /** `died`: the provider took it and the pod ended there. `lost`: it took it, and its answer never came. */
 const ENDS = ['sent', 'died', 'lost'] as const;
 type End = (typeof ENDS)[number];
+const UNANSWERED = ['died', 'lost'] as const;
 type Org = 'a' | 'b';
 interface Attempt {
   readonly pod: 'old' | 'new';
@@ -49,11 +50,17 @@ const LOST = [
   // A row 33.4 settled names no org, and is taken for whoever asks next.
   ...pairs(each('old', 'a', ['sent']), [...each('old', 'b'), ...each('new', 'b')]),
   ...pairs(each('new', 'a', ['sent']), each('old', 'b')),
-  // Two runs that 33.4 began keep to its key, which is one for both.
-  ...pairs(each('old', 'a', ['died', 'lost']), each('old', 'b')),
+  // Two texts 33.4 sent have one key at the provider.
+  ...pairs(each('old', 'a', UNANSWERED), each('old', 'b', ['sent'])),
 ];
-/** First tried on a new pod, under a key of this release: 33.4 knows none. */
-const TWICE = pairs(each('new', 'a', ['died', 'lost']), each('old', 'a'));
+/** Taken with no answer, and tried again by a pod of the other release, which gives it a key of its own. */
+const TWICE = [
+  ...pairs(each('new', 'a', UNANSWERED), [...each('old', 'a'), ...each('old', 'b', UNANSWERED)]),
+  ...pairs(each('old', 'a', UNANSWERED), [
+    ...[...each('old', 'a', UNANSWERED), ...each('old', 'b', UNANSWERED)],
+    ...[...each('new', 'a'), ...each('new', 'b')],
+  ]),
+];
 
 const recipients = [{ id: 'ana', to: '+4915112345678' }];
 const payloadOf = (orgId: Org) => ({ params: { orgId }, recipients });
@@ -194,7 +201,7 @@ describe.skipIf(!hasPostgres)('live · postgres · an SMS while pods of 33.4 sti
     return texts;
   };
 
-  test('a deploy loses no text but what 33.4 loses, and repeats one first tried on a new pod', async () => {
+  test('a deploy loses no text but what 33.4 loses, and repeats one tried on pods of both', async () => {
     const found = { lost: [] as string[], twice: [] as string[] };
     for (const one of [...each('old', 'a'), ...each('new', 'a')]) {
       for (const two of (['old', 'new'] as const).flatMap((pod) =>

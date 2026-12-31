@@ -40,12 +40,14 @@ export function expectation(decl: EnvVarDecl): string {
   }
 }
 
-/**
- * On a copy: a `g`/`y` pattern resumes at its `lastIndex`, so a second check would refuse a valid
- * value, and resetting it on the declaration's own throws where an app froze it.
- */
-const matches = (pattern: RegExp | undefined, raw: string): boolean =>
-  pattern === undefined || new RegExp(pattern).test(raw);
+/** A `g`/`y` pattern resumes at its `lastIndex`: a second check would refuse a valid value. */
+function matches(declared: RegExp | undefined, raw: string): boolean {
+  if (declared === undefined) return true;
+  // The declaration's own, whose `test` an app may have written; a frozen one cannot be reset.
+  const pattern = Object.isFrozen(declared) ? new RegExp(declared) : declared;
+  pattern.lastIndex = 0;
+  return pattern.test(raw);
+}
 
 export function parseValue(
   decl: EnvVarDecl,

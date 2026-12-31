@@ -6,7 +6,7 @@
 import type { AggregateBucket } from './aggregate-by';
 import type { MeasureFn } from './measures';
 import type { ReadBuilder } from './query';
-import type { AggregateByRow } from './read-aggregates';
+import type { AggregateByRow, MeasureInput } from './read-aggregates';
 import type { MoneyValue } from './types';
 
 /** Fails to compile when `T` is anything but `true`. */
@@ -59,6 +59,35 @@ export type _AMeasureOfThatNameIsTheMeasure = Assert<
     RowBy<readonly [Either], undefined, { readonly status: { readonly fn: 'count' } }>['status'],
     number
   >
+>;
+
+/** `aggregateBy([key], …, { bucket })` with a `key` that may be `'bucket'`: the time, or a refusal. */
+export type _TheBucketIsItsDateWhateverTheKeyMayBe = Assert<
+  Same<
+    AggregateByRow<
+      Payment & { readonly bucket: string },
+      readonly ['bucket' | 'status'],
+      { readonly n: { readonly fn: 'count' } },
+      AggregateBucket
+    >['bucket'],
+    Date
+  >
+>;
+
+type Answer<M> = RowBy<readonly [], undefined, { readonly x: M }>['x'];
+/** One of several measures is any of their answers: a distinct count alone is a number. */
+export type _AMeasureThatMayBeADistinctCountMayBeANumber = Assert<
+  Same<
+    | Answer<{ readonly fn: 'countDistinct' | 'sum'; readonly column: 'status' }>
+    | Answer<
+        | { readonly fn: 'countDistinct'; readonly column: 'status' }
+        | { readonly fn: 'sum'; readonly column: 'status' }
+      >,
+    number | string | null
+  >
+>;
+export type _AndAnyMeasureAnyAnswer = Assert<
+  MoneyValue | number | string | null extends Answer<MeasureInput<Payment>> ? true : false
 >;
 
 /** What a repository was written for: a `Record<MeasureFn, …>` that names each still names each. */

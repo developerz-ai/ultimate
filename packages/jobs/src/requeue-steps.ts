@@ -3,10 +3,24 @@
 // says still holds. A step an unwind took back does not: kept, a run retried past it shipped an order
 // whose charge had been refunded.
 
+import type { JobRecord } from './driver';
+import { REQUEUEABLE_STATES } from './driver';
 import { NEXT_RUN_STEP } from './driver-enqueue';
+import { JobNotRequeueableError } from './errors-requeue';
 import { COMPENSATE_PREFIX, UNWINDING_STEP } from './errors-saga';
 import { unwindMark } from './steps-owed';
 import type { StepRecord } from './steps-store';
+
+/**
+ * What a retry is refused for on either driver, before anything moves. One from an undo is: with its
+ * record gone and `unwinding` kept, the run took back a second time what it had taken back.
+ */
+export function assertRequeueable({ id: jobId, state }: JobRecord, fromStep?: string): void {
+  if (!REQUEUEABLE_STATES.has(state)) throw new JobNotRequeueableError({ jobId, state });
+  if (fromStep?.startsWith(COMPENSATE_PREFIX) === true) {
+    throw new JobNotRequeueableError({ jobId, state, fromStep });
+  }
+}
 
 /** The record in place of an undo no release had the code for any more: that step still stands. */
 export const NEVER_UNDONE = {

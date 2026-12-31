@@ -6,9 +6,9 @@
 # NOT a step of `x verify`, and it must never become one: it resolves npm and measures wall time,
 # and green may not depend on either. It changes no file on `main`: it opens a pull request with the
 # new JSON and the pages that state its figures, rewritten to them (`scripts/bench-claims.ts --write`).
-# It is green as opened when every page could be rewritten, and a green `verify` is all it needs; when
-# one could not (a run was red, a sentence is gone) it is red, and says so. One branch, so one open pull
-# request: a new measurement replaces the last one that nobody merged.
+# A green `verify` is all it needs; a red one says why the pages were left as they are (a run was red, a
+# sentence is gone). One branch, so one open pull request: a new measurement replaces the last one that
+# nobody merged.
 
 name: bench
 
@@ -52,7 +52,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      pages: ${{ steps.pages.outcome }}
+      uploaded: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,18 +134,19 @@ jobs:
           done
 
       # Here, under the read-only token, for it runs this repository's code after npm's. Red when a
-      # page no longer states a figure it is held to: the others are written, and all are published.
+      # figure cannot be stated as the pages have it: then none is written, and the results are
+      # published beside the pages as they were.
       - name: put the figures on the pages that state them
-        id: pages
         if: ${{ always() && steps.measured.outcome == 'success' }}
         run: |
           if ! bun run scripts/bench-claims.ts --write; then
-            echo "::error title=A page was not updated::the figures are published all the same, and their pull request is red until the pages named above state them. fix: bun run scripts/bench-claims.ts --json"
+            echo "::error title=The pages were not updated::the results are published all the same, and their pull request is red until the pages state them. fix: bun run scripts/bench-claims.ts --json"
             exit 1
           fi
 
       # A red registry wait or a missing result uploads nothing, and `publish` is then skipped.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && steps.measured.outcome == 'success' }}
         with:
           name: bench-results
@@ -156,11 +157,11 @@ jobs:
           retention-days: 7
 
   # The figures as a pull request. `always()`: a red first hour is itself the figure to publish, and
-  # `bench` stays red beside it. Only what this attempt measured, which is when it came to the pages: a
-  # re-run finds the first attempt's artifact in the same run.
+  # `bench` stays red beside it. Only what this attempt uploaded: a re-run finds the first attempt's
+  # artifact in the same run.
   publish:
     needs: bench
-    if: ${{ always() && (needs.bench.outputs.pages == 'success' || needs.bench.outputs.pages == 'failure') }}
+    if: ${{ always() && needs.bench.outputs.uploaded == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # `contents: write` + `pull-requests: write`: the branch and the pull request with the figures;
@@ -184,7 +185,6 @@ jobs:
       - name: open a pull request with the new figures
         env:
           GH_TOKEN: ${{ github.token }}
-          PAGES: ${{ needs.bench.outputs.pages }}
         run: |
           FROM="$RUNNER_TEMP/bench-results"
           # A link would be read through, into a file of this job's: its environment holds the token.
@@ -196,12 +196,7 @@ jobs:
           for file in "${files[@]}"; do cp -- "$FROM/$file" "$file"; done
           if git diff --quiet -- "${files[@]}"; then exit 0; fi
           BRANCH='bench/re-measured'
-          BODY="The weekly benchmark, measured again by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}: the results as JSON, and the same figures on the pages that state them. No code changes."
-          if [ "$PAGES" = success ]; then
-            BODY="$BODY A green \`verify\` is all it needs. The next run replaces it when nobody merges it."
-          else
-            BODY="$BODY **One page could not be updated**, so \`verify\` is red until it is: \`bun run scripts/bench-claims.ts --json\` on this branch names it."
-          fi
+          BODY="The weekly benchmark, measured again by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}: the results as JSON, and the same figures on the pages that state them. No code changes. A green \`verify\` is all it needs; when \`bun run scripts/bench-claims.ts --json\` is red on this branch, the pages still have the last figures, and it says why. The next run replaces it when nobody merges it."
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$BRANCH"

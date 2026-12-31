@@ -4,18 +4,26 @@
 
 import { renderCauseValue, renderFixShellArg, UltimateError } from '@ultimat3/core';
 import { JobDuplicateError } from './errors';
+import { UNWINDING_STEP } from './errors-saga';
 
 /**
  * `x jobs retry` on a job that is still live. Requeueing a RUNNING row left `claimed_by` set with
  * state `ready`, so a second worker claimed it and it ran twice; a queued one has nothing to retry.
+ * With `fromStep`, on a finished one: that step is an undo, and would be done a second time.
  */
 export class JobNotRequeueableError extends UltimateError {
-  constructor(input: { jobId: string; state: string }) {
+  constructor(input: { jobId: string; state: string; fromStep?: string }) {
+    const id = renderFixShellArg(input.jobId, '<job id>');
+    const undo = input.fromStep !== undefined;
     super({
       code: 'X_JOB_NOT_REQUEUEABLE',
-      cause: `job ${input.jobId} is ${input.state}, and only a dead, cancelled, failed or done job can be requeued — a live one would run twice`,
-      fix: `x jobs cancel ${renderFixShellArg(input.jobId, '<job id>')} first, then x jobs retry ${renderFixShellArg(input.jobId, '<job id>')}`,
-      meta: { jobId: input.jobId, state: input.state },
+      cause: undo
+        ? `step ${renderCauseValue(input.fromStep)} of job ${input.jobId} takes another step back, and a retry from it would do that a second time`
+        : `job ${input.jobId} is ${input.state}, and only a dead, cancelled, failed or done job can be requeued — a live one would run twice`,
+      fix: undo
+        ? `x jobs retry ${id}   # does the undos that are left; or x jobs retry ${id} --from-step ${UNWINDING_STEP}, which runs the job forward again`
+        : `x jobs cancel ${id} first, then x jobs retry ${id}`,
+      meta: { ...input },
     });
   }
 }

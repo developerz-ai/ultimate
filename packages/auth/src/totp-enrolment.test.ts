@@ -169,6 +169,8 @@ describe('confirmTotpEnrolment', () => {
     const { secret, code } = phone();
     const wrong = code() === '000000' ? '111111' : '000000';
     expect(await confirmTotpEnrolment(auth, { actor, secret, code: wrong })).toBeNull();
+    const posted: { code: string } = JSON.parse('{"code":null}');
+    expect(await confirmTotpEnrolment(auth, { actor, secret, code: posted.code })).toBeNull();
     await auth.totpReplay.claim(id, totpStep(auth.clock.now()), auth.clock.now());
     expect(await confirmTotpEnrolment(auth, { actor, secret, code: code() })).toBeNull();
     expect((await adapter.findUserById(id))?.mfaSecret).toBeNull();

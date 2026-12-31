@@ -41,7 +41,7 @@ const dialogOf = (type: string, message: string, answered: string[]) => ({
 /** A session with its page as `runScrape` hands it to a body. */
 const opened = async (session: Promise<ScrapeSession>) => {
   const open = await session;
-  return { ...open, page: asRunPage(open.page) };
+  return { ...open, page: asRunPage(open.page, 'test') };
 };
 
 const live = async (extra: Partial<SessionInit> = {}) => {

@@ -1,22 +1,18 @@
 #!/usr/bin/env bun
 
-// The weekly flake hunt's three commands: `run` one shuffled round of a suite under a recorded seed,
-// `file` the rounds' failures as one GitHub issue per test, and `close` the issues whose test has gone
-// quiet (`flake-hunt-close.ts`). `.github/workflows/flake-hunt.yml` runs all three; never a
-// gate step — a red run is a lead to read, not a merge to block.
+// The weekly flake hunt's two commands: `run` one shuffled round of a suite under a recorded seed,
+// and `file` the rounds' failures as one GitHub issue per test. `.github/workflows/flake-hunt.yml`
+// runs both; never a gate step — a red run is a lead to read, not a merge to block.
 //
 //   bun run scripts/flake-hunt.ts run --suite unit|live [--seed N] [--round N] [--json]
 //   bun run scripts/flake-hunt.ts file <round.json…> [--json]
-//   bun run scripts/flake-hunt.ts close [<round.json…>] [--dry-run] [--json]
 
 import { renderFixShellArg } from '../packages/core/src/error-render';
-import { closeQuiet } from './flake-hunt-close';
 import type { Gh } from './flake-hunt-file';
 import { fileIssues, issuesFor } from './flake-hunt-file';
 import type { HuntSuite, RoundDoc, Runner } from './flake-hunt-round';
-import { HUNT_SUITES, huntRound, isSeed, randomSeed, roundFrom } from './flake-hunt-round';
-import { QUIET_ROUNDS } from './flake-hunt-verdict';
-import { flagBool, flagString, parseScriptArgs } from './lib/args';
+import { HUNT_SUITES, huntRound, isSeed, randomSeed } from './flake-hunt-round';
+import { flagString, parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
 import { repoRoot } from './lib/run';
@@ -47,28 +43,22 @@ const roundResult = (doc: RoundDoc): ScriptResult => ({
   data: doc,
 });
 
-/** The round documents at `paths`, and a finding for each path that is not one. */
-async function readRounds(
-  paths: readonly string[],
-): Promise<{ readonly rounds: readonly RoundDoc[]; readonly unreadable: readonly Finding[] }> {
-  const rounds: RoundDoc[] = [];
-  const unreadable: Finding[] = [];
-  for (const path of paths) {
-    const text = await Bun.file(path)
-      .text()
-      .catch(() => undefined);
-    const doc = text === undefined ? undefined : roundFrom(text);
-    if (doc !== undefined) rounds.push(doc);
-    else {
-      unreadable.push({
-        code: 'X_FLAKE_HUNT_UNREADABLE',
-        cause: `${path} could not be read as a flake-hunt round document`,
-        fix: `bun run scripts/flake-hunt.ts run --suite unit --json > ${renderFixShellArg(path, '<round.json>')}`,
-      });
-    }
+/** A round's `--json` document read back: its `data` is the RoundDoc this script wrote. */
+const roundOf = (text: string): RoundDoc | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const data = (parsed as { data?: unknown } | null)?.data;
+    const doc = data as Partial<RoundDoc> | undefined;
+    return doc !== undefined &&
+      isSuite(doc.suite) &&
+      typeof doc.seed === 'number' &&
+      Array.isArray(doc.failures)
+      ? (doc as RoundDoc)
+      : undefined;
+  } catch {
+    return undefined;
   }
-  return { rounds, unreadable };
-}
+};
 
 async function fileCommand(
   paths: readonly string[],
@@ -76,7 +66,19 @@ async function fileCommand(
   gh: Gh | undefined,
 ): Promise<ScriptResult> {
   if (paths.length === 0) throw badArgs('file names no round document to read');
-  const { rounds, unreadable } = await readRounds(paths);
+  const rounds: RoundDoc[] = [];
+  const unreadable: Finding[] = [];
+  for (const path of paths) {
+    const doc = roundOf(await Bun.file(path).text());
+    if (doc !== undefined) rounds.push(doc);
+    else {
+      unreadable.push({
+        code: 'X_FLAKE_HUNT_UNREADABLE',
+        cause: `${path} is not a flake-hunt round document`,
+        fix: `bun run scripts/flake-hunt.ts run --suite unit --json > ${renderFixShellArg(path, '<round.json>')}`,
+      });
+    }
+  }
   const server = Bun.env['GITHUB_SERVER_URL'];
   const repo = Bun.env['GITHUB_REPOSITORY'];
   const id = Bun.env['GITHUB_RUN_ID'];
@@ -90,29 +92,6 @@ async function fileCommand(
     findings: [...unreadable, ...findings],
     lines: filed.map((line) => `  ${line}`),
     data: { rounds: rounds.length, filed },
-  };
-}
-
-async function closeCommand(
-  paths: readonly string[],
-  dryRun: boolean,
-  root: string,
-  deps: { readonly gh?: Gh },
-): Promise<ScriptResult> {
-  const { rounds, unreadable } = await readRounds(paths);
-  // Which test failed in a round nobody can read is unknown: it may be the one about to be closed.
-  if (unreadable.length > 0) {
-    const summary = `${unreadable.length} round(s) could not be read: no issue is judged without them`;
-    return { ok: false, script: SCRIPT, summary, findings: unreadable };
-  }
-  const { closed, kept, findings } = await closeQuiet({ root, rounds, dryRun, ...deps });
-  return {
-    ok: findings.length === 0,
-    script: SCRIPT,
-    summary: `${closed.length} issue(s) ${dryRun ? 'to close' : 'closed'}, ${kept.length} left open (closed after ${QUIET_ROUNDS} quiet rounds)`,
-    findings,
-    lines: [...closed, ...kept.map((line) => `left ${line}`)].map((line) => `  ${line}`),
-    data: { closed, kept },
   };
 }
 
@@ -131,21 +110,10 @@ export async function flakeHunt(
   root: string,
   deps: { readonly runner?: Runner; readonly gh?: Gh } = {},
 ): Promise<ScriptResult> {
-  // Named, so a mistyped `--dry-run` is refused and never closes an issue.
-  const args = parseScriptArgs(argv, {
-    names: ['suite', 'seed', 'round', 'dry-run'],
-    values: ['suite', 'seed', 'round'],
-    refuse: (unknown) => {
-      throw badArgs(`flake-hunt takes no ${unknown.map((name) => `--${name}`).join(', ')}`);
-    },
-  });
+  const args = parseScriptArgs(argv);
   const [command, ...rest] = args.positionals;
   if (command === 'file') return fileCommand(rest, root, deps.gh);
-  if (command === 'close') {
-    return closeCommand(rest, flagBool(args, 'dry-run'), root, deps);
-  }
-  if (command !== 'run')
-    throw badArgs(`unknown command ${command ?? '(none)'}: run, file or close`);
+  if (command !== 'run') throw badArgs(`unknown command ${command ?? '(none)'}: run or file`);
   const suite = flagString(args, 'suite');
   if (!isSuite(suite)) throw badArgs(`--suite takes ${HUNT_SUITES.join(' or ')}`);
   const seed = integerFlag(flagString(args, 'seed'), 'seed') ?? randomSeed();

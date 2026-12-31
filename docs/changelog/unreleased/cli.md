@@ -27,4 +27,4 @@
 - `x i18n check` reads the key of the mail block `blocks.link`.
 - A page that threw under `x dev` before it reached its `defineRoute` handed its islands to the next page loaded, which then reported a missing island file that was never its own.
 - `x shot` with an earlier page still loading took its picture before the new page had finished: images could be missing. It waits for the page it asked for.
-- An embedded database whose lock file belongs to another user, as a container running as root leaves it, was opened with no lock. It is now locked like any other.
+- An embedded database whose lock file belongs to another user, as a container running as root leaves it, was opened with no lock. It is now refused with `X_DEV_STATE_UNWRITABLE`, which names the file to make writable.

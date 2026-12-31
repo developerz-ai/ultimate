@@ -371,6 +371,22 @@ test('a presence leave that never settles keeps nobody else from being decided',
   expect(node.sockets.count).toBe(0);
 });
 
+// A wait between two of them is one in which the later one's grant may be renewed.
+test('all that are over the limit are let go in one step, whatever their leaves wait for', async () => {
+  const { dial, enter, pass, answer, transport } = await rig(LIMIT, true);
+  const sockets: RecordingWs[] = [];
+  for (let n = 0; n < 129; n += 1) {
+    const ws = await dial(`user-${n}`);
+    await enter(ws);
+    sockets.push(ws);
+  }
+  transport.shared.drop = () => new Promise<never>(() => undefined);
+  answer('throws');
+  const closed = () => sockets.filter((ws) => ws.closes.length === 1).length;
+  for (let gone = 0; gone < LIMIT + 2 * TICK && closed() === 0; gone += SECOND) await pass(SECOND);
+  expect(closed()).toBe(129);
+});
+
 describe('what the page makes of it', () => {
   test('it dials again after its own delay, and is not told its session is over', async () => {
     const page = harness();

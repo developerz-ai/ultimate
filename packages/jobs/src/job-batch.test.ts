@@ -153,6 +153,37 @@ describe('a batch of jobs', () => {
     expect(answered).toMatchObject({ failed: 1, failures: [{ error }] });
   });
 
+  test('sent, and the record of that lost on its way back: a job finished and deleted since is not sent again', async () => {
+    const store = memoryJobDriver({ clock });
+    let lost = true;
+    const steps: JobDriver['steps'] = {
+      ...store.steps,
+      put: async (record, by) => {
+        await store.steps.put(record, by);
+        const { queued = [] } = (record.output ?? {}) as { readonly queued?: readonly string[] };
+        const answered = !lost || record.status !== 'started' || queued.length === 0;
+        await (answered || Promise.reject(new TypeError('connection reset')));
+      },
+    };
+    const sends = child();
+    const run = () => jobBatch('all', sends, [{ part: 'a' }]);
+    const { execution } = await attempt(run, { ...store, steps });
+    expect(execution.outcome).toBe('retried');
+    const [sent] = (await store.introspect?.list({ name: 'child' })) ?? [];
+    await store.introspect?.remove(sent?.id ?? '');
+    lost = false;
+    clock.advance(60_000);
+    const [claimed] = await store.claim({
+      ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+    });
+    if (claimed === undefined) return expect.unreachable('the retry was due');
+    const handle = getJob('parent') ?? expect.unreachable('it is declared');
+    const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+    const again = await executeJob({ driver: store, claimed, handle, ctx, clock });
+    expect(again).toMatchObject({ outcome: 'completed', result: { total: 1, gone: 1 } });
+    expect(await store.introspect?.list({ name: 'child' })).toEqual([]);
+  });
+
   test('a job is waited for under whatever id the driver gives it', async () => {
     // Its own, another caller's in capitals, and one of this package: no two of one form.
     const held = '0190A0A0-0000-7000-8000-0000000000A1';
@@ -196,32 +227,17 @@ describe('a batch of jobs', () => {
     expect(small.waiting).toBe(0);
   });
 
-  test("what onFailure answers is nobody's, whatever its size", async () => {
-    const tally: JobDriver['tally'] = () =>
-      Promise.resolve({ done: 0, failed: 1, cancelled: 0, live: 0, missing: [], endings: [] });
-    const { execution } = await attempt(
-      () =>
-        jobBatch('all', child(), [{ part: 'a' }], {
-          onFailure: () => 'x'.repeat(1_048_576),
-        }),
-      { tally },
-    );
-    expect(execution).toMatchObject({ outcome: 'completed', result: { failed: 1 } });
-  });
-
   test('a name one of its steps shares with another step is refused before a job is sent', async () => {
     const taken: Record<string, (args: JobRunArgs<{ readonly part: string }>) => Promise<unknown>> =
       {
         'mail:enqueue': () => jobBatch('mail:enqueue', getJob('child') ?? child(), []),
-        'mail:first-failure': ({ step }) => step.run('mail:first-failure', () => 1),
-        'mail:on-failure': ({ step }) => step.run('mail:on-failure', () => 1),
         mail: ({ step }) => step.run('mail', () => 1),
       };
     for (const [name, take] of Object.entries(taken)) {
       const sends = child();
       const { execution, waiting } = await attempt(async (args) => {
         await take(args);
-        await jobBatch('mail', sends, [{ part: 'a' }], { onFailure: () => undefined });
+        await jobBatch('mail', sends, [{ part: 'a' }]);
       });
       expect(execution).toMatchObject({ outcome: 'dead-lettered', code: 'X_STEP_DUPLICATE' });
       expect(execution.error).toContain(`"${name}"`);

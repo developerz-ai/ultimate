@@ -2,13 +2,14 @@
 // results. Every negative case is a FIXTURE — a fake claim over fake prose — never an edit to the
 // real claims page or to a result file, both of which the gate reads while this suite runs.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 // why: `node:` — Bun has no temporary-directory or path-join primitive of its own.
 import { mkdtemp, rm } from 'node:fs/promises';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.file and import() take one already joined.
 import { join } from 'node:path';
+import { tempTrees } from '../packages/testing/src/temp-tree';
 import {
   type BenchClaim,
   type BenchGap,
@@ -21,6 +22,7 @@ import {
   RESULTS_10K,
   readFact,
   renderBench,
+  writeBenchClaims,
 } from './bench-claims';
 import { restated } from './lib/bench-claims-restate';
 import {
@@ -29,6 +31,9 @@ import {
   RESULTS_HTTP_QUERY,
 } from './lib/bench-claims-table';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+
+const trees = tempTrees();
+afterAll(() => trees.dispose());
 
 const RESULTS = 'scripts/bench/results/fixture.json';
 
@@ -345,6 +350,44 @@ describe('unit · --write', () => {
       if (restated(text, one, 'FIGURE') === text) lost.push(one.label);
     }
     expect(lost).toEqual([]);
+  });
+
+  /** Every page and result in a tree of the test's, with the first hour and `/` measured again. */
+  const measuredAgain = async (over: (firstHour: string) => string) => {
+    const root = await trees.make('bench-write-');
+    const pages = [...new Set(CLAIMS.map((one) => one.doc ?? CLAIMS_FILE))];
+    const read = (from: string, path: string) => Bun.file(join(from, path)).text();
+    for (const path of new Set([...pages, ...CLAIMS.map((one) => one.file)])) {
+      const text = await read(repoRoot(), path);
+      const median = text.replace(/(?<="verify ms": \{[^}]*"median": )\d+/, '61234');
+      const other = text.replaceAll('EPYC 9V74', 'EPYC 7763');
+      const now: Record<string, string> = {
+        [RESULTS_FIRST_HOUR]: over(median),
+        [RESULTS_HTTP_HOME]: other,
+      };
+      await Bun.write(join(root, path), now[path] ?? text);
+    }
+    const all = async () => (await Promise.all(pages.map((page) => read(root, page)))).join('\n');
+    const before = await all();
+    await writeBenchClaims(root);
+    return { gaps: await benchClaimGaps(root), before, after: await all() };
+  };
+
+  test('two results of two processors: each is stated beside its own, and nothing is stale', async () => {
+    const { gaps, after } = await measuredAgain((text) => text);
+    expect(gaps).toEqual([]);
+    expect(after).toContain('runner (4-core AMD EPYC 9V74, 16 GB');
+    expect(after).toContain('on a 4-core AMD EPYC 7763, 16 GB');
+    expect(after).toContain('green in all five runs, median 61.2 s |');
+  });
+
+  // The new time stood under the release of the runs before.
+  test('one run was of another release: no page is changed', async () => {
+    const { gaps, before, after } = await measuredAgain((text) =>
+      text.replace(/(?<="resolved": ")[^"]+/, '1.0.0'),
+    );
+    expect(gaps.map((gap) => gap.kind)).toContain('partial');
+    expect(after).toBe(before);
   });
 
   test('new figures under the name of the old box are stale', () => {

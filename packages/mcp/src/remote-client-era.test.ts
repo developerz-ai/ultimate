@@ -4,6 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { mcpClient } from './remote-client';
+import { MCP_MODERN_VERSIONS } from './wire';
 
 const URL = 'http://remote.test/mcp';
 
@@ -107,4 +108,28 @@ describe('a fresh client whose first call names a tool the server lacks', () => 
       expect(asked).toContain('initialize');
     },
   );
+
+  // The Python SDK answers its 400s with `id: "server-error"`, never the request's: an id that is not
+  // ours is no reason to give up on a legacy server. And what is sent again is what was asked for,
+  // whatever the caller did to the arguments while the handshake was out.
+  test('a legacy 400 under an id of its own gets the handshake, and the call as it was made', async () => {
+    let ran: unknown;
+    const { client, asked } = peer((body, init) => {
+      if (body.id === undefined) return new Response(null, { status: 202 });
+      const answer = (result: object) => Response.json({ jsonrpc: '2.0', id: body.id, result });
+      if (body.method === 'initialize') return answer({ protocolVersion: '2025-11-25' });
+      if (new Headers(init.headers).get('mcp-protocol-version') === MCP_MODERN_VERSIONS[0]) {
+        const refusal = { jsonrpc: '2.0', id: 'server-error', error: { code: -32600 } };
+        return Response.json(refusal, { status: 400 });
+      }
+      ran = JSON.parse(String(init.body)).params.arguments;
+      return answer({ content: [] });
+    });
+    const args = { region: 'us' };
+    const call = client.callTool('search', args);
+    args.region = 'eu';
+    expect(await call).toMatchObject({ isError: false });
+    expect(ran).toEqual({ region: 'us' });
+    expect(asked.filter((method) => method === 'tools/call')).toHaveLength(2);
+  });
 });

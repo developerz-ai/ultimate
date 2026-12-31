@@ -15,7 +15,7 @@ import {
 } from '@ultimat3/core';
 import { type DbClient, type DbConnection, isReservable, type ReservableClient } from './client';
 import type { CopyInClient } from './copy-in';
-import { expectStandby } from './pool-failover';
+import { pairClients } from './pool-failover';
 import { type QueueExit, scopeExit } from './pool-gate';
 import { POSITION_CACHE_MS, primaryPosition, replayReader } from './replica-position';
 import { isPlainRead } from './replica-route';
@@ -113,9 +113,8 @@ export function replicatedClient(
   replica: DbClient,
   options: ReplicatedClientOptions = {},
 ): ReplicatedClient {
-  // Its refused writes are misroutes this pair re-runs, never a failover to move away from. One client
-  // as both is a primary: a write it refuses is a failover.
-  if (replica !== primary) expectStandby(replica);
+  // Its refused writes are misroutes this pair re-runs, never a failover to move away from.
+  pairClients(primary, replica);
   const clock = options.clock ?? systemClock;
   // Screened HERE as well as by `breaker()`, so a refusal names this function's own option: a
   // `NaN` in either is a breaker that never trips and never parks.

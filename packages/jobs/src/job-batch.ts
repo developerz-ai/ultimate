@@ -56,12 +56,6 @@ export interface BatchSeams {
 
 export interface JobBatchOptions {
   /**
-   * Called once, at the first look that finds a job ended without completing: while the others still
-   * work, or at the last look, with what the batch then answers. A step of the run (`<name>:on-failure`), so AT LEAST once
-   * across a crash. Throw a `terminal` error from it to stop waiting and fail the run.
-   */
-  readonly onFailure?: (soFar: JobBatchResult) => Promise<unknown> | unknown;
-  /**
    * Stop waiting after this long, with the rest counted as `unfinished`: they go on. Without one the
    * batch waits until every job has ended, a paused queue included.
    */
@@ -76,7 +70,7 @@ export interface JobBatchResult {
   /** Failed for good: dead-lettered, dropped, expired, or refused by a busy key. */
   readonly failed: number;
   readonly cancelled: number;
-  /** Still at work: only in `onFailure`, and after a `timeout`. */
+  /** Still at work: only after a `timeout`. */
   readonly unfinished: number;
   /** Ended, and its row deleted since: by `x jobs delete`, or by retention in a batch of weeks. */
   readonly gone: number;
@@ -288,8 +282,6 @@ const standing = (tally: JobTally, sent: Sent, behind: ReadonlySet<string>): Job
   };
 };
 
-const hasFailed = ({ failed, cancelled }: JobBatchResult): boolean => failed + cancelled > 0;
-
 /**
  * Send one `child` job per input, park this run until they have all ended, and answer how. Call it in
  * a job's body, as a step is called: `name` is unique in the run and stable across deploys.
@@ -327,12 +319,8 @@ export async function jobBatch<I>(
       ? Number.POSITIVE_INFINITY
       : finiteDurationMs(options.timeout, `jobBatch('${name}')`, 'timeout');
 
-  const { onFailure } = options;
   // Before anything is sent: met later on, a name another step has left the jobs at work and the run dead.
   for (const step of [`${name}:enqueue`, name]) seams.claim(step);
-  if (onFailure !== undefined) {
-    for (const step of [`${name}:first-failure`, `${name}:on-failure`]) seams.claim(step);
-  }
 
   const sent = await seams.draft(`${name}:enqueue`, (draft: Draft<Listed>) =>
     send(seams, tally, name, child, inputs, draft),
@@ -350,38 +338,13 @@ export async function jobBatch<I>(
     BATCH_LOOK_MAX_MS,
   );
 
-  const until = (
-    wait: string,
-    enough: (now: JobBatchResult) => boolean,
-    after: number,
-  ): Promise<JobBatchResult> =>
-    seams.poll(
-      wait,
-      async (at) => {
-        // Asked first: one that starts in between has a row by the time its row is asked for.
-        const behind = await stillBehind(at);
-        const now = standing(await tally(ids), sent, behind);
-        const age = Math.max(0, at - sent.at);
-        if (now.unfinished === 0 || age >= timeoutMs || enough(now)) return { answer: now };
-        const next = Math.min(Math.max(LOOK_MIN_MS, age / 10), lookMaxMs, timeoutMs - age);
-        return { againAt: at + Math.ceil(next) };
-      },
-      after,
-    );
-
-  let told = onFailure === undefined;
-  const tell = async (soFar: JobBatchResult): Promise<void> => {
-    if (told || onFailure === undefined || !hasFailed(soFar)) return;
-    told = true;
-    // Its answer is nobody's: on the record, one past `stepOutputMax` failed the run.
-    await seams.draft(`${name}:on-failure`, async () => {
-      await onFailure(soFar);
-    });
-  };
-  if (!told) await tell(await until(`${name}:first-failure`, hasFailed, sent.at));
-  // Begun later than the look before it, which a retry from that one drops this by.
-  const last = await until(name, () => false, Math.max(seams.now(), sent.at + 1));
-  // One may have failed since that look, which ends without a failure when the time is up.
-  await tell(last);
-  return last;
+  return seams.poll(name, async (at) => {
+    // Asked first: one that starts in between has a row by the time its row is asked for.
+    const behind = await stillBehind(at);
+    const now = standing(await tally(ids), sent, behind);
+    const age = Math.max(0, at - sent.at);
+    if (now.unfinished === 0 || age >= timeoutMs) return { answer: now };
+    const next = Math.min(Math.max(LOOK_MIN_MS, age / 10), lookMaxMs, timeoutMs - age);
+    return { againAt: at + Math.ceil(next) };
+  });
 }

@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import { noWaitClock, secret, structuredLogger } from '@ultimat3/core';
 import type { FakeCdpBrowser } from './cdp-fake-fixture';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
-import type { ScrapeDriver, ScrapeSession, SessionInit } from './driver';
+import type { ScrapeSession, SessionInit } from './driver';
 import { localBrowser } from './driver-cdp';
 import { fakeBrowser } from './driver-fake';
 import { errorCode } from './failures';
@@ -43,7 +43,7 @@ interface OpenSession extends ScrapeSession {
 
 const opened = async (session: Promise<ScrapeSession>): Promise<OpenSession> => {
   const open = await session;
-  return { ...open, page: asRunPage(open.page) };
+  return { ...open, page: asRunPage(open.page, 'test') };
 };
 
 interface Site {
@@ -273,26 +273,6 @@ describe('unit · a recorded popup, offline', () => {
 });
 
 describe('unit · a target written before the port had tabs and dialogs', () => {
-  test('a page without them is still a page, and a driver that hands one still runs', async () => {
-    const driver: ScrapeDriver = {
-      name: 'theirs',
-      async open(given) {
-        const session = await fakeBrowser([{ url: HOME, html: HOME_HTML }]).open(given);
-        const {
-          popup: _p,
-          answerDialogs: _a,
-          dialogs: _d,
-          dialogsDropped: _n,
-          ...page
-        } = asRunPage(session.page);
-        return { ...session, page };
-      },
-    };
-    const { page } = await driver.open(init);
-    await page.goto(HOME);
-    expect([await page.text('h1'), page.popup]).toEqual(['Orders', undefined]);
-  });
-
   test('lists no dialog, and refuses the two verbs by name', async () => {
     const page = pageOverTarget({ driver: 'theirs', url: () => HOME } as unknown as ScrapeTarget, {
       clock: noWaitClock,

@@ -5,9 +5,6 @@ name: flake-hunt
 # (`bun test --randomize --seed`), and each test that fails gets ONE `flake-hunt` issue — found
 # again by its title, so a test red every week collects comments instead of duplicates — naming
 # the seed and the command that replays its round in the same order (`scripts/flake-hunt.ts`).
-# Nobody closes them: an issue whose test stayed quiet for sixteen more orders of each suite is closed
-# here with a comment, and the next failure reopens it. An issue anybody else wrote in is left alone
-# (`scripts/flake-hunt-verdict.ts`, which says why sixteen).
 #
 # Its own workflow, never a `ci` job and never a gate: four rounds of the two slowest suites cost far
 # more than `ci`'s five minutes, and a red run is a lead to read, not a merge to block. Its run
@@ -94,20 +91,15 @@ jobs:
           name: flake-hunt-${{ matrix.suite }}-${{ matrix.round }}
           path: ${{ runner.temp }}/rounds/${{ matrix.suite }}-${{ matrix.round }}.json
           if-no-files-found: error
-          # `file` counts a test's quiet rounds in these: four hunts of them, and the missed weeks.
-          # `KEPT_DAYS` in scripts/flake-hunt-history.ts.
-          retention-days: 90
+          retention-days: 14
 
   file:
     needs: round
     # After red rounds too — they are the ones with something to file.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # Two minutes of work with 54 issues open, most of it loading their test files to list the names.
-    timeout-minutes: 20
-    # `actions: read`: the round documents of the hunts before this one.
+    timeout-minutes: 10
     permissions:
-      actions: read
       contents: read
       issues: write
     steps:
@@ -131,12 +123,3 @@ jobs:
           rounds=("$RUNNER_TEMP"/rounds/*.json)
           if [ "${#rounds[@]}" -eq 0 ]; then echo "no round wrote a document: nothing to file"; exit 1; fi
           bun run scripts/flake-hunt.ts file "${rounds[@]}"
-      # A hunt of another branch says nothing about `main`'s tests, so it closes nothing. After a red
-      # filing neither: a failure nobody could file must not read as a quiet round. A hunt that lacks a
-      # round, or has one that was cut short, starts every count again (`scripts/flake-hunt-history.ts`).
-      - name: close the issues whose test went quiet
-        if: ${{ github.ref == 'refs/heads/main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: bun run scripts/flake-hunt.ts close "$RUNNER_TEMP"/rounds/*.json

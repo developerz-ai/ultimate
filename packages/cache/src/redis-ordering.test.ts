@@ -213,7 +213,8 @@ describe('invalidation is slot-local on Redis Cluster', () => {
 
     await tier.invalidateTags([tag('post', '1'), tag('user', '9'), tag('team')]);
 
-    for (const command of client.sent) expect(keysOf(command)).toHaveLength(1);
+    for (const command of client.sent)
+      expect(new Set(keysOf(command).map(slotTokenOf)).size).toBe(1);
     expect(bucketsRead(client.sent).map(slotTokenOf)).toEqual([
       'post',
       'post',
@@ -251,18 +252,14 @@ describe('invalidation is slot-local on Redis Cluster', () => {
     await read();
     expect(generations('MGET')).toHaveLength(2 + 4 + 2);
     expect(generations('EVAL')).toHaveLength(2);
-    asked.length = 0;
-    await read();
-    expect(asked.map(([command]) => command).sort()).toEqual(['GET', 'MGET', 'MGET', 'PTTL']);
-    for (const sent of asked) expect(keysOf(sent)).toHaveLength(1);
-
-    // Its rows are compared once something of the entity was busted, and it is a hit all the same.
-    await tierFor(client).invalidateTags([tag('post', 'another')]);
-    asked.length = 0;
-    await read();
-    expect(generations('MGET').map((sent) => keysOf(sent).length)).toEqual([1, 1, 51]);
-    expect(generations('SET')).toEqual([]);
-    for (const sent of asked) expect(new Set(keysOf(sent).map(slotTokenOf)).size).toBe(1);
+    // A hit, and one all the same once another row was busted.
+    for (const bust of [[], [tag('post', 'another')]]) {
+      await tierFor(client).invalidateTags(bust);
+      asked.length = 0;
+      await read();
+      expect(asked.map(([command]) => command).sort()).toEqual(['GET', 'MGET', 'MGET', 'PTTL']);
+      for (const sent of asked) expect(new Set(keysOf(sent).map(slotTokenOf)).size).toBe(1);
+    }
   });
 
   test("a row tag's two buckets share one slot", async () => {

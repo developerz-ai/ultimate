@@ -55,9 +55,11 @@ export const clamped = (text: string): string =>
 
 const CUT = '…';
 
-/** The text in front of the cut, when `clamped()` made one: what follows it is lost, not absent. */
-export const beforeCut = (text: string): string | undefined =>
-  text.length === MAX_PAGE_ERROR_CHARS && text.endsWith(CUT) ? text.slice(0, -1) : undefined;
+/** Where `clamped()` cut a text, or core an error's cause: what follows is lost, not absent. */
+export const cutAt = (text: string): number | undefined =>
+  text.length === MAX_PAGE_ERROR_CHARS && text.endsWith(CUT)
+    ? text.length - CUT.length
+    : /\.{3} \(\d+ more characters\)$/.exec(text)?.index;
 
 /**
  * The ONE way a `PageError` is built. A driver that assembled the object literal itself would be

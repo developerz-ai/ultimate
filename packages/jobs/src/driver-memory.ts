@@ -33,7 +33,6 @@ import {
   LIVE_STATES,
   nackState,
   nackUnstarted,
-  REQUEUEABLE_STATES,
   STATS_STATES,
 } from './driver';
 import { memoryEnqueue } from './driver-memory-enqueue';
@@ -49,6 +48,7 @@ import { memoryTenantJobs } from './job-status-memory';
 import { memoryTally } from './job-tally';
 import type { LeaseStore } from './leases';
 import { memoryLeaseStore } from './leases';
+import { assertRequeueable } from './requeue-steps';
 import { isFinalAttempt } from './retry';
 import type { StepStore } from './steps';
 import { memoryStepStore } from './steps-memory';
@@ -184,13 +184,11 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
   };
 
   /** The refusals `SQL_JOB_REQUEUE` and `SQL_JOB_LIVE_HOLDER` give, before anything moves. */
-  const requeueable = (jobId: string): JobRecord => {
+  const requeueable = (jobId: string, fromStep?: string): JobRecord => {
     const record = jobs.get(jobId);
     // The one answer both drivers give an id nobody queued — it was `X_INVARIANT` here.
     if (record === undefined) throw new JobNotFoundError({ jobId, driver: 'memory' });
-    if (!REQUEUEABLE_STATES.has(record.state)) {
-      throw new JobNotRequeueableError({ jobId, state: record.state });
-    }
+    assertRequeueable(record, fromStep);
     const holder = liveHolder(record);
     if (holder !== undefined) throw requeueKeyTaken({ ...record, holderId: holder.id });
     return record;
@@ -209,7 +207,7 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
       return rows;
     },
     async requeue(jobId, requeueOptions) {
-      const record = requeueable(jobId);
+      const record = requeueable(jobId, requeueOptions?.fromStep);
       if (!(await requeue(record, requeueOptions?.fromStep))) {
         // Taken in between: the look says by whom, or another retry is at it — as the pg driver's.
         requeueable(jobId);

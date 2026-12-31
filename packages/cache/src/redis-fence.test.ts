@@ -1,17 +1,17 @@
 // Two replicas, one Redis, and a bust the second replica never hears about. The fence in
 // `fence.ts` is module state, so replica A's in-flight `load()` cannot see replica B's bust until
 // the broadcast arrives — and when it is lost, A republishes the pre-write value into the SHARED
-// tier, where every replica promotes it for the full TTL. No Lua is involved on this path: the
-// generations are plain `SET`/`GET`, which the recording fake holds as state like any other value.
+// tier, where every replica promotes it for the full TTL. The generations are plain values, which the
+// recording fake holds as state like any other.
 
 import { describe, expect, test } from 'bun:test';
 import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import type { FakeRedis } from './redis-fake-fixture';
-import { fakeRedis, roundTrips, tierFor } from './redis-fake-fixture';
+import { fakeRedis, keysOf, roundTrips, tierFor } from './redis-fake-fixture';
 import { since } from './redis-fence';
 import type { CacheTag } from './tags';
-import { tag } from './tags';
+import { parseTag, tag } from './tags';
 import { cacheStack } from './tiers';
 import { decodeCacheValue } from './value-codec';
 
@@ -167,60 +167,56 @@ describe('a generation is a lease, so a fence it can no longer vouch for decline
     expect(lru.cache.get('feed')?.value).toBe('rows');
   });
 
-  test('a joiner tag the fence never sampled is unprovable, not waved through', async () => {
-    const client = fakeRedis();
-    const { stack } = replicaA(client);
-    const started = deferred<void>();
-    const gate = deferred<string>();
-    const leader = stack.read(
-      'feed',
-      () => {
-        started.resolve();
-        return gate.promise;
-      },
-      { ttlMs: 60_000, tags: [tag('post', '1')] },
-    );
-    await started.promise;
-    const joiner = stack.read('feed', () => Promise.resolve('never runs'), {
-      ttlMs: 60_000,
-      tags: [tag('user', '9')],
-    });
-    // The joiner's first `get`s have to land before the leader's load resolves, or it never joins.
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    gate.resolve('rows');
+  test.each([tag('user', '9'), tag('post', '2')])(
+    'a joiner tag the fence never sampled is unprovable, not waved through: %o',
+    async (joined) => {
+      const client = fakeRedis();
+      const { stack } = replicaA(client);
+      const started = deferred<void>();
+      const gate = deferred<string>();
+      const leader = stack.read(
+        'feed',
+        () => {
+          started.resolve();
+          return gate.promise;
+        },
+        { ttlMs: 60_000, tags: [tag('post', '1')] },
+      );
+      await started.promise;
+      const joiner = stack.read('feed', () => Promise.resolve('never runs'), {
+        ttlMs: 60_000,
+        tags: [joined],
+      });
+      // The joiner's first `get`s have to land before the leader's load resolves, or it never joins.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      gate.resolve('rows');
 
-    expect(await leader).toBe('rows');
-    expect(await joiner).toBe('rows');
-    expect(await client.get('x:c:feed')).toBeNull();
-  });
+      expect(await leader).toBe('rows');
+      expect(await joiner).toBe('rows');
+      expect(await client.get('x:c:feed')).toBeNull();
+    },
+  );
 });
 
 describe('what the fence costs on the wire', () => {
   test('a bust writes its generations BEFORE it reads the buckets', async () => {
     // The order is the proof. Generation first: a fill that re-checks after its SET either sees
     // the new generation, or wrote early enough that the bucket read below finds and deletes it.
-    // `a` before the row: a reader asks for the row only once `a` has moved.
     const client = fakeRedis();
     await bustFromAnotherReplica(client, [tag('post', '1')]);
-
-    const wire = client.sent.map((entry) =>
-      entry[0] === 'ZSCAN' ? 'READ' : `${String(entry[0])} ${String(entry[1])}`,
-    );
-    expect(wire.slice(0, 3)).toEqual(['SET x:g:{post}:a', 'SET x:g:{post}:r:1', 'READ']);
+    expect(client.sent.slice(0, 2).map(([command]) => command)).toEqual(['EVAL', 'ZSCAN']);
   });
 
-  test('every generation key carries the entity hash tag and a lease', async () => {
+  test('the generations of an entity move in one step, each with a lease', async () => {
     const client = fakeRedis();
-    await bustFromAnotherReplica(client, [tag('post', '1'), tag('user')]);
+    await bustFromAnotherReplica(client, [tag('post', '1'), tag('post', '2'), tag('user')]);
 
-    const generations = client.sent.filter((entry) => entry[0] === 'SET');
-    expect(generations.map((entry) => entry[1])).toEqual([
-      'x:g:{post}:a',
-      'x:g:{post}:r:1',
-      'x:g:{user}:a',
-      'x:g:{user}:c',
+    const busts = client.sent.filter(([command]) => command === 'EVAL');
+    expect(busts.map(keysOf)).toEqual([
+      ['x:g:{post}:r:1', 'x:g:{post}:a', 'x:g:{post}:r:2'],
+      ['x:g:{user}:c', 'x:g:{user}:a'],
     ]);
-    for (const entry of generations) expect(entry.slice(3)).toEqual(['PX', '120000']);
+    for (const bust of busts) expect(bust.at(-1)).toBe('120000');
   });
 
   test('two busts are two generations', async () => {
@@ -229,8 +225,8 @@ describe('what the fence costs on the wire', () => {
     await bustFromAnotherReplica(client, [tag('post')]);
     await bustFromAnotherReplica(client, [tag('post')]);
 
-    const tokens = client.sent.filter((entry) => entry[0] === 'SET').map((entry) => entry[2]);
-    expect(tokens).toHaveLength(4);
+    const tokens = client.sent.flatMap((entry) => (entry[0] === 'EVAL' ? [entry.at(-2)] : []));
+    expect(tokens).toHaveLength(2);
     expect(new Set(tokens).size).toBe(2);
   });
 });
@@ -266,28 +262,6 @@ const stored = async (client: FakeRedis, key: string): Promise<unknown> => {
 };
 
 describe('an entry a bust has overtaken is no answer, though it is still there to be read', () => {
-  // A bust moves the generation first and deletes the values last. What is read between the two went
-  // into an entry whose own fence was sampled after the move, so nothing cleared it for its ttl.
-  test('an entry built from another one while that one is being busted holds the new rows', async () => {
-    const client = fakeRedis();
-    await cacheStack([tierFor(client)]).read('inner', async () => 'old rows', FEED);
-    const { slow, reached, release } = holding(client, (command) => command === 'UNLINK');
-    const bust = tierFor(slow).invalidateTags(FEED.tags);
-    await reached;
-
-    // As `@ultimat3/query` asks inside a fill: a stack of its own over the shared tier.
-    const card = await cacheStack([tierFor(client)]).read(
-      'card',
-      () => cacheStack([tierFor(client)]).read('inner', async () => 'new rows', FEED),
-      FEED,
-    );
-    release();
-    await bust;
-
-    expect(card).toBe('new rows');
-    expect(await stored(client, 'card')).toBe('new rows');
-  });
-
   // The fill writes first and asks its fence after, so a value it is about to withdraw can be read.
   test('nor is a value whose fill is about to withdraw it kept by another replica', async () => {
     const client = fakeRedis();
@@ -338,6 +312,40 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
     expect(lru.cache.get('feed')?.value).toBe('new rows');
   });
 
+  // Between two of its commands a fill could sample what the bust has moved already, and read an entry
+  // that still stands by what it has not. The bust is over by the time the fill writes, and clears nothing.
+  test.each([
+    ['a list built from the list', 'post', 'post', []],
+    ['a list built from a row', 'post', 'post:1', []],
+    ['a row built from the list', 'post:1', 'post', []],
+    ['a row built from itself, as another is busted', 'post:1', 'post:1', [tag('post', '2')]],
+  ])('at whichever command a bust is, %s keeps no old rows', async (_what, outer, inner, other) => {
+    const [OUTER, INNER] = [outer, inner].map((of) => ({ ttlMs: 60_000, tags: [parseTag(of)] }));
+    let commands = 1;
+    for (let nth = 0; nth < commands; nth += 1) {
+      const client = fakeRedis();
+      const read = (key: string, load: () => Promise<string>, options = INNER) =>
+        cacheStack([tierFor(client)]).read(key, load, options);
+      await read('inner', async () => 'old rows');
+      let sent = 0;
+      const { slow, reached, release } = holding(client, () => sent++ === nth);
+      const bust = tierFor(slow).invalidateTags([tag('post', '1')]);
+      await reached;
+      await bustFromAnotherReplica(client, other);
+      const fill = async (): Promise<string> => {
+        const rows = await read('inner', async () => 'new rows');
+        release();
+        await bust;
+        return rows;
+      };
+      await read('card', fill, OUTER);
+      const later = await read('card', async () => 'new rows', OUTER);
+      expect(later, `at command ${String(nth)}`).toBe('new rows');
+      commands = sent;
+    }
+    expect(commands).toBeGreaterThan(3);
+  });
+
   test('a row entry is overtaken by its own row and its collection, never by another row', async () => {
     const row = { ttlMs: 60_000, tags: [tag('post', '1')] };
     const answer = async (bust: CacheTag): Promise<string> => {
@@ -362,7 +370,7 @@ describe('an entry a bust has overtaken is no answer, though it is still there t
 
 /** Every generation the server holds, gone: its lease ran out, or the server needed the room. */
 const loseGenerations = async (client: FakeRedis): Promise<void> => {
-  const keys = new Set(client.sent.map((entry) => String(entry[1])));
+  const keys = new Set(client.sent.flatMap(keysOf));
   for (const key of keys) if (key.includes(':g:')) await client.send('UNLINK', [key]);
 };
 
@@ -406,15 +414,9 @@ test.each([
   ['none on the server any more', 'x', null, 'lost'],
   ['none that the entry could record', null, null, 'lost'],
 ])('an entry stands by its generation: %s', async (_what, was, is, answer) => {
-  // By the collection's own, and by a row's once another row's bust has moved the collection's.
-  for (const [key, stamps] of [
-    ['g:a', { a: was }],
-    ['g:r:1', { a: 'before', 'r:1': was }],
-  ] as const) {
-    const client = fakeRedis();
-    if (is !== null) await client.set(key, is);
-    expect<string>(await since(client, new Map([['g:', stamps]]))).toBe(answer);
-  }
+  const client = fakeRedis();
+  if (is !== null) await client.set('g:{post}:c', is);
+  expect<string>(await since(client, new Map([['g:{post}:c', was]]))).toBe(answer);
 });
 
 describe('what was built after the last bust stays a hit', () => {

@@ -4,7 +4,6 @@
 // the page keeps it, its reads and what it has queued.
 
 import { type Clock, logger } from '@ultimat3/core';
-import { evictInChunks } from './drain-evictions';
 import { CLOSE, type SocketRegistry, type SyncSocket } from './socket';
 import type { GrantBook } from './sync-auth';
 import { drainPlan, type Rng, reconnectFrame } from './thundering-herd';
@@ -21,12 +20,11 @@ export interface ReauthLimitInit {
   /** The drain's window: how far apart the pages come back. */
   readonly spreadMs: number;
   readonly rng?: Rng | undefined;
-  readonly evict: (socket: SyncSocket, code: number, reason: string) => readonly Promise<unknown>[];
+  readonly evict: (socket: SyncSocket, code: number, reason: string) => unknown;
 }
 
 export class ReauthLimit {
   readonly #init: ReauthLimitInit;
-  #closing: Promise<void> | undefined;
   /** Closed in the outage that is on, and not said yet. */
   #closed = 0;
 
@@ -34,27 +32,21 @@ export class ReauthLimit {
     this.#init = init;
   }
 
-  /** Lets go of every socket that is over the limit now, one round at a time. */
-  enforce(): Promise<void> {
-    const { limitMs } = this.#init;
-    if (limitMs === undefined) return Promise.resolve();
-    this.#closing ??= this.#close(limitMs).finally(() => {
-      this.#closing = undefined;
-    });
-    return this.#closing;
-  }
-
-  async #close(limitMs: number): Promise<void> {
-    const { grants, sockets, clock, spreadMs, rng, evict } = this.#init;
-    const overdue = grants
-      .overdue(limitMs, clock.now().getTime())
-      .flatMap((socketId) => sockets.get(socketId) ?? []);
-    const ids = overdue.map((socket) => socket.id);
-    for (const { socketId, afterMs } of drainPlan(ids, { spreadMs, ...(rng ? { rng } : {}) })) {
-      sockets.get(socketId)?.send(reconnectFrame(afterMs, 'rebalance'));
+  /**
+   * Lets go of every socket that is over the limit now, all in one step. A page closes its end on the
+   * frame, so waiting between them for the presence leaves would hold none of those back.
+   */
+  enforce(): void {
+    const { limitMs, grants, sockets, clock, spreadMs, rng, evict } = this.#init;
+    if (limitMs === undefined) return;
+    const overdue = grants.overdue(limitMs, clock.now().getTime());
+    for (const { socketId, afterMs } of drainPlan(overdue, { spreadMs, ...(rng ? { rng } : {}) })) {
+      const socket = sockets.get(socketId);
+      if (socket === undefined) continue;
+      socket.send(reconnectFrame(afterMs, 'rebalance'));
+      evict(socket, CLOSE.overloaded, CODE);
+      this.#closed += 1;
     }
-    this.#closed += overdue.length;
-    await evictInChunks(overdue, (socket) => evict(socket, CLOSE.overloaded, CODE));
     // Sockets fall due apart, as they were dialled: the line waits for the last, or for an answer.
     if (!grants.waiting) this.say();
   }

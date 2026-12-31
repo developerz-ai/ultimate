@@ -182,15 +182,15 @@ if (fence.isValid()) await tier.set(key, value, { tags });
 replica ran reaches this process only when the broadcast does, and a lost broadcast means never —
 so the fill would publish the pre-write rows into the *shared* tier and every replica would promote
 them. `redisTier` implements `CacheTier.fence`: a tag has leased generations
-(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`), random tokens that a bust replaces **before** it does anything
-else. `stack.read` samples the ones its tags watch before `load()`, beginning any that is missing, and
-re-reads them after the tier's `SET`.
+(`<ns>:g:{entity}:r:<id>`, `:c`, `:a`), random tokens that a bust replaces, an entity's in one step,
+**before** it does anything else. `stack.read` samples the ones its tags watch before `load()`, beginning
+any that is missing, and re-reads them after the tier's `SET`.
 
 | Verdict | Means | The fill |
 |---|---|---|
 | `valid` | nothing the tags match moved | stands |
 | `busted` | a generation is another one now | withdrawn from every tier written so far |
-| `unprovable` | Redis could not be asked, a generation is gone (its lease ran out, or the server evicted it), or a joiner brought a tag of an entity nobody sampled, or a row nobody sampled of one busted since | that tier alone is left unwritten; nearer tiers keep the value |
+| `unprovable` | Redis could not be asked, a generation is gone (its lease ran out, or the server evicted it), or a joiner brought a tag nobody sampled | that tier alone is left unwritten; nearer tiers keep the value |
 
 **An entry in Redis is an answer only while the generations of its own tags are there and the same**
 (`As of 33.5`). It carries the ones it was built under, so it is a miss from the moment a bust begins,
@@ -202,12 +202,11 @@ entry's own. A tagged entry that 33.4 wrote carries none and is loaded once more
 `buildId: null`, or a deploy with no build id, meets one.
 
 Cost, `As of 33.5`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
-trip where a generation has to be begun, two `SET`s per busted tag. A hit asks one key per entity, `:a`,
-beside its value, in the round trip it already makes: every bust of an entity replaces it, so while it is
-the same the rows are not asked for, however many there are. A second `MGET` reads the rows of an entry
-once anything of their entity was busted, or asks for an entity the read did not name. An entry grows by
-about 47 bytes a row tag. Redis holds one small key for each row tag and two
-for each entity, two minutes longer than the last entry under it. Tag busts only: a `stack.drop(key)` or
+trip where a generation has to be begun, one script per busted entity. A hit reads the generations of its
+tags with one `MGET` per entity beside its value, in the round trip it already makes: it adds about 0.1 ms
+for 100 row tags and 2 ms for 1,000. Tags of the entry that the read did not name cost a second round
+trip. An entry grows by about 60 bytes a row tag. Redis holds one small key for each row tag and two for
+each entity, two minutes longer than the last entry under it. Tag busts only: a `stack.drop(key)` or
 `stack.write(key)` fences other fills in this process alone.
 
 **A `stack.write()` is fenced the same way** (`As of 2026-12`). A tag bust, a `drop` or a later write

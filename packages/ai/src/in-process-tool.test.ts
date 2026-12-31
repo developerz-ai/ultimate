@@ -48,6 +48,17 @@ beforeEach(() => {
 });
 
 describe('inProcessTool()', () => {
+  // The compiler reads the last overload: with the deferred one there, this config had no `execute`.
+  test('its parameter type is still a tool with an execute', () => {
+    const config: Parameters<typeof inProcessTool>[0] = {
+      name: 'now',
+      description: 'Say the time.',
+      input: t.object({}),
+      execute: () => 'noon',
+    };
+    expect(inProcessTool(config).name).toBe('now');
+  });
+
   test('is a name, a description, a schema and an execute — and nothing an MCP surface serves', () => {
     expect(kbRead.name).toBe('kbRead');
     expect(kbRead.inProcess).toBe(true);

@@ -8,8 +8,7 @@
 ### Fixed
 
 - The documentation site and the demo app no longer go back to an older version when the checks of two merges finish out
-  of order: a commit is published unless the published one is newer, one at a time. One that changes nothing they ship
-  is published too.
+  of order: only the newest commit that passed is published, one at a time.
 - Watching an app: `docs/ops/03-observability.md` lists nine series it only named in its alert rules, among them the
   server's connections, the memory limit and whether the schema is applied. `docs/ops/04-datastores.md` now tells a full
   pool from a server that opens no connection: the two have different remedies.
@@ -20,8 +19,5 @@
   its way a failure. The nightly alarm now names a job that ran into its time limit, which it used to pass over.
 - Working on the framework: a CI checkout that stops receiving data is cut after 20 seconds and tried again. It used to
   wait for minutes, 449 seconds in one run.
-- Working on the framework: the weekly benchmark's pull request now changes the pages that state its figures too, so
-  it is green as opened when every page could be rewritten, and says so when one could not.
-- Working on the framework: an issue the flake hunt filed closes itself once its test has stayed green for sixteen
-  shuffled runs of each suite, and reopens when the test fails again. A hunt of which one run left no report, or did not
-  get to its end, starts the count again, and an issue a person wrote in is left alone.
+- Working on the framework: the weekly benchmark's pull request now changes the pages that state its figures too, all of
+  them or none. When it changes none, its check is red and says why.
