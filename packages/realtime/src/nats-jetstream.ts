@@ -172,6 +172,14 @@ async function ensureBucket(
   retained: boolean,
 ): Promise<void> {
   assertBucket(bucket);
+  // The library can clear server INFO during reconnect. No version then means no connection,
+  // not an unsupported server, including on retained reads that revalidate the bucket each time.
+  if (!client.connected) {
+    throw new TransportUnavailableError({
+      transport: 'nats',
+      reason: `could not assert bucket ${bucket}: the client is reconnecting to the bus`,
+    });
+  }
   assertServerVersion(client.version);
   const stream = kvStream(bucket);
   const info = await jsRequest(client, `$JS.API.STREAM.INFO.${stream}`, {});

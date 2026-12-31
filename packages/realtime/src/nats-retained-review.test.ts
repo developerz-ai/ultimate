@@ -23,6 +23,26 @@ function harness(legacySubjects = false) {
   return { clock, broker, client, node };
 }
 
+test('a retained position on a disconnected client is unavailable, not an old server', async () => {
+  const { broker, client, node } = harness();
+  try {
+    await capturePosition(node, topic('room'));
+    for (const connection of broker.clients) {
+      const version = connection.version;
+      Object.defineProperty(connection, 'version', {
+        get: () => (connection.connected ? version : ''),
+      });
+    }
+    broker.drop();
+    await expect(capturePosition(node, topic('room'))).rejects.toMatchObject({
+      code: 'X_TRANSPORT_UNAVAILABLE',
+    });
+  } finally {
+    await node.close();
+    await client.close();
+  }
+});
+
 test('retained reads reject a ceiling lowered on the same connection', async () => {
   const { clock, broker, client, node } = harness();
   try {
