@@ -148,7 +148,7 @@ What actually turns on at this rung:
 | Turn on | By setting | Effect |
 |---|---|---|
 | cross-node fanout | `NATS_URL` | `selectTransport` builds a `NatsTransport` instead of `InProcessTransport` |
-| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | presence is a JetStream KV bucket; its age limit and the presence TTL are one number |
+| presence across nodes | `NATS_KV_BUCKET` (default `x_presence`) | a new stream's age is at least the presence TTL and 60 seconds; writes check its current ceiling. Channel positions use a separate 24-hour bucket. |
 | live queries off a real WAL | `REPLICATION_URL` / `REPLICATION_SLOT` / `REPLICATION_PUBLICATION` | `selectChangeFeed` builds `postgresChangeFeed()` instead of `memoryChangeFeed()`, and takes `pg_try_advisory_lock(hashtext('x:replicator:<slot>'))` so exactly one replicator exists |
 
 **App code change: none.** Both selectors key on env, never on a code path — one image resolves `x dev`, a Compose host and a cluster identically.

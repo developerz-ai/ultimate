@@ -320,6 +320,119 @@ describe('selectTransport', () => {
   });
 
   test('the keys it reads are exactly these', () => {
-    expect([...TRANSPORT_ENV_KEYS]).toEqual(['NATS_URL', 'NATS_KV_BUCKET', 'NATS_LEGACY_SUBJECTS']);
+    expect([...TRANSPORT_ENV_KEYS]).toEqual([
+      'NATS_URL',
+      'NATS_KV_BUCKET',
+      'NATS_RETAINED_KV_BUCKET',
+      'NATS_LEGACY_SUBJECTS',
+    ]);
+  });
+
+  test('a companion override preserves both presence buckets after a default name collision', async () => {
+    const broker = new FakeNatsBroker();
+    const connect = fakeNatsConnect(broker);
+    const select = (bucket: string, retained?: string) =>
+      selectTransport(
+        { NATS_URL: URL, NATS_KV_BUCKET: bucket, NATS_RETAINED_KV_BUCKET: retained },
+        { connect },
+      ).transport;
+    const shop = select('shop', '   ');
+    const other = select('shop_retained');
+    const override = select('shop', ' custom_positions ');
+    const key = 'channel-position:room';
+    try {
+      await shop.shared.put('presence.room', 'member', 'shop', 30_000);
+      await other.shared.put('presence.room', 'member', 'other', 30_000);
+      const before = broker.streams.map((name) => broker.streamConfig(name));
+      await expect(shop.shared.entries(key)).rejects.toMatchObject({
+        code: 'X_TRANSPORT_PROTOCOL',
+      });
+      await override.shared.put(key, 'position', 'current', 86_400_000);
+      expect(await override.shared.touch(key, 'position', 86_400_000)).toBe(true);
+      expect((await override.shared.entries(key))[0]?.value).toBe('current');
+      await override.shared.drop(key, 'position');
+      expect(await override.shared.entries(key)).toEqual([]);
+      expect(broker.streams).toEqual(['KV_shop', 'KV_shop_retained', 'KV_custom_positions']);
+      expect(broker.streams.slice(0, 2).map((name) => broker.streamConfig(name))).toEqual(before);
+      expect((await shop.shared.entries('presence.room'))[0]?.value).toBe('shop');
+      expect((await other.shared.entries('presence.room'))[0]?.value).toBe('other');
+    } finally {
+      await Promise.all([shop.close(), other.close(), override.close()]);
+    }
+  });
+
+  test.each([
+    { retention: 'interest' },
+    { retention: 'workqueue' },
+    { max_msgs: 1, discard: 'old' },
+    { max_bytes: 1024, discard: 'old' },
+  ])('refuses early eviction at a valid retained age: %j', async (config) => {
+    const broker = new FakeNatsBroker();
+    const client = broker.client();
+    await client.request(
+      '$JS.API.STREAM.CREATE.KV_channel_positions',
+      new TextEncoder().encode(
+        JSON.stringify({
+          name: 'KV_channel_positions',
+          subjects: ['$KV.channel_positions.>'],
+          max_age: 86_400_000_000_000,
+          ...config,
+        }),
+      ),
+    );
+    const { transport } = selectTransport(
+      { NATS_URL: URL, NATS_RETAINED_KV_BUCKET: 'channel_positions' },
+      { connect: fakeNatsConnect(broker) },
+    );
+    try {
+      await expect(transport.shared.entries('channel-position:room')).rejects.toMatchObject({
+        code: 'X_TRANSPORT_PROTOCOL',
+      });
+    } finally {
+      await transport.close();
+      await client.close();
+    }
+  });
+
+  test.each([
+    ['shop_positions', 'shop.positions'],
+    ['channel_positions', 'channel_positions'],
+  ])('the suggested retained name avoids presence %s', (presence, retained) => {
+    const error = caught(() =>
+      selectTransport({
+        NATS_URL: URL,
+        NATS_KV_BUCKET: presence,
+        NATS_RETAINED_KV_BUCKET: retained,
+      }),
+    );
+    expect(isUltimateError(error)).toBe(true);
+    if (!isUltimateError(error)) return expect.unreachable('expected a coded refusal');
+    const candidate = /NATS_RETAINED_KV_BUCKET=([a-zA-Z0-9_-]+)/.exec(error.fix)?.[1];
+    expect(candidate).toBeDefined();
+    expect(candidate).not.toBe(presence);
+    expect(() =>
+      selectTransport({
+        NATS_URL: URL,
+        NATS_KV_BUCKET: presence,
+        NATS_RETAINED_KV_BUCKET: candidate,
+      }),
+    ).not.toThrow();
+  });
+
+  test('an invalid or equal companion is refused before connecting', () => {
+    const broker = new FakeNatsBroker();
+    for (const retained of ['bad.name', 'shop']) {
+      const error = caught(() =>
+        selectTransport(
+          { NATS_URL: URL, NATS_KV_BUCKET: 'shop', NATS_RETAINED_KV_BUCKET: retained },
+          { connect: fakeNatsConnect(broker) },
+        ),
+      );
+      expect(error).toMatchObject({
+        code: 'X_TRANSPORT_PROTOCOL',
+        fix: expect.stringContaining('NATS_RETAINED_KV_BUCKET'),
+      });
+    }
+    expect(broker.clients).toEqual([]);
   });
 });

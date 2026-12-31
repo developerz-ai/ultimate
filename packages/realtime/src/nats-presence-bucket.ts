@@ -1,58 +1,105 @@
-// Single responsibility: WHEN a `NatsTransport` asserts its presence KV bucket. `'dial'` (a node
-// that serves presence) asserts it on every dial and every reconnect; `'first-use'` (a process that
-// only publishes) asserts it once per client, the first time `shared` is read — so a server
-// without JetStream, or without the bucket, never costs a publisher the bus.
+// NATS provisions only the KV buckets each role uses. Retained reads revalidate configuration:
+// a live stream edit must fail explicitly rather than look like an expired position.
 
+import { renderFixShellArg } from '@ultimat3/core';
+import { POSITION_KEY_PREFIX, POSITION_RETENTION_MS } from './channel-position';
+import { TransportProtocolError } from './errors';
+import type { TransportSet } from './fanout';
 import type { NatsClient } from './nats-client';
-import { ensureKvBucket } from './nats-jetstream';
+import {
+  assertBucket,
+  assertBucketName,
+  ensureKvBucket,
+  ensureRetainedKvBucket,
+} from './nats-jetstream';
+import { NatsKvSet, type NatsKvSetOptions } from './nats-kv';
 
-export interface NatsPresenceBucketOptions {
-  readonly bucket: string;
-  /**
-   * Presence TTL, only as the floor for the bucket's whole-stream age limit. Screened finite where
-   * its default is taken (`nats-transport.ts`), the one caller.
-   */
+class BucketAssertion {
+  readonly #asserted = new WeakMap<NatsClient, Promise<void>>();
+
+  constructor(
+    private readonly assert: (client: NatsClient) => Promise<void>,
+    private readonly lazy: boolean,
+  ) {}
+
+  async onDial(client: NatsClient): Promise<void> {
+    if (!this.lazy) await this.assert(client);
+  }
+
+  async onUse(client: NatsClient): Promise<void> {
+    if (!this.lazy) return;
+    const existing = this.#asserted.get(client);
+    if (existing !== undefined) return existing;
+    const pending = this.assert(client);
+    this.#asserted.set(client, pending);
+    try {
+      await pending;
+    } catch (error) {
+      if (this.#asserted.get(client) === pending) this.#asserted.delete(client);
+      throw error;
+    }
+  }
+
+  onReconnect(client: NatsClient, failed: (error: unknown) => void): void {
+    if (this.lazy) this.#asserted.delete(client);
+    else void this.assert(client).catch(failed);
+  }
+}
+
+interface NatsBucketOptions extends NatsKvSetOptions {
+  readonly retainedBucket?: string | undefined;
   readonly presenceTtlMs: number;
   readonly when: 'dial' | 'first-use';
 }
 
 export class NatsPresenceBucket {
-  readonly #bucket: string;
-  readonly #ttlMs: number;
-  readonly #lazy: boolean;
-  /** Under `'first-use'`: the clients whose bucket has been asserted since they last connected. */
-  readonly #asserted = new WeakSet<NatsClient>();
+  readonly shared: TransportSet;
+  readonly #presence: BucketAssertion;
 
-  constructor(options: NatsPresenceBucketOptions) {
-    this.#bucket = options.bucket;
-    this.#ttlMs = options.presenceTtlMs;
-    this.#lazy = options.when === 'first-use';
+  constructor(options: NatsBucketOptions) {
+    const { bucket, presenceTtlMs } = options;
+    assertBucket(bucket);
+    const companion = options.retainedBucket ?? `${bucket}_retained`;
+    assertBucketName(companion, true, bucket);
+    if (companion === bucket) {
+      throw new TransportProtocolError({
+        transport: 'nats',
+        stage: 'retained bucket',
+        detail: `presence and channel positions cannot share bucket ${bucket}`,
+        fix: `export NATS_RETAINED_KV_BUCKET=${renderFixShellArg(`${bucket}_retained`, 'channel_positions_retained')}   # verify this bucket is unused; set it on every position reader and writer`,
+      });
+    }
+    this.#presence = new BucketAssertion(
+      (client) => ensureKvBucket(client, bucket, presenceTtlMs),
+      options.when === 'first-use',
+    );
+    const set = (name: string, retained = false) =>
+      new NatsKvSet({
+        ...options,
+        bucket: name,
+        client: async () => {
+          const client = await options.client();
+          if (retained) await ensureRetainedKvBucket(client, name, POSITION_RETENTION_MS);
+          else await this.#presence.onUse(client);
+          return client;
+        },
+      });
+    const presence = set(bucket);
+    const retained = set(companion, true);
+    const route = (key: string) => (key.startsWith(POSITION_KEY_PREFIX) ? retained : presence);
+    this.shared = {
+      put: (key, member, value, ttlMs) => route(key).put(key, member, value, ttlMs),
+      touch: (key, member, ttlMs) => route(key).touch(key, member, ttlMs),
+      drop: (key, member) => route(key).drop(key, member),
+      entries: (key) => route(key).entries(key),
+    };
   }
 
-  /** A dial is about to publish its client: asserted here unless the bucket waits for first use. */
-  async onDial(client: NatsClient): Promise<void> {
-    if (!this.#lazy) await this.#assert(client);
+  onDial(client: NatsClient): Promise<void> {
+    return this.#presence.onDial(client);
   }
 
-  /** `shared` is about to read through `client`: under `'first-use'`, asserted once per client. */
-  async onUse(client: NatsClient): Promise<void> {
-    if (!this.#lazy || this.#asserted.has(client)) return;
-    await this.#assert(client);
-    this.#asserted.add(client);
-  }
-
-  /**
-   * A reconnect may have landed on a different cluster — a restarted single node, or a failover to
-   * one that never held this bucket — and the bucket is the one thing the library knows nothing
-   * about. Re-asserted (idempotent), never awaited: the library calls this from its status loop. A
-   * lazy bucket is forgotten instead, and asserted again by whoever next reads `shared`.
-   */
   onReconnect(client: NatsClient, failed: (error: unknown) => void): void {
-    if (this.#lazy) this.#asserted.delete(client);
-    else void this.#assert(client).catch(failed);
-  }
-
-  #assert(client: NatsClient): Promise<void> {
-    return ensureKvBucket(client, this.#bucket, this.#ttlMs);
+    this.#presence.onReconnect(client, failed);
   }
 }

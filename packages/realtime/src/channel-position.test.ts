@@ -17,6 +17,7 @@ test('independent NATS nodes share initialized positions and subscriber-free pub
   const options = {
     url: 'nats://bus.test:4222',
     bucket: 'positions',
+    legacySubjects: false,
     clock,
     connect: fakeNatsConnect(broker),
   };
@@ -62,6 +63,21 @@ test('a delayed initialization cannot restore a position that predates a publish
     release.resolve();
     await capturing;
     expect(await comparePosition(bus, name, other)).toMatchObject({ verdict: 'changed' });
+  } finally {
+    spy.mockRestore();
+    await bus.close();
+  }
+});
+
+test('a rollout capture needs no shared read even after the bridge is removed', async () => {
+  const bus = Object.assign(new InProcessTransport(), { legacySubjects: true });
+  const captured = await capturePosition(bus, name);
+  const spy = spyOn(bus.shared, 'entries').mockRejectedValue(new TypeError('shared unavailable'));
+  try {
+    expect(await comparePosition(bus, name, captured)).toEqual({ verdict: 'unknown' });
+    bus.legacySubjects = false;
+    expect(await comparePosition(bus, name, captured)).toEqual({ verdict: 'unknown' });
+    expect(spy).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();
     await bus.close();

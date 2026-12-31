@@ -198,7 +198,7 @@ function holdPage(props: { position: string; orgId: string }, scheduleRefresh: (
 }
 ```
 
-As of 2026-12, a fixed shared member per topic retains a unique opaque token for 24 hours.
+As of 2026-12, a fixed shared member per topic retains a unique opaque token for 24 hours. NATS keeps it in a separate retained bucket, independent of presence.
 Application publishes replace it before live delivery, even with no subscribers; presence does
 not advance it. After installing the live bridge, a position-bearing events-only join compares
 the captured token. The roster carries the requested token and its `comparisonVerdict` in the
@@ -1121,8 +1121,22 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `mode: 'embedded'`. Any other bus is `transport` in `apps/<app>/runtime.ts`, which the boot takes
   instead. `app.config.ts`'s `realtime.transport`/`urlEnv` (22.0.0–30.x) are gone. It returns
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
-  `presenceTtlMs` comes back with it because the bucket's whole-stream age limit was derived from
-  it — a `PresenceRegistry` given a different number would report members leaving that never left.
+  `presenceTtlMs` supplies the registry TTL and a creation floor for a new presence bucket. Each
+  NATS presence write or live refresh checks the stream's current `max_age` before writing. An
+  oversized TTL is refused with `X_TRANSPORT_PROTOCOL`; no existing stream is resized.
+  Pause and drain every writer before changing stream age, then resume writers after the edit.
+  Metadata checks and publishes are not atomic, so concurrent age edits are unsupported.
+  Channel positions use `NATS_RETAINED_KV_BUCKET` (direct option `retainedBucket`), defaulting to
+  `<NATS_KV_BUCKET>_retained`. Every role reading or advancing positions must agree on the same
+  effective bucket. Use a distinct override if the default belongs to another app.
+  Retained streams require `retention: limits` and no finite stream-wide cap unless `discard: new`.
+  Reads revalidate this configuration. Upgrade and drain all `sync` nodes before upgrading
+  position readers or writers: old sync nodes can confirm stale presence-only tokens despite
+  the subject bridge. Keep `NATS_LEGACY_SUBJECTS` on until all position readers and writers
+  use the retained bucket. On upgraded sync nodes, equal tokens compare as `unknown` while
+  the bridge is on; captures made while it is on remain `unknown` after it is disabled.
+  A fresh page read after cutover supplies a comparable token. Do not roll sync back while
+  retained-only writers remain active. Full cutover: [Realtime](../../wiki/Realtime.md#two-apps-on-one-nats-account).
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for
@@ -1161,8 +1175,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   until then every `publish`/`subscribe` rejects at once with `X_TRANSPORT_UNAVAILABLE` — never
   parked, never queued. A publish made while the client is **reconnecting** is refused too: the
   `nats` client would buffer it without bound and replay it late. `presenceBucket: 'first-use'`
-  asserts the KV bucket when `shared` is first read instead of at the dial, so a publisher needs no
-  JetStream. The first dial is ONE attempt of the library's — `waitOnFirstConnect` is not set,
+  asserts the presence bucket on first access instead of at the dial. Position storage is always
+  asserted on first access, so a pure fanout publisher needs no JetStream. The first dial is ONE attempt of the library's — `waitOnFirstConnect` is not set,
   because under it nats@2.29.3 retries a failed first dial forever and the promise never settles.
   `scheduler` (a `Scheduler`, default `timeoutScheduler`) arms the re-dial loop's backoff wait: a
   test hands a manual one and fires each wait itself, so no test of the loop sleeps. The drop
@@ -1176,8 +1190,8 @@ made it — a key already queued collapses as always, and nothing queued is ever
   this transport seam and nowhere else
   ([`docs/idea/18-build-vs-wrap.md`](../../docs/idea/18-build-vs-wrap.md)). The package reaches it
   through one port, `NatsClient`, and exactly one file imports the library to implement it, so a
-  test injects a client rather than a socket. Fanout is core NATS. `shared` is a JetStream KV bucket the transport creates on
-  first connect, one key per presence member, expired by the **server's** per-message TTL so a node
+  test injects a client rather than a socket. Fanout is core NATS. `shared` routes positions and
+  presence to separate JetStream KV buckets. One key per presence member expires on the **server** so a node
   that dies needs nobody to notice — that bucket and its direct reads stay the framework's, because
   the library's own KV abstraction expresses neither a per-message TTL nor a batch direct get.
   Reconnect and re-subscription are the library's: a lost connection is re-established underneath

@@ -10,7 +10,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { subscribed } from './bus-subscribed-fixture';
 import { parseNatsUrl } from './nats-client';
-import { kvGet } from './nats-jetstream';
+import { jsCall, kvGet, kvStream } from './nats-jetstream';
 import { encodeToken } from './nats-kv';
 import { openNatsClient } from './nats-lib-client';
 import { relayTo, throughRelay } from './nats-relay-fixture';
@@ -91,6 +91,57 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
     await first.shared.drop(key, 'm1');
     expect((await second.shared.entries(key)).map((entry) => entry.member)).toEqual(['m2']);
     await first.shared.drop(key, 'm2');
+  });
+
+  test('a same-connection stream age reduction refuses oversized writes and refreshes', async () => {
+    const bucket = `ttl-${crypto.randomUUID()}`;
+    const stream = kvStream(bucket);
+    const bus = new NatsTransport({ url: url ?? '', bucket, app: APP, presenceTtlMs: 90_000 });
+    const admin = await openNatsClient({ url: url ?? '' });
+    const key = 'presence.live.ceiling';
+    const read = (member: string) =>
+      kvGet(admin, bucket, `${APP}.${encodeToken(key)}.${encodeToken(member)}`);
+    let created = false;
+    try {
+      await bus.connect();
+      created = true;
+      let reconnects = 0;
+      const unsubscribe = bus.onReconnect(() => {
+        reconnects += 1;
+      });
+      try {
+        await bus.shared.put(key, 'existing', 'old', 90_000);
+        const before = await read('existing');
+        expect(before?.value).toBe(JSON.stringify({ v: 'old', t: 90_000 }));
+        const { config } = await jsCall(admin, `$JS.API.STREAM.INFO.${stream}`, {});
+        expect(config).toMatchObject({ max_age: 90_000_000_000 });
+        const updated = await jsCall(admin, `$JS.API.STREAM.UPDATE.${stream}`, {
+          ...(config as Record<string, unknown>),
+          max_age: 60_000_000_000,
+          // NATS defaults this to the original age when it is shorter than the default window.
+          duplicate_window: 60_000_000_000,
+        });
+        expect(updated['config']).toMatchObject({ max_age: 60_000_000_000 });
+        const refusal = { code: 'X_TRANSPORT_PROTOCOL' };
+        await expect(bus.shared.put(key, 'new', 'no', 90_000)).rejects.toMatchObject(refusal);
+        expect(await read('new')).toBeUndefined();
+        await expect(bus.shared.touch(key, 'existing', 90_000)).rejects.toMatchObject(refusal);
+        expect(await read('existing')).toEqual(before);
+        await bus.shared.put(key, 'new', 'yes', 60_000);
+        expect(await bus.shared.touch(key, 'existing', 60_000)).toBe(true);
+        expect((await read('new'))?.value).toBe(JSON.stringify({ v: 'yes', t: 60_000 }));
+        expect(reconnects).toBe(0);
+      } finally {
+        unsubscribe();
+      }
+    } finally {
+      await Promise.allSettled([bus.close()]);
+      try {
+        if (created) await jsCall(admin, `$JS.API.STREAM.DELETE.${stream}`, {});
+      } finally {
+        await admin.close();
+      }
+    }
   });
 
   test('a member id carrying a dot survives the subject encoding', async () => {
