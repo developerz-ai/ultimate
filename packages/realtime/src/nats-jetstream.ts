@@ -17,6 +17,7 @@ const BUCKET = /^[a-zA-Z0-9_-]+$/;
 
 const STATUS_NOT_FOUND = 404;
 const STATUS_EOB = 204;
+const NS_PER_MS = 1_000_000;
 
 export interface JsError {
   readonly code: number;
@@ -35,12 +36,19 @@ export interface KvRecord {
 }
 
 export function assertBucket(bucket: string): void {
+  assertBucketName(bucket, false);
+}
+
+export function assertBucketName(bucket: string, retained: boolean): void {
   if (!BUCKET.test(bucket)) {
+    const suggested = bucket.replace(/[^a-zA-Z0-9_-]/g, '_');
     throw new TransportProtocolError({
       transport: 'nats',
       stage: 'bucket',
       detail: `"${bucket}" is not a bucket name: letters, digits, "-" and "_" only`,
-      fix: `export NATS_KV_BUCKET=${renderFixShellArg(bucket.replace(/[^a-zA-Z0-9_-]/g, '_'), 'x_presence')}   # a name matching [a-zA-Z0-9_-]+, then restart`,
+      fix: retained
+        ? `export NATS_RETAINED_KV_BUCKET=${renderFixShellArg(suggested, 'channel_positions')}   # use a distinct name, then restart`
+        : `export NATS_KV_BUCKET=${renderFixShellArg(suggested, 'x_presence')}   # choose a name matching [a-zA-Z0-9_-]+, then restart`,
     });
   }
 }
@@ -117,6 +125,25 @@ export async function jsCall(
 export const kvStream = (bucket: string): string => `KV_${bucket}`;
 export const kvSubject = (bucket: string, key: string): string => `$KV.${bucket}.${key}`;
 
+function maxAgeMs(stream: string, { config }: Record<string, unknown>): number {
+  const age = (config as { max_age?: unknown } | null | undefined)?.max_age;
+  if (typeof age !== 'number' || !Number.isInteger(age) || age < 0) {
+    throw new TransportProtocolError({
+      transport: 'nats',
+      stage: 'jetstream',
+      detail: `stream ${stream} did not report a valid max_age`,
+      fix: `nats stream info ${renderFixShellArg(stream, 'KV_<bucket>')} --json   # max_age must be nonnegative, in nanoseconds`,
+    });
+  }
+  return age === 0 ? Infinity : age / NS_PER_MS;
+}
+
+export async function kvMaxAgeMs(client: NatsClient, bucket: string): Promise<number> {
+  assertBucket(bucket);
+  const stream = kvStream(bucket);
+  return maxAgeMs(stream, await jsCall(client, `$JS.API.STREAM.INFO.${stream}`, {}));
+}
+
 /**
  * Create the bucket's stream when it is missing, and leave an existing one alone. Doing it here
  * rather than in an ops runbook is what lets `x dev` and a fresh cluster boot the same way.
@@ -126,18 +153,73 @@ export async function ensureKvBucket(
   bucket: string,
   ttlMs: number,
 ): Promise<void> {
+  await ensureBucket(client, bucket, ttlMs, false);
+}
+
+export async function ensureRetainedKvBucket(
+  client: NatsClient,
+  bucket: string,
+  ttlMs: number,
+): Promise<void> {
+  await ensureBucket(client, bucket, ttlMs, true);
+}
+
+async function ensureBucket(
+  client: NatsClient,
+  bucket: string,
+  ttlMs: number,
+  retained: boolean,
+): Promise<void> {
   assertBucket(bucket);
   assertServerVersion(client.version);
   const stream = kvStream(bucket);
   const info = await jsRequest(client, `$JS.API.STREAM.INFO.${stream}`, {});
-  if (info.error === undefined) return;
-  if (info.error.code !== STATUS_NOT_FOUND) {
+  if (info.error !== undefined && info.error.code !== STATUS_NOT_FOUND) {
     throw new TransportUnavailableError({
       transport: 'nats',
       reason: `could not read stream ${stream}: ${info.error.description}`,
     });
   }
-  await jsCall(client, `$JS.API.STREAM.CREATE.${stream}`, {
+  const data = info.error === undefined ? info.data : await createBucket(client, bucket, ttlMs);
+  if (retained) assertPositionRetention(stream, data, ttlMs);
+}
+
+function assertPositionRetention(
+  stream: string,
+  data: Record<string, unknown>,
+  ttlMs: number,
+): void {
+  const age = maxAgeMs(stream, data);
+  const config = data['config'] as Record<string, unknown>;
+  const retention = config['retention'] ?? 'limits';
+  const discard = config['discard'] ?? 'old';
+  // A per-subject history limit replaces that topic's position. A stream-wide cap with
+  // discard old can erase a different topic's position long before it reaches max_age.
+  const evictionLimit = ['max_msgs', 'max_bytes'].find((key) => {
+    const limit = config[key];
+    return typeof limit === 'number' && limit > 0;
+  });
+  const reason =
+    age < ttlMs
+      ? `has a max_age below the required ${ttlMs} ms`
+      : retention !== 'limits'
+        ? 'does not use limits retention and can remove positions before max_age'
+        : discard !== 'new' && evictionLimit !== undefined
+          ? `can evict positions before max_age: ${evictionLimit} is finite without discard new`
+          : undefined;
+  if (reason !== undefined) {
+    throw new TransportProtocolError({
+      transport: 'nats',
+      stage: 'retained bucket',
+      detail: `stream ${stream} ${reason}`,
+      fix: 'export NATS_RETAINED_KV_BUCKET=channel_positions   # choose an unused bucket and set it on every position reader and writer',
+    });
+  }
+}
+
+function createBucket(client: NatsClient, bucket: string, ttlMs: number) {
+  const stream = kvStream(bucket);
+  return jsCall(client, `$JS.API.STREAM.CREATE.${stream}`, {
     name: stream,
     subjects: [`$KV.${bucket}.>`],
     // History of one: presence is a current value, never a log. `discard: new` keeps a full
@@ -150,7 +232,7 @@ export async function ensureKvBucket(
     allow_msg_ttl: true,
     // A whole-stream ceiling as well as the per-message TTL: a node that dies mid-put must not be
     // able to leave a member behind forever, whatever happens to its heartbeats.
-    max_age: Math.max(ttlMs, 60_000) * 1_000_000,
+    max_age: Math.max(ttlMs, 60_000) * NS_PER_MS,
     storage: 'file',
     num_replicas: 1,
   });

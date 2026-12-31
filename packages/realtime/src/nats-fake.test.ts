@@ -160,9 +160,36 @@ describe('streams', () => {
     const after = await client.request(`$JS.API.STREAM.INFO.${STREAM}`, new Uint8Array(0));
 
     expect(bodyOf(before)['error']).toMatchObject({ code: 404, err_code: 10_059 });
-    expect(bodyOf(after)['config']).toEqual({ name: STREAM });
+    expect(bodyOf(after)['config']).toMatchObject({ name: STREAM, max_msgs_per_subject: 1 });
     expect(broker.streams).toEqual([STREAM]);
     expect(broker.streamConfig(STREAM)?.['max_msgs_per_subject']).toBe(1);
+  });
+
+  test('INFO reflects an age update and the broker still accepts overlong writes', async () => {
+    const clock = frozenClock(0);
+    const broker = new FakeNatsBroker({ clock });
+    const client = broker.client();
+    await bucket(client, { max_age: 90_000_000_000 });
+    const info = `$JS.API.STREAM.INFO.${STREAM}`;
+    const current = async () => bodyOf(await client.request(info, new Uint8Array(0)))['config'];
+    expect(await current()).toMatchObject({ max_age: 90_000_000_000 });
+    const subject = '$KV.x-test.member';
+    const headers = new Map([['Nats-TTL', '90']]);
+    await client.request(subject, bytes('kept'), { headers });
+    const reply = await client.request(
+      `$JS.API.STREAM.UPDATE.${STREAM}`,
+      bytes(JSON.stringify({ ...broker.streamConfig(STREAM), max_age: 60_000_000_000 })),
+    );
+    expect(bodyOf(reply)['error']).toBeUndefined();
+    expect(await current()).toMatchObject({ max_age: 60_000_000_000 });
+    const direct = () =>
+      client.request(`$JS.API.DIRECT.GET.${STREAM}.${subject}`, new Uint8Array(0));
+    expect(payloadOf(await direct())).toBe('kept');
+    clock.advance(60_000);
+    expect((await direct()).status).toBe(404);
+    expect(bodyOf(await client.request(subject, bytes('next'), { headers }))['seq']).toBe(2);
+    clock.advance(60_000);
+    expect((await direct()).status).toBe(404);
   });
 
   test('the same name over different subjects is refused, as a real server refuses it', async () => {

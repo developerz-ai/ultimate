@@ -15,8 +15,10 @@ import {
 
 export interface NatsTransportOptions {
   readonly url: string;
-  /** KV bucket backing `shared`. Created on first connect when the cluster has none. */
+  /** KV bucket for presence and device state, provisioned according to `presenceBucket`. */
   readonly bucket: string;
+  /** Position bucket, provisioned on first access. Defaults to `${bucket}_retained`. */
+  readonly retainedBucket?: string;
   readonly maxReconnectAttempts?: number;
   readonly backoff?: ReconnectBackoff;
   readonly clock?: Clock;

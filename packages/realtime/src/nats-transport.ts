@@ -28,7 +28,6 @@ import { parseNatsUrl } from './nats-client';
 import { codedRefusal, translating } from './nats-coded';
 import { natsConnectionName } from './nats-connection-name';
 import { landWithin, type NatsConnectWait } from './nats-dial-wait';
-import { NatsKvSet } from './nats-kv';
 import { NatsPresenceBucket } from './nats-presence-bucket';
 import { NatsRedial } from './nats-redial';
 import { NatsReports } from './nats-reports';
@@ -58,7 +57,7 @@ export class NatsTransport implements Transport {
   /** A dial whose connect landed, asserting the bucket on a client not yet in `#client`. */
   #landing: { readonly client: NatsClient; readonly asserted: Promise<void> } | undefined;
   #retries = 0;
-  readonly #clock: Pick<Clock, 'monotonic'>;
+  readonly #clock: Clock;
   /** When the connection in hand came up (`#dropped`). */
   #upSince = 0;
   #closed = false;
@@ -90,6 +89,10 @@ export class NatsTransport implements Transport {
     this.#settings = natsDialSettings(options);
     this.#bucket = new NatsPresenceBucket({
       bucket: options.bucket,
+      retainedBucket: options.retainedBucket,
+      client: () => this.#ensure(),
+      clock: this.#clock,
+      namespace: () => this.#namespace(),
       presenceTtlMs: finiteOption(
         'createNatsTransport',
         'presenceTtlMs',
@@ -118,12 +121,7 @@ export class NatsTransport implements Transport {
       delay: (attempt) => policyDelay(this.#settings.backoff, attempt, this.#settings.rng),
       schedule: this.#settings.schedule,
     });
-    this.shared = new NatsKvSet({
-      client: () => this.#presenceClient(),
-      bucket: options.bucket,
-      clock: options.clock ?? systemClock,
-      namespace: () => this.#namespace(),
-    });
+    this.shared = this.#bucket.shared;
   }
 
   /**
@@ -417,13 +415,6 @@ export class NatsTransport implements Transport {
 
   #closedError(): TransportUnavailableError {
     return new TransportUnavailableError({ transport: this.name, reason: 'transport is closed' });
-  }
-
-  /** `shared`'s client: under `'first-use'` this is where the bucket is asserted, once per client. */
-  async #presenceClient(): Promise<NatsClient> {
-    const client = await this.#ensure();
-    await this.#bucket.onUse(client);
-    return client;
   }
 
   /**

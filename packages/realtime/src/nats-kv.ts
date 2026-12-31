@@ -3,11 +3,12 @@
 // expire on the server's own clock; nothing has to be cleaned up by whoever notices the loss.
 
 import type { Clock } from '@ultimat3/core';
-import { serviceResource } from '@ultimat3/core';
+import { renderFixShellArg, serviceResource } from '@ultimat3/core';
 import { busNamespace } from './bus-subject';
+import { TransportProtocolError } from './errors';
 import type { TransportSet, TransportSetEntry } from './fanout';
 import type { NatsClient } from './nats-client';
-import { kvGet, kvLast, kvWrite } from './nats-jetstream';
+import { kvGet, kvLast, kvMaxAgeMs, kvStream, kvWrite } from './nats-jetstream';
 
 /** Per-message TTL is expressed in whole seconds, and must never expire before the logical one. */
 const TTL_GRACE_SECONDS = 1;
@@ -52,6 +53,25 @@ const parseStored = (raw: string): StoredValue | undefined => {
 const ttlHeader = (ttlMs: number): ReadonlyMap<string, string> =>
   new Map([['Nats-TTL', String(Math.ceil(ttlMs / 1_000) + TTL_GRACE_SECONDS)]]);
 
+/** Device state predates the presence guard. Match only the canonical internal keys. */
+function isDeviceKey(key: string): boolean {
+  const prefix = /^device\.(?:open\.|nodes\.)?/.exec(key)?.[0];
+  if (prefix === undefined) return false;
+  const suffix = key.slice(prefix.length);
+  try {
+    const value: unknown = JSON.parse(suffix);
+    const matches =
+      prefix === 'device.'
+        ? Array.isArray(value) &&
+          value.length === 3 &&
+          value.every((item) => typeof item === 'string')
+        : typeof value === 'string';
+    return matches && JSON.stringify(value) === suffix;
+  } catch {
+    return false;
+  }
+}
+
 export interface NatsKvSetOptions {
   /** The live client. Awaited per call: the transport dials lazily and re-dials after a loss. */
   readonly client: () => Promise<NatsClient>;
@@ -87,28 +107,43 @@ export class NatsKvSet implements TransportSet {
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
+    await this.#write(await this.#options.client(), key, member, value, ttlMs);
+  }
+
+  async #write(
+    client: NatsClient,
+    key: string,
+    member: string,
+    value: string,
+    ttlMs: number,
+  ): Promise<void> {
+    const { bucket } = this.#options;
+    if (!isDeviceKey(key)) {
+      // Query on the publishing client, not on dial: an operator can edit a live stream.
+      const ceiling = await kvMaxAgeMs(client, bucket);
+      if (ttlMs > ceiling) {
+        const stream = kvStream(bucket);
+        throw new TransportProtocolError({
+          transport: 'nats',
+          stage: 'KV write',
+          detail: `requested TTL ${ttlMs} ms exceeds stream ${stream} max_age ${ceiling} ms`,
+          fix: `nats stream info ${renderFixShellArg(stream, 'KV_<bucket>')} --json   # raise max_age or lower the requested TTL`,
+        });
+      }
+    }
     const stored: StoredValue = { v: value, t: ttlMs };
-    await kvWrite(
-      await this.#options.client(),
-      this.#options.bucket,
-      this.#key(key, member),
-      JSON.stringify(stored),
-      ttlHeader(ttlMs),
-    );
+    await kvWrite(client, bucket, this.#key(key, member), JSON.stringify(stored), ttlHeader(ttlMs));
   }
 
   /** `false` when the member had already expired: the caller must re-`put`, which is a re-join. */
   async touch(key: string, member: string, ttlMs: number): Promise<boolean> {
-    const record = await kvGet(
-      await this.#options.client(),
-      this.#options.bucket,
-      this.#key(key, member),
-    );
+    const client = await this.#options.client();
+    const record = await kvGet(client, this.#options.bucket, this.#key(key, member));
     if (record === undefined || record.operation !== undefined) return false;
     const stored = parseStored(record.value);
     if (stored === undefined) return false;
     if (this.#expiresAt(record.writtenAt, stored.t) <= this.#now()) return false;
-    await this.put(key, member, stored.v, ttlMs);
+    await this.#write(client, key, member, stored.v, ttlMs);
     return true;
   }
 

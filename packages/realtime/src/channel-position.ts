@@ -7,8 +7,9 @@ import type { SyncSocket } from './socket';
 import { PROTOCOL_VERSION } from './sync-protocol';
 
 export const POSITION_RETENTION_MS = 24 * 60 * 60 * 1_000;
+export const POSITION_KEY_PREFIX = 'channel-position:';
 const MEMBER = 'position';
-const keyOf = (name: Topic): string => `channel-position:${name}`;
+const keyOf = (name: Topic): string => `${POSITION_KEY_PREFIX}${name}`;
 
 async function readPosition(transport: Transport, name: Topic): Promise<string | undefined> {
   const entries = await transport.shared.entries(keyOf(name));

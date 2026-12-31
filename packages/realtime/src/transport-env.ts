@@ -21,7 +21,12 @@ import type { ReconnectBackoff, Scheduler } from './thundering-herd';
  * `NATS_URL` set is the bus; unset is the in-process one. Any other bus is `apps/<app>/runtime.ts`'s
  * `transport`, which the boot takes INSTEAD of calling this.
  */
-export const TRANSPORT_ENV_KEYS = ['NATS_URL', 'NATS_KV_BUCKET', 'NATS_LEGACY_SUBJECTS'] as const;
+export const TRANSPORT_ENV_KEYS = [
+  'NATS_URL',
+  'NATS_KV_BUCKET',
+  'NATS_RETAINED_KV_BUCKET',
+  'NATS_LEGACY_SUBJECTS',
+] as const;
 
 /** Where a bus that is neither NATS nor in-process is handed over. */
 const RUNTIME_FILE = 'apps/<app>/runtime.ts';
@@ -183,9 +188,11 @@ export function selectTransport(
 
   const bucket = nonEmpty(env['NATS_KV_BUCKET']) ?? DEFAULT_PRESENCE_BUCKET;
   assertBucket(bucket);
+  const retainedBucket = nonEmpty(env['NATS_RETAINED_KV_BUCKET']);
   const transport = new NatsTransport({
     url,
     bucket,
+    ...(retainedBucket === undefined ? {} : { retainedBucket }),
     presenceTtlMs,
     // Only a node that serves presence needs the bucket to exist before it can start.
     presenceBucket: use === 'sockets' ? 'dial' : 'first-use',

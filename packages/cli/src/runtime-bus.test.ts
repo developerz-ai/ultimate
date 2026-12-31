@@ -19,6 +19,7 @@ import { channel, clearChannels } from '@ultimat3/realtime';
 import type { SelectTransportOptions } from '@ultimat3/realtime/server';
 import {
   BUS_CONNECT_WAIT_MS,
+  captureChannelPosition,
   FakeNatsBroker,
   fakeNatsConnect,
   InProcessTransport,
@@ -320,10 +321,11 @@ describe('selectBus(), the bus namespace', () => {
   // not split the app's own bus: the namespace is the config's `name`, never the service name.
   test('two roles with different service names share one namespace: the app name', async () => {
     const broker = new FakeNatsBroker();
+    const env = { ...ENV, NATS_KV_BUCKET: 'rooms', NATS_RETAINED_KV_BUCKET: 'room_positions' };
     const heard: string[] = [];
     const asSync = installTelemetry({ serviceName: 'shop-sync' });
     const sync = await selectBus({
-      env: ENV,
+      env,
       realtime: NATS,
       roles: ['sync'],
       app: 'shop',
@@ -333,6 +335,7 @@ describe('selectBus(), the bus namespace', () => {
     broker.client().subscribe('x.app.>', (message) => wire.push(message.subject));
     let web: Awaited<ReturnType<ReturnType<typeof selectBus>['start']>> | undefined;
     try {
+      expect(broker.streams).toEqual(['KV_rooms']);
       await sync.transport.subscribe('x.cache.invalidate', (payload) => heard.push(payload));
       asSync();
       // Two boots in one process: the second registers its own readiness check.
@@ -340,7 +343,7 @@ describe('selectBus(), the bus namespace', () => {
       const asWeb = installTelemetry({ serviceName: 'shop-web' });
       try {
         web = await selectBus({
-          env: ENV,
+          env,
           realtime: NATS,
           roles: ['web'],
           app: 'shop',
@@ -352,6 +355,16 @@ describe('selectBus(), the bus namespace', () => {
         );
         await web.transport.publish('x.cache.invalidate', '["post:1"]');
         await turns(3);
+        const feed = channel('runtime-bus-position', {
+          params: [],
+          catchUp: { name: 'runtimeBusPositionRead' },
+          policy: allow('public'),
+          events: true,
+        });
+        const position = await captureChannelPosition(feed, {});
+        const entries = await sync.transport.shared.entries(`channel-position:${feed.topic({})}`);
+        expect(entries[0]?.value).toBe(position);
+        expect(broker.streams).toEqual(['KV_rooms', 'KV_room_positions']);
       } finally {
         asWeb();
       }
