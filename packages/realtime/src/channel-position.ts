@@ -51,8 +51,8 @@ export async function comparePosition(
   name: Topic,
   captured: string,
 ): Promise<PositionComparison> {
-  const position = await readPosition(transport, name);
   if (captured.startsWith(ROLLOUT_CAPTURE_PREFIX)) return { verdict: 'unknown' };
+  const position = await readPosition(transport, name);
   // Old writers update only the presence bucket. The existing rolling-deploy bridge stays on
   // until every role has upgraded, so equality in the retained bucket is not yet proof.
   if (position === captured && bridging(transport)) {

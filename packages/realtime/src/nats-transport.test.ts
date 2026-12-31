@@ -262,10 +262,11 @@ describe('NatsTransport', () => {
     expect(harness.broker.streams).toEqual(['KV_x-test']);
     await transport.shared.put('presence.room', 'm2', 'bob', 30_000);
     expect(await comparePosition(transport, name, position)).toEqual({ verdict: 'unknown' });
+    expect(harness.broker.streams).toEqual(['KV_x-test']);
+    expect(await transport.shared.entries(`channel-position:${name}`)).toEqual([]);
     expect(harness.broker.streams).toEqual(['KV_x-test', 'KV_x-test_retained']);
-    expect((await transport.shared.entries('presence.room')).map((entry) => entry.value)).toEqual([
-      'bob',
-    ]);
+    const members = await transport.shared.entries('presence.room');
+    expect(members.map((entry) => entry.value)).toEqual(['bob']);
     await transport.close();
   });
 

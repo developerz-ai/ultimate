@@ -62,6 +62,27 @@ test('retained reads reject a ceiling lowered on the same connection', async () 
   }
 });
 
+test('a rollout capture stays unknown despite a lowered retained ceiling', async () => {
+  const { broker, client, node } = harness(true);
+  try {
+    const name = topic('room');
+    const position = await capturePosition(node, name);
+    const unmarked = (await node.shared.entries(`channel-position:${name}`))[0]?.value;
+    expect(unmarked).toBeDefined();
+    await jsCall(client, '$JS.API.STREAM.UPDATE.KV_channel_positions', {
+      ...broker.streamConfig('KV_channel_positions'),
+      max_age: 60_000_000_000,
+    });
+    expect(await comparePosition(node, name, position)).toEqual({ verdict: 'unknown' });
+    await expect(comparePosition(node, name, unmarked ?? '')).rejects.toMatchObject({
+      code: 'X_TRANSPORT_PROTOCOL',
+    });
+  } finally {
+    await node.close();
+    await client.close();
+  }
+});
+
 test('an unlimited retained stream still expires raw KV through the message TTL', async () => {
   const { clock, client, node } = harness();
   try {
