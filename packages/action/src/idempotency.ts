@@ -309,12 +309,24 @@ export interface WithIdempotencyOptions {
   readonly releaseFailure?: boolean | undefined;
 }
 
-export async function withIdempotency<T>(
+export function withIdempotency<T>(
   store: IdempotencyStore,
   key: string,
   input: unknown,
   run: () => Promise<T>,
   options: WithIdempotencyOptions = {},
+): Promise<IdempotentOutcome<T>> {
+  return withActionIdempotency(store, key, input, run, options);
+}
+
+/** Internal entry: only the action invocation knows where its run's refusal originated. */
+export async function withActionIdempotency<T>(
+  store: IdempotencyStore,
+  key: string,
+  input: unknown,
+  run: () => Promise<T>,
+  options: WithIdempotencyOptions,
+  releaseRefusal?: (error: unknown) => boolean,
 ): Promise<IdempotentOutcome<T>> {
   const ceilingMs = finiteCount(
     'withIdempotency',
@@ -362,11 +374,12 @@ export async function withIdempotency<T>(
   try {
     value = await runWithinCeiling(key, ceilingMs, run);
   } catch (error) {
-    if (options.releaseFailure !== true) await settleFailure(store, key, record.id, error);
-    // Past its ceiling the handler may still be going, and freeing the key would start a second one
-    // beside it. The record stays until the lease ends; whoever asks then finds the run lost.
-    else if (!(error instanceof IdempotencyRunCeilingError))
+    if (
+      !(error instanceof IdempotencyRunCeilingError) &&
+      (options.releaseFailure === true || releaseRefusal?.(error) === true)
+    ) {
       await dropReservation(store, key, record.id);
+    } else if (options.releaseFailure !== true) await settleFailure(store, key, record.id, error);
     throw error;
   }
   // Outside the `try` on purpose: a `settle` that refuses is itself post-commit, and the record
@@ -393,10 +406,8 @@ export async function withIdempotency<T>(
 }
 
 /**
- * Release THIS reservation's id: one reclaimed meanwhile is no longer ours to drop. A release the
- * store refuses never replaces the refusal: the caller is owed the 429, not a driver error. The
- * reservation then stays in flight until the window lapses (an autocommit one is never reclaimed
- * early), so a retry inside it is a 409 — logged, so it is findable.
+ * Drop only this reservation. If the store refuses, keep the original error and log why the key
+ * stays in flight.
  */
 async function dropReservation(store: IdempotencyStore, key: string, id: string): Promise<void> {
   try {

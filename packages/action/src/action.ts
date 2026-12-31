@@ -8,9 +8,8 @@
 import type { CacheTag } from '@ultimat3/cache';
 import { tagKeys } from '@ultimat3/cache';
 import type { Actor, Ctx, Deprecation, McpExposureDeclaration } from '@ultimat3/core';
-import { checkDeclaredErrors, isMcpExposed } from '@ultimat3/core';
+import { isMcpExposed } from '@ultimat3/core';
 import type { RateLimitDecision } from '@ultimat3/http';
-import { declaredStatusFor } from '@ultimat3/http';
 import { policyCapability, policyPermissions } from '@ultimat3/policy';
 import type { InferInput, InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import type { ActionDecision } from './action-decide';
@@ -23,6 +22,8 @@ import type { OpenApiOperation } from './http';
 import type { ActionHttp, ActionHttpMethod } from './http-path';
 import { methodOfHttp, routeFor } from './http-path';
 import type { IdempotencyStore } from './idempotency';
+import type { IdempotencyRelease } from './idempotency-preflight';
+import { normalizeActionRefusals } from './idempotency-preflight';
 import { actionName, defOf, hasDef, invoke, stashDef } from './invoke';
 import type { ActionJobHandle } from './job-handle';
 import type { JsonSchemaObject } from './json-schema';
@@ -107,6 +108,8 @@ export interface ActionDef<
   readonly deprecated?: Deprecation;
   /** Marks the action safe to retry with an `Idempotency-Key`. */
   readonly idempotent?: boolean;
+  /** A read-only check whose listed refusals let the caller retry with the same key. */
+  readonly idempotencyRelease?: IdempotencyRelease<TInput>;
   /**
    * The refusals a caller may branch on: each a registered 4xx code (`defineError` first), listed
    * once — else `X_ACTION_ERRORS_INVALID` here. Declared, the list is CLOSED: a 4xx code thrown out
@@ -260,6 +263,7 @@ export interface AnyActionDef {
   readonly http?: ActionHttp;
   readonly deprecated?: Deprecation;
   readonly idempotent?: boolean;
+  readonly idempotencyRelease?: IdempotencyRelease<StandardSchemaV1>;
   readonly errors?: readonly string[];
   readonly native?: AnyNativeAnswer;
   readonly audit?: boolean;
@@ -381,11 +385,9 @@ export function action<
   TOutput extends StandardSchemaV1,
   TRow = unknown,
 >(def: DecidingActionDef<TInput, TOutput, TRow>): Action<TInput, TOutput> {
-  // Refused where it is written, and frozen before `build` stores it: the list a caller still
-  // holds is not the one the descriptor, the document and the wrap read.
-  const errors = checkDeclaredErrors(def.errors, declaredStatusFor, 'this action');
+  const normalized = normalizeActionRefusals(def);
   if (def.meter !== undefined) assertMeterDeclaration(def.meter);
-  return build(errors === undefined ? def : { ...def, errors }, '');
+  return build(normalized, '');
 }
 
 /**
