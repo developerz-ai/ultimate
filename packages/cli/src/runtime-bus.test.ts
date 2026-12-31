@@ -363,14 +363,15 @@ describe('selectBus(), the bus namespace', () => {
         });
         using puts = spyOn(web.transport.shared, 'put');
         const position = await captureChannelPosition(feed, {});
+        const entries = await sync.transport.shared.entries(`channel-position:${feed.topic({})}`);
+        // The bridge marks the page capture, not the shared token read by the other role.
+        expect(position).toBe(`rollout:${entries[0]?.value}`);
         expect(puts).toHaveBeenCalledWith(
           `channel-position:${feed.topic({})}`,
           'position',
-          position,
+          entries[0]?.value,
           86_400_000,
         );
-        const entries = await sync.transport.shared.entries(`channel-position:${feed.topic({})}`);
-        expect(entries[0]?.value).toBe(position);
         expect(broker.streams).toEqual(['KV_rooms', 'KV_room_positions']);
       } finally {
         asWeb();

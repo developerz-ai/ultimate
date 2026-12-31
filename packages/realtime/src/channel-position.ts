@@ -9,7 +9,11 @@ import { PROTOCOL_VERSION } from './sync-protocol';
 export const POSITION_RETENTION_MS = 24 * 60 * 60 * 1_000;
 export const POSITION_KEY_PREFIX = 'channel-position:';
 const MEMBER = 'position';
+const ROLLOUT_CAPTURE_PREFIX = 'rollout:';
 const keyOf = (name: Topic): string => `${POSITION_KEY_PREFIX}${name}`;
+
+const bridging = (transport: Transport): boolean =>
+  'legacySubjects' in transport && transport.legacySubjects === true;
 
 async function readPosition(transport: Transport, name: Topic): Promise<string | undefined> {
   const entries = await transport.shared.entries(keyOf(name));
@@ -27,7 +31,11 @@ export async function advancePosition(transport: Transport, name: Topic): Promis
  * from an earlier capture: that capture's token differs from BOTH writes.
  */
 export async function capturePosition(transport: Transport, name: Topic): Promise<string> {
-  return (await readPosition(transport, name)) ?? (await advancePosition(transport, name));
+  const position =
+    (await readPosition(transport, name)) ?? (await advancePosition(transport, name));
+  // The page may first join after the bridge is gone and the old writer's update has expired.
+  // Mark the capture, not the shared token: a fresh post-rollout read can trust that token again.
+  return bridging(transport) ? `${ROLLOUT_CAPTURE_PREFIX}${position}` : position;
 }
 
 export type PositionComparison =
@@ -44,9 +52,10 @@ export async function comparePosition(
   captured: string,
 ): Promise<PositionComparison> {
   const position = await readPosition(transport, name);
+  if (captured.startsWith(ROLLOUT_CAPTURE_PREFIX)) return { verdict: 'unknown' };
   // Old writers update only the presence bucket. The existing rolling-deploy bridge stays on
   // until every role has upgraded, so equality in the retained bucket is not yet proof.
-  if (position === captured && 'legacySubjects' in transport && transport.legacySubjects === true) {
+  if (position === captured && bridging(transport)) {
     return { verdict: 'unknown' };
   }
   if (!position) return { verdict: 'unknown' };

@@ -68,7 +68,9 @@ export interface NatsTransportOptions {
    * messages: an old node's, which a scoped copy never duplicates. While it is on, apps on the
    * account are not isolated (the boot warns once): every bare copy crosses app lines, and a bare
    * message from another app's old node is heard. Set `NATS_LEGACY_SUBJECTS=0` on every role once
-   * every app on the account runs 32.1.0 or later.
+   * every app on the account runs 32.1.0 or later. For retained positions, first upgrade and
+   * drain every sync node, then upgrade position readers and writers with the bridge on.
+   * Captures made with it on remain non-comparable after it is disabled; refresh the page.
    */
   readonly legacySubjects?: boolean;
 }

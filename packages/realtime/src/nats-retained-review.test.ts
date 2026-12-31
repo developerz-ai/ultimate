@@ -90,9 +90,13 @@ test('a legacy writer cannot make a new reader confirm an unchanged page during 
   try {
     const name = topic('room');
     const position = await capturePosition(node, name);
+    const unmarked = (await node.shared.entries(`channel-position:${name}`))[0]?.value;
+    expect(unmarked).toBeDefined();
     const old = new NatsKvSet({ client: async () => client, bucket: 'rooms', clock });
     await old.put(`channel-position:${name}`, 'position', 'old-worker-event', 30_000);
     expect(await comparePosition(node, name, position)).toEqual({ verdict: 'unknown' });
+    // Pages captured before the upgrade have no rollout marker, but must not trust equality either.
+    expect(await comparePosition(node, name, unmarked ?? '')).toEqual({ verdict: 'unknown' });
   } finally {
     await node.close();
     await client.close();
@@ -112,6 +116,36 @@ test('a rejected retained stream suggests a different unused candidate', async (
     });
   } finally {
     await node.close();
+    await client.close();
+  }
+});
+
+test('a rollout capture stays unknown when its first join follows bridge removal', async () => {
+  const { clock, broker, client, node } = harness(true);
+  const upgraded = new NatsTransport({
+    url: 'nats://fake.test:4222',
+    bucket: 'rooms',
+    retainedBucket: 'channel_positions',
+    clock,
+    connect: fakeNatsConnect(broker),
+    legacySubjects: false,
+  });
+  try {
+    const name = topic('room');
+    const position = await capturePosition(node, name);
+    const old = new NatsKvSet({ client: async () => client, bucket: 'rooms', clock });
+    await old.put(`channel-position:${name}`, 'position', 'old-worker-event', 30_000);
+    await node.close();
+    clock.advance(31_000);
+    expect(await comparePosition(upgraded, name, position)).toEqual({ verdict: 'unknown' });
+    const fresh = await capturePosition(upgraded, name);
+    expect(await comparePosition(upgraded, name, fresh)).toEqual({
+      verdict: 'unchanged',
+      position: fresh,
+    });
+  } finally {
+    await node.close();
+    await upgraded.close();
     await client.close();
   }
 });

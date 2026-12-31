@@ -1130,8 +1130,13 @@ made it — a key already queued collapses as always, and nothing queued is ever
   `<NATS_KV_BUCKET>_retained`. Every role reading or advancing positions must agree on the same
   effective bucket. Use a distinct override if the default belongs to another app.
   Retained streams require `retention: limits` and no finite stream-wide cap unless `discard: new`.
-  Reads revalidate this configuration. Keep `NATS_LEGACY_SUBJECTS` on until all position writers
-  use the retained bucket; equal tokens compare as `unknown` while the bridge is on.
+  Reads revalidate this configuration. Upgrade and drain all `sync` nodes before upgrading
+  position readers or writers: old sync nodes can confirm stale presence-only tokens despite
+  the subject bridge. Keep `NATS_LEGACY_SUBJECTS` on until all position readers and writers
+  use the retained bucket. On upgraded sync nodes, equal tokens compare as `unknown` while
+  the bridge is on; captures made while it is on remain `unknown` after it is disabled.
+  A fresh page read after cutover supplies a comparable token. Do not roll sync back while
+  retained-only writers remain active. Full cutover: [Realtime](../../wiki/Realtime.md#two-apps-on-one-nats-account).
   Selection is pure; `connect()` is the dial. **What the process does with the bus decides whether
   that dial is waited for** — `selectTransport(env, { use })`, `BusUse`:
   `'sockets'` (a `sync` node; the default) awaits it and the presence bucket, retried on backoff for
