@@ -218,4 +218,95 @@ describe('a savepoint that outlives its root', () => {
       });
     });
   }
+
+  // The same questions to Postgres: `packages/db/src/transaction-outlived.test.ts`.
+  for (const fails of [true, false]) {
+    test(`its rows and its effects share the root’s ${fails ? 'ROLLBACK' : 'COMMIT'}, though its own work fails`, async () => {
+      const repo = memoryRepo(notes);
+      const said: string[] = [];
+      const wrote = Promise.withResolvers<void>();
+      const go = Promise.withResolvers<void>();
+      let late: Promise<unknown> | undefined;
+      await memoryTransactor()
+        .run(async () => {
+          late = memoryTransactor().run(async (tx) => {
+            await repo.insert({ id: 'w', body: 'x' });
+            afterCommit(tx, () => said.push('kept'));
+            wrote.resolve();
+            await go.promise;
+            afterCommit(tx, () => said.push('kept, told late'));
+            throw new Rollback('the savepoint failed');
+          });
+          await wrote.promise;
+          if (fails) throw new Rollback('rollback');
+        })
+        .catch(() => undefined);
+      go.resolve();
+      expect(await late?.catch((error: unknown) => error)).toBeInstanceOf(Rollback);
+      expect(await ids(repo)).toEqual(fails ? [] : ['w:x']);
+      expect(said.toSorted()).toEqual(fails ? [] : ['kept', 'kept, told late']);
+    });
+  }
+});
+
+describe('a task that outlives its savepoint, the root still open', () => {
+  /** A savepoint that ends as told and leaves `task` behind, resumed by what this answers. */
+  const leaveBehind = async (
+    fails: boolean,
+    task: () => Promise<unknown>,
+  ): Promise<() => Promise<unknown>> => {
+    const go = Promise.withResolvers<void>();
+    let late: Promise<unknown> = Promise.resolve();
+    await memoryTransactor()
+      .run(async () => {
+        late = go.promise.then(task);
+        if (fails) throw new Rollback('the savepoint failed');
+      })
+      .catch(() => undefined);
+    return () => {
+      go.resolve();
+      return late;
+    };
+  };
+
+  for (const fails of [true, false]) {
+    const ended = fails ? 'rolled back' : 'released';
+
+    test(`${ended}: a transaction it opens is the root’s, its effects included`, async () => {
+      const repo = memoryRepo(notes);
+      const said: string[] = [];
+      const write = () =>
+        memoryTransactor().run(async (tx) => {
+          await repo.insert({ id: 'late', body: 'x' });
+          afterCommit(tx, () => said.push('late'));
+        });
+      await memoryTransactor()
+        .run(async () => {
+          await (await leaveBehind(fails, write))();
+          throw new Rollback('rollback');
+        })
+        .catch(() => undefined);
+      expect([await ids(repo), said]).toEqual([[], []]);
+      await memoryTransactor().run(async () => {
+        await (await leaveBehind(fails, write))();
+        expect(said).toEqual([]);
+      });
+      expect([await ids(repo), said]).toEqual([['late:x'], ['late']]);
+    });
+
+    test(`${ended}: a lock it takes is let go with the root, never held for good`, async () => {
+      const repo = memoryRepo(notes);
+      await repo.insert({ id: 'r', body: 'x' });
+      await memoryTransactor().run(async () => {
+        const resume = await leaveBehind(fails, async () => {
+          await repo.lock?.('r', async () => undefined);
+          await repo.holdKey?.('k');
+        });
+        await resume();
+      });
+      await repo.update('r', { body: 'free' });
+      await repo.lockKey?.('k', async () => undefined);
+      expect(await ids(repo)).toEqual(['r:free']);
+    });
+  }
 });

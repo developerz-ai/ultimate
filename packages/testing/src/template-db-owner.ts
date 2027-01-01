@@ -6,11 +6,10 @@
 // The owner is a setting OF the database, not a field of its mark: other versions compare the mark
 // whole, and a setting goes with the database it is on.
 
-// why: Bun reads no link, and answers '' for a file of /proc, which says it is empty.
-import { readFileSync, readlinkSync } from 'node:fs';
 // why: Bun exposes no hostname().
 import { hostname } from 'node:os';
 import { renderFixShellArg, UltimateError } from '@ultimat3/core';
+import { pidNumbering } from '@ultimat3/core/adapter';
 import { psqlTo } from './psql-line';
 import type { SqlRunner } from './template-db';
 import { identifier, literal } from './template-db-mark';
@@ -26,25 +25,13 @@ const MAX_NAMES = 64;
 export const FOREIGN_CLAIM_S = 60 * 60;
 
 /**
- * Where this process's pid means something: this boot of the machine, and the PID namespace, behind
- * the host's name for the reader. Two containers may be given one name, and so may two machines, whose
- * kernels give their first namespace one number: by either alone the second asked for the first one's
- * process at home, found none, and dropped its database. The CLI's dev lock says it by the same rule.
+ * Where this process's pid means something (core's `pidNumbering`), behind the host's name for the
+ * reader. Two containers may be given one name, and so may two machines: by it alone the second asked
+ * for the first one's process at home, found none, and dropped its database.
  */
-export const numberedHere = (proc = '/proc', sysctl = '/usr/sbin/sysctl'): string => {
-  try {
-    const boot = readFileSync(`${proc}/sys/kernel/random/boot_id`, 'utf8').trim();
-    return `${hostname()}/${boot}/${readlinkSync(`${proc}/self/ns/pid`).replace(/\D/g, '')}`;
-  } catch {
-    // No /proc: macOS names its boot.
-  }
-  try {
-    const { stdout } = Bun.spawnSync([sysctl, '-n', 'kern.bootsessionuuid'], { timeout: 2_000 });
-    return `${hostname()}/${stdout.toString().trim()}`;
-  } catch {
-    // No such program: Windows, whose name does not change.
-    return hostname();
-  }
+export const numberedHere = (proc?: string, sysctl?: string): string => {
+  const word = pidNumbering(proc, sysctl)?.word;
+  return word === undefined ? hostname() : `${hostname()}/${word}`;
 };
 
 export interface Claim {

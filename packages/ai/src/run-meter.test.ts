@@ -6,7 +6,8 @@ import { ctxOf, isUltimateError, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
-import { billedOf } from './billed';
+import { AiProviderUnexpectedError } from './answer-errors';
+import { billedCall, billedOf } from './billed';
 import { exactCostOf } from './cost';
 import { providerGateway } from './gateway';
 import { declare, POST_ID, promptFor } from './llm-fixture';
@@ -17,6 +18,7 @@ import { meteredRun } from './run-meter';
 import { installAiGateway, resetAiRuntime } from './runtime';
 import type { ScriptedTurn } from './scripted-provider';
 import { scriptedProvider } from './scripted-provider';
+import { SCHEMA_MISS } from './wire';
 
 useFixtureModels();
 
@@ -146,6 +148,32 @@ describe('meteredRun', () => {
       calls: 2,
       unsettled: 1,
     });
+  });
+
+  // A test double throws one error it made once. Each call was billed all the same.
+  test('one error object thrown by two billed calls is two calls', async () => {
+    const missed = new AiProviderUnexpectedError({
+      provider: 'p',
+      model: FIXTURE_MODEL,
+      reason: SCHEMA_MISS,
+      billed: billedCall(USAGE, exactCostOf(FIXTURE_MODEL, USAGE)),
+    });
+    const generate = () => Promise.reject(missed);
+    resetAiRuntime();
+    installAiGateway(
+      providerGateway({
+        defaultModel: FIXTURE_MODEL,
+        providers: [
+          { name: 'p', models: [FIXTURE_MODEL], generate, stream: () => expect.unreachable() },
+        ],
+      }),
+    );
+    const error: unknown = await declare(promptFor())({ postId: POST_ID }, { ctx: ctx() }).then(
+      () => expect.unreachable('both sends missed the schema'),
+      (thrown: unknown) => thrown,
+    );
+    expect(billedOf(error)).toMatchObject({ calls: 2, unsettled: 0 });
+    expect(billedOf(error)?.usage.inputTokens).toBe(2 * USAGE.inputTokens);
   });
 
   test('work that starts no model call is billed nothing, not zero', async () => {

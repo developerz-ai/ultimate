@@ -4,23 +4,32 @@ import type { AppConfig, PgExecutor } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import type { PurgeTarget } from '@ultimat3/jobs';
 import { countedBatch, purgeBatching, purgeInBatches } from '@ultimat3/jobs/adapter';
+import { ADMIN_AUDIT_RETENTION_INDEX } from './audit-retention-index';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 
-/** Applied only before the boot installs an opted-in retention target, never on a plain upgrade. */
+/** Called before the boot installs an opted-in retention target, never on a plain upgrade. */
+export { prepareAdminAuditRetention } from './audit-retention-index';
+
+/** @deprecated Gone in the next major: `prepareAdminAuditRetention` builds it, a large table's beside its writes. */
 export const SQL_ADMIN_AUDIT_RETENTION_INDEX =
   'create index if not exists x_admin_audit_retention_idx on x_admin_audit (actor_class, at, id)';
 
 // Each class can seek in the retention index. A batch takes the oldest eligible rows across
 // classes, locking at most one batch per class so concurrent passes can skip contested rows.
+// While the index is being built it is INVALID and read by nothing: a batch then would read the whole
+// trail, fifty times a pass, so it takes none.
 const SQL_PURGE = `
-with human as materialized (
-  select id, at from x_admin_audit where actor_class = 'human' and at < $1::timestamptz
+with ready as materialized (
+  select not exists (select 1 from pg_index
+                      where indexrelid = to_regclass('${ADMIN_AUDIT_RETENTION_INDEX}') and not indisvalid) as yes
+), human as materialized (
+  select id, at from x_admin_audit where (select yes from ready) and actor_class = 'human' and at < $1::timestamptz
   order by at, id limit $4 for update skip locked
 ), machine as materialized (
-  select id, at from x_admin_audit where actor_class = 'machine' and at < $2::timestamptz
+  select id, at from x_admin_audit where (select yes from ready) and actor_class = 'machine' and at < $2::timestamptz
   order by at, id limit $4 for update skip locked
 ), unclassified as materialized (
-  select id, at from x_admin_audit where actor_class is null and at < $3::timestamptz
+  select id, at from x_admin_audit where (select yes from ready) and actor_class is null and at < $3::timestamptz
   order by at, id limit $4 for update skip locked
 ), candidates as (
   select id, at from human union all select id, at from machine union all select id, at from unclassified

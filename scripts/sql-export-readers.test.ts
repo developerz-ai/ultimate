@@ -52,6 +52,19 @@ describe('what an entry exports', () => {
     ]);
   });
 
+  test('one that waits for the major says `@deprecated` right above it, and no other goes with it', () => {
+    const source = [
+      '/** @deprecated Gone in the next major: `prepare` runs it. */',
+      "export { SQL_A_OLD } from './old';",
+      "export { SQL_A_NEXT } from './next';",
+      '/** What `@deprecated` SQL_A_OLD was for. */',
+      "const held = '';",
+      "export { SQL_A_LAST } from './last';",
+    ].join('\n');
+    const names = sqlExportsOf(entry('packages/a', source)).map((one) => one.name);
+    expect(names).toEqual(['SQL_A_NEXT', 'SQL_A_LAST']);
+  });
+
   test('the `exports` map names the entries, conditions and subpaths included', () => {
     expect(
       entryPathsOf({

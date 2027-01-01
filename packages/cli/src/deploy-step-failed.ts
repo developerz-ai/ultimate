@@ -19,11 +19,27 @@ function registryOf(image: string): string | undefined {
   return /[.:]/.test(first) || first === 'localhost' ? first : '';
 }
 
-/** Whether Docker's words are about `image`: it leaves the tag out, or puts a registry in front. */
-const names = (output: string, image: string): boolean =>
-  new RegExp(
-    `(?<![\\w.-])${RegExp.escape(image.replace(/(?:@.*|:[^:/]*)$/, ''))}(?![\\w./-])`,
-  ).test(output);
+const REFERENCE = /^(.+?)(?::([\w.-]+))?(?:@(.+))?$/;
+
+/**
+ * Whether Docker's words are about `image`: it puts a registry in front, and leaves the tag out or
+ * names it. Another tag of the repository is another image, which this build does not make.
+ */
+function names(output: string, image: string): boolean {
+  const [, repository = image, tag, content] = REFERENCE.exec(image) ?? [];
+  const mentions = output.matchAll(
+    new RegExp(
+      `(?<![\\w.-])${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
+      'g',
+    ),
+  );
+  // Docker spells a reference with neither as the `latest` it means.
+  const own = tag ?? (content === undefined ? 'latest' : undefined);
+  return [...mentions].some(
+    ([, said, pinned]) =>
+      (said === undefined || said === own) && (pinned === undefined || pinned === content),
+  );
+}
 
 function fixOf({ output, image, line }: FailedStep): string {
   const rerun = `${line}   # run it directly to see the full output`;

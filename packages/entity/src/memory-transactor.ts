@@ -5,6 +5,7 @@
 
 import { settleScope } from './memory-abort';
 import {
+  endMemoryTx,
   enrolMemoryTx,
   inMemoryJournal,
   type MemoryOutcome,
@@ -12,6 +13,7 @@ import {
   memoryOutcomeOf,
   memoryRoot,
   memoryTxClosed,
+  openMemoryTx,
   outsideMemoryJournal,
   refuseIfMemoryTxClosed,
 } from './memory-journal';
@@ -39,13 +41,16 @@ const runEffects = (effects: readonly (() => void)[]): void =>
  *
  * Ended, the scope still rides every promise `work` forgot to await. A write there is refused
  * (`X_DB_TRANSACTION_CLOSED`) once the root has ended; on a nested handle while the root is open it
- * is the enclosing transaction's, as a statement on a released savepoint's handle is in Postgres.
+ * is the enclosing transaction's, as a statement on a released savepoint's handle is in Postgres,
+ * and so is a transaction opened from there. A nested one still running when the root ends goes where
+ * the root goes, whatever it does next: a COMMIT keeps its rows and runs its effects.
  * An effect registered after the root ended runs at once after a COMMIT and never after a ROLLBACK.
  */
 export const memoryTransactor = (): Transactor => ({
   async run(work) {
-    const outer = memoryJournal();
-    refuseIfMemoryTxClosed(outer);
+    const ambient = memoryJournal();
+    refuseIfMemoryTxClosed(ambient);
+    const outer = ambient && openMemoryTx(ambient);
     const outcome: MemoryOutcome = (outer && memoryOutcomeOf(outer)) ?? { value: 'open' };
     const undos: (() => void)[] = [];
     const commits: (() => void)[] = [];
@@ -69,17 +74,33 @@ export const memoryTransactor = (): Transactor => ({
       },
     };
     enrolMemoryTx(tx, outer === undefined ? tx : memoryRoot(outer), outcome);
+    const undoAll = (): void => {
+      for (const undo of undos.reverse()) undo();
+    };
+    const end = (how: 'released' | 'rolled-back'): void => {
+      ended = how;
+      if (outer !== undefined) endMemoryTx(tx, outer);
+    };
+    const handEffectsUp = (): void => {
+      for (const effect of commits) outer?.onCommit?.(effect);
+    };
     let result: Awaited<ReturnType<typeof work>>;
     try {
       result = await inMemoryJournal(tx, () => work(tx));
       settleScope(tx);
     } catch (error) {
-      ended = 'rolled-back';
+      if (outer !== undefined && outcome.value === 'committed') {
+        // The root's COMMIT kept every row this savepoint had: nothing is left to undo.
+        end('released');
+        handEffectsUp();
+        throw error;
+      }
+      end('rolled-back');
       if (outer === undefined) outcome.value = 'rolled-back';
-      for (const undo of undos.reverse()) undo();
+      undoAll();
       throw error;
     }
-    ended = 'released';
+    end('released');
     if (outer === undefined) {
       outcome.value = 'committed';
       runEffects(commits);
@@ -87,12 +108,10 @@ export const memoryTransactor = (): Transactor => ({
     }
     // The root ended while this savepoint ran: its RELEASE is refused, and its rows went where the
     // root went — kept by a commit, undone here after a rollback, whose undos never saw them.
-    if (outcome.value !== 'open') {
-      if (outcome.value === 'rolled-back') for (const undo of undos.reverse()) undo();
-      throw memoryTxClosed(id, outcome.value);
-    }
+    if (outcome.value === 'rolled-back') undoAll();
+    else handEffectsUp();
+    if (outcome.value !== 'open') throw memoryTxClosed(id, outcome.value);
     for (const undo of undos) outer.onRollback(undo);
-    for (const effect of commits) outer.onCommit?.(effect);
     return result;
   },
 });

@@ -78,6 +78,35 @@ describe('unit · shipped guard · hardcoded-secret', () => {
     );
   });
 
+  test('a file two of its patterns name holds one finding', async () => {
+    const line = `{ "key": "sk_live_${drawn(24)}" }\n`;
+    const twice = ['docker/Dockerfile.config.json', 'Dockerfile.dev.json'];
+    const warnings = await reported(Object.fromEntries(twice.map((path) => [path, line])));
+    expect(warnings.map((finding) => finding.at).sort()).toEqual(
+      twice.map((at) => `${at}:1`).sort(),
+    );
+  });
+
+  test('a setting and a cloud provider`s key file are read, a fixture of data is not', async () => {
+    const pem = `-----BEGIN ${'PRIVATE'} KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj${drawn(20)}`;
+    const files = {
+      'packages/pay/settings.json': `{\n  "stripe": "sk_live_${drawn(24)}"\n}\n`,
+      'apps/web/service-account.json': `{ "private_key": "${pem}" }\n`,
+      'packages/pay/fixtures/charge.json': `{ "key": "sk_live_${drawn(24)}" }\n`,
+      'packages/pay/src/charge-fixture.json': `{ "key": "sk_live_${drawn(24)}" }\n`,
+    };
+    const expected = ['apps/web/service-account.json:1', 'packages/pay/settings.json:2'];
+    expect((await reported(files)).map((finding) => finding.at)).toEqual(expected);
+    // Nor is an app red for it that gates the rule: JSON is read since 33.6.
+    const gated = await shippedGuardReport(
+      NAME,
+      { ...files, Dockerfile: `# ghp_${drawn(36)}\n` },
+      { mode: 'error' },
+    );
+    expect(gated.findings.map((finding) => finding.at)).toEqual(['Dockerfile:1']);
+    expect(gated.warnings.map((finding) => finding.at)).toEqual(expected);
+  });
+
   test('two on one line are two, and the lines after them are counted right', async () => {
     const path = 'scripts/a.ts';
     const key = `sk_live_${drawn(24)}`;

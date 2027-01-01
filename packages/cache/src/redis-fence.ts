@@ -101,24 +101,40 @@ export async function bumpGenerations(
   }
 }
 
-export async function readGenerations(
-  client: GenerationClient,
-  watched: readonly string[],
+/** One command an entity, each answering with the values of its keys, in their order. */
+async function answered(
+  keys: readonly string[],
+  ask: (keys: string[]) => Promise<unknown>,
 ): Promise<Generations> {
   const read = await Promise.all(
-    byEntity(watched).map(async (keys) => {
-      const reply = await client.send('MGET', keys);
+    byEntity(keys).map(async (group) => {
+      const reply = await ask(group);
       const held: readonly unknown[] = Array.isArray(reply) ? reply : [];
-      return keys.map((key, i) => [key, typeof held[i] === 'string' ? held[i] : null] as const);
+      return group.map((key, i) => [key, typeof held[i] === 'string' ? held[i] : null] as const);
     }),
   );
   return new Map(read.flat());
 }
 
+export const readGenerations = (
+  client: GenerationClient,
+  watched: readonly string[],
+): Promise<Generations> => answered(watched, (keys) => client.send('MGET', keys));
+
 /**
- * What something about to be built is built under: each generation as it stands, begun where there
- * is none. Read again after that, since another fill or a bust may have begun it first.
+ * Begin each generation of an entity that has none, and answer with every one as it then stands: another
+ * fill, or a bust, may have begun it first. A command a key was 1,001 of them for a list of 1,000 rows.
  */
+export const REDIS_BEGIN_SCRIPT = `
+local held = {}
+for at, key in ipairs(KEYS) do
+  redis.call('SET', key, ARGV[1], 'PX', ARGV[2], 'NX')
+  held[at] = redis.call('GET', key)
+end
+return held
+`.trim();
+
+/** What something about to be built is built under: each generation as it stands, begun where there is none. */
 export async function openGenerations(
   client: GenerationClient,
   watched: readonly string[],
@@ -126,9 +142,11 @@ export async function openGenerations(
   const held = await readGenerations(client, watched);
   const missing = watched.filter((key) => held.get(key) === null);
   if (missing.length === 0) return held;
-  const begun = [crypto.randomUUID(), 'PX', String(GENERATION_LEASE_MS), 'NX'];
-  await Promise.all(missing.map((key) => client.send('SET', [key, ...begun])));
-  return new Map([...held, ...(await readGenerations(client, missing))]);
+  const stamp = [crypto.randomUUID(), String(GENERATION_LEASE_MS)];
+  const begun = await answered(missing, (keys) =>
+    client.send('EVAL', [REDIS_BEGIN_SCRIPT, String(keys.length), ...keys, ...stamp]),
+  );
+  return new Map([...held, ...begun]);
 }
 
 /** Before an entry of `ttlMs` is written: its generations outlive it. A lease here only grows. */

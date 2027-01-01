@@ -284,6 +284,15 @@ describe('a session the write never saw', () => {
     expect(await pinned.listSessions(ADA)).toEqual([]);
   });
 
+  test('goes with the next change, and is not counted as a session that one ended', async () => {
+    await change(pinned);
+    await unseen(0);
+    await unseen(null);
+    await opened(pinned);
+    expect((await change(pinned))?.sessionsRevoked).toBe(1);
+    expect(await rows()).toEqual([]);
+  });
+
   test('gives nobody a new one: no rotation, and no enrolment goes on from it', async () => {
     await change(pinned);
     const late = await unseen(0);

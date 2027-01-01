@@ -3,10 +3,14 @@
 // (`25006`), and nothing else makes a pool let such a connection go.
 
 import type { BunSqlDriver } from './bun-sql';
+import { closeRetiredPool } from './pool-retire';
 import { SQLSTATE, sqlState } from './sqlstate';
 
 /** A pool moves at most this often: until the address leads to the new primary, moving finds the old. */
 export const MOVE_OFF_EVERY_MS = 5_000;
+
+/** How often a pool that reads a standby dials once to see where its address leads by now. */
+export const ASK_ADDRESS_EVERY_MS = 30_000;
 
 /** On the connection that refused, once its transaction is over. */
 const PINNED = 'select pg_is_in_recovery() as standby';
@@ -44,20 +48,35 @@ export interface FailoverWatch<Owner> {
   ask(owner: Owner, on: Pick<BunSqlDriver, 'unsafe'>, held: 'pinned' | 'pooled'): Promise<void>;
   /** Whether `owner` reached a server that is no standby: no answer is `false`. Never rejects. */
   meetsPrimary(owner: Owner, on: Pick<BunSqlDriver, 'unsafe'>): Promise<boolean>;
+  /**
+   * Moves `owner`, which reads a standby, when its ADDRESS leads to a primary by now. Every open
+   * connection can have been dialled to the old node, and then none of them can say so: asked on one
+   * connection `dial` opens for it, at most once per `ASK_ADDRESS_EVERY_MS`. Never rejects.
+   */
+  askAddress(owner: Owner, dial: () => Pick<BunSqlDriver, 'unsafe' | 'close'>): Promise<void>;
 }
 
-/** `true` at most once per `MOVE_OFF_EVERY_MS`: what many callers a second may each ask for. */
-export function paced(now: () => number = () => performance.now()): () => boolean {
+/** `true` at most once per `everyMs`: what many callers a second may each ask for. */
+export function paced(
+  now: () => number = () => performance.now(),
+  everyMs = MOVE_OFF_EVERY_MS,
+): () => boolean {
   let last = Number.NEGATIVE_INFINITY;
   return () => {
-    if (now() - last < MOVE_OFF_EVERY_MS) return false;
+    if (now() - last < everyMs) return false;
     last = now();
     return true;
   };
 }
 
+function isStandby(answer: unknown): unknown {
+  const row: unknown = Array.isArray(answer) ? answer[0] : undefined;
+  return (row as { standby?: unknown } | undefined)?.standby;
+}
+
 export function failoverWatch<Owner>(options: FailoverWatchOptions<Owner>): FailoverWatch<Owner> {
   const now = options.now ?? (() => performance.now());
+  const mayDial = paced(now, ASK_ADDRESS_EVERY_MS);
   let movedAt = Number.NEGATIVE_INFINITY;
   let asking = false;
 
@@ -68,9 +87,7 @@ export function failoverWatch<Owner>(options: FailoverWatchOptions<Owner>): Fail
     text: string,
   ): Promise<unknown> {
     try {
-      const answer = await options.track(owner, text, on.unsafe(text, []));
-      const row: unknown = Array.isArray(answer) ? answer[0] : undefined;
-      return (row as { standby?: unknown } | undefined)?.standby;
+      return isStandby(await options.track(owner, text, on.unsafe(text, [])));
     } catch {
       return undefined;
     }
@@ -89,5 +106,15 @@ export function failoverWatch<Owner>(options: FailoverWatchOptions<Owner>): Fail
       options.moveOff(owner);
     },
     meetsPrimary: async (owner, on) => (await standbyAt(owner, on, PINNED)) === false,
+    async askAddress(owner, dial) {
+      if (!options.mayMove(owner) || !mayDial()) return;
+      const asked = dial();
+      // Not tracked as a statement of `owner`: one that never answers is no fault of its connections.
+      const answer = await asked.unsafe(PINNED, []).catch(() => undefined);
+      void closeRetiredPool(asked);
+      if (isStandby(answer) !== false || !options.mayMove(owner)) return;
+      movedAt = now();
+      options.moveOff(owner);
+    },
   };
 }

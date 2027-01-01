@@ -120,7 +120,9 @@ describe('unit · the audit stays non-gating, and its failure is what files the 
 test('unit · the tree audited is the branch after the wait, never the event`s commit', () => {
   const checkout = steps.find((step) => step.uses?.startsWith('actions/checkout@'));
   expect(steps.indexOf(checkout as Step)).toBeGreaterThan(0);
-  expect(checkout?.with?.['ref']).toBe(['$', '{{ github.ref }}'].join(''));
+  expect(checkout?.with?.['ref']).toBe(
+    ['$', '{{ steps.wait.outputs.sha || github.ref }}'].join(''),
+  );
 });
 
 describe('unit · the issue step provisions the label before its first gh issue call', () => {

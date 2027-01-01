@@ -301,6 +301,12 @@ interface Claim {
   readonly from?: DevLock;
 }
 
+/** Whether another process has the folder, and the same asked once more: free, it is this one's. */
+interface FolderHold {
+  readonly busy: boolean;
+  readonly ask: () => Promise<boolean>;
+}
+
 /** What a claim alone reads of the preflight: the port is asked for, and never probed. */
 export type ClaimInput = Omit<PreflightInput, 'picked' | 'portBound' | 'holder'>;
 
@@ -311,12 +317,18 @@ export type ClaimInput = Omit<PreflightInput, 'picked' | 'portBound' | 'holder'>
  * then reads as live and is refused; an unlink after an unguarded read deleted it, and two boots
  * shared one `.x/pgdata`.
  *
- * `busy`: another process has the folder, so nothing is claimed or cleared, and its lock is read for
- * the refusal alone. One of 33.4 has no presence: its lock is live by its process or its database.
+ * `presence.busy`: another process has the folder, so nothing is claimed or cleared, and its lock is
+ * read for the refusal alone. One that gives the folder back meanwhile, a boot that failed say, leaves
+ * it to this claim. One of 33.4 has no presence: its lock is live by its process or its database.
  */
-async function claimOrClearStale(input: ClaimInput, mine: DevLock, busy: boolean): Promise<Claim> {
+async function claimOrClearStale(
+  input: ClaimInput,
+  mine: DevLock,
+  presence: FolderHold,
+): Promise<Claim> {
   const path = lockPath(input.stateDir);
   const alive = input.alive ?? isProcessAlive;
+  let { busy } = presence;
   let clearedStale = false;
   let held: DevLock | null = null;
   for (let round = 0; round < CLAIM_ROUNDS; round += 1) {
@@ -340,6 +352,7 @@ async function claimOrClearStale(input: ClaimInput, mine: DevLock, busy: boolean
     if (busy) {
       // Taken an instant ago: its lock is on its way.
       await Bun.sleep(STEAL_BUSY_MS);
+      busy = await presence.ask();
       continue;
     }
     // Stale: a hard kill, a copied project's, or a file nothing here wrote. No bytes read (a
@@ -413,9 +426,14 @@ export async function claimDevLock(input: ClaimInput): Promise<Claim & { readonl
     await holdPresence(input.stateDir, 1);
     return { clearedStale: false, from: ahead, lock: mine };
   }
-  const presence = await holdPresence(input.stateDir);
+  let presence = await holdPresence(input.stateDir);
+  const ask = async (): Promise<boolean> => {
+    presence = await holdPresence(input.stateDir, 1);
+    return presence === 'busy';
+  };
   try {
-    return { ...(await claimOrClearStale(input, mine, presence === 'busy')), lock: mine };
+    const hold = { busy: presence === 'busy', ask };
+    return { ...(await claimOrClearStale(input, mine, hold)), lock: mine };
   } catch (error) {
     if (presence === 'taken') dropPresence(input.stateDir);
     throw error;

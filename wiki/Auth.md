@@ -76,6 +76,32 @@ one opened on a server whose own clock runs ahead. Take the instant from the dat
 them. A `passwordHash` change through `updatePrivileges` ends every other session of that user — all of
 them when no session of theirs is passed, as in a reset.
 
+### A request on its way with the cookie a grant just replaced
+
+A change of roles, permissions, scopes or org through `updatePrivileges` renews the caller's session: a new cookie,
+and the old one refused at once. A second tab or an island whose request left a moment earlier still carries the old
+one, and reads as signed out. `As of 2027-01`:
+
+```ts
+import { defineAuth, postgresAuthAdapter } from '@ultimat3/auth';
+
+defineAuth({ adapter: postgresAuthAdapter(), session: { rotationGraceMs: 10_000 } });
+```
+
+For those milliseconds, 60,000 at most, the old cookie opens the session that goes on. Left out or `0`, nothing changes.
+
+| | |
+|---|---|
+| what it can do | read and write as the person, with the new grants |
+| what it cannot | get a new cookie, renew the session again, keep it alive, or make a passkey, an API key, an OAuth consent or an authenticator: `X_FORBIDDEN`, and the browser's next request, with the new cookie, goes through |
+| never given | after a new password, an authenticator, recovery codes or a disable, also in the same patch; nor by a `rotateSession` you call yourself |
+| over at once | with any of those, and with every sign-out and revocation of the session, whichever server they reach |
+| needs | `postgresAuthAdapter()` or `memoryAuthAdapter()` as it comes; any other adapter is refused at `defineAuth` (`X_CONFIG_INVALID`) |
+
+The cost: whoever copied the old cookie has those seconds as well. What it does not fix: a double click on a form
+before the page's script runs. The browser throws away the first answer and the new cookie with it, so the person is
+signed out when the seconds are over. [Why it is built this way](https://github.com/developerz-ai/ultimate/blob/main/docs/history/auth.md#the-cookie-before-a-renewed-session-good-for-seconds-2027-01-rotationgracems).
+
 ### What a password reset ends, and what it leaves
 
 **A reset ends what the password opened** (`As of 2026-12`). Everything else is a credential of its own:
@@ -177,9 +203,11 @@ the delete — a throw on an end event fails the revocation and leaves the sessi
 both — and answers its release. With `postgresAuthAdapter()` and `memoryAuthAdapter()` a password change, a
 disable and an added authenticator end the sessions in their own write and say so right after it: a throw fails the
 first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
-that very moment is announced after the commit, as `ended`. In a transaction of yours a listener is told before
-the COMMIT, as ever: what it writes with `db()` is undone by a rollback, what it does elsewhere is not.
-A rotation announces after minting the new session and before
+that very moment is announced after the commit, as `ended`. In a transaction of yours all of these, and a
+rotation, are said once it has committed (`As of 2027-01`), in the order they were written, and a rollback says
+nothing: a listener that throws there cannot fail the call, and is told again instead. `revokeSession` and the other
+revocations still tell before they delete, inside a transaction as well.
+Elsewhere a rotation announces after minting the new session and before
 deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
 without session ids or credentials, and the rotation still succeeds, returning the replacement and
 deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push

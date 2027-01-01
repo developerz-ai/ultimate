@@ -21,6 +21,9 @@
 // this tree cannot see is a reader that has to be written down, and there is no allow-list on
 // purpose — move the statement behind a function the reader calls instead.
 //
+// WHAT WAITS. A statement whose last reader went in a minor was public all the same, and semver keeps it
+// until the major: its `export` in the entry carries `@deprecated`, which is where that major finds it.
+//
 //   bun run sql-export-readers  ·  bun run scripts/sql-export-readers.ts [--json]
 
 // Reused, never re-spelled: the comment mask every other guard reads, offsets kept.
@@ -50,6 +53,12 @@ const TABLE_NAME = /_TABLE$/;
 /** `x.test.ts`, `x.live.test.ts`, `x.contract.test.tsx` — every suite suffix the gate runs. */
 const TEST_FILE = /\.test\.tsx?$/;
 
+/** Whether the doc comment right above `index` says `@deprecated`. */
+const isDeprecated = (source: string, index: number): boolean => {
+  const above = source.slice(0, index).trimEnd();
+  return above.endsWith('*/') && above.slice(above.lastIndexOf('/**')).includes('@deprecated');
+};
+
 /** Source no reader lives in: dependencies and build output. */
 const NOT_SOURCE = /(?:^|\/)(?:node_modules|dist)\//;
 
@@ -72,6 +81,7 @@ export function sqlExportsOf(entry: EntryFile): readonly SqlExport[] {
   const found: SqlExport[] = [];
   const add = (name: string, index: number): void => {
     if (!SQL_NAME.test(name)) return;
+    if (isDeprecated(entry.file.source, index)) return;
     found.push({ pkg: entry.pkg, name, at: `${entry.file.path}:${String(lineOf(text, index))}` });
   };
   for (const match of text.matchAll(EXPORT_LIST)) {

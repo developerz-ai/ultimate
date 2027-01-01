@@ -390,7 +390,8 @@ export function postgresJobDriver(options: PostgresJobDriverOptions = {}): JobDr
 
     // One statement for the batch (`driver-pg-enqueue-many.ts`); `enqueue` for a row whose holder
     // settled between that statement and the read behind it.
-    enqueueMany: (requests) => pgEnqueueMany(exec, clock, requests, (one) => driver.enqueue(one)),
+    enqueueMany: (requests, along) =>
+      pgEnqueueMany(exec, clock, requests, (one) => driver.enqueue(one), along),
     holderIds: (requests) => pgHolderIds(exec(), requests),
 
     // Which statement, and its three kinds of answer row — `driver-pg-claim-sql.ts`.

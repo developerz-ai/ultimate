@@ -62,7 +62,7 @@ export async function saveTotpSecret(
         if ((await adapter.findUserById(userId)) !== null) throw currentCodeOwed('overtaken');
         throw authWriteFailed('replaceSecondFactor', 'x_users');
       }
-      return await tellEnded(userId, null);
+      return await tellEnded(adapter, userId, null);
     }
   }
   await store(auth, userId, { mfaSecret });

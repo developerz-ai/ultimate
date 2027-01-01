@@ -150,7 +150,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   let framed: PreparedReads | undefined;
   /** The pools `grow` replaced, until each is closed: `true` when its work finished first. */
   const replaced = new Set<Promise<boolean>>();
-  const listeners = poolListeners(() => connect().pool, options.schedule, run);
+  const listeners = poolListeners(() => connect().pool, options.schedule, run, replacePool);
   // Every statement past it is rejected and its pool retired: pooled, or on a pin against the bound
   // in force on that connection (`pool-pins.ts`). `0` (`migrate`, `replicator`): none.
   // Behind a pooler the server's bound starts only once a backend is assigned.
@@ -219,7 +219,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
 
   /**
    * A framed read met a standby, which refuses no read. They follow this pool where IT meets a
-   * primary: an app that reads a standby on purpose has none to meet, and dials nothing again.
+   * primary, else both follow the address: an app that reads a standby on purpose has none to meet.
    * `leave` is of the connections that met the standby, so an answer that comes late moves no other.
    */
   async function readsOnStandby(leave: () => boolean): Promise<void> {
@@ -227,7 +227,9 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     const live = await takeSlot(connect, profile.acquireTimeoutMs, undefined);
     const moved = await failover.meetsPrimary(live, live.pool);
     freeSlot(live);
-    if (moved && leave()) logger.warn('db.prepared_reads_moved', { role });
+    if (!moved)
+      return failover.askAddress(live, () => open(bunSqlPoolOptions({ ...profile, max: 1 })));
+    if (leave()) logger.warn('db.prepared_reads_moved', { role });
   }
 
   /** Gives a pooled statement's slot back, after the question its refusal raised if it raised one. */

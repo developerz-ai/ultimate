@@ -42,6 +42,7 @@ export type { AgentBudgetFact, AgentFact } from './agent-facts';
 export { describeAgents, resetAgents } from './agent-facts';
 export type { AgentJobOptions } from './agent-job';
 export { agentJob } from './agent-job';
+export { AgentChunk } from './agent-stream';
 export type { AgentSystem } from './agent-system';
 export type { AgentRunUsage } from './agent-usage';
 export {

@@ -248,10 +248,11 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 
 ## Large objects — `streamRange(key, [first, last])` and `putStream(key, stream, { maxBytes })`
 
-`streamRange` reads no byte before `first`: s3 and local through `slice(...).stream()`, memory from
-its copy. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
-past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for exactly that
-window: an endpoint that ignores `Range` sends the whole object, and is `X_STORAGE_READ_FAILED`. `stream(key, { etag })` and
+`streamRange` reads no byte before `first`: local through `slice(...).stream()`, memory from its
+copy, s3 by one signed GET and no HEAD. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
+past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for that window, or for
+as much of it as the object has by the size in `Content-Range`: an endpoint that ignores `Range` sends the whole object, and is
+`X_STORAGE_READ_FAILED` unless the whole was asked. So is a 206 to a read that named no range, and a body that breaks off mid-read. `stream(key, { etag })` and
 `streamRange(key, range, { etag })` serve that revision only — another is `X_STORAGE_OBJECT_CHANGED`
 (409): s3 sends `If-Match`, local checks the file it opened against the etag at the call and again at the first read, memory compares. `/_storage`
 pins every read to the etag its headers came from. `putStream` takes `contentType`, `cacheControl`,

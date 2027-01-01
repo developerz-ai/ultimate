@@ -1149,9 +1149,17 @@ made it — a key already queued collapses as always, and nothing queued is ever
   instead. `app.config.ts`'s `realtime.transport`/`urlEnv` (22.0.0–30.x) are gone. It returns
   `{ transport, mode, detail, bucket, presenceTtlMs, connect }`.
   `presenceTtlMs` supplies the registry TTL and a creation floor for a new presence bucket. Each
-  NATS presence write or live refresh checks the stream's current `max_age` before writing. An
+  NATS presence write or live refresh is held to the stream's current `max_age` before it goes out. An
   oversized TTL is refused with `X_TRANSPORT_PROTOCOL`; no existing stream is resized.
-  Pause and drain every writer before changing stream age, then resume writers after the edit.
+  The stream is asked once a second, not once a write (since 33.6: at 1,000 writes a second that halved
+  what nats-server spent on them), so a lowered `max_age` is obeyed within a second of the edit. A
+  raised one counts at once: no write is refused without asking again. A read of a channel position still
+  asks each time.
+  The in-process bus keeps a key for as long as it is told, so it takes what NATS refuses. By the same
+  rule it says so, once: `fake.realtime.ttl` in the log in development, a `test warning:` line under
+  `bun test`. The limit there is that of a bucket this boot would make, `presenceTtlMs` and at least 60 s;
+  `new InProcessTransport({ presenceTtlMs })` for one you build yourself.
+  Pause and drain every writer before changing stream age, then resume writers a second after the edit.
   Metadata checks and publishes are not atomic, so concurrent age edits are unsupported.
   Channel positions use `NATS_RETAINED_KV_BUCKET` (direct option `retainedBucket`), defaulting to
   `<NATS_KV_BUCKET>_retained`. Every role reading or advancing positions must agree on the same

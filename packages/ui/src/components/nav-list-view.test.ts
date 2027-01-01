@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { currentOf } from './nav-list-view';
+import { currentIn, currentOf } from './nav-list-view';
 
 const items = [{ href: '/' }, { href: '/runs' }, { href: '/runs/new' }, { href: '/settings' }];
 
@@ -20,5 +20,27 @@ describe('currentOf', () => {
 
   test('two equal hrefs: the first wins, never both', () => {
     expect(currentOf([{ href: '/a' }, { href: '/a' }], '/a/b')).toBe(0);
+  });
+});
+
+describe('currentIn', () => {
+  test('follows the page, and works it out once for all the links that ask', () => {
+    let page = '/runs/7';
+    let read = 0;
+    const counted = items.map(({ href }) => ({
+      get href() {
+        read += 1;
+        return href;
+      },
+    }));
+    const current = currentIn(counted, () => page);
+    expect(items.map(() => current())).toEqual([1, 1, 1, 1]);
+    const once = read;
+    expect(once).toBeGreaterThan(0);
+    page = '/settings';
+    expect(items.map(() => current())).toEqual([3, 3, 3, 3]);
+    expect(read).toBe(2 * once);
+    page = '/';
+    expect(current()).toBe(0);
   });
 });

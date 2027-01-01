@@ -35,3 +35,23 @@ export function currentOf(
   });
   return best;
 }
+
+/**
+ * `currentOf` for a list that stays drawn while the page changes: each link asks it where its own mark is
+ * written, so a new `href()` moves the mark and redraws nothing. Worked out once per page, not per link.
+ */
+export function currentIn(
+  items: readonly { readonly href: string }[],
+  href: () => string,
+): () => number {
+  let asked: string | undefined;
+  let found = -1;
+  return () => {
+    const page = href();
+    if (page !== asked) {
+      asked = page;
+      found = currentOf(items, page);
+    }
+    return found;
+  };
+}

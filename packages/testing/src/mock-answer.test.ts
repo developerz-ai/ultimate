@@ -87,6 +87,15 @@ for (const [dial, open] of DIALS) {
       expect((await failureOf(fetch(request))).name).toBe('TimeoutError');
     });
 
+    test('a signal init leaves undefined is the Request’s own, and null is none', async () => {
+      const url = `${open()}/now`;
+      const reason = new Error('the visitor left');
+      const request = () => new Request(url, { signal: AbortSignal.abort(reason) });
+      const none = { signal: undefined } as unknown as RequestInit;
+      expect(await failureOf(fetch(request(), none))).toBe(reason);
+      expect((await fetch(request(), { signal: null })).status).toBe(200);
+    });
+
     test('an abort after the answer changes nothing about it', async () => {
       const stop = new AbortController();
       const answer = await fetch(`${open()}/now`, { signal: stop.signal });

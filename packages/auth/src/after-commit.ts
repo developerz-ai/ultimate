@@ -6,6 +6,7 @@
 import { asyncContext, isUltimateError, logger, retry, runToCompletion } from '@ultimat3/core';
 import { currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser, SessionStore, UserPatch } from './adapter';
+import { oursAsItCame } from './our-adapters';
 import { announceSessionEvent, endSession, endUserSessions } from './session-events';
 
 /** A look that fails is a session nobody ended: a store away for a moment is asked again. */
@@ -146,41 +147,36 @@ export function sweepAfterCommit(
   });
 }
 
-/** What the one write does in the place of: with any of them replaced it would go past whoever replaced it. */
-const STOOD_IN_FOR = [
-  'updateUser',
-  'createSession',
-  'getSession',
-  'getSessionWithUser',
-  'listSessions',
-  'deleteSession',
-  'deleteOtherSessions',
-  'deleteSessionsForUser',
-] as const satisfies readonly (keyof AuthAdapter)[];
+/**
+ * Whether what `store` writes now is an open transaction's, which may still take it back. Asked of the client it
+ * sends on and never of the scope: an adapter pinned to another pool writes for good inside anybody's.
+ */
+export function heldByTransaction(store: object): boolean {
+  const client = oursAsItCame(store)?.sendsOn?.();
+  return client !== undefined && isTransaction(client) && currentTx() !== undefined;
+}
 
-type OneWrite = (
-  userId: string,
-  patch: UserPatch,
-  keepSessionId: string | null,
-) => Promise<{ readonly user: AuthUser; readonly sessionsRevoked: number } | null>;
-
-const ONE_WRITE = new WeakMap<object, { readonly write: OneWrite; readonly own: AuthAdapter }>();
-
-/** `adapter` can write a patch and end the sessions before it at once, while its members are `own`'s. */
-export const endsInOneWrite = (adapter: AuthAdapter, own: AuthAdapter, write: OneWrite): void =>
-  void ONE_WRITE.set(adapter, { own, write });
-
-/** Whoever keeps sessions elsewhere replaces these, or nothing would end there. One that only watches `createSession` does not. */
-const ENDS_SESSIONS = ['deleteSession', 'deleteOtherSessions', 'deleteSessionsForUser'] as const;
+/** What the COMMIT being answered right now made true, in the order it was written. */
+let telling: (() => Promise<void>)[] | undefined;
 
 /**
- * Which of them a subclass of ours replaces while `replaceSecondFactor` is still ours: that one ends the sessions
- * it knows of, and there it knows of none.
+ * `tell`, of a write this transaction holds, once it is committed: one after the other, each told again while it
+ * fails, and never after a rollback. A listener told before that took the push devices off sessions that went on,
+ * or moved them to one that never was. It cannot fail the write any more, as it cannot where there is no transaction.
  */
-export function sessionsElsewhere(adapter: AuthAdapter): readonly string[] {
-  const own = ONE_WRITE.get(adapter)?.own;
-  if (own === undefined || adapter.replaceSecondFactor !== own.replaceSecondFactor) return [];
-  return ENDS_SESSIONS.filter((member) => adapter[member] !== own[member]);
+export function tellOnceCommitted(userId: string, tell: () => Promise<void>): void {
+  currentTx()?.onCommit(() => {
+    if (telling === undefined) {
+      const mine: (() => Promise<void>)[] = [];
+      telling = mine;
+      // The effects of one COMMIT run in one go: by the next turn every one of them is in the list.
+      queueMicrotask(async () => {
+        telling = undefined;
+        for (const one of mine) await one();
+      });
+    }
+    telling.push(() => insisted(userId, tell));
+  });
 }
 
 /**
@@ -195,12 +191,15 @@ export async function writeEndingSessions(
   patch: UserPatch,
   keepSessionId: string | null,
 ): Promise<{ user: AuthUser; sessionsRevoked: number; swept: boolean } | null> {
-  const one = ONE_WRITE.get(adapter);
-  if (one !== undefined && STOOD_IN_FOR.every((member) => adapter[member] === one.own[member])) {
-    const ended = await one.write(userId, patch, keepSessionId);
+  const one = oursAsItCame(adapter);
+  if (one !== undefined) {
+    const held = heldByTransaction(adapter);
+    const ended = await one.endSessions(userId, patch, keepSessionId);
     if (ended === null) return null;
     standsAfter(userId, keepSessionId);
-    await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
+    const tell = () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
+    if (held) tellOnceCommitted(userId, tell);
+    else await tell();
     return { ...ended, swept: false };
   }
   const user = await adapter.updateUser(userId, patch);
@@ -212,8 +211,30 @@ export async function writeEndingSessions(
 }
 
 /**
- * Says that every session of the user but `keepSessionId` is over, of an enrolment that ended them itself. A
- * listener that fails is told again, and cannot fail it: whoever enrolled still has to be shown their codes.
+ * Says that every session of the user but `keepSessionId` is over, of an enrolment that ended them itself, now or
+ * once it is committed. A listener that fails is told again, and cannot fail it: whoever enrolled still has to be
+ * shown their codes.
  */
-export const tellEnded = (userId: string, keepSessionId: string | null): Promise<void> =>
-  insisted(userId, () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId }));
+export async function tellEnded(
+  adapter: AuthAdapter,
+  userId: string,
+  keepSessionId: string | null,
+): Promise<void> {
+  const tell = () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
+  if (heldByTransaction(adapter)) tellOnceCommitted(userId, tell);
+  else await insisted(userId, tell);
+}
+
+/** One sign-in under a new id: what hung off `from` (a push device) belongs to `to`. */
+export interface Rotated {
+  readonly userId: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Says so, now or once it is committed. Never fails what was written: a listener that does is a line. */
+export async function tellRotated(store: object, event: Rotated): Promise<void> {
+  const tell = () => announceSessionEvent({ kind: 'rotated', ...event });
+  if (heldByTransaction(store)) tellOnceCommitted(event.userId, tell);
+  else await tell();
+}

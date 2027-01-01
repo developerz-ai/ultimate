@@ -14,6 +14,8 @@ export interface TypedWord {
   at(event: TypedKey): string;
   /** The word with this event's character on it. */
   add(event: TypedKey): string;
+  /** The reader went on by another key or the pointer: what comes next begins a word of its own. */
+  end(): void;
 }
 
 export function typedWord(): TypedWord {
@@ -29,6 +31,9 @@ export function typedWord(): TypedWord {
       typed = at(event) + event.key;
       last = event.timeStamp;
       return typed;
+    },
+    end() {
+      typed = '';
     },
   };
 }

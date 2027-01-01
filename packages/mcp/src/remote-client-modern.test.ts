@@ -167,6 +167,44 @@ describe('x-mcp-header', () => {
     expect(calls.map((headers) => headers.get('mcp-param-region'))).toEqual(['us', null, 'us']);
   });
 
+  // Two lists are out at once when the server announces a change while the first is under way.
+  test('a list that ends after a newer one does not put the old marks back', async () => {
+    const marked = (header: string) => ({
+      name: 'execute_sql',
+      inputSchema: {
+        type: 'object',
+        properties: { region: { type: 'string', 'x-mcp-header': header } },
+      },
+    });
+    const old = Promise.withResolvers<void>();
+    const calls: Headers[] = [];
+    let lists = 0;
+    const client = mcpClient({
+      name: 'peer',
+      url: 'http://remote.test/mcp',
+      dial: 'named',
+      fetch: async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Body;
+        const answer = (result: object) => Response.json({ jsonrpc: '2.0', id: body.id, result });
+        if (body.method !== 'tools/list') {
+          calls.push(new Headers(init.headers));
+          return answer({ content: [] });
+        }
+        lists += 1;
+        if (lists > 1) return answer({ tools: [marked('Zone')] });
+        await old.promise;
+        return answer({ tools: [marked('Region')] });
+      },
+    });
+    const first = client.listTools();
+    await client.listTools();
+    old.resolve();
+    await first;
+    await client.callTool('execute_sql', { region: 'us' });
+    expect(calls[0]?.get('mcp-param-zone')).toBe('us');
+    expect(calls[0]?.get('mcp-param-region')).toBeNull();
+  });
+
   test('a value that writes itself is mirrored as it is written', async () => {
     const at = { toJSON: () => 'us-west1' };
     const { client, calls } = modernOnly([REGION_TOOL], region);

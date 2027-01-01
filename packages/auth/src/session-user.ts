@@ -6,7 +6,14 @@
 import { withPrimaryReads } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser, SessionWithUser } from './adapter';
 import { sessionUnknown } from './errors';
-import { admitSession, parseSessionToken, type SessionRuntime, verifySession } from './session';
+import {
+  admitHeir,
+  admitSession,
+  parseSessionToken,
+  type SessionRuntime,
+  verifySession,
+} from './session';
+import { heirOf } from './session-grace';
 
 export interface VerifiedSession {
   readonly session: AuthSession;
@@ -44,6 +51,11 @@ export async function verifySessionWithUser(
   const parsed = parseSessionToken(token);
   if (parsed === null) throw sessionUnknown();
   const joined = await withPrimaryReads(() => join(parsed.id));
+  const heir = joined === null ? await heirOf(runtime, parsed) : null;
+  if (heir !== null) {
+    const next = await withPrimaryReads(() => join(heir));
+    return { session: admitHeir(runtime, next?.session ?? null), user: next?.user ?? null };
+  }
   const session = await admitSession(runtime, parsed.secret, joined?.session ?? null);
   return { session, user: joined?.user ?? null };
 }

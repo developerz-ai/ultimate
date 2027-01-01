@@ -196,8 +196,11 @@ to `defineConfig` and leave both other windows unset.
 An impersonated call uses the original actor's kind, not the impersonated identity. The opt-in
 retention target deletes only rows strictly older than the applicable window in `x_admin_audit`
 on the boot database, through hourly `x.purge` or the fallback sweep when workers or schedulers
-are absent. Enabling retention builds its class-and-age index before installing the target;
-an upgrade without retention does not build it.
+are absent. Enabling retention builds its class-and-age index; an upgrade without retention does not build it.
+Under 8 MB, some 50,000 rows, the boot builds it in a moment. A larger trail's is built after the boot and beside its
+writes (`create index concurrently`, `As of 2027-01`): nothing waits for it, no row is deleted until it is there, and a
+build that was cut off is dropped and made again at the next boot. The log says `admin audit retention index building`
+and `built`.
 Custom logs writing to that same table are swept too. `x_audit`, other databases, memory logs,
 custom stores that do not write to `x_admin_audit` on the boot database, and sink copies are untouched.
 

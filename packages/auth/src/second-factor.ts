@@ -66,6 +66,9 @@ export async function proveSecondFactor(
     }
   };
 
+  const usedAlready = (step: number): Promise<boolean> =>
+    spend(async () => (await auth.totpReplay.isUsed?.(user.id, step)) === true);
+
   const now = auth.clock.now();
   const newSpent = async (): Promise<boolean> => {
     if (newStep === undefined) return false;
@@ -79,6 +82,11 @@ export async function proveSecondFactor(
     // Only a code that verified claims its step, so a wrong guess never writes.
     if (!verdict.ok || verdict.step === null) return 'rejected';
     const { step: shown } = verdict;
+    // Two codes of two windows, and the new phone's is spent: said before the current one is spent for nothing.
+    if (newStep !== undefined && newStep !== shown && (await usedAlready(newStep))) {
+      await attempt.release();
+      return 'spent';
+    }
     if (!(await spend(() => auth.totpReplay.claim(user.id, shown, now)))) return 'rejected';
     // A step is spent once per person, whichever phone showed it: two codes of one window are one claim.
     spent = shown !== newStep && (await newSpent());

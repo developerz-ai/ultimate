@@ -1,190 +1,266 @@
-// How a secret value may be WRITTEN. One rule and no list of whole spellings: the text and the value
-// are both read as an address, HTML and JSON would read them, a character at a time and up to
-// `MOST_READINGS` times, and compared after each. Which of its characters a writer escaped, and how it
-// padded a number, is then no question. Base64 is the one other way a value is looked for.
+// How one character may be WRITTEN, and so how a secret may stand in a text. Every character is asked
+// on its own, so which of them a writer escaped is no question. `secret-search.ts` asks.
+//
+// Itself · `+` for a space · a byte, `%C3` or `\xC3`, of UTF-8 or of the one-byte pages before it ·
+// `%u00E9` · `\u00e9`, `\u{e9}`, `\n`, `\"`, `\'` · `&amp;`, `&eacute`, `&#233;`, `&#xe9;`, and each of
+// these written so again, three deep.
 
-/** One text to look for, and the characters beside it that carry some of its bits. */
-export interface Needle {
+import { namedReference } from './html-references';
+
+/** What stands at a place of a text, and where the text goes on behind it. */
+export interface Said {
+  /** Empty only when `cut`. */
   readonly text: string;
-  readonly before: number;
-  readonly after: number;
-}
-
-export interface Stretch {
-  readonly from: number;
   readonly to: number;
+  /** The text ends inside what begins here, or may: it may have been another character. */
+  readonly cut?: boolean | undefined;
 }
 
-/** Escaped twice, by an address in an address or JSON in HTML, and one escape of the value's own. */
-const MOST_READINGS = 3;
-/** A `%` escape is one character's and no byte more: a stray one behind it hid the whole. */
-const ESCAPE =
-  /%[cd][\da-f]%[89ab][\da-f]|%e[\da-f](?:%[89ab][\da-f]){2}|%f[0-7](?:%[89ab][\da-f]){3}|%[0-7][\da-f]|\+|&(?:#\d+|#x[\da-f]+|amp|lt|gt|quot|apos|nbsp);|\\(?:u[\da-f]{4}|["\\/bfnrt])/gi;
-/** What is left of an escape that the text was cut in, a character of several bytes included. */
-const CUT_ESCAPE = /(?:(?:%[\da-f]{0,2}){1,4}|&[#\w]*|\\{1,3}(?:u[\da-f]{0,3})?)$/i;
-const NAMED: ReadonlyMap<string, string> = new Map([
-  ['+', ' '],
-  ['&amp;', '&'],
-  ['&lt;', '<'],
-  ['&gt;', '>'],
-  ['&quot;', '"'],
-  ['&apos;', "'"],
-  ['&nbsp;', '\u00a0'],
-  ['\\b', '\b'],
-  ['\\f', '\f'],
-  ['\\n', '\n'],
-  ['\\r', '\r'],
-  ['\\t', '\t'],
-]);
-
-/** The character an escape stands for, or the escape itself when it stands for none. */
-function meaningOf(said: string): string {
-  const named = NAMED.get(said.toLowerCase());
-  if (named !== undefined) return named;
-  if (said.startsWith('%')) {
-    try {
-      return decodeURIComponent(said);
-    } catch {
-      return said;
-    }
-  }
-  if (said.startsWith('&')) {
-    const code = Number(`0${said.slice(2, -1)}`);
-    return code <= 0x10_ffff ? String.fromCodePoint(code) : said;
-  }
-  return said.length === 6
-    ? String.fromCharCode(Number.parseInt(said.slice(2), 16))
-    : said.slice(1);
-}
-
-interface Reading {
+/** A text after none, one or more readings, asked a character at a time. */
+interface Layer {
+  /** As it came, without one reading: what holds no escape reads the same in every layer. */
   readonly text: string;
-  /** Where a place in `text` is in the text that was read first. */
-  readonly was: (at: number) => number;
+  readonly at: (place: number) => Said;
 }
 
-/** `text` with each of its escapes read once, or nothing when it has none. */
-function readOnce({ text, was }: Reading): Reading | undefined {
-  /** Each escape: where its character is now, how long that is, and where the escape was. */
-  const read: { readonly at: number; readonly end: number; from: number; to: number }[] = [];
-  let shorter = 0;
-  const next = text.replace(ESCAPE, (said: string, from: number) => {
-    const meaning = meaningOf(said);
-    const at = from - shorter;
-    const to = from + said.length;
-    read.push({ at, end: at + meaning.length, from, to });
-    shorter += said.length - meaning.length;
-    return meaning;
-  });
-  if (next === text) return undefined;
+/** What a character's code is asked. At the end of the text it is `NaN`, which is of no kind. */
+type Kind = (code: number) => boolean;
+
+const is = (char: string): Kind => {
+  const wanted = char.charCodeAt(0);
+  return (code) => code === wanted;
+};
+const [PERCENT, AMPERSAND, BACKSLASH, PLUS] = [37, 38, 92, 43];
+const opens: Kind = (code) =>
+  code === PERCENT || code === AMPERSAND || code === BACKSLASH || code === PLUS;
+const isDigit: Kind = (code) => code >= 48 && code <= 57;
+const isHex: Kind = (code) => isDigit(code) || ((code | 32) >= 97 && (code | 32) <= 102);
+const isWord: Kind = (code) => isDigit(code) || ((code | 32) >= 97 && (code | 32) <= 122);
+const isX: Kind = (code) => (code | 32) === 120;
+const [isHash, isSemicolon, isU, isOpenBrace, isCloseBrace] = [
+  is('#'),
+  is(';'),
+  is('u'),
+  is('{'),
+  is('}'),
+];
+const TWO_HEX = [isHex, isHex];
+const FOUR_HEX = [isHex, isHex, isHex, isHex];
+/** One byte as an address writes it, and as a script does. */
+const IN_ADDRESS = [is('%'), ...TWO_HEX];
+const IN_SCRIPT = [is('\\'), is('x'), ...TWO_HEX];
+const CONTROLS: ReadonlyMap<string, string> = new Map([
+  ['b', '\b'],
+  ['f', '\f'],
+  ['n', '\n'],
+  ['r', '\r'],
+  ['t', '\t'],
+]);
+/** `CounterClockwiseContourIntegral`. */
+const LONGEST_NAME = 31;
+const WINDOWS_1252 = new TextDecoder('windows-1252');
+const windows1252 = (byte: number): string => WINDOWS_1252.decode(Uint8Array.of(byte));
+
+/** The character at `at`, if it is of `kind`. Empty, and `cut`, where the text ends before it is one. */
+function one(layer: Layer, at: number, kind: Kind): Said | undefined {
+  const { text } = layer;
+  if (at < text.length && !opens(text.charCodeAt(at))) {
+    return kind(text.charCodeAt(at)) ? { text: text.charAt(at), to: at + 1 } : undefined;
+  }
+  const said = layer.at(at);
+  if (said.text.length === 1 && kind(said.text.charCodeAt(0))) return said;
+  return said.cut === true ? { text: '', to: text.length, cut: true } : undefined;
+}
+
+/** As many of `kind` as stand there, `most` of them at the most. */
+function many(layer: Layer, from: number, kind: Kind, most = Number.POSITIVE_INFINITY): Said {
+  const { text } = layer;
+  let run = '';
+  let to = from;
+  for (;;) {
+    const start = to;
+    while (run.length + to - start < most && kind(text.charCodeAt(to))) to += 1;
+    run += text.slice(start, to);
+    if (run.length >= most) return { text: run, to };
+    const said = one(layer, to, kind);
+    if (said === undefined) return { text: run, to };
+    if (said.text === '') return { text: run, to, cut: true };
+    run += said.text;
+    to = said.to;
+  }
+}
+
+/** One character of each of `kinds`, or nothing. */
+function each(layer: Layer, at: number, kinds: readonly Kind[]): Said | undefined {
+  let run = '';
+  let to = at;
+  for (const kind of kinds) {
+    const said = one(layer, to, kind);
+    if (said === undefined || said.text === '') return said;
+    run += said.text;
+    to = said.to;
+  }
+  return { text: run, to };
+}
+
+const byteOf = ({ text }: Said): number => Number.parseInt(text.slice(-2), 16);
+
+/**
+ * The character whose bytes begin with `first`, and that one byte as a page of before UTF-8 means
+ * it. A byte behind it that is none of this character's is left alone: it hid the whole.
+ */
+function inBytes(layer: Layer, first: Said | undefined, kinds: readonly Kind[]): readonly Said[] {
+  if (first === undefined) return [];
+  if (first.text === '') return [first];
+  const lead = byteOf(first);
+  if (lead < 0x80) return [{ text: String.fromCharCode(lead), to: first.to }];
+  const older = { text: windows1252(lead), to: first.to };
+  const behind = lead < 0xc2 || lead > 0xf4 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+  let point = lead & (0x3f >> behind);
+  let to = first.to;
+  for (let read = 0; read < behind; read += 1) {
+    const next = each(layer, to, kinds);
+    if (next?.text === '') return [next, older];
+    if (next === undefined || byteOf(next) >> 6 !== 0b10) return [older];
+    point = (point << 6) | (byteOf(next) & 0x3f);
+    to = next.to;
+  }
+  if (behind === 0 || point > 0x10_ffff) return [older];
+  return [{ text: String.fromCodePoint(point), to }, older];
+}
+
+/** One UTF-16 unit in four hex digits. */
+const inUnit = (layer: Layer, at: number): readonly Said[] => {
+  const digits = each(layer, at, FOUR_HEX);
+  if (digits === undefined || digits.text === '') return digits === undefined ? [] : [digits];
+  return [{ text: String.fromCharCode(Number.parseInt(digits.text, 16)), to: digits.to }];
+};
+
+/** `&#233;` and `&#xe9;` behind the `#`, the `;` there or not. */
+function numbered(layer: Layer, at: number): readonly Said[] {
+  const mark = one(layer, at, isX);
+  const isSixteen = mark !== undefined && mark.text !== '';
+  const digits = many(layer, isSixteen ? mark.to : at, isSixteen ? isHex : isDigit);
+  const point = Number.parseInt(digits.text, isSixteen ? 16 : 10);
+  if (!(point > 0 && point <= 0x10_ffff)) {
+    return digits.cut === true ? [{ text: '', to: digits.to, cut: true }] : [];
+  }
+  const end = one(layer, digits.to, isSemicolon);
+  // A surrogate is no character to HTML, and half of one to the script that wrote it.
+  const text = point >= 0x80 && point <= 0x9f ? windows1252(point) : String.fromCodePoint(point);
+  return [{ text, to: end?.to ?? digits.to, cut: digits.cut }];
+}
+
+/** What is behind a `&`: HTML takes some names with no `;` as well. */
+function inHtml(layer: Layer, at: number): readonly Said[] {
+  const sign = one(layer, at, isHash);
+  if (sign !== undefined) return sign.text === '' ? [sign] : numbered(layer, sign.to);
+  const name = many(layer, at, isWord, LONGEST_NAME + 1);
+  const end = one(layer, name.to, isSemicolon);
+  const known = namedReference(name.text, end !== undefined && end.text !== '');
+  if (known === undefined) return name.cut === true ? [{ text: '', to: name.to, cut: true }] : [];
+  const whole = end !== undefined && known.took > name.text.length;
+  const { to } = whole ? end : many(layer, at, isWord, known.took);
+  return [{ text: known.text, to, cut: name.cut }];
+}
+
+/** What is behind a `\`, as JSON and JavaScript read it. */
+function inScript(layer: Layer, at: number): readonly Said[] {
+  const kind = layer.at(at);
+  const control = CONTROLS.get(kind.text);
+  if (control !== undefined) return [{ text: control, to: kind.to }];
+  if (kind.text === 'x') return inBytes(layer, each(layer, kind.to, TWO_HEX), IN_SCRIPT);
+  // A letter or a digit there makes it one of these or none. Anything else is itself.
+  if (kind.text !== 'u') return isWord(kind.text.charCodeAt(0)) ? [] : [kind];
+  const brace = one(layer, kind.to, isOpenBrace);
+  if (brace === undefined || brace.text === '') return inUnit(layer, kind.to);
+  const digits = many(layer, brace.to, isHex);
+  const end = one(layer, digits.to, isCloseBrace);
+  if (end === undefined || end.text === '') return end === undefined ? [] : [end];
+  const point = Number.parseInt(digits.text, 16);
+  return point <= 0x10_ffff ? [{ text: String.fromCodePoint(point), to: end.to }] : [];
+}
+
+/** What the escape that `said` may begin stands for, the likeliest first. None: it begins none. */
+function meaningsOf(layer: Layer, { text, to }: Said): readonly Said[] {
+  const code = text.charCodeAt(0);
+  if (code === PLUS) return [{ text: ' ', to }];
+  if (code === AMPERSAND) return inHtml(layer, to);
+  if (code === BACKSLASH) return inScript(layer, to);
+  if (code !== PERCENT) return [];
+  const mark = one(layer, to, isU);
+  if (mark !== undefined && mark.text !== '') return inUnit(layer, mark.to);
+  return inBytes(layer, each(layer, to, TWO_HEX), IN_ADDRESS);
+}
+
+const asItIs = (text: string): Layer => ({
+  text,
+  at: (place) =>
+    place < text.length
+      ? { text: text.charAt(place), to: place + 1 }
+      : { text: '', to: text.length, cut: true },
+});
+
+/** What stands there once `meanings` is read. Cut short it may be no escape, and then is `said`. */
+const read = (said: Said, [meaning]: readonly Said[]): Said =>
+  meaning === undefined ? said : meaning.text === '' ? { ...said, cut: true } : meaning;
+
+const readOver = (layer: Layer): Layer => {
+  // The same place is asked for a `#`, then for a letter, then for a `;`.
+  let asked = -1;
+  let answer: Said = { text: '', to: 0 };
   return {
-    text: next,
-    was(at): number {
-      let [low, high] = [0, read.length];
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if ((read[middle]?.at ?? 0) <= at) low = middle + 1;
-        else high = middle;
-      }
-      const last = read[low - 1];
-      if (last === undefined) return was(at);
-      return was(at < last.end ? last.from : last.to + at - last.end);
+    text: layer.text,
+    at(place) {
+      if (place === asked) return answer;
+      const said = layer.at(place);
+      answer = opens(said.text.charCodeAt(0)) ? read(said, meaningsOf(layer, said)) : said;
+      asked = place;
+      return answer;
     },
+  };
+};
+
+/** Whether an escape may begin there. A `%` begins one only before what an address puts behind it. */
+export function opensAt(text: string, at: number): boolean {
+  const code = text.charCodeAt(at);
+  if (code !== PERCENT) return opens(code);
+  const next = text.charCodeAt(at + 1);
+  return at + 1 === text.length || isHex(next) || isU(next);
+}
+
+/**
+ * Every character that what begins at a place of `text` may stand for, but the one it is as it
+ * stands. Read up to three times: an address in an address or JSON in HTML is escaped twice, and one
+ * escape may be the value's own.
+ */
+export function spellingsIn(text: string): (at: number) => readonly Said[] {
+  const plain = asItIs(text);
+  const once = readOver(plain);
+  const layers = [plain, once, readOver(once)];
+  return (at) => {
+    const found: Said[] = [];
+    let said = plain.at(at);
+    for (const layer of layers) {
+      if (!opens(said.text.charCodeAt(0))) break;
+      const meanings = meaningsOf(layer, said);
+      found.push(...meanings);
+      // No escape, and nothing behind it that another reading would turn into the rest of one.
+      if (meanings.length === 0 && !opens(text.charCodeAt(said.to))) break;
+      said = read(said, meanings);
+    }
+    return found;
   };
 }
 
-function readFrom(text: string): readonly Reading[] {
-  const all: Reading[] = [];
-  let next: Reading | undefined = { text, was: (at) => at };
-  while (next !== undefined && all.length <= MOST_READINGS) {
-    all.push(next);
-    next = readOnce(next);
+/** `text` with each of its escapes read once. A `+` stays one: alone it is no sign of an address. */
+export function readOnce(text: string): string {
+  const layer = readOver(asItIs(text));
+  let all = '';
+  for (let at = 0; at < text.length; ) {
+    const said = text.charCodeAt(at) === PLUS ? { text: '+', to: at + 1 } : layer.at(at);
+    all += said.text;
+    at = said.to;
   }
   return all;
-}
-
-/**
- * The digits of a `%2f` are the same in either case, in a value that holds one as well. And as it
- * stands: `100%cafe-1` is no escape but a sign before the value `cafe-1`, whose letters keep theirs.
- */
-function readings(text: string): readonly Reading[] {
-  const folded = text.replace(/%[\da-f]{2}/gi, (said) => said.toUpperCase());
-  return folded === text ? readFrom(text) : [...readFrom(text), ...readFrom(folded)];
-}
-
-/**
- * The value inside base64, as `Basic` credentials and a token's claims carry it. What stands before
- * it shifts it by none, one or two bytes, so there are three texts; the characters it shares with
- * its neighbours are not in them, and are the `before` and `after` of each.
- */
-function inBase64(value: string): readonly Needle[] {
-  const bytes = new TextEncoder().encode(value);
-  return [0, 1, 2].flatMap((lead) => {
-    const shifted = new Uint8Array(lead + bytes.length);
-    shifted.set(bytes, lead);
-    const whole = Math.floor((shifted.length * 8) / 6);
-    const text = shifted.toBase64().slice(lead === 0 ? 0 : lead + 1, whole);
-    const around = { before: lead === 0 ? 0 : 1, after: shifted.length % 3 === 0 ? 0 : 1 };
-    const forAddresses = text.replaceAll('+', '-').replaceAll('/', '_');
-    return [
-      { text, ...around },
-      { text: forAddresses, ...around },
-    ];
-  });
-}
-
-/**
- * What to look for in a text that may show `value`, none of it shorter than `floor`. The space
- * around the value is not part of it: an address drops it, and it tells a reader nothing.
- */
-export function needlesOf(value: string, floor: number): readonly Needle[] {
-  const trimmed = value.trim();
-  const bare = trimmed.length >= floor ? trimmed : value;
-  const needles = [{ text: bare, before: 0, after: 0 }, ...inBase64(bare)].flatMap((needle) =>
-    readings(needle.text).map(({ text }) => ({ ...needle, text })),
-  );
-  const byText = new Map(needles.map((needle) => [needle.text, needle]));
-  return [...byText.values()].filter(({ text }) => text.length >= floor);
-}
-
-/** As it ends, and without the escape it may have been cut in, or the two: `\\&quo`. */
-const endsOf = (text: string): readonly string[] => {
-  const whole = text.replace(CUT_ESCAPE, '');
-  return [text, whole, whole.replace(CUT_ESCAPE, '')];
-};
-
-/** How many of the first characters of `needle` the text ends with. */
-function begunAtEnd(text: string, needle: string): number {
-  let length = Math.min(text.length, needle.length - 1);
-  while (length > 0 && !text.endsWith(needle.slice(0, length))) length -= 1;
-  return length;
-}
-
-/**
- * Every stretch of `text` that one of `needles` covers, in no order, overlaps and all. `cut`: the
- * text was held to a cap, so one that only begins at its end counts.
- */
-export function stretchesOf(
-  text: string,
-  needles: readonly Needle[],
-  cut: boolean,
-): readonly Stretch[] {
-  const found: Stretch[] = [];
-  for (const { text: read, was } of readings(text)) {
-    const ends = cut ? endsOf(read) : [];
-    for (const { text: needle, before, after } of needles) {
-      const add = (from: number, to: number): void => {
-        const end = Math.min(read.length, to + after);
-        found.push({ from: was(Math.max(0, from - before)), to: was(end) });
-      };
-      for (let at = read.indexOf(needle); at !== -1; at = read.indexOf(needle, at + 1)) {
-        add(at, at + needle.length);
-      }
-      for (const end of ends) {
-        const begun = begunAtEnd(end, needle);
-        if (begun > 0) add(end.length - begun, read.length);
-      }
-    }
-  }
-  return found;
 }

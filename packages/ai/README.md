@@ -482,7 +482,8 @@ provider sends it, then `done` with the value that satisfied `output`. Same poli
 and span; the streamed turn is the one-attempt turn server-side `.stream()` takes. `thinking` never
 crosses the wire. Every other caller (JSON, MCP, `.job()`) gets the non-streamed call, repair turn
 included. `agent()` declares `stream: AgentChunk` the same way: per turn, `text`, `tool_call`,
-`tool_result` and `turn` facts, then `done`.
+`tool_result` and `turn` facts, then `done`. A page that is left ends either one, model call included
+([`@ultimat3/action`](../action/README.md#streaming--stream)).
 
 ## `agent()` — the tool loop, also an action
 

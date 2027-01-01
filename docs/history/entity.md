@@ -1614,3 +1614,14 @@ and a `defineDriver` store, and four memory answers and one kit answer were not 
 - Text order on a server with a linguistic collation is NOT code point, and stays so by decision:
   `collate "C"` would stop a default-collation index serving the sort.
 
+## Two drivers asked what nobody chose (2027-01-01)
+
+- **`driver-agreement-fixture.ts` draws the rows and the questions from a seed**: trees with `via` and
+  `none` in them, page walks over nullable keys, `countBy`, `aggregate`, `aggregateBy` with a bucket,
+  `latestBy`, `series`, and operands no column holds. Both drivers give one answer or one code. 1,200
+  questions on PGlite in every run, 2,400 on a server; a failure prints its seed, which is the whole case.
+- **A new operator, kind or read joins the fixture's tables**, or nothing draws it. Left out on purpose:
+  `like` on `bytes()` with a string (PGlite's client refuses the bind), a range over an array or a `json()`,
+  an order by a text column of the database's own collation, and a hop between two kinds under a `via`.
+- It found `aggregateBy` answering `[]` in memory where a measure's filter held an operand Postgres refuses,
+  and `bytes()` compared by identity.

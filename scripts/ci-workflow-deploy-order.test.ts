@@ -22,10 +22,15 @@ type File = (typeof FILES)[number];
 const MAIN = ['a', 'b', 'c'].map((letter) => letter.repeat(40));
 const [A = '', B = '', C = ''] = MAIN;
 
+/** One run of ci that passed on main, as GitHub lists them: the newest first. */
+type Passed = readonly [commit: string, event: string];
+
 const GH = `#!/usr/bin/env bash
 case "$*" in
   "$REFUSED"*) echo 'HTTP 502' >&2; exit 1 ;;
-  'api repos/o/r/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1 --jq .workflow_runs[0].head_sha') echo "$NEWEST" ;;
+  'api repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=50 --jq '*) jq -r "$4" <<< "$RUNS" ;;
+  "api repos/o/r/actions/workflows/ci.yml/runs?branch=main&head_sha=$SHA&status=success&per_page=50 --jq "*)
+    jq -r "$4" <<< "$(jq --arg sha "$SHA" '{workflow_runs: [.workflow_runs[] | select(.head_sha == $sha)]}' <<< "$RUNS")" ;;
   "api repos/o/r/compare/$NEWEST...$SHA --jq .status") echo "$STATUS" ;;
   *) echo "no answer for: $*" >&2; exit 1 ;;
 esac
@@ -36,7 +41,12 @@ async function decide(
   file: File,
   commit: string,
   newest: string,
-  { refused = 'nothing', job = 'build' } = {},
+  {
+    refused = 'nothing',
+    job = 'build',
+    step: asked = 'due',
+    passed = [[newest, 'push']] as readonly Passed[],
+  } = {},
 ) {
   const dir = await trees.make('deploy-order-');
   await Bun.write(join(dir, 'bin/gh'), GH);
@@ -44,7 +54,10 @@ async function decide(
   const output = join(dir, 'output');
   await Bun.write(output, '');
   const { steps = [] } = jobOf(await readWorkflow(file), job);
-  await Bun.write(join(dir, 'step.sh'), text(steps.find((step) => step.id === 'due')?.run));
+  await Bun.write(
+    join(dir, 'step.sh'),
+    text(steps.find(({ id, name }) => asked === (id ?? name))?.run),
+  );
   const order = Math.sign(MAIN.indexOf(commit) - MAIN.indexOf(newest));
   const { ok } = await run(['bash', '-e', join(dir, 'step.sh')], {
     cwd: dir,
@@ -52,6 +65,9 @@ async function decide(
       ...{ PATH: `${join(dir, 'bin')}:${process.env['PATH'] ?? ''}`, GITHUB_OUTPUT: output },
       ...{ GITHUB_REPOSITORY: 'o/r', SHA: commit, NEWEST: newest, REFUSED: refused },
       STATUS: ['behind', 'identical', 'ahead'][order + 1],
+      RUNS: JSON.stringify({
+        workflow_runs: passed.map(([head_sha, event]) => ({ head_sha, event })),
+      }),
     },
   });
   return { ok, due: (await Bun.file(output).text()).trim().replace('due=', '') };
@@ -73,6 +89,26 @@ describe.each(FILES)('unit · %s · only the newest commit that ci passed is pub
     }
     expect(out).toEqual([...out].sort());
     expect(out.at(-1)).toBe(C);
+  });
+
+  // B's push run was red and its dispatched one green, which published it. Asked of the pushes alone,
+  // A was still the newest, and the re-run of its deploy put A back over B.
+  test('a commit that a dispatched run passed is the newest as well', async () => {
+    const passed: readonly Passed[] = [
+      [C, 'pull_request'],
+      [B, 'schedule'],
+      [B, 'workflow_dispatch'],
+      [A, 'push'],
+    ];
+    expect((await decide(file, A, B, { passed })).due).toBe('false');
+    expect((await decide(file, B, B, { passed })).due).toBe('true');
+  });
+
+  // Who publishes and who is counted are one list: a commit left out of either is put back over.
+  test('a push’s run and a dispatched one start it, and no other', async () => {
+    const starts = text(jobOf(await readWorkflow(file), 'build').if);
+    const events = [...starts.matchAll(/workflow_run\.event == '(\w+)'/g)].map(([, name]) => name);
+    expect(events).toEqual(['push', 'workflow_dispatch']);
   });
 
   // GitHub's list may be a moment behind the run that just ended.
@@ -108,6 +144,22 @@ describe.each(FILES)('unit · %s · only the newest commit that ci passed is pub
       expect(text(job.if)).toEndWith("needs.build.outputs.due != 'false'");
     }
   });
+});
+
+// The app's own check is green minutes before the rest of ci, and stays so when the rest is red.
+test('deploy-social-demo.yml: started by hand, it asks that ci passed the commit', async () => {
+  const file = 'deploy-social-demo.yml';
+  const { steps = [] } = jobOf(await readWorkflow(file), 'build');
+  const at = steps.findIndex((step) => step.name === 'ci passed it');
+  expect(steps[at]?.if).toBe("github.event_name == 'workflow_dispatch'");
+  expect(at).toBeLessThan(steps.findIndex((step) => step.id === 'due'));
+  const ask = (passed: readonly Passed[], refused = 'nothing') =>
+    decide(file, B, B, { step: 'ci passed it', passed, refused });
+  expect((await ask([[B, 'push']])).ok).toBe(true);
+  expect((await ask([[B, 'workflow_dispatch']])).ok).toBe(true);
+  expect((await ask([[A, 'push']])).ok).toBe(false);
+  expect((await ask([[B, 'pull_request']])).ok).toBe(false);
+  expect((await ask([[B, 'push']], 'api repos/o/r/actions')).ok).toBe(false);
 });
 
 // `gh run rerun --failed` runs `deploy` alone, with the answer `build` gave in the attempt before.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-// why: a file of /proc says it is empty, and Bun.file reads by that size.
-import { readFile } from 'node:fs/promises';
+// why: a file of /proc says it is empty, and Bun.file reads by that size; Bun reads no link.
+import { readFile, readlink } from 'node:fs/promises';
 // why: Bun exposes no hostname().
 import { hostname } from 'node:os';
 import type { SqlRunner } from './template-db';
@@ -36,6 +36,8 @@ describe(testName('unit', 'whose a worker database is'), () => {
     const [host, boot, namespace] = numberedHere().split('/');
     if (process.platform === 'linux') {
       expect(boot).toBe((await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim());
+      // Spelled as every release since 33.5 has: a claim of another one is read by this.
+      expect(await readlink('/proc/self/ns/pid')).toBe(`pid:[${String(namespace)}]`);
     }
     const twin = [host, '7a0e6f1c-0000-4000-8000-000000000000', namespace].join('/');
     for (const pid of [process.pid, 2 ** 22 + 1]) {

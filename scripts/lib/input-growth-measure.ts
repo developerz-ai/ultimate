@@ -240,7 +240,8 @@ async function glance(run: Run, shape: Shape, size: number, clock: CpuClock): Pr
  * on: asked again it answers at once, as if a pause had made the first reading dear. By its cost alone
  * the two are not told apart: a pause in a gate's worker read 410 ms, and giving up a second on one
  * machine and under 380 ms on another. So the engine is made to forget (`forgetPatterns`), and what it
- * had given up is as dear as before.
+ * had given up is as dear as before. So is the next reading of anything, which compiles it all again:
+ * the text one rung shorter, cheap or this rung had not been the first, is read for that.
  */
 async function explodes(
   run: Run,
@@ -253,6 +254,7 @@ async function explodes(
   if (ms < FLOOR_MS) {
     if (first < BLOWN_MS) return undefined;
     await forget();
+    await once(run, shape.build(Math.ceil(size / LOW_STEP)), clock);
     const again = await once(run, shape.build(size), clock);
     return again < first / 2
       ? undefined

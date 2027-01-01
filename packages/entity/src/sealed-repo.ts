@@ -308,11 +308,14 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
       return updateMany.call(repo, sealed, options);
     };
   }
-  // Every measure's column and every column its filter names is evaluated over ciphertext.
+  // Every measure's column and every column its filter names is evaluated over ciphertext. What
+  // untyped code sent in the place of a list or a measure names no column: its planner refuses it.
+  const listed = <T>(list: readonly T[] | undefined): readonly T[] =>
+    Array.isArray(list) ? (list as readonly T[]) : [];
   const measured = (measures: AskedMeasures): readonly string[] =>
-    Object.values(measures).flatMap((measure) => [
-      ...(measure.column === undefined ? [] : [measure.column]),
-      ...(measure.where ?? []).map((one) => one.column),
+    Object.values(measures ?? {}).flatMap((measure: AskedMeasures[string] | null) => [
+      ...(typeof measure?.column === 'string' ? [measure.column] : []),
+      ...listed(measure?.where).map((one) => one.column),
     ]);
   const aggregates = repo.aggregates?.bind(repo);
   if (aggregates !== undefined) {
@@ -328,7 +331,7 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
       // The planner's own test (`planAggregateBy`): a `null` from untyped code is no bucket there.
       const { bucket } = spec;
       const on = bucket === undefined || bucket === null ? [] : [bucket.on];
-      const named = [...spec.by, ...on, ...measured(spec.measures)];
+      const named = [...listed(spec.by), ...on, ...measured(spec.measures)];
       refuseNamed(entity, fields, named, 'an aggregate');
       return aggregateBy(spec, await readArgs(entity, fields, args, sealKeysOnce()));
     };

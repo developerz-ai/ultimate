@@ -1961,6 +1961,15 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
 - **`client.listen` is ONE session beside the pool** (`listen.ts`; `Bun.SQL.listen`, PGlite's
   `listen` under a turn), never a reserved pin. `onListening` fires on every re-dial; a channel is
   refused unless it is a plain identifier. `listen.test.ts`, `listen.live.test.ts`.
+- **The sessions of a silent connection get `END_MS` to end, then go with their pool** (2027-01-01,
+  `takeOver` in `pool-listeners.ts`). Measured on Bun 1.5.0 behind a relay that stops forwarding: with
+  every session standing, `unlisten()` of the last one closes the connection at once; with one `LISTEN`
+  still unanswered on it, none of them settles and the driver dials no second connection. A
+  subscription being dialled at the cut: no notification in 40 s before, the next after 11 s since.
+  The pool is replaced (`replacePool`), not only the `LISTEN` connection: the driver closes no single one.
+- **A session that was left is not heard** (`isHeard`), so one that comes back with what it missed is no
+  second delivery. **A proof's answer is void once other sessions stand** (`round`): a move, a redial, a
+  closed client.
 
 ### `-- transaction: false`
 
@@ -2017,3 +2026,24 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   the migration, so the file's first line and that code's page say what is really missing: the install.
 - **`needs` is compared as a whole.** Another value is a form this release does not know, and is refused as
   a newer release's, so the next change of form has a message of its own from the start.
+
+## A task that outlives its savepoint (2027-01-01)
+
+- **What it OPENS stands in the scope around the one that ended** (`openScope`, `transaction.ts`): its
+  turn, its savepoint, its effects. Under the ended one it took its turn in a queue nobody else was in,
+  so two savepoints interleaved and the transaction was lost (`3B001`, then `25P02`), and after a rollback
+  its `onCommit` effects were dropped while its rows committed. `over` is set before the `RELEASE` or
+  `ROLLBACK TO` is sent: a sibling still waiting for its turn moves out as well.
+- **Not refused**, as a finished root refuses: those rows commit today, and refusing them is a break.
+- **A nested scope still running at the root's COMMIT hands both its lists up**: that COMMIT kept its rows.
+- The memory driver has the same rules (`openMemoryTx`): a key a straggler took was filed under the ended
+  scope, which told it of no commit, and was held for good.
+
+## Keys a swap did not touch (2027-01-01)
+
+- **`x.swapped_keys` carries the keys a swap took off valid to the validate after it**, a session setting
+  because `migrate()` holds one session. A re-run finds the swap done, by the index gone or standing with
+  the staged one's definition, and then tries every key to those columns, as it always did. Nothing durable
+  is written: a comment on a key is its owner's.
+- **The staged index's name carries the crc32 of its definition**: `if not exists` reads any relation of
+  the name as built, and the swap then gave a hand-made index the declared one's name.

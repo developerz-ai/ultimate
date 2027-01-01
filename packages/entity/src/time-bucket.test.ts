@@ -228,6 +228,24 @@ describe('series: refusals', () => {
     PGLITE_BOOT_MS,
   );
 
+  test(
+    'and is what is refused, whatever a sum in the first of them would say',
+    async () => {
+      const amount = { minor: Number.MAX_SAFE_INTEGER, currency: 'EUR' };
+      // Two rows in the first minute, whose sum is past what an amount holds, and one a minute after.
+      const rows = Array.from({ length: MAX_GROUPS + 2 }, (_, index) => ({
+        ...row(new Date(Date.UTC(2026, 0, 1, 0, Math.max(0, index - 1))).toISOString()),
+        amount,
+      }));
+      const ask = { on: 'at', unit: 'minute', timeZone: 'UTC', value: { sum: 'amount' } } as const;
+      for (const driver of [memoryDriver(), postgresDriver()]) {
+        const table = await seeded(driver, rows);
+        await expect(table.series(ask)).rejects.toBeUltimateError('X_ENTITY_SERIES_INVALID');
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
+
   const bad: readonly (readonly [string, Record<string, unknown>])[] = [
     ['an unknown unit', { unit: 'fortnight' }],
     ['a column that is not a timestamp', { on: 'kind' }],

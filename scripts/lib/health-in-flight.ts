@@ -13,7 +13,15 @@ export interface ReleaseEvidence {
   readonly ciRuns: readonly RunRow[];
   readonly tagRuns: RowVerdict | undefined;
   readonly lastTag: RowVerdict | undefined;
+  /** When these were read. */
+  readonly nowMs: number;
 }
+
+/**
+ * release-tag.yml is created 1 to 3 s after ci.yml ends (16 releases), and the two lists are read one
+ * after the other, the tag runs first. A release whose ci.yml ended in between is in neither.
+ */
+const HANDOFF_MS = 5 * 60_000;
 
 /** A row whose newest run has not ended: `conclusion` is null there and nowhere else. */
 const going = (row: RowVerdict | undefined): boolean =>
@@ -26,12 +34,21 @@ const going = (row: RowVerdict | undefined): boolean =>
  * unsaid. A release-tag.yml run of any other commit ends within seconds, so one still going is its own.
  */
 export const tagInFlight = (
-  { ciRuns, tagRuns }: ReleaseEvidence,
+  { ciRuns, tagRuns, nowMs }: ReleaseEvidence,
   version: string | undefined,
 ): string | undefined => {
-  const judged = ciRuns.flatMap((run) => (run.conclusion === null ? [run.title ?? ''] : []));
-  if (version !== undefined && openReleaseBump(judged, version).open)
+  const isRelease = (run: RunRow): boolean =>
+    version !== undefined && openReleaseBump([run.title ?? ''], version).open;
+  if (ciRuns.some((run) => run.conclusion === null && isRelease(run)))
     return 'ci.yml is still judging the release commit, and it is tagged after that';
+  const handedOn = ciRuns.some(
+    (run) =>
+      run.conclusion === 'success' &&
+      isRelease(run) &&
+      nowMs - Date.parse(run.updatedAt ?? '') < HANDOFF_MS,
+  );
+  if (handedOn)
+    return 'ci.yml has just passed the release commit, and release-tag.yml starts on that';
   if (going(tagRuns)) return 'release-tag.yml is still cutting it';
   return undefined;
 };

@@ -6,6 +6,7 @@
 // recipient 40 and replays the other 39 from the step store in microseconds — the same guarantee a
 // job-per-recipient buys, without N queue rows, N idempotency keys and N manifest entries.
 
+import type { Ctx } from '@ultimat3/core';
 import { classifyThrown, isUltimateError, logger, renderThrowable } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
 import { isStepSuspension } from '@ultimat3/jobs';
@@ -15,9 +16,9 @@ import { isBulkChannel } from './channel';
 import { NotifyFanoutTooWideError } from './errors';
 import { openDigest } from './fanout-digest';
 import { allowedBy, eventGate } from './fanout-gate';
-import { settledPool } from './fanout-pool';
+import { sendEach } from './fanout-pool';
 import type { StepCounts, Tally, Turn, Walk } from './fanout-walk';
-import { chunksOf, countStep, NOBODY, NOTIFY_DELIVERY_WIDTH, sendCounts } from './fanout-walk';
+import { chunksOf, countStep, eachChunk, NOBODY, sendCounts } from './fanout-walk';
 import type { NotifyEvent, Recipient } from './notification';
 import type { NotifyPayload, NotifyPlan, NotifyReport, ResolvedDelivery } from './plan';
 import { notifyStores } from './stores';
@@ -54,7 +55,11 @@ export async function runFanout<Params>(
   };
   const tally: Tally = { delivered: 0, suppressed: 0, skipped: 0, replayed: 0, digested: 0 };
   const tenant = plan.tenantFor(input.params);
-  const walk: Walk<Params> = { plan, event, audience, tenant, ctx, runId, step, tally };
+  const ends = (error: unknown): boolean => endsRun(error, args);
+  const walk: Walk<Params> = {
+    ...{ plan, event, audience, tenant, ctx, runId, step, tally },
+    endsRun: ends,
+  };
 
   const agenda: Turn[] = plan.deliveries.map((delivery) => ({
     at: open.at + delivery.waitMs,
@@ -64,11 +69,26 @@ export async function runFanout<Params>(
   // Every instant is one the steps recorded, so a replay walks the same agenda: `open.at` and a
   // `wait` for a delivery, the window's own end for a flush. Never the time an earlier turn took.
   let reached = open.at;
-  let failure: { readonly thrown: unknown } | undefined;
+  let failure: { readonly thrown: unknown; readonly ends: boolean } | undefined;
+  let held = false;
   for (let turn = agenda.shift(); turn !== undefined; turn = agenda.shift()) {
     if (turn.at > reached) {
+      const wait = Math.max(turn.at - ctx.now().getTime(), 0);
+      // What is due has gone out, and a failed run waits for nothing more: a retry may mend it, and is
+      // not to come later for that. But a window this run opened holds other runs' events, and nobody
+      // else flushes it: a failure that ends the run waits until the windows it owes are closed.
+      if (failure !== undefined && wait > 0 && !held) {
+        const owed = [turn, ...agenda].findLast((one) => one.flush === true);
+        if (owed === undefined || !failure.ends) break;
+        held = true;
+        logger.warn('notify.failure_held', {
+          notifier: plan.name,
+          until: new Date(owed.at).toISOString(),
+          error: renderThrowable(failure.thrown),
+        });
+      }
       // Asked for even when it is past: that is what marks a sleep this run woke from as over.
-      await step.sleep(turn.sleep, Math.max(turn.at - ctx.now().getTime(), 0));
+      await step.sleep(turn.sleep, wait);
       reached = turn.at;
     }
     try {
@@ -77,32 +97,31 @@ export async function runFanout<Params>(
       const later = agenda.findIndex((one) => one.at > flush.at);
       agenda.splice(later === -1 ? agenda.length : later, 0, flush);
     } catch (error) {
-      // A window this run opened holds other runs' events, and nobody else flushes it: the failure
-      // that would end the run waits until the windows it owes are closed. Any other is the retry's.
-      const owed = agenda.findLast((one) => one.flush === true);
-      if (owed === undefined || !endsRun(error, args)) throw error;
-      failure ??= { thrown: error };
-      logger.warn('notify.failure_held', {
-        notifier: plan.name,
-        until: new Date(owed.at).toISOString(),
-        error: renderThrowable(error),
-      });
+      if (stopsNow(error, ctx)) throw error;
+      // One a retry may mend before one that ends the run, or that retry never comes.
+      const last = ends(error);
+      if (failure === undefined || (failure.ends && !last)) {
+        failure = { thrown: error, ends: last };
+        held = false;
+      }
     }
   }
   if (failure !== undefined) throw failure.thrown;
   return { recipients: audience.length, ...tally };
 }
 
-/**
- * Whether jobs will retry no more after `error`: not a park, a drain, a "not yet" it defers, nor a
- * run another worker took back, whose windows are that worker's to flush.
- */
+/** Not a channel's failure: a park, a drain, or a run another worker took back, which has all the rest. */
+const stopsNow = (error: unknown, ctx: Ctx): boolean =>
+  isStepSuspension(error) ||
+  ctx.signal.aborted ||
+  (isUltimateError(error) && error.code === 'X_JOB_LEASE_LOST');
+
+/** Whether jobs will retry no more after `error`: not when it stops the run here, nor a "not yet". */
 function endsRun(
   error: unknown,
   { ctx, finalAttempt }: Pick<JobRunArgs<unknown>, 'ctx' | 'finalAttempt'>,
 ): boolean {
-  if (isStepSuspension(error) || ctx.signal.aborted) return false;
-  if (isUltimateError(error) && error.code === 'X_JOB_LEASE_LOST') return false;
+  if (stopsNow(error, ctx)) return false;
   const kind = classifyThrown(error);
   return kind === 'terminal' || (finalAttempt && kind !== 'retry-after');
 }
@@ -149,14 +168,12 @@ async function deliverOne<Params>(
     return openDigest({ walk, channel: one, delivery, wants });
   }
 
-  let index = 0;
-  for (const chunk of chunksOf(walk.audience)) {
+  await eachChunk(walk, async (chunk, index) => {
     // Named by the chunk's place in the audience the `open` step froze — never by who in it was
     // ALLOWED, which is re-read on a retry: a name over the allowed list would replay a stored
     // chunk for a different set of people. Each chunk is ONE step: a retry re-runs the chunk, and
     // the ledger answers `sent` for every recipient it already reached (counted `replayed`).
     const name = `deliver:${one.name}:chunk-${String(index)}`;
-    index += 1;
     const counts = await step.run(name, async (signal): Promise<StepCounts> => {
       if (!(await wants(event))) return { ...NOBODY, skipped: chunk.length };
       const allowed = await allowedBy(walk, one.name, chunk);
@@ -164,7 +181,7 @@ async function deliverOne<Params>(
       return { ...sent, suppressed: chunk.length - allowed.length };
     });
     countStep(tally, counts);
-  }
+  });
   return undefined;
 }
 
@@ -205,66 +222,37 @@ async function deliverBulk<Params>(
   return { ...sendCounts(sent), suppressed };
 }
 
-/**
- * One chunk's recipients, `NOTIFY_DELIVERY_WIDTH` at a time, each with its own ledger claim. A
- * recipient's failure is held, never thrown at once: its neighbours still go out (and settle
- * `sent`), so the retry re-sends the failed one alone. Then the step fails with the first
- * RETRYABLE failure in audience order when there is one — a terminal one first would end the job
- * with a recipient a retry could still have reached — else the first.
- */
-async function deliverChunk<Params>(
+/** One chunk's recipients, each one delivery of its own (`sendEach`). */
+function deliverChunk<Params>(
   walk: Walk<Params>,
   channel: NotifyChannel<Params>,
   allowed: readonly Recipient[],
   signal: AbortSignal,
 ): Promise<StepCounts> {
   const { event, ctx } = walk;
-  const outcomes = await settledPool(
-    allowed,
-    NOTIFY_DELIVERY_WIDTH,
-    signal,
-    async (recipient, abort): Promise<{ readonly failed: unknown } | boolean> => {
-      try {
-        return await attemptDelivery(
-          {
-            ledger: notifyStores().ledger,
-            claim: {
-              notifier: walk.plan.name,
-              key: event.key,
-              recipient: recipient.id,
-              channel: channel.name,
-              tenant: walk.tenant,
-            },
-            notifier: walk.plan.name,
-            channel: channel.name,
-            recipients: 1,
-            ctx,
-            send: (stop) =>
-              channel.deliver({
-                ...{ ctx, recipient, event, batch: [event], signal: stop },
-                dedupeKey:
-                  walk.tenant === undefined ? event.key : JSON.stringify([event.key, walk.tenant]),
-              }),
-          },
-          abort,
-        );
-      } catch (error) {
-        return { failed: error };
-      }
-    },
+  return sendEach(allowed, signal, (recipient, abort) =>
+    attemptDelivery(
+      {
+        ledger: notifyStores().ledger,
+        claim: {
+          notifier: walk.plan.name,
+          key: event.key,
+          recipient: recipient.id,
+          channel: channel.name,
+          tenant: walk.tenant,
+        },
+        notifier: walk.plan.name,
+        channel: channel.name,
+        recipients: 1,
+        ctx,
+        send: (stop) =>
+          channel.deliver({
+            ...{ ctx, recipient, event, batch: [event], signal: stop },
+            dedupeKey:
+              walk.tenant === undefined ? event.key : JSON.stringify([event.key, walk.tenant]),
+          }),
+      },
+      abort,
+    ),
   );
-  // A drain: every claimed send has settled; the rest were never claimed. The retry re-runs the
-  // chunk, and the ledger answers `sent` for every recipient already reached.
-  if (signal.aborted) throw signal.reason;
-  const answer = { delivered: 0, replayed: 0 };
-  const failures: unknown[] = [];
-  for (const outcome of outcomes) {
-    if (outcome === true) answer.delivered += 1;
-    else if (outcome === false) answer.replayed += 1;
-    else failures.push(outcome.failed);
-  }
-  if (failures.length > 0) {
-    throw failures.find((error) => classifyThrown(error) !== 'terminal') ?? failures[0];
-  }
-  return answer;
 }

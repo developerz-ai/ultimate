@@ -92,10 +92,15 @@ export interface Ending {
  * commits: over for every reader (`STANDS`), at any isolation, and whether or not the process lives on. The
  * delete is of rows, never of the right to them.
  *
- * The account's row is taken first, then ALL the person's sessions in one scan (`count(*)` reads `held` to its
- * end), in the order a sweep over `user_id` deletes them in: one session before the others makes a ring with
- * every sign-out everywhere. Which of them stand is asked of the rows once taken: a write that waited for
- * another would judge the session that one kept by the stamp it had before.
+ * The account's row is taken first, then ALL the person's sessions in one scan, in the order a sweep over
+ * `user_id` deletes them in: one session before the others makes a ring with every sign-out everywhere. What
+ * reads `held` to its end before anything is written is `count(*)`, and only with its `filter`: of a `where`
+ * over no id the planner makes nothing to read. Which of them stand is asked of the rows once taken: a write
+ * that waited for another would judge the session that one kept by the stamp it had before. Only those count
+ * as ended: the row of one that was over already goes too, and was signed in nowhere.
+ *
+ * What is kept loses the grace of the cookie before it, and `-infinity` says its own is from before the change:
+ * renewed for a grant in the same moment, that one gets none either (`renewSession`).
  */
 export function endingSessions(userId: string, { patch, keep, factor }: Ending): SqlFragment {
   const { from, to, spends } = factor?.goesOn ?? {};
@@ -114,10 +119,11 @@ export function endingSessions(userId: string, { patch, keep, factor }: Ending):
       ), written as (
         update x_users set ${patched(patch)}, session_epoch = session_epoch + 1
          where id = ${userId} and exists (select 1 from account)
-           and (select count(*) from held where id = ${from ?? null}::text) >= ${from === undefined ? 0 : 1}
+           and (select count(*) filter (where id = ${from ?? null}::text) from held) >= ${from === undefined ? 0 : 1}
         returning *
       ), kept as (
-        update x_sessions set user_epoch = written.session_epoch from written, held
+        update x_sessions set user_epoch = written.session_epoch, renewed_from = null,
+               renewed_until = '-infinity' from written, held
          where x_sessions.id = held.id and held.id = ${keep ?? null}::text
       ), ended as (
         delete from x_sessions using written
@@ -132,8 +138,8 @@ export function endingSessions(userId: string, { patch, keep, factor }: Ending):
                ${to?.userAgent ?? null}::text, ${to?.mfaSatisfied ?? false}::boolean, written.session_epoch
           from written where ${to !== undefined}
       )
-      select written.*, (select count(*)::int from ended where id is distinct from ${from ?? null}::text)
-             as sessions_ended
+      select written.*, (select count(*)::int from ended join held using (id)
+                          where id is distinct from ${from ?? null}::text) as sessions_ended
         from written`;
 }
 

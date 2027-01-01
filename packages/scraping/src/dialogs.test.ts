@@ -158,6 +158,21 @@ describe('unit · the browser driver answers every dialog', () => {
     ]);
   });
 
+  test('where the launcher cannot say who listens, the run that chooses is heard all the same', async () => {
+    const browser = fakeCdpBrowser({ url: HOME, html: '' });
+    const { listenerCount: _none, ...page } = await browser.newPage();
+    const heard: string[] = [];
+    page.on('dialog', () => heard.push('theirs'));
+    const { page: run } = await opened(
+      localBrowser({
+        launcher: { launch: () => Promise.resolve({ ...browser, newPage: async () => page }) },
+      }).open(init),
+    );
+    run.answerDialogs({ confirm: 'accept' });
+    browser.emitPage('dialog', dialogOf('confirm', 'pay?', heard));
+    expect(heard).toEqual(['accept']);
+  });
+
   test('a launcher whose handler cannot be removed: the run is refused, and it goes on answering', async () => {
     const browser = fakeCdpBrowser({ url: HOME, html: '' });
     const { removeAllListeners: _none, ...page } = await browser.newPage();

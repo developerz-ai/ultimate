@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Scheduler } from '@ultimat3/core';
 import { dbUnavailable } from './errors';
 import { PROOF_MS } from './listen-proof';
-import { DRIVER_REDIAL_MS, isIdleClose, poolListeners } from './pool-listeners';
+import { DRIVER_REDIAL_MS, END_MS, isIdleClose, poolListeners } from './pool-listeners';
 import type { SqlFragment } from './sql';
 
 interface Session {
@@ -45,6 +45,13 @@ function rig(send?: (statement: SqlFragment) => Promise<unknown>) {
     }),
     schedule,
     send,
+    // As the client does it: the next dial meets another pool, and every session moves there.
+    () => {
+      events.push('replace');
+      waits.listen = undefined;
+      waits.unlisten = undefined;
+      listeners.move();
+    },
   );
   /** The one timer that is armed, run; `undefined` when none is. */
   const fire = async (): Promise<number | undefined> => {
@@ -221,10 +228,85 @@ describe('a lost connection', () => {
       'listen a',
       'listen b',
     ]);
-    await b.unlisten();
-    expect(events.filter((event) => event.endsWith(' b'))).toHaveLength(4);
     sessions.at(-1)?.notify('once');
     expect(heard).toEqual(['once']);
+    await b.unlisten();
+    expect(events.filter((event) => event.endsWith(' b'))).toHaveLength(4);
+  });
+
+  test('sessions that do not end go with their pool, and are heard once if they come back', async () => {
+    const { listeners, events, sessions, waits, fire } = rig();
+    const heard: string[] = [];
+    await listeners.listen('a', (payload) => heard.push(payload));
+    // A dial under way is what keeps the driver on the connection that went silent.
+    const silence = Promise.withResolvers<void>();
+    waits.listen = silence.promise;
+    waits.unlisten = silence.promise;
+    const asked = listeners.listen('b', (payload) => heard.push(payload));
+    listeners.lost();
+    events.length = 0;
+    expect(await fire()).toBe(DRIVER_REDIAL_MS);
+    expect(events).toEqual(['unlisten a']);
+    expect(await fire()).toBe(END_MS);
+    expect(events).toEqual(['unlisten a', 'replace', 'listen a', 'listen b']);
+    const [old, a, b] = sessions;
+    // The peer is back: the dial of `b` lands there, and both sessions bring what they missed.
+    silence.resolve();
+    await asked;
+    for (const session of [old, a, b, ...sessions.slice(3)]) session?.notify(session.channel);
+    expect(heard).toEqual(['a', 'b']);
+  });
+
+  test('an answer about a closed client’s sessions ends none of its next', async () => {
+    const { listeners, events, armed, fire } = rig(async () => undefined);
+    await listeners.listen('a', () => undefined);
+    listeners.lost();
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    listeners.drop();
+    await listeners.listen('b', () => undefined);
+    listeners.lost();
+    events.length = 0;
+    // What is left of the old question, and the new one's own wait.
+    expect([...armed.values()]).toEqual([PROOF_MS, DRIVER_REDIAL_MS - PROOF_MS]);
+    await fire();
+    expect(events).toEqual([]);
+    expect([...armed.values()]).toEqual([DRIVER_REDIAL_MS - PROOF_MS]);
+  });
+
+  test('nor does one about the sessions of a pool that was replaced: the new ones are asked', async () => {
+    let sent = 0;
+    const { listeners, events, sessions, fire } = rig(async () => {
+      sent += 1;
+      if (sent > 1) sessions.at(-1)?.notify('');
+    });
+    await listeners.listen('a', () => undefined);
+    listeners.lost();
+    await fire();
+    listeners.move();
+    await Bun.sleep(0);
+    listeners.lost();
+    events.length = 0;
+    expect(await fire()).toBe(PROOF_MS);
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    expect(await fire()).toBeUndefined();
+    expect([sent, events]).toEqual([2, []]);
+  });
+
+  test('who ends a subscription does not wait on a silent connection, and it is asked about', async () => {
+    const { listeners, events, sessions, waits, fire } = rig(async () => {
+      sessions[1]?.notify('');
+    });
+    const heard: string[] = [];
+    const a = await listeners.listen('a', (payload) => heard.push(payload));
+    await listeners.listen('b', () => undefined);
+    waits.unlisten = Promise.withResolvers<void>().promise;
+    const ended = a.unlisten();
+    expect(await fire()).toBe(END_MS);
+    await ended;
+    sessions[0]?.notify('late');
+    expect(heard).toEqual([]);
+    expect(await fire()).toBe(DRIVER_REDIAL_MS - PROOF_MS);
+    expect(events.at(-1)).toBe('unlisten a');
   });
 
   test('a first dial that a new pool overtook is proven all the same', async () => {

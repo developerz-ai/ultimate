@@ -7,7 +7,7 @@ import { noWaitClock } from '@ultimat3/core';
 import type { FakeCdpBrowser } from './cdp-fake-fixture';
 import { fakeCdpBrowser } from './cdp-fake-fixture';
 import type { CdpPageLike } from './cdp-port';
-import { tabBook } from './cdp-tab-book';
+import { MAX_CLOSED_TABS, tabBook } from './cdp-tab-book';
 import { cdpTarget } from './cdp-target';
 import { errorCode } from './failures';
 import type { ScrapeTarget } from './target';
@@ -94,6 +94,8 @@ const site = async () => {
     },
     told: (name) => told(name),
     close: (name) => browser.emitBrowser('Target.targetDestroyed', { targetId: name }),
+    /** As the library says it, which is all there is where the browser tells of no tab. */
+    gone: (name) => fakes.get(name)?.emitPage('close', undefined),
     file: (name, frameId) =>
       browser.emitDownload({ url: HOME + name, filename: name, body: name, frameId }),
     begin: (name, frameId) => {
@@ -163,6 +165,10 @@ describe('unit · a file is the tab`s it began in, and the one that began last i
     ],
     ['a frame nobody knows', 'click T1; file f in elsewhere; T1 download() = f'],
     [
+      'its tab, which nobody took, had closed by then',
+      `${TAKEN}; click A; open B in A; close B; file f in B; T1 download() = none; A download() = f`,
+    ],
+    [
       'two, the older read last',
       'click T1; begin a in T1; begin b in T1; read b; read a; T1 download() = b; T1 download() = none',
     ],
@@ -228,6 +234,23 @@ describe('unit · a tab answers the trigger that opened it, in the order they op
       `click T1; ${Array.from('ABCDEFGHIJ', (name) => `open ${name} in T1; told ${name}`).join('; ')}; T1 popup() = A; T1 popup() = B`,
     ],
     [
+      'its opener had closed by the time it was told of',
+      'click T1; open A in T1; told A; close A; open B in A; told B; T1 popup() = none',
+    ],
+    [
+      'asked for before the next click, and loaded after it',
+      'click T1; open A in T1; ask T1; click T1; open B in T1; told B; told A; got A; T1 popup() = B',
+    ],
+    ['asked for before the click that opens it', 'ask T1; click T1; open A in T1; told A; got A'],
+    [
+      'one that closed, in a browser that tells of no tab',
+      'click T1; told A; told B; gone A; T1 popup() = B; T1 popup() = none',
+    ],
+    [
+      'closed by the word of both',
+      'click T1; open A in T1; told A; gone A; close A; open B in T1; told B; T1 popup() = B',
+    ],
+    [
       'a browser that tells of no tab',
       'click T1; told A; told B; T1 popup() = A; T1 popup() = B; file f in A; T1 download() = none; A download() = f',
     ],
@@ -259,6 +282,34 @@ describe('unit · a tab answers the trigger that opened it, in the order they op
     await play('open B in A; file f in B');
     named.resolve();
     await play('T1 popup() = A; A popup() = B; B download() = f');
+  });
+
+  test('one still being asked which tab it is keeps its place, where the browser tells of none', async () => {
+    const { play, told } = await site();
+    const named = Promise.withResolvers<void>();
+    const session = {
+      send: () => named.promise.then(() => ({ targetInfo: { targetId: 'A' } })),
+      detach: () => Promise.resolve(),
+    };
+    await play('click T1');
+    await told('A', { createCDPSession: async () => session });
+    await play('told B; ask T1');
+    named.resolve();
+    await play('got A; T1 popup() = B');
+    const late = Promise.withResolvers<void>();
+    await told('C', {
+      createCDPSession: () => late.promise.then(() => Promise.reject(new Error('Target closed'))),
+    });
+    await play('gone C');
+    late.resolve();
+    await play('T1 popup() = none');
+  });
+
+  test('a stopped run is handed no tab, a ready one included', async () => {
+    const { play, popup } = await site();
+    await play('click T1; open A in T1; told A');
+    expect(await popup('T1', LONG, AbortSignal.abort(new Error('stopped')))).toContain('stopped');
+    await play('T1 popup() = A');
   });
 
   test('a page that names no tab answers by when it was told', async () => {
@@ -315,6 +366,22 @@ describe('unit · the tab in front', () => {
     expect(calls).toEqual(['Page.bringToFront', 'detach', 'Page.bringToFront', 'detach']);
   });
 
+  test('one that only the library tells of is in front too', async () => {
+    const heard: ((payload: unknown) => void)[] = [];
+    const opener = page(() => Promise.resolve({}));
+    const tabs = tabBook({
+      ...first,
+      ...opener.like,
+      on: (_event, handler) => heard.push(handler),
+    });
+    const popup = { goto: () => undefined, on: () => undefined, frames: () => [] };
+    await tabs.toFront(opener.like);
+    opener.calls.length = 0;
+    for (const handler of heard) handler(popup);
+    await tabs.toFront(opener.like);
+    expect(opener.calls).toEqual(['Page.bringToFront', 'detach']);
+  });
+
   test('a tab the site opens while one is brought forward is not forgotten', async () => {
     const tabs = tabBook(first);
     const { like, calls } = page(() => {
@@ -325,4 +392,15 @@ describe('unit · the tab in front', () => {
     await tabs.toFront(like);
     expect(calls).toEqual(['Page.bringToFront', 'detach', 'Page.bringToFront', 'detach']);
   });
+});
+
+test('unit · the closed are remembered for what follows them by moments, and not for good', () => {
+  const tabs = tabBook({ on: () => undefined, frames: () => [] } as unknown as CdpPageLike);
+  const root = tabs.tabOf('T1');
+  const names = Array.from({ length: MAX_CLOSED_TABS + 1 }, (_, at) => `T${String(at + 2)}`);
+  for (const name of names) {
+    tabs.opened(name, 'T1');
+    tabs.closed(name);
+  }
+  expect(names.filter((name) => tabs.tabOf(name) === root)).toEqual(['T2']);
 });

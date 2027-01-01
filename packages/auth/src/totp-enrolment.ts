@@ -5,7 +5,7 @@
 import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
-import { noteOpened, standsAfter, tellEnded } from './after-commit';
+import { noteOpened, standsAfter, tellEnded, tellRotated } from './after-commit';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
@@ -27,7 +27,7 @@ import {
   sessionCookie,
   sessionExpiry,
 } from './session';
-import { announceSessionEvent } from './session-events';
+import { refuseOldCookie } from './session-grace';
 import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
 
 /**
@@ -66,8 +66,8 @@ export interface ConfirmedTotpEnrolment extends LoginResult {
 /**
  * The secret stored, new recovery codes with it, this session rotated to one that has shown its second
  * factor, and every other session of the account ended, in one step of the adapter's. `null` when the code
- * does not match the secret, or was spent: nothing changed, no recovery code is gone, ask for the next one. Of
- * two calls at once the first to write counts, and the other is refused like one with no `currentCode`.
+ * does not match the secret, or was spent, or the authenticator it was to replace was taken off meanwhile:
+ * nothing changed, no recovery code is gone, ask for the next one. Of two calls at once the first to write counts, and the other is refused like one with no `currentCode`.
  *
  * Refused `X_UNAUTHENTICATED` for a caller with no sign-in session of their own (an api key, somebody
  * impersonating), and `X_MFA_REQUIRED` where the account has an authenticator and `currentCode` is not its
@@ -83,6 +83,7 @@ export async function confirmTotpEnrolment(
 ): Promise<ConfirmedTotpEnrolment | null> {
   const adapter: AuthAdapter = auth.adapter;
   assertOneStep(adapter);
+  refuseOldCookie(actor);
   const { user, session } = await ownSession(auth, actor);
   const shown = given(currentCode);
   const password = given(currentPassword);
@@ -125,20 +126,19 @@ export async function confirmTotpEnrolment(
   const stored = await unlessBrokenOff(() =>
     adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn),
   );
-  if (stored === null) throw await notStored(auth, user, spends);
+  if (stored === null) {
+    const refusal = await notStored(auth, user, spends);
+    if (refusal === null) return null;
+    throw refusal;
+  }
   // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
   standsAfter(user.id, null);
   noteOpened(issued.session);
-  // Said now that it is so, and of nobody whose write was refused. That every other one is over comes first: a
+  // Said once it is so, and of nobody whose write was refused or taken back. That every other one is over comes first: a
   // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
   // and what that one opened is not over. So it is said of the id everything here still hangs on.
-  await tellEnded(user.id, session.id);
-  await announceSessionEvent({
-    kind: 'rotated',
-    userId: user.id,
-    from: session.id,
-    to: issued.session.id,
-  });
+  await tellEnded(adapter, user.id, session.id);
+  await tellRotated(adapter, { userId: user.id, from: session.id, to: issued.session.id });
   return {
     actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
     session: issued.session,
@@ -172,14 +172,19 @@ async function unlessBrokenOff<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Why the write found nothing to write over: another authenticator, a code used since, a session ended since. */
+/**
+ * Why the write found nothing to write over: another authenticator, a code used since, a session ended since.
+ * `null` where the one it was to replace was taken off: there is no current code to ask for any more, and the
+ * next code of the new phone is judged as a first authenticator's is.
+ */
 async function notStored(
   { adapter }: Auth,
   read: AuthUser,
   spends: string | undefined,
-): Promise<AuthError> {
+): Promise<AuthError | null> {
   const now = await adapter.findUserById(read.id);
   if (now === null) return sessionUnknown();
+  if (now.mfaSecret === null && read.mfaSecret !== null) return null;
   if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken');
   return spends !== undefined && !holdsCode(now, spends)
     ? currentCodeOwed('rejected')

@@ -1,8 +1,9 @@
 // The cancel's rows of the plan table (`statement-plans-cases-fixture.ts`): four statements per
 // surface, because a run that owes an undo is held, then ended or turned round (`cancel-pg.ts`), the
 // enqueue that finds one of its key still undoing itself, and what an older worker left behind one.
-// And the retry that brings a cancelled run back, and a batch's question about its jobs.
+// And the retry that brings a cancelled run back, a batch's send, and its question about its jobs.
 
+import { SQL_ENQUEUE_MANY_RECORDED } from './driver-pg-enqueue-many';
 import { SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
 import { SQL_JOB_REQUEUE } from './driver-pg-jobs-sql';
 import { SQL_CANCEL_AGAIN, SQL_CANCEL_HOLD, SQL_CANCEL_UNDO } from './driver-pg-sql';
@@ -39,6 +40,18 @@ const AFTER_CANCEL = [
   null,
 ];
 
+/** A batch of 200, its sender the running row: the requests, then the step put with them and its claim. */
+const BATCH_SEND = [
+  JSON.stringify(
+    Array.from({ length: 200 }, (_, ord) => ({
+      ...{ id: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'mail.send', queue: 'mail' },
+      ...{ input: { ord }, idempotencyKey: `batch:${ord}`, maxAttempts: 3, runAt: 0 },
+      tenantId: 'org-3',
+    })),
+  ),
+  ...[SEEDED.runningRun, 'fetch', '{}', SEEDED.running, SEEDED.worker, 1],
+];
+
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
   SQL_JOB_REQUEUE: {
     sql: SQL_JOB_REQUEUE,
@@ -48,6 +61,7 @@ export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
       { label: 'that run from a step', params: [SEEDED.undone, 'page:1450', 0] },
     ],
   },
+  SQL_ENQUEUE_MANY_RECORDED: { sql: SQL_ENQUEUE_MANY_RECORDED, cases: one(BATCH_SEND) },
   SQL_JOB_TALLY: {
     sql: SQL_JOB_TALLY,
     cases: one([[SEEDED.running, SEEDED.dead, crypto.randomUUID()]]),

@@ -257,7 +257,16 @@ a stream. A chunk its schema refuses, or `stream:` beside a handle that is not a
 `X_ACTION_STREAM_INVALID`: one `error` frame, then close. A client that leaves cancels the body and
 aborts `ctx.signal`. A client that reads slowly slows the handler: past 64 KiB
 unread it waits at its `yield`, and a small answer still finishes with nobody reading. Every typed-client method carries `.stream`, because the name-only `rpc` proxy
-cannot see a declaration: +2,064 B per island that uses `rpc` (measured 2026-11-06).
+cannot see a declaration: +2,064 B per island that uses `rpc` (measured 2026-11-06), and +559 B that
+end it with its page (2027-01-01).
+
+**A page that is left ends its streams.** When the browser puts the page into its back/forward cache
+(`pagehide`, `persisted`), `.stream()` throws `X_ABORTED` to its reader and closes the connection, so
+`ctx.signal` aborts. Kept, the page kept the stream: a model wrote for nobody, and six over HTTP/1.1
+held up the next navigation. The reader's `catch` runs before the page is put away, so what it shows
+there is what somebody coming back sees. Nothing is asked again by itself. Under an `idempotencyKey`
+the run goes on to its end, and the same call under that key is answered with its output. Recipe:
+[`wiki/Actions.md`](../../wiki/Actions.md#a-page-that-is-left-ends-its-streams).
 
 ## `native:` — a browser form's answer
 

@@ -50,7 +50,11 @@ export async function readS3Range(
   // Clamped to the object's size below, so an answer that does not say it is no answer here.
   if (answered?.size === undefined) {
     await discardBody(response);
-    return deps.unreadable(key, `the ranged GET answered ${response.status} with no byte range`);
+    const said = response.headers.get('content-range');
+    return deps.unreadable(
+      key,
+      `the ranged GET answered ${response.status} with no byte range${said === null ? '' : ` of an object it gives the size of: ${said}`}`,
+    );
   }
   const { window: served, size } = answered;
   if (served[0] !== first || served[1] > capped) {

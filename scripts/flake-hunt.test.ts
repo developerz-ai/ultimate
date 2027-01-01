@@ -1,6 +1,7 @@
 // `flake-hunt.ts`'s command line over injected spawns: a round's flags reach the run, a red round
 // reports one finding per failing test with its rerun as the fix, bad flags are refused before
-// anything spawns, and `file` reads round documents back and refuses one it cannot read.
+// anything spawns, and `file` reads the documents of `run` and `replay` back and refuses one it
+// cannot read.
 
 import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp.
@@ -60,6 +61,7 @@ describe('unit · flake-hunt · run', () => {
     [['run', '--suite', 'unit', '--seed', 'abc']],
     [['hunt']],
     [['file']],
+    [['replay']],
   ])('refuses %j before anything spawns', async (argv) => {
     let spawned = false;
     const runner = async (): Promise<RunResult> => {
@@ -99,6 +101,50 @@ describe('unit · flake-hunt · file', () => {
       await Bun.write(oddPath, 'not a document');
       const odd = await flakeHunt(['file', oddPath], '.', { gh });
       expect(odd.findings?.[0]?.fix).toEndWith('> <round.json>');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The whole way of a green hunt: four rounds that pass, the issue's seed run alone, the comment.
+  test('an open issue whose test passed everywhere is replayed, and told', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
+    try {
+      const passes =
+        '<testsuites><testsuite name="a"><testcase name="a &gt; b" file="packages/a.test.ts"/></testsuite></testsuites>';
+      const runner = async (command: readonly string[]): Promise<RunResult> => {
+        await Bun.write(join(command[3] ?? '', '1.xml'), passes);
+        return result('{"ok":true,"data":{}}', 0);
+      };
+      const paths: string[] = [];
+      for (const seed of ['1', '2', '3', '4']) {
+        const argv = ['run', '--suite', 'unit', '--round', seed, '--seed', seed];
+        paths.push(join(dir, `unit-${seed}.json`));
+        await Bun.write(paths.at(-1) ?? '', JSON.stringify(await flakeHunt(argv, '.', { runner })));
+      }
+      const title = 'flake: packages/a.test.ts > a > b';
+      const body = '`flake-hunt` saw this fail.\n\n| unit | 1 | 42 |';
+      const told: string[] = [];
+      const gh = async (args: readonly string[]): Promise<RunResult> => {
+        if (args[1] === 'list')
+          return result(JSON.stringify([{ number: 7, title, state: 'OPEN' }]), 0);
+        if (args[1] === 'view') return result(JSON.stringify({ body, comments: [] }), 0);
+        told.push(args.slice(0, 3).join(' '), args[4] ?? '');
+        return result('', 0);
+      };
+      const replayer = async (command: readonly string[]): Promise<RunResult> => {
+        const out = command.find((arg) => arg.startsWith('--reporter-outfile=')) ?? '';
+        await Bun.write(out.slice('--reporter-outfile='.length), passes);
+        return result('', 0);
+      };
+      const replay = await flakeHunt(['replay', ...paths], '.', { gh, replayer });
+      expect(replay.lines).toEqual(['  #7: green under 1 of 1 recorded seed(s)']);
+      const replayed = join(dir, 'replay.json');
+      await Bun.write(replayed, JSON.stringify(replay));
+      const filed = await flakeHunt(['file', ...paths, replayed], '.', { gh });
+      expect(filed.ok).toBe(true);
+      expect(told[0]).toBe('issue comment 7');
+      expect(told[1]).toContain('`flake-hunt` saw this pass');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -123,6 +123,36 @@ describe('menuKeys', () => {
     expect(buttons.items.map((item) => item.clicks)).toEqual([0, 0, 0]);
   });
 
+  test('an arrow, Home or End ends the word: Space after it presses the item it is on', () => {
+    for (const [key, on] of [
+      ['ArrowUp', 0],
+      ['Home', 0],
+      ['End', 2],
+    ] as const) {
+      const links = open(['a', 'a', 'a']);
+      links.press('d', { timeStamp: 10 });
+      links.press(key, { timeStamp: 13 });
+      links.press(' ', { timeStamp: 14 });
+      expect(links.items.map((item) => item.clicks)).toEqual(
+        [0, 1, 2].map((i) => Number(i === on)),
+      );
+      dom?.restore();
+      // On a button the press is the platform's, and was prevented as a character.
+      const buttons = open();
+      buttons.press('d', { timeStamp: 10 });
+      buttons.press(key, { timeStamp: 11 });
+      expect(buttons.press(' ', { timeStamp: 12 }).defaultPrevented).toBe(false);
+      dom?.restore();
+    }
+  });
+
+  test('Shift ends no word: a capital in it is typed with one', () => {
+    const buttons = open();
+    buttons.press('d', { timeStamp: 10 });
+    buttons.press('Shift', { timeStamp: 11 });
+    expect(buttons.press(' ', { timeStamp: 12 }).defaultPrevented).toBe(true);
+  });
+
   test('Tab closes and is not prevented; arrows still rove', () => {
     const menu = open();
     expect(menu.press('ArrowDown').defaultPrevented).toBe(true);

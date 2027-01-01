@@ -9,6 +9,7 @@ import { authPolicyNumberInvalid } from './errors';
 import type { PasswordPolicy } from './password';
 import type { AuthRateLimitPolicy } from './rate-limit';
 import type { SessionPolicy } from './session';
+import { MAX_ROTATION_GRACE_MS } from './session-grace';
 
 const WHOLE_POSITIVE = 'a whole number greater than zero';
 const WHOLE_NON_NEGATIVE = 'a whole number of zero or more';
@@ -60,6 +61,14 @@ export function assertSessionPolicy(policy: SessionPolicy): void {
       0,
     );
   }
+  const { rotationGraceMs: grace = 0 } = policy;
+  if (Number.isSafeInteger(grace) && grace >= 0 && grace <= MAX_ROTATION_GRACE_MS) return;
+  throw authPolicyNumberInvalid(
+    'session.rotationGraceMs',
+    grace,
+    `a whole number from 0 to ${MAX_ROTATION_GRACE_MS}`,
+    'the cookie a renewed session had before would be refused at once or go on for as long as the session, for whoever copied it too',
+  );
 }
 
 /** The length rule, and the two KDF costs that decide what a stolen hash is worth. */

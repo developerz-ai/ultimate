@@ -12,6 +12,11 @@ on conflict (subject, step) do nothing
 returning 1 as claimed
 `;
 
+/** `$1` subject, `$2` step. Spends nothing and so decides nothing: whoever needs the step claims it after. */
+export const SQL_TOTP_IS_USED = `
+select 1 as used from x_totp_steps where subject = $1 and step = $2::bigint
+`;
+
 /**
  * A minute past the drift window. `verifyTotp` reads its replica's own clock, so a replica running
  * behind the sweep's still offers a step the sweep's clock has written off; a row kept a little
@@ -54,6 +59,10 @@ export function postgresTotpReplayGuard(
     async claim(subject, step, at): Promise<boolean> {
       const rows = await exec.query(SQL_TOTP_CLAIM, [subject, step, at.toISOString()]);
       return rows.length > 0;
+    },
+
+    async isUsed(subject, step): Promise<boolean> {
+      return (await exec.query(SQL_TOTP_IS_USED, [subject, step])).length > 0;
     },
 
     async purgeExpired(nowMs): Promise<number> {

@@ -12,7 +12,8 @@ const POLL_MS = 50;
 
 /**
  * The next of them, or `X_SCRAPE_TIMEOUT`. One still loading is waited for while there is time, and
- * then the first that has a page is the answer: a tab whose address answers 204 never gets one.
+ * then the first that has a page is the answer: a tab whose address answers 204 never gets one. A
+ * call keeps to the trigger it was made after: a click while it waits does not hide the tab it is for.
  */
 export async function nextPopup(
   tabs: TabBook,
@@ -21,9 +22,12 @@ export async function nextPopup(
   { timeoutMs, signal }: PopupOptions,
 ): Promise<CdpPageLike> {
   const budget = deadline(clock, timeoutMs, 'page.popup()');
+  const since = tabs.markOf(page);
   for (;;) {
+    // Before a tab is taken: one that a stopped run is handed is a tab nobody reads or closes.
+    signal?.throwIfAborted();
     const late = budget.expired();
-    const opened = tabs.openedBy(page);
+    const opened = tabs.openedBy(page, since);
     const tab = late ? opened.find((each) => each.page !== undefined) : opened[0];
     if (tab?.page !== undefined) {
       tab.taken = true;

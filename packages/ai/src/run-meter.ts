@@ -94,10 +94,11 @@ export function runMeter(): RunMeter {
     parent?.report(bill);
   };
 
-  const absorb = (error: unknown): void => {
+  /** `again`: a call of this meter's own threw it, and every call is a bill, whatever object it throws. */
+  const absorb = (error: unknown, again = false): void => {
     const billed = billedOf(error);
     if (billed === undefined || typeof error !== 'object' || error === null) return;
-    if (counted.has(error) || reported.has(error)) return;
+    if ((!again && counted.has(error)) || reported.has(error)) return;
     counted.add(error);
     carried = withBill(carried, exactBillOf(error) ?? billed);
     readAs(billed.cost);
@@ -134,7 +135,7 @@ export function runMeter(): RunMeter {
         const bill = exactBillOf(error);
         if (bill !== undefined) {
           unsettled -= 1;
-          absorb(error);
+          absorb(error, true);
           // A missed schema is an answer the run asks for again, so a parent reads it as one.
           parent?.report(bill, isSchemaMiss(error) ? bill.cost : billedOf(error)?.cost);
         } else {

@@ -1,0 +1,7 @@
+### Highlights
+
+- **A page somebody left stops its AI answer.** A browser keeps a page whole for the back button, with its open streams: the model went on writing for nobody, and six of them kept the next page from loading. The typed client now ends the stream as the page is left, and the server and the provider hear of it. [A page that is left](https://github.com/developerz-ai/ultimate/wiki/Actions#a-page-that-is-left-ends-its-streams)
+- **One broken channel no longer silences the others.** With push first and its key expired, the notification never reached the inbox either. Every channel that is due now goes out, and the retry sends the failed one alone.
+- **A batch of jobs survives a worker killed at any point.** The jobs and the record that they were sent are one write on Postgres and Redis. One case can still run a job twice, when another caller queues the same input in that moment: [the wiki names it](https://github.com/developerz-ai/ultimate/wiki/Jobs-And-Workflows).
+- **`x verify` no longer stays green on a type error that an install caused.** After `bun remove` the typecheck repeated its stored result; after `bun add` it repeated an error that was gone. The first run after an install now starts from nothing.
+- **Chrome started by the framework no longer downloads 41 MB from Google.** `pdf()`, `x shot` and the e2e tests fetched a language model with each fresh profile. It is half a megabyte now.

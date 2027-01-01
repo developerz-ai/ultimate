@@ -411,6 +411,36 @@ describe('what `null` has cost', () => {
     expect((await factorNow()).secret).toBe(next.secret);
   });
 
+  test('nor the current code, where the two are of two windows and the new phone’s is spent', async () => {
+    const { auth, clock, id, enter, phone, confirm, factorNow } = await claimWorld();
+    const old = phone();
+    const first = unwrap(await confirm((await enter(HOME)).actor, old));
+    clock.advance(60_000);
+    const [next, step] = [phone(), totpStep(clock.now())];
+    // Signed in with by a phone half a minute ahead. The new one is as far ahead, and shows that window's code.
+    await auth.totpReplay.claim(id, step + 1, clock.now());
+    const current = old.code();
+    expect(await confirm(first.actor, { ...next, code: () => next.code(1) }, current)).toBeNull();
+    // The page kept what was typed for the old phone, and only the new one's code is asked for again.
+    const again = { ...next, code: () => next.code(-1) };
+    expect(await confirm(first.actor, again, current)).not.toBeNull();
+    expect((await factorNow()).secret).toBe(next.secret);
+  });
+
+  test('nor a dead end, where the authenticator was taken off meanwhile: the next code is a first one’s', async () => {
+    const { adapter, clock, id, enter, phone, confirm, factorNow } = await claimWorld();
+    const old = phone();
+    const first = unwrap(await confirm((await enter(HOME)).actor, old));
+    clock.advance(60_000);
+    const next = phone();
+    beforeFactorWrite(adapter, () => adapter.updateUser(id, { mfaSecret: null }));
+    // `currentCode` asked for again would be a code of a phone the account no longer has.
+    expect(await confirm(first.actor, next, old.code())).toBeNull();
+    clock.advance(30_000);
+    expect(await confirm(first.actor, next, old.code())).not.toBeNull();
+    expect((await factorNow()).secret).toBe(next.secret);
+  });
+
   test('and a caller who guesses, locked out or not, spends no step of the owner’s', async () => {
     const { auth, clock, id, enter, phone, confirm } = await claimWorld();
     const first = unwrap(await confirm((await enter(HOME)).actor, phone()));

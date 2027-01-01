@@ -1,6 +1,7 @@
 // Single responsibility: what one transaction scope runs once it has ended, `onCommit` and `onRollback`,
 // and whose they are by then. A promise the body forgot to await still registers on its scope later on:
-// a released savepoint's are its parent's, and one rolled back has no commit to follow.
+// a released savepoint's are its parent's, and one rolled back has no commit to follow. A scope such
+// a promise OPENS is no scope of the ended one (`openScope`, `transaction.ts`), so its effects run.
 
 import { logger, renderThrowable } from '@ultimat3/core';
 import { storage, type TxOutcome } from './transaction-guard';

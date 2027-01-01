@@ -3,8 +3,8 @@
 // sent to sign in and a page drops what it holds, and this session is alive. `meta.field` is what to ask for.
 
 import type { AuthAdapter, AuthUser } from './adapter';
-import { sessionsElsewhere } from './after-commit';
 import { AuthError } from './errors';
+import { sessionsElsewhere } from './our-adapters';
 
 /** An adapter that cannot do it in one step would leave the old sessions good, or the old codes, on a crash. */
 const oneStepMissing = (adapter: string): AuthError =>

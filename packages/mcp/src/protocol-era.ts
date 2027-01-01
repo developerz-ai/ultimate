@@ -255,7 +255,8 @@ export function decodeHeader(value: string): string | undefined {
   if (encoded === undefined) return value;
   try {
     const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // `ignoreBOM` KEEPS a leading U+FEFF: it is part of the value the body is compared with.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }

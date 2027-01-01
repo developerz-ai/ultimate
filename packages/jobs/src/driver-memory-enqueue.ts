@@ -5,22 +5,25 @@
 import type { Clock } from '@ultimat3/core';
 import { finiteCount, uuidV7 } from '@ultimat3/core';
 import { nowMs } from './clock';
-import type { EnqueueRequest, EnqueueResult, JobRecord } from './driver';
-import { DEFAULT_QUEUE } from './driver';
+import type { EnqueueRequest, EnqueueResult, JobDriver, JobRecord } from './driver';
+import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
 import { signalEnqueued } from './enqueue-signal';
-import { JobDuplicateError } from './errors';
+import { JobDuplicateError, LeaseLostError } from './errors';
 import { UNWINDING_STEP } from './errors-saga';
-import type { StepStore } from './steps';
+import type { StepFence, StepStore } from './steps';
 
 export interface MemoryEnqueueSeams {
   readonly jobs: Map<string, JobRecord>;
   readonly clock: Clock;
   readonly liveByKey: (name: string, key: string, tenantId?: string) => JobRecord | undefined;
-  readonly steps: Pick<StepStore, 'get'>;
+  readonly steps: Pick<StepStore, 'get' | 'put'>;
+  /** Whether that claim still has its row. */
+  readonly held: (by: StepFence) => boolean;
 }
 
 export interface MemoryEnqueue {
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
+  enqueueMany: JobDriver['enqueueMany'];
   /** `JobDriver.holderIds`, for one request: past a run a cancel is undoing, what waits behind it. */
   holderId(request: EnqueueRequest): string | undefined;
   /** `JobDriver.behind`. */
@@ -216,7 +219,7 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     signalEnqueued(insert(next, next.id, next.stamp).queue);
   };
 
-  return {
+  const enqueuing: MemoryEnqueue = {
     holderId(request) {
       if (request.id !== undefined && jobs.has(request.id)) return request.id;
       const holder = liveByKey(request.name, request.idempotencyKey, request.tenantId);
@@ -289,6 +292,22 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
       return { id: record.id, runId: record.runId, deduped: false };
     },
 
+    // A loop of this driver's own `enqueue`, which IS its semantics: in order, so a second request
+    // under a key the first just took is `deduped`, as one `SQL_ENQUEUE_MANY` statement answers.
+    async enqueueMany(requests, along) {
+      assertEnqueueMany('memory', requests);
+      if (along !== undefined && !seams.held(along.by)) {
+        throw new LeaseLostError({ job: along.by.job, jobId: along.by.jobId });
+      }
+      const results: EnqueueResult[] = [];
+      for (const request of requests) results.push(await enqueuing.enqueue(request));
+      if (along !== undefined && results.every((result) => !result.deduped)) {
+        await steps.put(along.step, along.by);
+        along.recorded();
+      }
+      return results;
+    },
+
     expired(record, at) {
       const until = expiries.get(record.id);
       if (until === undefined || until > at) return false;
@@ -330,4 +349,5 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
       return Promise.resolve(count);
     },
   };
+  return enqueuing;
 }

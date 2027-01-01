@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -62,6 +63,18 @@ describe('unit · a profile whose owner is gone', () => {
       `${here()}\n${String(process.pid)}\n`,
     );
   });
+
+  test.skipIf(process.platform !== 'linux')(
+    'is found whichever release left it: the owner is spelled as 33.5 spelled it',
+    async () => {
+      const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      const spelled = `${hostname()}/${boot}/${readlinkSync('/proc/self/ns/pid')}`;
+      const root = tempRoot();
+      const left = profile(root, 'dead33', `${spelled}\n${String(await deadPid())}\n`);
+      sweepProfiles(root);
+      expect(existsSync(left)).toBe(false);
+    },
+  );
 
   test('is kept when its owner runs, is on another machine, or is not named', async () => {
     const root = tempRoot();
@@ -138,6 +151,13 @@ describe('unit · a profile whose owner is gone', () => {
     mkdirSync(join(path, 'ultimate-owner'));
     expect(() => claimProfile(path)).toThrow('EISDIR');
     expect(existsSync(path)).toBe(false);
+  });
+
+  test('a record that stops partway names nobody: its digits may be the beginning of a live one', async () => {
+    const root = tempRoot();
+    const left = profile(root, 'half01', `${here()}\n${String(await deadPid())}`);
+    sweepProfiles(root);
+    expect(existsSync(left)).toBe(true);
   });
 
   test('a temp root that is not there is no reason to refuse a launch', () => {

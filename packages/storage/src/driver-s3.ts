@@ -8,7 +8,6 @@
 import {
   type Clock,
   finiteCount,
-  isUltimateError,
   type Page,
   pageOf,
   renderFixShellArg,
@@ -41,22 +40,20 @@ import { s3Multipart } from './driver-s3-multipart-session';
 import { s3SignedUrl } from './driver-s3-presign';
 import { putS3Stream } from './driver-s3-put-stream';
 import { readS3Range } from './driver-s3-range';
-import { regionMismatch } from './driver-s3-region';
+import { s3Refusals } from './driver-s3-refusals';
 import { bunTypeOf, settleLostPut } from './driver-s3-settle';
 import type { S3FetchLike, S3Refusal } from './driver-s3-signed';
-import { headS3Object, readS3Object, streamS3Body } from './driver-s3-stream';
+import { headS3Object, readS3Object, type S3BodyRead, streamS3Body } from './driver-s3-stream';
 import {
   checksumMismatch,
   deleteFailed,
   getTooLarge,
-  isStorageError,
   listFailed,
   objectNotFound,
-  putFailed,
   readFailed,
 } from './errors';
 import { objectChanged } from './errors-promote';
-import { revisionChanged } from './errors-stream';
+import { revisionChanged, streamRangeUnsatisfiable } from './errors-stream';
 import { assertObjectLockOptions, type ObjectLock } from './object-lock';
 import { assertSafeKey } from './path';
 import { assertPutStream, type PutStreamOptions } from './put-stream';
@@ -143,53 +140,11 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     return client;
   };
 
-  /**
-   * A refused request as the disk-misconfigured error, when the provider named its own repair (a
-   * wrong region). Asked before any call's own verdict, so the fix an operator reads is the one
-   * that works rather than one about a grant they already have. `misconfigured` is the same
-   * question for a call with no verdict of its own: it rethrows whatever arrived.
-   */
-  const throwIfMisconfigured = (error: unknown): void => {
-    const mismatch = regionMismatch(options.bucket, error);
-    if (mismatch !== undefined) throw mismatch;
-  };
-  /**
-   * A write the provider refused, coded: a denied `s3:PutObject`, a throttle, an expired
-   * credential. The bare `S3Error` used to escape `put()` and `copy()` exactly as it once escaped
-   * `list()` — no code, no fix, an anonymous 500.
-   */
-  const refusedWrite =
-    (key: string) =>
-    (error: unknown): never => {
-      // A refusal this process already coded — a screened header, a missing credential — is its
-      // own answer, never re-read as the provider refusing the write.
-      if (isUltimateError(error)) throw error;
-      throwIfMisconfigured(error);
-      throw putFailed(
-        DRIVER_NAME,
-        key,
-        error,
-        `aws s3api get-bucket-policy --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")}`,
-      );
-    };
+  const { throwIfMisconfigured, refusedRead, refusedWrite, unreadable } = s3Refusals(
+    options.bucket,
+    () => diskName,
+  );
 
-  /**
-   * A read the provider refused, coded — `refusedWrite`'s twin. A 404 is "not found" wherever it
-   * arrives: an object deleted between `exists()` and the read is absent, not unreadable.
-   */
-  const refusedRead =
-    (key: string) =>
-    (error: unknown): never => {
-      if (isStorageError(error)) throw error;
-      if (isAbsentObject(error)) throw objectNotFound(diskName, key);
-      throwIfMisconfigured(error);
-      throw readFailed(
-        DRIVER_NAME,
-        key,
-        error,
-        `aws s3api head-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")}`,
-      );
-    };
   const present = (key: string): Promise<boolean> =>
     conn().file(key).exists().catch(refusedRead(key));
 
@@ -203,23 +158,19 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     return object;
   };
 
-  /** A ranged GET answered with other bytes than it asked for, or with no word on which they are. */
-  const unreadable = (key: string, why: string): never => {
-    throw readFailed(
-      DRIVER_NAME,
-      key,
-      why,
-      `aws s3api get-object --bucket ${renderFixShellArg(options.bucket, "'<bucket>'")} --key ${renderFixShellArg(key, "'<key>'")} --range bytes=0-0 /dev/null   # what the provider answers a ranged GET`,
-    );
-  };
+  const sizeOf = async (key: string): Promise<number> => (await statObject(key)).size;
 
   /** What a body read is refused as: by the provider, as another revision's, as other bytes. */
-  const answers = (key: string, etag = '') => ({
+  const answers = (key: string, { etag = '', range = [0, 0] }: S3BodyRead = {}) => ({
     refused: (refusal: S3Refusal): never => refusedRead(key)(refusal),
     changed: (): never => {
       throw revisionChanged(diskName, key, etag);
     },
     unreadable,
+    sizeOf,
+    pastEnd: (size: number): never => {
+      throw streamRangeUnsatisfiable(DRIVER_NAME, key, range, size);
+    },
   });
 
   /** The `.catch` of a single PUT. */
@@ -310,9 +261,7 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
           driver: DRIVER_NAME,
           maxGetBytes,
           refused: (key, refusal) => refusedRead(key)(refusal),
-          sizeOf: async (key) => {
-            return (await statObject(key)).size;
-          },
+          sizeOf,
           unreadable,
         });
       }
@@ -327,10 +276,13 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
 
     async stream(key: string, streamOptions?: StreamOptions): Promise<ReadableStream<Uint8Array>> {
       const safe = assertSafeKey(key);
-      const etag = streamOptions?.etag;
-      // An injected client has no refusal to read: an absent key there is an empty stream.
-      if (options.client !== undefined && etag === undefined) await statObject(safe);
-      return streamS3Body(options, safe, { etag }, answers(safe, etag)).catch(refusedRead(safe));
+      const read = { etag: streamOptions?.etag };
+      // An injected client has no refusal to read: an absent key there is an empty stream. Asked
+      // whether it is there and no more, since one that tells no metadata streams its bytes all the same.
+      if (options.client !== undefined && read.etag === undefined && !(await present(safe))) {
+        throw objectNotFound(diskName, safe);
+      }
+      return streamS3Body(options, safe, read, answers(safe, read)).catch(refusedRead(safe));
     },
 
     async streamRange(
@@ -340,14 +292,16 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
     ): Promise<ReadableStream<Uint8Array>> {
       const safe = assertSafeKey(key);
       assertStreamRange(DRIVER_NAME, range);
-      // The HEAD first: past the end, Bun's slice raises from inside the stream, after a caller has
-      // already answered 206. Refused here it is still a status.
-      const { size } = await statObject(safe);
-      const [first, last] = streamedRange(DRIVER_NAME, safe, range, size);
       const etag = streamOptions?.etag;
-      return streamS3Body(options, safe, { etag, range: [first, last] }, answers(safe, etag)).catch(
-        refusedRead(safe),
-      );
+      // ONE GET, which says itself where the object ends and refuses a first byte past it: cut to a
+      // HEAD's size, a window of an object written over in between ended where the old one did. An
+      // injected client says neither, so there the size is asked first.
+      const asked =
+        options.client === undefined || etag !== undefined
+          ? range
+          : streamedRange(DRIVER_NAME, safe, range, await sizeOf(safe));
+      const read = { etag, range: asked };
+      return streamS3Body(options, safe, read, answers(safe, read)).catch(refusedRead(safe));
     },
 
     /**

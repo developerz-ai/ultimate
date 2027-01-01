@@ -201,12 +201,17 @@ export interface TotpReplayGuard {
    * reading. A store that cannot answer REJECTS: a down database is not a wrong code.
    */
   claim(subject: string, step: number, at: Date): Promise<boolean>;
+  /**
+   * Whether the subject has spent the step, spending nothing. Never in the place of `claim`, which alone decides:
+   * `confirmTotpEnrolment` needs two steps of one person, and asks for the second before it spends the first.
+   * Optional until the next major: without it a new phone's spent code costs the current code as well.
+   */
+  isUsed?(subject: string, step: number): boolean | Promise<boolean>;
 }
 
 /** What `memoryTotpReplayGuard` returns: the interface, plus the table it keeps, observable. */
 export interface MemoryTotpReplayGuard extends TotpReplayGuard {
   readonly size: number;
-  /** For a test reading the eviction order. Nothing on the sign-in path asks this: `claim` does. */
   isUsed(subject: string, step: number): boolean;
 }
 

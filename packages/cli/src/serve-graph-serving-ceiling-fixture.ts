@@ -478,5 +478,10 @@
  * (`sync-origin-log.ts`). query ×2: a live text range (`live-range.ts`), which reads `live-collation.ts`, there
  * before and loaded by no role. `render/src/route-worker.ts`: a route's `workerStrategy`.
  * `cli/src/app-load-nearest-file.ts`: the file an import that resolves nowhere meant.
+ * raised 1805 → 1814, measured 1814 (2027-01-01, the 33.6.0 follow-ups): the one on `MIGRATE_CEILING`, and
+ * eight. auth ×5, the cookie a renewed session had before (`session-grace.ts`, `session-grace-postgres.ts`,
+ * `session-grace-memory.ts`, `session-renewal.ts`) and what the two shipped adapters do in one step
+ * (`our-adapters.ts`). realtime ×2: how long a shared key lasts (`shared-ttl.ts`), a stream's limits asked
+ * once a second (`nats-recent.ts`). `storage/src/driver-s3-refusals.ts`: split off its file.
  */
-export const SERVING_ROLE_CEILING = 1805;
+export const SERVING_ROLE_CEILING = 1814;

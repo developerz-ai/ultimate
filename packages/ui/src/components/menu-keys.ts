@@ -27,6 +27,8 @@ export interface MenuKeysOptions {
   readonly close: () => void;
 }
 
+const ROVES = /^(?:Arrow|Home$|End$)/;
+
 /** An item's label is its last node: the icon before it is decoration, never part of the name. */
 const labelOf = (item: HTMLElement): string => item.lastChild?.textContent ?? '';
 
@@ -45,6 +47,8 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
     }
     const character = [...event.key].length === 1;
     if (!character || event.ctrlKey || event.metaKey || event.altKey) {
+      // Never any named key: Shift is one, in the middle of a word with a capital.
+      if (ROVES.test(event.key)) typing.end();
       roving(event);
       return;
     }

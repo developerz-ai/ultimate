@@ -1,7 +1,14 @@
 // When `goto` is done, over the fake wire `cdp-shot-driver.test.ts` uses: at the load of the page it
 // asked for. The same wait in a real Chrome is `e2e/cdp-shot-navigation.e2e.test.ts`.
 import { describe, expect, spyOn, test } from 'bun:test';
-import { type Answer, attach, DROPPED, evaluating, opened } from './cdp-shot-wire-fixture';
+import {
+  type Answer,
+  attach,
+  DROPPED,
+  evaluating,
+  opened,
+  testClock,
+} from './cdp-shot-wire-fixture';
 
 const HOME = 'http://localhost:3000';
 
@@ -120,6 +127,21 @@ describe('unit · navigation', () => {
     started(wire, '/next', 'L2');
     load(wire);
     expect(await going).toBeUltimateError('X_CDP_TIMEOUT');
+  });
+
+  test('a page that hangs is its own timeout, and is asked nothing more', async () => {
+    const { page, wire } = await opened(
+      (call) => {
+        if (call.method === 'Page.navigate') return { loaderId: 'L2' };
+        return call.method === 'Runtime.evaluate' ? DROPPED : attach(call);
+      },
+      // real-clock: the wait's own timers end it, and what is left is read off the same clock.
+      { timeoutMs: 20, clock: { ...testClock(), monotonic: () => performance.now() } },
+    );
+    const error = await page.goto(`${HOME}/next`).catch((e: unknown) => e);
+    expect(error).toBeUltimateError('X_CDP_TIMEOUT');
+    expect((error as { cause: string }).cause).toContain(`Page.navigate to ${HOME}/next`);
+    expect(wire.methods()).not.toContain('Runtime.evaluate');
   });
 
   test('a page nothing names is a timeout: the complete document may be the one left', async () => {

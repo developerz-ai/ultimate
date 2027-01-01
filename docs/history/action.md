@@ -902,3 +902,20 @@ Moved 2026-11-09 to hold `packages/action/CLAUDE.md` under its size ceiling; eac
 Moved 2026-12-02 to hold `packages/action/CLAUDE.md` under its size ceiling; still a rule.
 
 - **`meter:` is drawn ONCE, inside `invoke`, on every surface (`server` too)**, after the policy, before `handle`; under a key only in `beforeRun`, so a replay draws nothing. One conditional increment, never read-then-write. Periods are UTC. `meter-surfaces.test.ts`. Subject: org, else actor, else `job:unattributed` inside a job frame (`inJobFrame()`, `rate-limit-gate.ts` — the limiter's split, one answer), else `anonymous`. `meter-memory.ts` evicts a counter whose period ENDED before a live one, then oldest start.
+
+## 2027-01-01 — a stream ends with its page
+
+Measured in Chrome 159 over HTTP/1.1, one stream a page, each page left by a link: the browser kept
+each page for the back button with its stream open, the server wrote on, and the seventh navigation
+got no connection until a stream ended. `page-stream.ts` ends a typed client's stream on `pagehide`.
+
+- **Only on `persisted: true`.** A page that is not kept closes its own connections as it unloads
+  (measured: the server hears it within the navigation), and aborting there too would send an
+  `X_ABORTED` through every app's error handler on each ordinary exit.
+- **`X_ABORTED`, never a silent end.** A generator that returned would read as a finished answer. The
+  rejection reaches the reader before the page is frozen, so the page comes back with its `catch` run.
+- **Nothing resumes by itself.** The call is a write, and for a model a second bill. A keyed call is the
+  resumable one: its run is owed its end, and the replay is a lone `done`.
+- **Not `beforeunload`.** Six streams on the page in view hold its next navigation up, and `pagehide`
+  comes after that navigation has answered. `beforeunload` comes before it, but also for a download or a
+  visit the person calls off, and would end a stream somebody is still reading.

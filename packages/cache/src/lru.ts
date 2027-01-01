@@ -46,6 +46,8 @@ interface LruNode {
    */
   text: string;
   bytes: number;
+  /** What `overheadOf` charged for it, given back as it was taken. */
+  overhead: number;
   /** Epoch ms. Always finite: `assertTtl` refuses the `0` that used to mean "never expires". */
   expiresAt: number;
   tags: readonly CacheTag[];
@@ -116,9 +118,16 @@ const ENTRY_OVERHEAD = 480;
 const COLLECTION_TAG_OVERHEAD = 100;
 const ROW_TAG_OVERHEAD = 600;
 
+/** Once in the entry's tags and once in the name of its bucket: ids of 1,000 characters are 2 KB. */
+const ID_COPIES = 2;
+
 const overheadOf = (tags: readonly CacheTag[]): number =>
   tags.reduce(
-    (sum, owned) => sum + (owned.id === undefined ? COLLECTION_TAG_OVERHEAD : ROW_TAG_OVERHEAD),
+    (sum, { id }) =>
+      sum +
+      (id === undefined
+        ? COLLECTION_TAG_OVERHEAD
+        : ROW_TAG_OVERHEAD + ID_COPIES * utf8ByteLength(id)),
     ENTRY_OVERHEAD,
   );
 
@@ -182,7 +191,8 @@ export class LruCache {
     this.touch(node);
     this.hits += 1;
     const { v } = decodeCacheValue(node.text) as { readonly v: T };
-    return { value: v, tags: node.tags, expiresAt: node.expiresAt };
+    // A copy, as at the `set`: what its reader does to the list is not done to the index.
+    return { value: v, tags: [...node.tags], expiresAt: node.expiresAt };
   }
 
   set<T>(key: string, value: T, options: CacheSetOptions = {}): void {
@@ -212,6 +222,7 @@ export class LruCache {
       key,
       text,
       bytes,
+      overhead,
       expiresAt: nowMs(this.clock) + ttl,
       tags,
       prev: undefined,
@@ -330,7 +341,7 @@ export class LruCache {
     this.detach(node);
     this.map.delete(node.key);
     this.bytes -= node.bytes;
-    this.overhead -= overheadOf(node.tags);
+    this.overhead -= node.overhead;
     for (const owned of node.tags) {
       deindex(this.tagIndex, serializeTag(owned), node.key);
       deindex(this.entityIndex, owned.entity, node.key);

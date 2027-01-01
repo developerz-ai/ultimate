@@ -103,9 +103,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
   let listener: Listener | 'unsupported' | 'closed' | undefined;
   /**
    * Each listed tool's `x-mcp-header` parameters: what a modern call to it owes in headers. The LAST
-   * whole list's and no more: names are the remote's to choose, so an older list's would pile up.
+   * whole list's and no more: names are the remote's to choose, so an older list's would pile up. The
+   * last one ASKED FOR: two can be out at once, and the older may be the one that ends last.
    */
   let owed: RemoteToolList['owed'] = new Map();
+  let listsAsked = 0;
+  let owedSince = 0;
   /** The one handshake in flight: concurrent calls that need a session share it, never race two. */
   let negotiating: Promise<void> | undefined;
   const refused = (
@@ -392,13 +395,18 @@ export function mcpClient(options: McpClientOptions): McpClient {
     name: options.name,
     url: options.url,
     async listTools({ signal } = {}) {
+      listsAsked += 1;
+      const asked = listsAsked;
       const listed = await listRemoteTools({
         server: options.name,
         page: (cursor) => call('tools/list', cursor === undefined ? {} : { cursor }, signal),
         modern: () => state.era === 'modern',
         refused,
       });
-      owed = listed.owed;
+      if (asked > owedSince) {
+        owedSince = asked;
+        owed = listed.owed;
+      }
       return listed.tools;
     },
     close() {

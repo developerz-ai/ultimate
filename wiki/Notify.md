@@ -93,11 +93,14 @@ message disappears is your decision ([Configuration](Configuration)).
   step fails (a retryable failure first) and the retry re-sends the failed one alone. A drain (the
   run's signal aborting) claims nobody new and waits for every send already claimed to settle
   before the step answers, so no row is left `sending` behind an exiting process. Measured
-  `As of 2026-11-12`: 100 recipients on a 50 ms channel, 5.1 s → 0.36 s.
+  `As of 2026-11-12`: 100 recipients on a 50 ms channel, 5.1 s → 0.36 s. A digest's send too, since 33.6:
+  it went one recipient after another, and an address refused for good ended it for everybody behind.
+- A digest event goes out as its own run knew the person: address, `locale` and `tz` (the last two since
+  33.6). Two runs that name one address are one delivery, in the newer one's language.
 - Two attempts at once: one sends. The other raises `X_NOTIFY_DELIVERY_HELD` and retries past the
   holder's `reclaimAfterMs` (5 minutes by default), so a crashed attempt's recipient is still sent to
   and a late `settle` moves nothing.
-- Each entry fires at its own `wait`, measured from when the run opened, and a digest when its window ends. Neither holds another back: an in-app channel beside an e-mail with a one-hour digest arrives now. A channel that fails for good while a window is open fails the run only after that window was sent (`notify.failure_held` in the log). `if`, `unless` and preferences are asked **after** the wait, inside the step that delivers. A finished step keeps its answer; a failed one asks again on its retry, so somebody who opted out in between gets nothing. A digest asks when an event joins the window and again when it closes. `As of 2026-12`
+- Each entry fires at its own `wait`, measured from when the run opened, and a digest when its window ends. Neither holds another back: an in-app channel beside an e-mail with a one-hour digest arrives now. A failed channel holds back none that is due either (since 33.6): the others go out on that attempt, and the retry sends the failed one alone; what still has to wait is the retry's. A channel that fails for good while a window is open fails the run only after that window was sent (`notify.failure_held` in the log). `if`, `unless` and preferences are asked **after** the wait, inside the step that delivers. A finished step keeps its answer; a failed one asks again on its retry, so somebody who opted out in between gets nothing. A digest asks when an event joins the window and again when it closes. `As of 2026-12`
 
 Codes: `X_NOTIFY_CHANNELS_EMPTY`, `X_NOTIFY_CHANNEL_DUPLICATE`, `X_NOTIFY_DIGEST_UNSUPPORTED`,
 `X_NOTIFY_FANOUT_TOO_WIDE` (default cap 500 recipients), `X_NOTIFY_STORE_MISSING`,

@@ -15,6 +15,14 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   `REDIS_ENQUEUE`. `OutboxStore.stageMany`/`markPublishedMany` are OPTIONAL: absent, a loop. Every
   refusal precedes the first write; `refuseAbandoned()` before every direct chunk. `runAt` crosses
   as `numeric` then `bigint`: a fractional ms rounds, never a `22P02`.
+- **`enqueueMany(requests, along)` puts one step in the write that adds the rows** (33.6, `StepAlong`;
+  `SQL_ENQUEUE_MANY_RECORDED`, `REDIS_ENQUEUE_MANY_RECORDED`), under the sender's claim: gone, nothing is
+  enqueued. What `jobBatch` sends by. In two writes a worker died in between, and a child that had ended and
+  been deleted by the retry was sent again. Put only where EVERY request added a row: whose row another met is
+  known from the read behind, so `recorded` is not called and the batch puts the step itself. An argument and
+  not a method: a wrapper that forwards one argument still works, and nothing goes round it.
+- **A child another caller holds is `held` on the list and never sent.** Sent under that id, it ran again
+  where the holder's row was gone by the send. `job-batch-kill.live.test.ts` kills the worker at ten points.
 
 ## Drivers and `redisJobDriver`
 
@@ -224,6 +232,11 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 - **`completedAt` is strictly increasing within a run** (`stamp`): `max(now, latest + 1)`. Two steps end in
   one millisecond, and the next worker's clock may be behind. No column was added: rows of an earlier
   release sort by the same instant, ties by `startedAt`, then by name.
+- **`startedAt` is later than that of every step that was over** (`starts`, 33.6): `max(now, latest + 1)`, over
+  the completed and the failed. `--from-step` and an undone run's retry drop what started later; told by the
+  bare clock, a step of the same millisecond, or one run by a worker whose clock is behind, kept a result made
+  from the one dropped. A batch retried from its send answered with its old tally. Two that run side by side
+  may share one, and stay. Not a `waitForEvent`: its start is the bus's, and the search counts from it.
 - **Nothing waits for a step the body has not asked for**: it may never ask. One passed over and asked for
   later is still given before the ones after it. What that leaves: a race against work that is no step,
   and a caught failure, which is no `completed` record. Holding answers back for 60 turns won 5 of 147.

@@ -4,7 +4,7 @@
 // `x dev` on one single-writer `.x/pgdata`. The window is two syscalls wide, so this observes it
 // directly: every write the claim makes snapshots what a rival reading the lock path would see.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no temp-directory, directory-listing or recursive-remove primitive.
 import * as fs from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UltimateError } from '@ultimat3/core';
 import { type ClaimFiles, lockPath, parseLock, preflight } from './dev-lock';
-import { presenceHeld } from './dev-lock-presence';
+import { PRESENCE_FILE, presenceHeld } from './dev-lock-presence';
+import { flockBinding } from './heavy-flock';
+import { turn } from './runtime-turns-fixture';
 
 /** What a rival preflight reading `watched` would get at this instant. */
 const rivalView = (watched: string): string =>
@@ -114,6 +116,40 @@ describe('claim · a link the filesystem refuses is X_DEV_STATE_UNWRITABLE', () 
 // No timers decide anything: each child's stdin is its barrier. It says `ready` on stdout, blocks
 // until the parent writes `go`, claims, prints its verdict, then blocks until the parent closes its
 // stdin — so no winner exits (and becomes, legitimately, a stale lock) while a peer still decides.
+describe('claim · a folder another process had for a moment', () => {
+  // A boot that found its port taken: it has the folder, and gives it back without a lock.
+  test('is claimed once it is given back, and the claim has the folder', async () => {
+    const dir = fs.mkdtempSync(join(tmpdir(), 'ultimate-dev-lock-moment-'));
+    const binding = await flockBinding();
+    if (!binding.ok) expect.unreachable(binding.reason);
+    const fd = fs.openSync(join(dir, PRESENCE_FILE), 'a');
+    expect(binding.tryLock(fd)).toBe(true);
+    // Given back after the claim stopped asking for the folder alone, and reads its lock instead.
+    let waits = 0;
+    const pause = spyOn(Bun, 'sleep').mockImplementation(async () => {
+      waits += 1;
+      if (waits === 30) fs.closeSync(fd);
+      await turn();
+    });
+    try {
+      const { lock, release } = await preflight({
+        stateDir: dir,
+        port: 3000,
+        hostname: 'localhost',
+        portBound: () => false,
+      });
+      expect(lock.pid).toBe(process.pid);
+      expect(waits).toBe(30);
+      expect(await presenceHeld(dir)).toBe(true);
+      release();
+      expect(await presenceHeld(dir)).toBe(false);
+    } finally {
+      pause.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('claim · racing claimers', () => {
   const CLAIMERS = 12;
   const ROUNDS = 2;

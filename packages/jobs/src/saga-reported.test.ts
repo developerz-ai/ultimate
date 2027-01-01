@@ -85,6 +85,20 @@ describe('what is reported of a run that failed and is undone', () => {
     expect(reports).toEqual([String(SMTP_DOWN)]);
   });
 
+  test('a worker killed in the middle of the undo: its failure, once', async () => {
+    const inRefund = Promise.withResolvers<void>();
+    const { claim, run } = await order((call) => {
+      if (call > 1) return;
+      inRefund.resolve();
+      // It never comes back, and neither does anything behind it.
+      return new Promise(() => undefined);
+    });
+    void run(await due(claim, 'a'));
+    await inRefund.promise;
+    expect((await run(await due(claim, 'b'))).outcome).toBe('dead-lettered');
+    expect(reports).toEqual([String(SMTP_DOWN)]);
+  });
+
   test('a deploy in the middle of the undo: its failure, once', async () => {
     const worker = new AbortController();
     const { claim, run } = await order((call) => {

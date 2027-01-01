@@ -137,3 +137,27 @@ puppeteer type, so the puppeteer rule below does not reach them.
 serialise test files, and a mock installed in one file leaked into a concurrently-running file's
 assertions. Use the **injected launcher** instead — `cdp-fake.ts`'s `fakeCdpLauncher()` is a value,
 and a value cannot leak. `driver-parity.test.ts` runs the real driver's code path through it.
+
+## Where a secret stands in a text: 2027-01 (33.6)
+
+Until 33.6 the text was read as a whole, up to three times, and so was the value, and the two compared
+after each. Five leads were one mistake, that the whole text takes one reading:
+
+| Text | Value | What went wrong |
+|---|---|---|
+| `100%41caf%C3%A9` | `41café` | `%41` was an `A` before anybody asked where the value begins |
+| `abcd ef` | `abcd+ef` | the value's own plus was read as a space |
+| `caf&eacute;-42`, `it\'s`, `caf%E9` | `café…`, `it's` | the readings were one pattern, and it held six names |
+
+Now each character of the text is asked what it may stand for (`secret-spellings.ts`, one table), and the
+value is followed from the place its own first character is at (`secret-search.ts`), one sweep over the
+escapes. CPU for 1 MB with three secrets, before and after: a page 14 and 32 ms, a page made of nothing but
+escapes 0.3 and 1 s. The worst is a secret with two backslashes side by side on a page of nothing but
+backslashes, 6 s a megabyte; it grows with the length, not with its square.
+
+## The traffic of an idle Chrome: 2027-01 (33.6)
+
+Chrome 159, a fresh profile, 35 s on `about:blank` behind a counting proxy: 41.6 MB with the flags of 33.5,
+41.0 of it from `optimizationguide-pa.googleapis.com`; 0.51 MB with the three of `NO_TRAFFIC_OF_ITS_OWN`
+(`cdp-launch.ts`). `localBrowser()` on puppeteer 25.19 was 0.05 MB already: the library passes its own
+`--disable-features` and joins an app's to it, so `launch-args.ts` adds none.

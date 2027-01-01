@@ -9,7 +9,7 @@ import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
-import { memoryJournal, memoryRoot, refuseIfMemoryTxClosed } from './memory-journal';
+import { memoryJournal, memoryRoot, openMemoryTx, refuseIfMemoryTxClosed } from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
 import type { Repo, Tx } from './repo';
 
@@ -212,9 +212,11 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       // The ambient memory transaction last: a lock taken in one is a savepoint of it, held to its
       // root's end. Its own transaction instead released at that one's commit, and the root's
       // rollback then overwrote what the next holder had committed.
-      const outer = given ?? chain?.tx ?? memoryJournal();
+      const asked = given ?? chain?.tx ?? memoryJournal();
       // Before the wait, as a statement on a finished transaction is refused before it is sent.
-      refuseIfMemoryTxClosed(outer);
+      refuseIfMemoryTxClosed(asked);
+      // Never a savepoint that ended: it would tell the key neither of a commit nor of a rollback.
+      const outer = asked && openMemoryTx(asked);
       // No transaction at all: open one and take the key in it, so the key is filed under the
       // transaction `work` runs in and a `holdKey` inside it re-enters instead of queueing.
       if (outer === undefined) return memoryTransactor().run((tx) => locks.run(key, tx, work));
@@ -253,9 +255,10 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     async hold(keys, given, outside) {
       // The ambient transaction before the lock chain's: inside a lock's callback, a savepoint the
       // callback opened is the scope a hold must end with, not the callback's own transaction.
-      const outer = given ?? memoryJournal() ?? heldByChain.get()?.tx;
+      const asked = given ?? memoryJournal() ?? heldByChain.get()?.tx;
+      refuseIfMemoryTxClosed(asked);
+      const outer = asked && openMemoryTx(asked);
       if (outer?.onCommit === undefined) throw outside();
-      refuseIfMemoryTxClosed(outer);
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
       for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`);
     },

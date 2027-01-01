@@ -16,9 +16,9 @@ const source =
 // step — nothing registers this file, so nothing can forget to. A shipped.json "off" row drops it.
 //
 // Why: a committed key is in every clone and every image built since, and deleting the line leaves it
-// in the history. Read: the code under apps/, packages/, scripts/, bin/ and guards/, the workflows,
-// docker/, the files at the root and the two env files a repository commits, comments and strings
-// alike. Known by what the issuer writes in front of it (\`ghp_\`, \`sk_live_\`, \`AKIA\`) and by its
+// in the history. Read: the code and the JSON under apps/ and packages/, the code under scripts/, bin/
+// and guards/, the workflows, docker/, the files at the root and the two env files a repository
+// commits, comments and strings alike. Known by what the issuer writes in front of it (\`ghp_\`, \`sk_live_\`, \`AKIA\`) and by its
 // length, so a word such as \`secret = "…"\` is no finding. Not read: \`.env\`, \`.env.local\` and
 // \`.env.production\`, which are where a value belongs; documents, SQL and fixtures of data; test keys
 // (\`sk_test_\`), and a browser's key (\`AIza…\`), which every visitor is sent. Left alone: a value that
@@ -137,6 +137,9 @@ const READ = [
   '*.{ts,js,mjs,json,yml,yaml,toml}',
   '.env.{development,example}',
 ];
+/** Settings, and the key file a cloud provider hands out. Not data: what its folder or name calls a fixture. */
+const JSON_CONFIG = '{apps,packages}/**/*.json';
+const DATA = /\\bfixtures?\\b/i;
 
 export const guard: Guard = {
   summary: 'no credential is written into the code or its configuration',
@@ -144,7 +147,16 @@ export const guard: Guard = {
   severity: 'warning',
   async check(_root, sources) {
     const read = await Promise.all(READ.map((glob) => sources.files(glob)));
-    return hardcodedSecrets(read.flat().map((file) => ({ path: file.path, source: file.text })));
+    // By path: \`docker/Dockerfile.json\` answers to two of them, and its secret is one finding.
+    const once = new Map(read.flat().map((file) => [file.path, file.text]));
+    const json = (await sources.files(JSON_CONFIG)).filter((file) => !DATA.test(file.path));
+    return [
+      ...hardcodedSecrets([...once].map(([path, source]) => ({ path, source }))),
+      // Listed in an app that gates this rule too, until a major: it was green before JSON was read.
+      ...hardcodedSecrets(json.map((file) => ({ path: file.path, source: file.text }))).map(
+        (finding) => ({ ...finding, severity: 'warning' as const }),
+      ),
+    ];
   },
 };
 `;

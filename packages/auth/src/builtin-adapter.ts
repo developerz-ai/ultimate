@@ -25,7 +25,7 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
-import { clientNow, endsInOneWrite, onceCommitted } from './after-commit';
+import { clientNow, onceCommitted } from './after-commit';
 import { postgresApiKeyStore } from './api-key-postgres';
 import {
   type Row,
@@ -40,6 +40,7 @@ import {
 } from './builtin-adapter-rows';
 import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
+import { isOurs } from './our-adapters';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { onPrimary } from './primary-client';
 import {
@@ -53,7 +54,7 @@ import {
   takeRecoveryCode,
 } from './second-factor-postgres';
 import { endSession } from './session-events';
-import { defaultAuthTimeFrom } from './store-clock';
+import { bornAt, deleteOthers, heirOfSession, renewSession } from './session-grace-postgres';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 import { canonicalUuid } from './uuid-spelling';
 
@@ -101,9 +102,15 @@ export class PostgresAuthAdapter implements AuthAdapter {
   constructor(client?: DbClient, clock: Clock = systemClock) {
     this.#client = client;
     this.#clock = clock;
-    endsInOneWrite(this, PostgresAuthAdapter.prototype, async (id, patch, keep) => {
-      const row = await this.#endSessions('updateUser', id, { patch, keep });
-      return row && { user: toUser(row), sessionsRevoked: Number(row['sessions_ended']) };
+    isOurs(this, {
+      own: PostgresAuthAdapter.prototype,
+      endSessions: async (id, patch, keep) => {
+        const row = await this.#endSessions('updateUser', id, { patch, keep });
+        return row && { user: toUser(row), sessionsRevoked: Number(row['sessions_ended']) };
+      },
+      sendsOn: () => this.#routed,
+      renew: (from, to, graceMs, at) => renewSession(this.#db, from, to, graceMs, at),
+      heirOf: (id, at) => heirOfSession(this.#db, id, at),
     });
   }
 
@@ -295,15 +302,10 @@ export class PostgresAuthAdapter implements AuthAdapter {
    * from a replica an hour ahead outlived the sweep an incident is answered with.
    */
   async createSession(session: AuthSession): Promise<AuthSession> {
-    const { createdAt } = session;
-    const born =
-      defaultAuthTimeFrom() === 'store'
-        ? sql`least(${createdAt}::timestamptz, statement_timestamp())`
-        : sql`${createdAt}`;
     const row = await this.#db.one<Row>(sql`
       insert into x_sessions (id, user_id, token_hash, created_at, absolute_expires_at,
                               last_seen_at, ip, user_agent, mfa_satisfied, user_epoch)
-      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${born},
+      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${bornAt(session.createdAt)},
               ${session.absoluteExpiresAt}, ${session.lastSeenAt}, ${session.ip},
               ${session.userAgent}, ${session.mfaSatisfied},
               (select session_epoch from x_users where id = ${session.userId}))
@@ -335,9 +337,7 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    return await this.#db.execute(
-      sql`delete from x_sessions where user_id = ${userId} and id <> ${keepSessionId}`,
-    );
+    return await this.#db.execute(deleteOthers(userId, keepSessionId));
   }
 
   async deleteSessionsForUser(userId: string): Promise<number> {

@@ -1,7 +1,7 @@
 // One GitHub issue per stable title, under one label, filed over an injected `gh`: an unknown title
 // is created, an open one commented on, a closed one reopened — and, for a watcher whose subject
-// can go green again, an open one whose subject passed is closed. Shared by the flake hunt and the
-// compat matrix, so a title found again behaves the same for both.
+// can go green again, an open one whose subject passed is closed, or told of it. Shared by the flake
+// hunt and the compat matrix, so a title found again behaves the same for both.
 
 import { jsonDocument } from './health-narrow';
 import type { Finding } from './log';
@@ -113,9 +113,10 @@ const actionFor = (
 };
 
 /**
- * File every plan, and close the open issue of every `resolved` title with its body as the closing
- * comment. Nothing to do asks gh nothing; a resolved title with no open issue is left alone. A
- * refused call is a finding, and the other plans are still filed.
+ * File every plan, close the open issue of every `resolved` title with its body as the closing
+ * comment, and comment on the open issue of every `noted` one. Nothing to do asks gh nothing; a
+ * resolved or noted title with no open issue is left alone, so neither ever reopens one. A refused
+ * call is a finding, and the other plans are still filed.
  */
 export async function fileIssues(
   plans: readonly IssuePlan[],
@@ -123,8 +124,9 @@ export async function fileIssues(
   ledger: Ledger,
   gh: Gh = ghRun,
   resolved: readonly IssuePlan[] = [],
+  noted: readonly IssuePlan[] = [],
 ): Promise<Filed> {
-  if (plans.length === 0 && resolved.length === 0) return { filed: [], findings: [] };
+  if (plans.length + resolved.length + noted.length === 0) return { filed: [], findings: [] };
   if (plans.length > 0) {
     const refused = await ensureLabel(ledger, root, gh);
     if (refused !== undefined) return { filed: [], findings: [refused] };
@@ -153,11 +155,15 @@ export async function fileIssues(
     ...actionFor(plan, ledger.label, known.get(plan.title)),
     plan.title,
   ]);
-  for (const plan of resolved) {
+  for (const plan of [...resolved, ...noted]) {
     const issue = known.get(plan.title);
     if (issue === undefined || !issue.open) continue;
     const args = ['issue', 'close', String(issue.number), '--comment', plan.body];
-    steps.push([args, `closed #${issue.number}: ${plan.title}`, plan.title]);
+    steps.push(
+      resolved.includes(plan)
+        ? [args, `closed #${issue.number}: ${plan.title}`, plan.title]
+        : [...actionFor(plan, ledger.label, issue), plan.title],
+    );
   }
   const filed: string[] = [];
   const findings: Finding[] = [];

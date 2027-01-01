@@ -582,8 +582,8 @@ every enrolled user's second factor.
 |---|---|
 | `enrolTotp(auth, { account, issuer?, secret? })` | `{ secret, uri, digits, periodSeconds }` — `issuer` omitted is `auth.mfa.issuer`, `secret` omitted mints one |
 | `verifyTotp({ secret, code, at, drift?, usedSteps? })` | `{ ok, step }`. `step` is the window the code belonged to, `null` on no match |
-| `TotpReplayGuard` | one atomic method, `claim(subject, step, at): Promise<boolean>`: `true` the first time, `false` for a replay. A store that cannot answer rejects: a down database is a fault, never a wrong code |
-| `memoryTotpReplayGuard(drift?, maxSubjects?)` | the in-process guard, `{ claim, isUsed, size }`; `isUsed` is for a test. The default only where no host installed one |
+| `TotpReplayGuard` | one atomic method, `claim(subject, step, at): Promise<boolean>`: `true` the first time, `false` for a replay. A store that cannot answer rejects: a down database is a fault, never a wrong code. And `isUsed?(subject, step)`, optional until the next major: a look that spends nothing, so replacing an authenticator with a spent code of the new phone does not cost the current one |
+| `memoryTotpReplayGuard(drift?, maxSubjects?)` | the in-process guard, `{ claim, isUsed, size }`. The default only where no host installed one |
 | `postgresTotpReplayGuard({ executor })` | the shared guard: `x_totp_steps` (`SQL_TOTP_REPLAY_TABLE`), one `insert … on conflict do nothing` per claim, `purgeExpired(nowMs)` for the sweep. A framework boot installs it |
 | `installTotpReplay(() => guard)` (`@ultimat3/auth/adapter`) / `resetTotpReplay()` (both `@ultimat3/auth/adapter`) | the host's install point, beside `installAuthLimiters`. Precedence: `defineAuth({ totpReplay })` → the installed factory → memory |
 | `generateRecoveryCodes(count = 10)` | `{ codes, hashes }`. `codes` is shown once and is never re-derivable |
@@ -974,7 +974,7 @@ show it beside `name`. Full table and the rule each test holds:
 | `disableUser(auth, userId, reason)` | stamps `disabledAt` and ends the sessions in one write, **then** revokes the user's live api keys — `{ user, sessionsRevoked, apiKeysRevoked }`. Re-enabling restores neither |
 | `listOrgUsers(auth, orgId, { role })` | the quarterly access review, as safe summaries — in byte (code-point) order of `email` on both adapters, whatever the database collation |
 | `findUsersByIds(auth.adapter, ids)` | none: a read. The people a screen found elsewhere (a membership list, an audit trail), in one statement on `postgresAuthAdapter` (`where id = any($1::uuid[])`). Ordered by each id's first appearance in `ids`; an unknown id is absent, a repeated one answered once, `[]` reads nothing. More than `MAX_USERS_BY_IDS` (1000) ids, repeats counted, is `X_AUTH_USER_IDS_TOO_MANY` before any read (`As of 2026-11`) |
-| `onSessionEvent(listener)` | none: a hook, process-wide. Hears every session ended or re-id'd above (`ended`, `ended-for-user`, `rotated`, `ended-for-org` with its members' ids, `ended-before`; `revokeSessionsCreatedBefore` first announces each session it deletes as `ended` when the adapter can list them), BEFORE the delete; what a password change, a disable or an added authenticator ends, right after their one write. For an end event a throw fails the call and leaves the session (after such a write it is over all the same; an enrolment tells the listener again and then logs); for `rotated` a throwing cleanup listener is reported through the core log sink and does not undo the rotation: the replacement session is returned and the old id is deleted. Every listener still runs. Answers its release. `@ultimat3/pwa` registers one so a push device ends with its sign-in; a cookie sign-in's actor carries `sessionId` for what an app hangs off it |
+| `onSessionEvent(listener)` | none: a hook, process-wide. Hears every session ended or re-id'd above (`ended`, `ended-for-user`, `rotated`, `ended-for-org` with its members' ids, `ended-before`; `revokeSessionsCreatedBefore` first announces each session it deletes as `ended` when the adapter can list them), BEFORE the delete; what a password change, a disable or an added authenticator ends, right after their one write. For an end event a throw fails the call and leaves the session (after such a write it is over all the same; an enrolment tells the listener again and then logs); inside a transaction of yours those and `rotated` wait for its COMMIT, in the order written, and a rollback says nothing (`As of 2027-01`); for `rotated` a throwing cleanup listener is reported through the core log sink and does not undo the rotation: the replacement session is returned and the old id is deleted. Every listener still runs. Answers its release. `@ultimat3/pwa` registers one so a push device ends with its sign-in; a cookie sign-in's actor carries `sessionId` for what an app hangs off it |
 | `updatePrivileges(auth, userId, patch, session?)` | the grant, plus the session rotation it requires. A `passwordHash` change ends every OTHER session of that user in the same write (`sessionsRevoked`) — all of them when no session of theirs was passed, as in a reset |
 
 Rotation (`rotateSession`, and `updatePrivileges` through it) mints a new **id**, never a new
@@ -1175,6 +1175,12 @@ Nothing the read returns is handed back before the session is admitted.
 request — in that same join — so a revoked role takes effect on the very next one with no token-expiry lag — a better
 property than any claims-in-a-JWT design. Throttling the session write is safe; caching the user
 row would not be, and nothing does.
+
+**A request on its way with the cookie before a grant** (`As of 2027-01`): `session: { rotationGraceMs: 10_000 }` lets
+the cookie `updatePrivileges` just replaced open the session that goes on for that long, 60,000 at most. Off unless
+set. Such a request gets no new cookie (`updatePrivileges` answers no `session`), renews nothing and makes no
+credential (`X_FORBIDDEN`). Never after a password, an authenticator or a disable, and a revocation ends it. Only with
+`postgresAuthAdapter()` or `memoryAuthAdapter()` as they come. Full text: the wiki's Auth page.
 
 ## Cookie
 

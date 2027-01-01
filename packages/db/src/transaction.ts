@@ -8,7 +8,7 @@ import { baseClient, type DbClient, type DbConnection, isReservable } from './cl
 import type { CopyInClient } from './copy-in';
 import { DbError, serializationExhausted } from './errors';
 import { beginWith } from './local-settings';
-import { createTurnQueue, type TurnQueue } from './pglite-turns';
+import { createTurnQueue, type Turn, type TurnQueue } from './pglite-turns';
 import { markScopeWrote } from './replica-scope';
 import { SIBLING_SCOPE_WAIT_MS, siblingTurn } from './sibling-turn';
 import { raw, type SqlFragment } from './sql';
@@ -67,6 +67,10 @@ export interface TxState {
   readonly holder: { value: string | undefined };
   /** `transactionRevision()`'s number — shared by reference across nesting, like `live`. */
   readonly revision: Revision;
+  /** The scope this one is a savepoint in; absent on the root. */
+  readonly parent?: TxState | undefined;
+  /** This savepoint is being released or rolled back, or was. Never set on the root: see `outcome`. */
+  readonly over: { value: boolean };
 }
 
 /**
@@ -173,19 +177,40 @@ function makeTx(
 const isAborted = (error: unknown): boolean =>
   error instanceof DbError && error.code === 'X_DB_TRANSACTION_ABORTED';
 
+/**
+ * The scope a nested one opened from `state` is a savepoint in. A task can outlive the savepoint it
+ * began in: what it opens then stands in the scope around that one, commits with it, takes its turn
+ * among ITS children, and leaves it its effects. Under the one that ended it had neither.
+ */
+function openScope(state: TxState): TxState {
+  let scope = state;
+  while (scope.over.value && scope.parent !== undefined) scope = scope.parent;
+  return scope;
+}
+
+/** A turn in the scope open around `from`, which may end while its children wait for theirs. */
+async function turnIn(from: TxState, waitMs: number): Promise<{ outer: TxState; turn: Turn }> {
+  const outer = openScope(from);
+  const turn = await siblingTurn(outer.children, waitMs, () =>
+    siblingScopeTimeout(outer.tx.id, outer.holder.value, waitMs),
+  );
+  if (!outer.over.value) return { outer, turn };
+  turn.release();
+  return turnIn(outer, waitMs);
+}
+
 async function runNested<T>(
-  outer: TxState,
+  from: TxState,
   fn: (tx: DbTx) => Promise<T>,
   waitMs: number,
 ): Promise<T> {
-  refuseIfFinished(outer.tx.id, outer.outcome.value);
-  refuseAbandoned(outer.completing);
+  refuseIfFinished(from.tx.id, from.outcome.value);
+  refuseAbandoned(from.completing);
   // Held to the end of this function, on every exit: the next sibling's SAVEPOINT is sent only
   // after this scope's RELEASE or ROLLBACK TO has been answered. Under a deadline, because a body
   // awaiting a sibling queued behind it is a cycle (`sibling-turn.ts`).
-  using _turn = await siblingTurn(outer.children, waitMs, () =>
-    siblingScopeTimeout(outer.tx.id, outer.holder.value, waitMs),
-  );
+  const { outer, turn } = await turnIn(from, waitMs);
+  using _turn = turn;
   // Again: the wait is how a sibling outlives the root, and the pin below is no longer this scope's.
   refuseIfFinished(outer.tx.id, outer.outcome.value);
   const { abort } = outer;
@@ -211,18 +236,23 @@ async function runNested<T>(
   // one. Both are the caller's failure to see — swallowing either would run the rest of the unit
   // of work against a transaction that is not the one it thinks it is in.
   await watched(abort, outer.connection.execute(raw(`SAVEPOINT ${name}`)));
+  const over = { value: false };
   try {
     const children = createTurnQueue();
-    const scope: TxState = { ...outer, tx, effects, children, holder: { value: undefined } };
+    const holder = { value: undefined };
+    const scope: TxState = { ...outer, tx, effects, children, holder, parent: outer, over };
     const result = await storage.run(scope, () => fn(tx));
     refuseIfFinished(outer.tx.id, outer.outcome.value);
     // The body swallowed a failed statement. RELEASE would answer `25P02`; the scope is rolled
     // back below instead, which is the one thing that makes the OUTER transaction usable again.
     if (abort.value) throw transactionAborted(abort.first);
+    // Before it is on the wire: a savepoint a straggler sent now would be destroyed with this one.
+    over.value = true;
     await watched(abort, outer.connection.execute(raw(`RELEASE SAVEPOINT ${name}`)));
     effects.released();
     return result;
   } catch (error) {
+    over.value = true;
     // The caller still needs the error that caused the rollback, never the rollback's own — but a
     // `ROLLBACK TO` that failed is no longer forgotten. The scope's work was NOT undone, so the
     // root is marked aborted and its COMMIT refuses: committing would store the writes of a scope
@@ -241,7 +271,11 @@ async function runNested<T>(
       abort.value = true;
     }
     revise(outer.revision);
-    effects.rolledBack();
+    // Still running when the root committed, its writes went with that COMMIT, whatever it met next:
+    // its effects are due and its undos are not. In flight, the root runs whichever list is right.
+    const root = outer.outcome.value;
+    if (root === 'open' || root === 'rolled-back') effects.rolledBack();
+    else effects.released();
     throw error;
   }
 }
@@ -299,6 +333,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     children: createTurnQueue(),
     holder: { value: undefined },
     revision,
+    over: { value: false },
   };
 
   let committed = false;

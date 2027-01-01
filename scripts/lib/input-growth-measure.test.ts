@@ -217,6 +217,27 @@ describe('how far it reads', () => {
     expect(slow).toHaveLength(1);
   }, 60_000);
 
+  // 2027-01-01, in the gate: 39.5 ms on 84 characters of a mail's headers, twice. What is forgotten is
+  // compiled again by the next reading, whatever it reads: 4 to 10 ms in a process that had done nothing
+  // else, where the one behind it took 0.3 to 0.6.
+  test.each([60, 200])('nor is what forgetting costs by itself, %d ms of it', async (compiles) => {
+    let call = 0;
+    let isCompiled = false;
+    const cost = (n: number): number => {
+      call += 1;
+      const pause = call === 4 ? 60 * STEPS_PER_MS : 0;
+      const compiling = isCompiled ? 0 : compiles * STEPS_PER_MS;
+      isCompiled = true;
+      return 20 * n + pause + compiling;
+    };
+    const { run, clock } = counted(cost);
+    const forget = async (): Promise<void> => {
+      isCompiled = false;
+    };
+    const { found: slow } = await measureGrowth(run, [runs], { limit: LIMIT, clock, forget });
+    expect(slow).toEqual([]);
+  });
+
   test.each([1, 5, 9])('one pause as long as that is none of it, at reading %d', async (at) => {
     let call = 0;
     const cost = (n: number): number => {

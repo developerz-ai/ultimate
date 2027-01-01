@@ -9,6 +9,7 @@ import { installNotifyStores, resetNotifyStores } from './adapter';
 import type { NotifyChannel } from './channel';
 import { deliveryChannel } from './channel';
 import { memoryDigestStore } from './digest';
+import { memoryDeliveryLedger } from './ledger';
 import { notifier } from './notifier';
 import type { Driver, TestParams } from './notify-fixture';
 import { driver, RUN_ID, START } from './notify-fixture';
@@ -219,6 +220,69 @@ describe('unit · a window this run owns outlives another channel’s last failu
     await expect(run.once(handle, ANA, { finalAttempt: true })).rejects.toBeUltimateError(
       'X_NOTIFY_DELIVERY_FAILED',
     );
+    expect(sent).toEqual([]);
+  });
+});
+
+// An expired APNs key, or a provider that is down: every notification it was the first channel of reached
+// no inbox either, until the key was renewed or, for good, once the attempts ran out.
+describe('unit · one channel’s failure holds back no other that is due', () => {
+  const beside = (name: string, broken: ReadonlySet<string>, thrown?: unknown) => {
+    installNotifyStores({ ledger: memoryDeliveryLedger() });
+    const run = driver();
+    const { sent, channel } = timed(run, broken, thrown);
+    const handle = handleOf(name, [
+      { channel: channel('push') },
+      { channel: channel('inApp') },
+      { channel: channel('email'), wait: '5m' },
+    ]);
+    return { run, sent, handle };
+  };
+
+  test('refused for good, it fails the run once the others that are due went out', async () => {
+    const { run, sent, handle } = beside('due.refused', new Set(['push']), REFUSED);
+    await expect(run.once(handle, ANA)).rejects.toMatchObject({ retry: 'terminal' });
+    // What was still to wait for is not waited for: the run is over.
+    expect(sent).toEqual(['inApp>anax1@0m']);
+  });
+
+  test('down, it is retried alone: the others went out on the first attempt, once', async () => {
+    const broken = new Set(['push']);
+    const { run, sent, handle } = beside('due.down', broken);
+    const failed = { code: 'X_NOTIFY_DELIVERY_FAILED' };
+    await expect(run.once(handle, ANA)).rejects.toMatchObject(failed);
+    expect(sent).toEqual(['inApp>anax1@0m']);
+    // By the next attempt the wait of a later channel is over as well. (`finish`: a sleep parks the run
+    // once, however short it is.)
+    run.clock.advance(10 * MINUTE);
+    await expect(run.finish(handle, ANA)).rejects.toMatchObject(failed);
+    expect(sent).toEqual(['inApp>anax1@0m', 'email>anax1@10m']);
+    broken.clear();
+    expect(await run.finish(handle, ANA)).toMatchObject({ delivered: 3, replayed: 0 });
+    expect(sent).toEqual(['inApp>anax1@0m', 'email>anax1@10m', 'push>anax1@10m']);
+  });
+
+  test('a failure a retry may mend goes to the retry, whatever was refused before it', async () => {
+    installNotifyStores({ ledger: memoryDeliveryLedger() });
+    const run = driver();
+    const { channel } = timed(run, new Set(['push']), REFUSED);
+    const { channel: down } = timed(run, new Set(['inApp']));
+    const handle = handleOf('due.both', [{ channel: channel('push') }, { channel: down('inApp') }]);
+    const failure = await run.once(handle, ANA).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'X_NOTIFY_DELIVERY_FAILED' });
+    expect(failure).not.toMatchObject({ retry: 'terminal' });
+  });
+
+  test('a worker that drains, or lost the run, starts no other channel', async () => {
+    const signal = AbortSignal.abort();
+    installNotifyStores({ ledger: memoryDeliveryLedger() });
+    const run = driver({ signal });
+    const { sent, channel } = timed(run, new Set(['push']));
+    const handle = handleOf('due.drain', [
+      { channel: channel('push') },
+      { channel: channel('inApp') },
+    ]);
+    await expect(run.once(handle, ANA)).rejects.toBeUltimateError('X_NOTIFY_DELIVERY_FAILED');
     expect(sent).toEqual([]);
   });
 });

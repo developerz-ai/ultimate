@@ -15,11 +15,12 @@ import { join } from 'node:path';
 const FIXTURE_DIR = join(import.meta.dir, '..', '.tmp', `client-bundle-${process.pid}`);
 
 /**
- * measured: 22,277 B (2026-12-25, Bun 1.5.0). Lowered 25,468 → 22,300: the client carries the titles
- * of the refusals it can construct, no longer all 34 of the server's (#1891). A raise states its
- * measured bytes and what they buy; the earlier ones are in this file's `git log`.
+ * measured: 22,836 B (2027-01-01, Bun 1.5.0). A raise states its measured bytes and what they buy; the
+ * earlier ones are in this file's `git log`.
  */
-const RPC_MINIFIED_BYTES_MAX = 22_300;
+// why: 559 B (22,300 → 22,850) end a streamed call with the page that reads it (`page-stream.ts`), which
+// left a model generating for nobody.
+const RPC_MINIFIED_BYTES_MAX = 22_850;
 
 /** The client module itself, and what an island writes. */
 const CLIENT_MODULE = join(import.meta.dir, 'client.ts');

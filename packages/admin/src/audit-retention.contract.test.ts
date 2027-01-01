@@ -3,7 +3,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
-import { adminAuditPurgeTarget, SQL_ADMIN_AUDIT_RETENTION_INDEX } from './audit-retention';
+import {
+  adminAuditPurgeTarget,
+  prepareAdminAuditRetention,
+  SQL_ADMIN_AUDIT_RETENTION_INDEX,
+} from './audit-retention';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 
 const client = pgliteClient();
@@ -97,5 +101,20 @@ test('unrepresentable cutoffs do not execute SQL, extended years remain valid Po
   await seed();
   for (const now of [Date.UTC(0, 0, 1) - 2000 * 365.25 * 24 * HOUR, Date.UTC(12000, 0, 1)]) {
     expect(await targetFor({ auditRetentionMs: HOUR }).purgeExpired(now)).toBe(now < 0 ? 0 : 1503);
+  }
+});
+
+test('the boot’s own call builds the index where there is none, on an embedded database too', async () => {
+  const there = async () =>
+    (
+      await client.one<{ readonly name: string | null }>(
+        raw("select to_regclass('x_admin_audit_retention_idx')::text as name"),
+      )
+    )?.name ?? null;
+  await client.execute(raw('drop index x_admin_audit_retention_idx'));
+  expect(await there()).toBeNull();
+  for (const _boot of [1, 2]) {
+    await prepareAdminAuditRetention(client);
+    expect(await there()).toBe('x_admin_audit_retention_idx');
   }
 });

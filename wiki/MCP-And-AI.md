@@ -902,7 +902,7 @@ cache-write rate exactly where a mark is sent.
 | Factory | Over | Gives you |
 |---|---|---|
 | `llm()` | `action()` | one model call, streamable, semantically cacheable |
-| `agent()` | `action()` | the turn loop: real actions as tools, forced structured output, `maxTurns`, a run budget, `ctx.signal`, `onTurn`. **No `.stream()`** |
+| `agent()` | `action()` | the turn loop: real actions as tools, forced structured output, `maxTurns`, a run budget, `ctx.signal`, `onTurn`. It streams turn by turn, to the typed client's `.stream(input)` alone: the action itself has **no `.stream()`** |
 | `hive()` | `action()` | one action fanned out over many inputs: bounded concurrency, split-order results, three-way `ok`/`failed`/`skipped` member outcomes |
 | `agentJob()` | `job()` | an agent as durable, retried, cancellable queue work — `As of 2026-08` the only way an agent reaches a queue |
 | `backfill()` | `job()` | the resumable, paced sweep those run over → [Migrations and backfills](Migrations-And-Backfills) |

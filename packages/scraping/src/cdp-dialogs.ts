@@ -95,7 +95,9 @@ export function dialogAnswerer(clock: SleepClock, driver: string): DialogAnswere
       // The first handler to answer is the one that is heard, and a launcher's was there first: it
       // said no while this one listed yes. One that cannot be removed is a run that cannot choose.
       takeOver = () => {
-        if (!isShared()) return;
+        // With no count nobody knows of another: whatever is there goes, where it can be removed.
+        const uncounted = page.listenerCount === undefined && page.removeAllListeners !== undefined;
+        if (!uncounted && !isShared()) return;
         if (page.removeAllListeners === undefined) {
           throw launcherIncomplete(driver, ['page.removeAllListeners']);
         }

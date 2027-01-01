@@ -28,7 +28,7 @@ import {
 import { readPlan } from './plan';
 import type { FindManyArgs, Repo } from './repo';
 import type { QueryPlan } from './tenancy';
-import { type SeriesPlan, seriesFrom, seriesPlanOf } from './time-bucket';
+import { assertBucketCount, type SeriesPlan, seriesFrom, seriesPlanOf } from './time-bucket';
 import type { MoneyValue } from './types';
 
 type AggregateReads<Row> = Pick<
@@ -182,6 +182,8 @@ export const postgresAggregates = <Row>(
           seriesStatement(entity, plan, shape, series, target, MAX_GROUPS + 1),
         ),
       );
+      // Before a sum is decoded, as memory asks before it folds one: one refusal, whichever is wrong too.
+      assertBucketCount(entity, series, rows.length);
       return seriesFrom(
         entity,
         series,

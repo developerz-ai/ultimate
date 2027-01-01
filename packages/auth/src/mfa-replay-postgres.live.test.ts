@@ -75,6 +75,16 @@ describeLive('live · postgres · the shared TOTP replay guard', () => {
     expect(await other.claim('user-1', STEP, AT)).toBe(false);
   });
 
+  test('a look at a step sees what another replica spent, and spends nothing itself', async () => {
+    const other = postgresTotpReplayGuard({ executor: executorOn(sql) });
+    expect(await other.isUsed?.('user-1', STEP)).toBe(false);
+    expect(await guard.claim('user-1', STEP, AT)).toBe(true);
+    expect(await other.isUsed?.('user-1', STEP)).toBe(true);
+    expect(await other.isUsed?.('user-1', STEP + 1)).toBe(false);
+    expect(await other.isUsed?.('user-2', STEP)).toBe(false);
+    expect(await rowCount()).toBe(1);
+  });
+
   test('the sweep takes steps no replica can offer again, and counts what went', async () => {
     // Inside the window `verifyTotp` accepts now, plus the slack for a replica running behind.
     await guard.claim('kept-current', STEP, AT);

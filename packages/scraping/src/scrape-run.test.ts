@@ -16,6 +16,7 @@ import { authFailed, blocked } from './error-throws';
 import { launcherIncomplete } from './error-throws-session';
 import { errorCode } from './failures';
 import type { ScrapePage } from './page';
+import { asRunPage } from './page-over-target';
 import type { ScrapeDefinition, ScrapeReport } from './scrape';
 import { runScrape } from './scrape-run';
 import type { ScrapeSessionStore, SessionState } from './session-state';
@@ -335,6 +336,42 @@ describe('unit · a driver written for 33.4, whose page has no tabs and no dialo
     );
     const one = ['X_SCRAPE_LAUNCHER_INCOMPLETE', [], 0];
     expect(seen).toEqual([...one, ...one, ...one]);
+  });
+
+  /** A class that has one of the new verbs already, and keeps what it answers where only it can read. */
+  class Newer {
+    readonly #dialogs = [{ type: 'alert', message: 'theirs', at: 0 }] as const;
+    readonly #dropped = 3;
+    dialogs() {
+      return this.#dialogs;
+    }
+    get dialogsDropped() {
+      return () => this.#dropped;
+    }
+  }
+  test.each([
+    ['as it is', (page: ScrapePage) => page],
+    ['frozen', (page: ScrapePage) => Object.freeze(page)],
+  ])('a verb it has already is its own, on its own fields: %s', async (_what, over) => {
+    const inner = fakeBrowser([{ url: URL_A, html: HTML }]);
+    const { page } = await inner.open({
+      name: 'orders',
+      logger: structuredLogger({ writer: () => undefined }),
+      rules: { allowHosts: ['shop.test'] },
+      clock: frozenClock(),
+      timeoutMs: 100,
+    });
+    const { popup, answerDialogs, dialogs, dialogsDropped, ...rest } = page;
+    const theirs = over(Object.assign(new Newer(), rest) as unknown as ScrapePage);
+    const run = asRunPage(theirs, 'theirs');
+    expect(run.dialogs()).toMatchObject([{ message: 'theirs' }]);
+    expect(run.dialogsDropped()).toBe(3);
+    expect(await run.popup().catch(errorCode)).toBe('X_SCRAPE_LAUNCHER_INCOMPLETE');
+    await run.goto(URL_A);
+    expect(await run.text('.row')).toBe('One');
+    // A body that passes its page on in parts is given all of them, and the driver's has no new one.
+    expect(Object.keys({ ...run })).toEqual(expect.arrayContaining(['goto', 'popup']));
+    expect(Object.hasOwn(theirs, 'popup')).toBe(false);
   });
 
   test('one that makes its page as it is asked for, and cannot: its session is closed', async () => {

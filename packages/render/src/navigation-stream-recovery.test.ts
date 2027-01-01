@@ -76,6 +76,21 @@ test('a stream that breaks under the page on screen is loaded for real', async (
   expect(win.assigned).toEqual(['https://app.test/b']);
 });
 
+test('a page kept in the back/forward cache still reads its holes: they land on it after Back', async () => {
+  const s = streamed('page:S', page('S'));
+  const { win, doc } = tab({ '/b': () => s.response });
+  click(win, 'to-b');
+  await settle();
+  win.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+  win.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  parsed.set('<body><p>late</p>', new FakeDocument([], [h('p', { id: 'late' }, 'late')]));
+  s.write('<p>late</p>');
+  await settle();
+  expect(s.seen.cancelled).toBe(false);
+  expect(doc.getElementById('late')?.textContent).toBe('late');
+  expect(win.assigned).toEqual([]);
+});
+
 test('broken while the next visit is on its way, which then lands: nothing is recovered', async () => {
   const s = streamed('page:S', page('S'));
   const next = held(() => htmlAnswer('page:C', page('C')));

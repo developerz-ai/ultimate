@@ -53,6 +53,22 @@ describe('unit · a failed deploy step', () => {
     );
   });
 
+  // A sidecar the compose file pins to another release of the same repository.
+  test.each([
+    ['repo/app:1', 'No such image: repo/app:2', false],
+    ['repo/app:1', 'No such image: repo/app:1', true],
+    ['repo/app:1', 'No such image: repo/app:1.2', false],
+    ['repo/app:1', 'pull access denied for repo/app, repository does not exist', true],
+    ['repo/app:1', 'manifest for repo/app@sha256:0a1b not found', false],
+    ['repo/app@sha256:0a1b', 'manifest for repo/app@sha256:0a1b not found', true],
+    ['repo/app:1@sha256:0a1b', 'No such image: repo/app:1@sha256:0a1b', true],
+    ['repo/app', 'No such image: repo/app:latest', true],
+    ['localhost:5000/app:1', 'No such image: localhost:5000/app:1', true],
+    ['localhost:5000/app:1', 'No such image: localhost:5000/app:2', false],
+  ])('%s is the image of "%s": %p', (image, output, ours) => {
+    expect(failed(output, image).fix.includes(`x build --target docker --tag ${image}`)).toBe(ours);
+  });
+
   test('an image reference is quoted for the shell that pastes it', () => {
     expect(failed('No such image: a b;rm', 'a b;rm').fix).toStartWith(
       "x build --target docker --tag 'a b;rm'",

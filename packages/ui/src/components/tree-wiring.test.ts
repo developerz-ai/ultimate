@@ -147,6 +147,28 @@ describe('Tree select mode, wired', () => {
     expect(t.selected).toEqual(['docs']);
   });
 
+  test('a move, a press or a click ends the word: Space after it presses the node, it is not typed', () => {
+    const nodes = ['docs', 'blog', 'remote'].map((id) => ({ id, label: `My ${id}` }));
+    const at = 10 * TYPEAHEAD_MS;
+    const moved = mount({ nodes });
+    moved.key('docs', 'm', { timeStamp: at });
+    moved.key('docs', 'Shift', { timeStamp: at + 1 });
+    // Shift moves nothing: a capital is still of the word, and so is the space after it.
+    moved.key('docs', ' ', { timeStamp: at + 2 });
+    expect(moved.selected).toEqual([]);
+    moved.key('docs', 'ArrowDown', { timeStamp: at + 3 });
+    moved.key('blog', ' ', { timeStamp: at + 4 });
+    expect(moved.selected).toEqual(['blog']);
+    dom?.restore();
+
+    const clicked = mount({ nodes });
+    clicked.key('docs', 'm', { timeStamp: at });
+    const click = { stopPropagation: () => undefined };
+    fire(one(withAttr(clicked.nodes(), 'data-tree-id', 'remote'), 'remote'), 'onClick', click);
+    clicked.key('remote', ' ', { timeStamp: at + 1 });
+    expect(clicked.selected).toEqual(['remote', 'remote']);
+  });
+
   test('a key on something that is not a tree item, or one no move answers, is left alone', () => {
     const t = mount();
     const tree = one(withAttr(t.nodes(), 'role', 'tree'), 'tree');

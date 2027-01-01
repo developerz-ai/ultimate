@@ -3,6 +3,7 @@
 // the document's own `reproduce`, and a document that never parsed refused as unreadable.
 
 import { describe, expect, test } from 'bun:test';
+import { join } from 'node:path'; // why: Bun ships no path-join primitive.
 import { huntRound, isSeed, randomSeed, rerunCommand } from './flake-hunt-round';
 import type { RunResult } from './lib/run';
 
@@ -41,7 +42,8 @@ describe('unit · flake-hunt · one round', () => {
       [
         'bun',
         'run',
-        'packages/cli/src/bin.ts',
+        'scripts/flake-hunt-x-test.ts',
+        expect.stringContaining('ultimate-flake-hunt-'),
         'test',
         'live',
         '--json',
@@ -67,6 +69,62 @@ describe('unit · flake-hunt · one round', () => {
     ]);
     expect(doc.rerun).toBe('bun run x -- test unit --workers 4 --isolate -- --randomize --seed=77');
     expect(doc.findings.map((one) => one.code)).toEqual(['X_TEST_FAILED']);
+  });
+
+  // 2026-12-29: 35 of 55 issues said nothing but `[redacted]`. One test had printed a name of a secret
+  // and a quote it left open, and by the rule for a whole output all that follows is then withheld.
+  test('each failure is quoted from its own report, whatever the rest of the run printed', async () => {
+    const printed = [
+      'packages/a.test.ts:',
+      `(pass) reads token = 'abc`,
+      'packages/b.test.ts:',
+      ...Array.from({ length: 14 }, (_, at) => `::error title=b::annotation ${String(at)}`),
+      '(fail) b > adds [1.00ms]',
+      'Expected: 2',
+      '(fail) b > lost with its process [1.00ms]',
+    ].join('\n');
+    const report = (cases: string) =>
+      `<testsuites><testsuite name="f">${cases}</testsuite></testsuites>`;
+    const runner = async (command: readonly string[]): Promise<RunResult> => {
+      const dir = command[3] ?? '';
+      const failure = (said: string) => `<failure type="E" message="m">${said}</failure>`;
+      await Bun.write(
+        join(dir, '1.xml'),
+        report(
+          `<testcase name="a" file="packages/a.test.ts"/><testcase name="a" file="packages/a.test.ts"><skipped/></testcase><testcase name="c" file="packages/a.test.ts"/>`,
+        ),
+      );
+      await Bun.write(
+        join(dir, '2.xml'),
+        report(
+          `<testcase name="b &gt; adds" file="packages/b.test.ts">${failure('Expected: 1&#10;API_TOKEN=hunter2-long')}</testcase>`,
+        ),
+      );
+      await Bun.write(join(dir, '3.xml'), '<testsuites><testsuite name="cut short">');
+      const steps = [{ ok: false, output: printed, findings: [] }];
+      return result(JSON.stringify({ ok: false, steps }));
+    };
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.failures.map(({ test, excerpt }) => [test, excerpt])).toEqual([
+      ['b > adds', 'Expected: 1\nAPI_TOKEN=[redacted]'],
+      // No report tells of it, so the console does, by its rule.
+      ['b > lost with its process', '[redacted]'],
+    ]);
+    // `a` was skipped once under its name: only what passed each time it is named passed.
+    expect(doc.passed).toEqual([{ file: 'packages/a.test.ts', tests: ['c'] }]);
+  });
+
+  test('a run killed at its deadline still names what its finished processes reported', async () => {
+    const runner = async (command: readonly string[]): Promise<RunResult> => {
+      await Bun.write(
+        join(command[3] ?? '', '1.xml'),
+        '<testsuites><testsuite name="f"><testcase name="a" file="a.test.ts"><failure/></testcase></testsuite></testsuites>',
+      );
+      return { ...result('killed'), code: null, timedOut: true };
+    };
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.failures.map((one) => one.test)).toEqual(['a']);
+    expect(doc.findings.map((one) => one.code)).toEqual(['X_FLAKE_HUNT_UNREADABLE']);
   });
 
   test('output that holds no document is unreadable, never a green round', async () => {

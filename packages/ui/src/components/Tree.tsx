@@ -120,13 +120,14 @@ export function Tree(props: TreeProps): JSX.Element {
     );
   };
 
+  const typing = typedWord();
   const activate = (id: string): void => {
+    typing.end();
     setActive(id);
     props.onSelect?.(id);
     if (states().get(id)?.branch === true) setNodeOpen(id, !open().has(id));
   };
 
-  const typing = typedWord();
   const onKeyDown = (event: KeyboardEvent): void => {
     const item = (event.target as Element | null)?.closest?.('[role="treeitem"]');
     const current = item instanceof HTMLElement ? item.dataset['treeId'] : undefined;
@@ -140,6 +141,7 @@ export function Tree(props: TreeProps): JSX.Element {
     const move = treeMove(flat(), open(), current, event.key, ui.dir);
     if (move !== undefined) {
       event.preventDefault();
+      typing.end();
       if (move.kind === 'focus') focusNode(move.id);
       else setNodeOpen(move.id, move.kind === 'open');
       return;

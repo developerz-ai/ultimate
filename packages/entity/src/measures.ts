@@ -2,6 +2,7 @@
 // may ask for, and how each is judged before either driver builds anything. Both drivers plan from
 // here, so `aggregate({ … })` is the same refusal and the same answer against memory and Postgres.
 
+import { renderFixShellArg } from '@ultimat3/core';
 import { type AggregateFn, aggregateColumnOf } from './aggregate';
 import { columnFor } from './column';
 import { GROUPABLE_KINDS } from './count-by';
@@ -87,8 +88,8 @@ const EXAMPLE = "{ total: { fn: 'count' }, paid: { fn: 'sum', column: '<column>'
 const written = (call: MeasureCall, measures: string): string =>
   call === 'aggregate' ? `aggregate(${measures})` : `aggregateBy([…], ${measures})`;
 
-const refused = <Row>(
-  entity: EntityCore<Row>,
+const refused = (
+  entity: { readonly $name: string },
   call: MeasureCall,
   cause: string,
   fix?: string,
@@ -125,7 +126,7 @@ export const screenMeasureFilter = <Row>(
         entity,
         call,
         `a measure filters on "${predicate.column}", which ${entity.$name} does not declare`,
-        `x entities show ${entity.$name} --json   # the columns a filter can name`,
+        `x entities show ${renderFixShellArg(entity.$name, '<entity>')} --json   # the columns a filter can name`,
       );
     }
   }
@@ -207,6 +208,21 @@ const planOne = <Row>(
   return { name, fn: fn as AggregateFn, property: column, column: declared, where: filter };
 };
 
+/** The ceiling, over every measure of a CALL: one that is answered in several parts asks it whole. */
+export const assertMeasureCount = (
+  entity: { readonly $name: string },
+  count: number,
+  call: MeasureCall = 'aggregate',
+): void => {
+  if (count <= MAX_MEASURES) return;
+  throw refused(
+    entity,
+    call,
+    `${count} measures in one statement, past ${MAX_MEASURES}`,
+    `${entity.$name}.${written(call, '{ … }')}   # split into calls of at most ${MAX_MEASURES} measures`,
+  );
+};
+
 /** Every measure judged, in the order the caller wrote them — refused before any row is read. */
 export const planMeasures = <Row>(
   entity: EntityCore<Row>,
@@ -218,14 +234,7 @@ export const planMeasures = <Row>(
   }
   const names = Object.keys(measures);
   if (names.length === 0) throw refused(entity, call, 'no measures — there is nothing to compute');
-  if (names.length > MAX_MEASURES) {
-    throw refused(
-      entity,
-      call,
-      `${names.length} measures in one statement, past ${MAX_MEASURES}`,
-      `${entity.$name}.${written(call, '{ … }')}   # split into calls of at most ${MAX_MEASURES} measures`,
-    );
-  }
+  assertMeasureCount(entity, names.length, call);
   return names.map((name) => planOne(entity, name, measures[name], call));
 };
 

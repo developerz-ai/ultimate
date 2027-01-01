@@ -138,6 +138,40 @@ export function driverEnqueueManyScenarios(label: string, harness: EnqueueManyHa
     expect(await harness.count(driver)).toBe(2);
   });
 
+  // What a batch of jobs sends by: a worker dies between two writes, and never inside one.
+  test(`${label}: a step put along is there with the rows, and only under its claim`, async () => {
+    const driver = await fresh();
+    const sender = await driver.enqueue(request('sender', { queue: 'senders' }));
+    const how = { queues: ['senders'], limit: 1, visibilityTimeoutMs: 60_000, workerId: 'w' };
+    const [claimed] = await driver.claim(how);
+    const claim = claimOf(claimed ?? expect.unreachable('one was due'));
+    const by = { job: 'enqueue-many-parity', jobId: sender.id, ...claim };
+    const began = { runId: sender.runId, name: 'send', status: 'started', attempts: 0 } as const;
+    await driver.steps.put({ ...began, startedAt: 1, output: 'list' }, by);
+    const put: string[] = [];
+    const sent = (keys: readonly string[], output: string, as = by) =>
+      driver.enqueueMany(
+        keys.map((key) => request(key, { id: uuidV7() })),
+        { step: { ...began, startedAt: 1, output }, by: as, recorded: () => void put.push(output) },
+      );
+    const output = async () => (await driver.steps.get(sender.runId, 'send'))?.output;
+
+    expect((await sent(['a', 'b'], 'a and b')).map((one) => one.deduped)).toEqual([false, false]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    // One of them met a row: whose, the sender learns from the answer, and puts it down itself.
+    expect((await sent(['b', 'c'], 'b and c')).map((one) => one.deduped)).toEqual([true, false]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    expect((await sent(['a', 'b'], 'again')).map((one) => one.deduped)).toEqual([true, true]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+
+    const refused = await sent(['d'], 'd', { ...by, claim: by.claim + 1 }).catch(
+      (thrown) => thrown,
+    );
+    expect((refused as UltimateError).code).toBe('X_JOB_LEASE_LOST');
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    expect(await harness.count(driver)).toBe(4);
+  });
+
   test(`${label}: an empty batch answers []`, async () => {
     const driver = await fresh();
     expect(await many(driver, [])).toEqual([]);

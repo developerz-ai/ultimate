@@ -16,10 +16,14 @@ export interface MemoryOutcome {
 interface Scope {
   readonly root: Tx;
   readonly outcome: MemoryOutcome;
+  /** The transaction a batch's or a lock's scope stands over; absent on a transaction itself. */
+  readonly over?: Tx;
 }
 
 const journal = asyncContext<Tx>('an open memory transaction');
 const scopes = new WeakMap<Tx, Scope>();
+/** A nested transaction that ended, to the one around it. */
+const endedIn = new WeakMap<Tx, Tx>();
 
 /** The open memory transaction this async chain writes under, or `undefined` outside one. */
 export const memoryJournal = (): Tx | undefined => journal.get();
@@ -41,7 +45,22 @@ export const memoryOutcomeOf = (tx: Tx): MemoryOutcome | undefined => scopes.get
 /** `scope` — a batch or a lock's savepoint over `tx` — answers to `tx`'s root, when it has one. */
 export const enrolMemoryScope = (scope: Tx, tx: Tx | undefined): void => {
   const parent = tx === undefined ? undefined : scopes.get(tx);
-  if (parent !== undefined) scopes.set(scope, parent);
+  if (tx === undefined || parent === undefined) return;
+  scopes.set(scope, { ...parent, over: parent.over ?? tx });
+};
+
+/** `tx`, a savepoint in `outer`, ended. `memoryTransactor` is the one caller. */
+export const endMemoryTx = (tx: Tx, outer: Tx): void => {
+  endedIn.set(tx, outer);
+};
+
+/**
+ * The transaction a scope opened from `tx` belongs to: a task can outlive the savepoint it began in,
+ * and stands in the one around it from then on, as `@ultimat3/db`'s nested scopes do.
+ */
+export const openMemoryTx = (tx: Tx): Tx => {
+  const around = endedIn.get(scopes.get(tx)?.over ?? tx);
+  return around === undefined ? tx : openMemoryTx(around);
 };
 
 /**

@@ -94,11 +94,37 @@ export async function allowedBy<Params>(
 }
 
 /**
- * An event as its window keeps it: with the address its OWN run had for the person, `null` for none. One
- * that 33.4 put there names no address, and goes where the run that sends reaches them.
+ * An event as its window keeps it: with the person as its OWN run had them, `null` for what that run did
+ * not know. What an older release put there says less (33.4 nothing, 33.5 the address alone), and is read
+ * off the run that sends.
  */
 export interface HeldEvent<Params> extends NotifyEvent<Params> {
   readonly to?: string | null;
+  readonly locale?: string | null;
+  readonly tz?: string | null;
+}
+
+export const heldEvent = <Params>(
+  event: NotifyEvent<Params>,
+  { to, locale, tz }: Recipient,
+): HeldEvent<Params> => ({ ...event, to: to ?? null, locale: locale ?? null, tz: tz ?? null });
+
+/** A held event apart again: the event as it happened, and whom it is for. */
+export function unheld<Params>(
+  { to, locale, tz, ...event }: HeldEvent<Params>,
+  own: Recipient,
+): { readonly event: NotifyEvent<Params>; readonly recipient: Recipient } {
+  const known = (held: string | null | undefined, other: string | undefined) =>
+    held === undefined ? other : (held ?? undefined);
+  return {
+    event,
+    recipient: {
+      ...own,
+      to: known(to, own.to),
+      locale: known(locale, own.locale),
+      tz: known(tz, own.tz),
+    },
+  };
 }
 
 /** One person's closed window, oldest event first. */
@@ -111,7 +137,8 @@ export interface ClosedWindow<Params> {
  * The preference gate over a chunk of closed windows: what is left of each, by recipient, and nobody
  * who has nothing left. One read for every EVENT in them, about the people who have it: a store may go
  * by what the event is about (a muted project), and an answer about one says nothing of the next. It is
- * asked with the address that event goes to: an opt-out kept by address was read for another org's.
+ * asked with the person as that event's own run had them: an opt-out kept by address, or the quiet hours of
+ * a zone, were read for another org's.
  */
 export async function allowedEvents<Params>(
   walk: Walk<Params>,
@@ -123,8 +150,7 @@ export async function allowedEvents<Params>(
     for (const event of events) {
       const id = idOf(walk, event);
       const one = about.get(id) ?? { event, people: [] };
-      const { to } = event;
-      one.people.push(to === undefined ? recipient : { ...recipient, to: to ?? undefined });
+      one.people.push(unheld(event, recipient).recipient);
       about.set(id, one);
     }
   }

@@ -3,7 +3,12 @@
 
 import { describe, expect, test } from 'bun:test';
 import { pgliteClient } from './pglite';
-import { failoverWatch, isReadOnlyRefusal, MOVE_OFF_EVERY_MS } from './pool-failover';
+import {
+  ASK_ADDRESS_EVERY_MS,
+  failoverWatch,
+  isReadOnlyRefusal,
+  MOVE_OFF_EVERY_MS,
+} from './pool-failover';
 import { raw } from './sql';
 
 const rig = () => {
@@ -139,6 +144,44 @@ describe('a refused write', () => {
   ])('reads follow the pool to %s: %p', async (_name, answer, follows) => {
     const { watch, answering } = rig();
     expect(await watch.meetsPrimary('pool', answering(answer))).toBe(follows);
+  });
+
+  test('the address is asked on a connection of its own, which is closed whatever it says', async () => {
+    const { moved, watch, clock, inForce } = rig();
+    let dialled = 0;
+    let closed = 0;
+    const leadingTo = (answer: () => Promise<unknown>) => () => {
+      dialled += 1;
+      return {
+        unsafe: answer,
+        close: async () => {
+          closed += 1;
+        },
+      };
+    };
+    const primary = leadingTo(async () => [{ standby: false }]);
+    await watch.askAddress(
+      'pool',
+      leadingTo(async () => [{ standby: true }]),
+    );
+    // Asked too soon after the last one, so the address is not even dialled.
+    clock.ms = ASK_ADDRESS_EVERY_MS - 1;
+    await watch.askAddress('pool', primary);
+    expect([dialled, closed, moved.length]).toEqual([1, 1, 0]);
+    clock.ms = ASK_ADDRESS_EVERY_MS;
+    await watch.askAddress(
+      'pool',
+      leadingTo(() => Promise.reject(new Error('refused'))),
+    );
+    expect([dialled, closed, moved.length]).toEqual([2, 2, 0]);
+    clock.ms = 2 * ASK_ADDRESS_EVERY_MS;
+    await watch.askAddress('pool', primary);
+    expect([dialled, closed, moved]).toEqual([3, 3, ['pool']]);
+    // One that was replaced meanwhile, or is a replica's, is not asked about.
+    inForce.pool = 'the next pool';
+    clock.ms = 3 * ASK_ADDRESS_EVERY_MS;
+    await watch.askAddress('pool', primary);
+    expect(dialled).toBe(3);
   });
 
   // A pooled write was refused, and the question may be answered on another connection of the pool.

@@ -1905,7 +1905,7 @@ This table is a hand-synced copy of it ([Contributing](Contributing)).
 
 | Step | Fails on |
 |---|---|
-| `typecheck` | any error; `any` is banned by lint, not tolerated by a cast |
+| `typecheck` | any error; `any` is banned by lint, not tolerated by a cast. What `tsc` stored is used again only while the lockfile and every workspace's `node_modules` are the ones it was made against (`.x/typecheck-install`): the first run after an install is a cold one |
 | `lint` | biome only: formatting, `any`, default exports, unused imports. **Not** raw colours, bare `Error`, untranslated strings or unzoned dates — biome ignores `.scss` entirely and those are guards, one row down |
 | `boundaries` | `site/` → `app/`, routes → DB, services → HTTP, tier violations in framework packages, **and every guard**: every name in `SHIPPED_GUARD_NAMES` (`packages/cli/src/templates/scaffold-guards.ts`), run from the installed framework at the severity `guards/shipped.json` gives it, and every file of your own in `guards/` → [Interface rules](Interface-Rules) |
 | `filesize` | a source file over 500 lines |

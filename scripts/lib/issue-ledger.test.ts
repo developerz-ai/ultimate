@@ -70,6 +70,17 @@ describe('unit · issue ledger · a subject that went green', () => {
     ]);
   });
 
+  test('a noted title is commented on where it is open, and never reopened', async () => {
+    const { asked, gh } = recording();
+    const noted = ['compat: bun canary', 'compat: postgres 16'].map((title) => ({
+      title,
+      body: 'news',
+    }));
+    const result = await fileIssues([], '.', LEDGER, gh, [], noted);
+    expect(result.filed).toEqual(['commented #9: compat: bun canary']);
+    expect(asked.slice(1)).toEqual(['issue comment 9 --body news']);
+  });
+
   test('a refused close is a finding under the ledger’s own code', async () => {
     const { gh } = recording('close');
     const result = await fileIssues([], '.', LEDGER, gh, [

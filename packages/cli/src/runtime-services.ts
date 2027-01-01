@@ -408,7 +408,7 @@ export async function startServices(
           events,
           ...jobsRetentionTargets(executor, config),
           inboxRetention: inboxRetentionOf(config),
-          adminAudit: await auditRetentionTargetOf(executor, config),
+          adminAudit: await auditRetentionTargetOf(executor, db, config),
         },
         jobs.leases,
       ),

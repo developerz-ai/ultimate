@@ -102,6 +102,98 @@ const VALUES = [
   '\\\\"\\"\\x9',
 ];
 
+/** THE table: every way one character is written that redaction knows, and the character. */
+const SPELLINGS: readonly (readonly [written: string, char: string])[] = [
+  ['é', 'é'],
+  ['+', ' '],
+  ['%20', ' '],
+  ['%2f', '/'],
+  ['%2F', '/'],
+  ['%C3%A9', 'é'],
+  ['%c3%A9', 'é'],
+  ['%E6%BC%A2', '漢'],
+  ['%F0%9F%94%91', '🔑'],
+  // Java's own UTF-8, each half of the pair on its own.
+  ['%ED%A0%BD%ED%B4%91', '🔑'],
+  // A page of before UTF-8, and `escape()`.
+  ['%E9', 'é'],
+  ['%80', '€'],
+  ['%u00E9', 'é'],
+  ['%u6F22', '漢'],
+  ['%uD83D%uDD11', '🔑'],
+  ['&amp;', '&'],
+  ['&amp', '&'],
+  ['&AMP;', '&'],
+  ['&quot;', '"'],
+  ['&apos;', "'"],
+  ['&nbsp;', '\u00a0'],
+  ['&eacute;', 'é'],
+  ['&eacute', 'é'],
+  ['&percnt;', '%'],
+  ['&commat;', '@'],
+  ['&CounterClockwiseContourIntegral;', '∳'],
+  ['&#39;', "'"],
+  ['&#39', "'"],
+  ['&#0000039;', "'"],
+  ['&#x27;', "'"],
+  ['&#X0027;', "'"],
+  ['&#128;', '€'],
+  ['&#28450;', '漢'],
+  ['&#128273;', '🔑'],
+  // `charCodeAt()` of a script, which numbers halves.
+  ['&#55357;&#56593;', '🔑'],
+  ['\\n', '\n'],
+  ['\\t', '\t'],
+  ['\\"', '"'],
+  ["\\'", "'"],
+  ['\\`', '`'],
+  ['\\/', '/'],
+  ['\\\\', '\\'],
+  ['\\u00e9', 'é'],
+  ['\\u00E9', 'é'],
+  ['\\ud83d\\udd11', '🔑'],
+  ['\\u{e9}', 'é'],
+  ['\\u{1F511}', '🔑'],
+  ['\\x27', "'"],
+  ['\\xe9', 'é'],
+  ['\\xc3\\xa9', 'é'],
+];
+
+/** What another writer makes of a text that is escaped already. */
+const AGAIN: Readonly<Record<string, (written: string) => string>> = {
+  'as it is': (written) => written,
+  'an address': encodeURIComponent,
+  'an address in an address': (written) => encodeURIComponent(encodeURIComponent(written)),
+  HTML: escapeHtml,
+  JSON: (written) => JSON.stringify(written).slice(1, -1),
+  'JSON in HTML': (written) => escapeHtml(JSON.stringify(written).slice(1, -1)),
+  'JSON in an address': (written) => encodeURIComponent(JSON.stringify(written).slice(1, -1)),
+};
+
+describe('unit · the spellings of one character', () => {
+  test.each(Object.entries(AGAIN))('each of them in %s', (_, again) => {
+    for (const [written, char] of SPELLINGS) {
+      const secrets = bagOf(`ab${char}zy-9`);
+      const text = again(`ab${written}zy-9`);
+      expect(`${text} ${redactSecrets(`k=${text}!`, secrets)}`).toBe(`${text} k=[redacted]!`);
+      // Cut anywhere behind its first letter, it is the beginning of the value and no more.
+      for (let kept = 1; kept < text.length; kept += 1) {
+        const pad = '-'.repeat(MAX_PAGE_ERROR_CHARS - 1 - kept);
+        const line = { level: 'log', text: clamped(`${pad}${text}${pad}`), at: 1 } as const;
+        expect(`${text} ${safeConsole([line], secrets)[0]?.text.slice(pad.length)}`).toBe(
+          `${text} [redacted]…`,
+        );
+      }
+      // The first and the last of a value as well, but for a space: that is no part of it.
+      if (char.trim() === '') continue;
+      for (const value of [`${char}zy-9`, `zy-9${char}`]) {
+        const whole = again(value.replace(char, () => written));
+        expect(redactSecrets(`k=${whole}!`, bagOf(value))).toBe('k=[redacted]!');
+      }
+    }
+  });
+});
+
 describe('unit · a value is found however it was written', () => {
   test.each(Object.entries(WRITERS))('%s', (name, write) => {
     const [before = '', after = ''] = write('MARK').split('MARK');

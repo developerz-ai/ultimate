@@ -9,15 +9,11 @@
 import type { Clock } from '@ultimat3/core';
 import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
-import { noteOpened } from './after-commit';
+import { heldByTransaction, noteOpened, tellRotated } from './after-commit';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
-import {
-  announceSessionEvent,
-  endSession,
-  endUserSessions,
-  hasSessionListeners,
-} from './session-events';
+import { endSession, endUserSessions, hasSessionListeners } from './session-events';
+import { byOldCookie, heirOf, heirOfId, markOldCookie } from './session-grace';
 import { randomToken, sha256Hex } from './tokens';
 
 export interface SessionPolicy {
@@ -41,6 +37,14 @@ export interface SessionPolicy {
   readonly cookieName: string;
   /** Mint a new session id whenever roles/scopes change — closes session fixation. */
   readonly rotateOnPrivilegeChange: boolean;
+  /**
+   * How long the cookie such a renewal replaced still opens the session, for a request already on its way with
+   * it: a second tab, an island. Absent or `0`, it is refused at once. At most `MAX_ROTATION_GRACE_MS`.
+   *
+   * Never after a new password, an authenticator, a disable or a revocation, and what it lets in gets no cookie,
+   * renews nothing and makes no credential. Whoever holds a copy of the old cookie has these seconds too.
+   */
+  readonly rotationGraceMs?: number | undefined;
 }
 
 /** 20 → roughly 5% of the idle window, so the write rate falls ~20× and the drift stays small. */
@@ -207,12 +211,10 @@ export async function verifySession(
 ): Promise<AuthSession> {
   const parsed = parseSessionToken(token);
   if (parsed === null) throw sessionUnknown();
-  return await admitSession(
-    runtime,
-    parsed.secret,
-    await runtime.store.getSession(parsed.id),
-    observed,
-  );
+  const session = await runtime.store.getSession(parsed.id);
+  const heir = session === null ? await heirOf(runtime, parsed) : null;
+  if (heir !== null) return admitHeir(runtime, await runtime.store.getSession(heir));
+  return await admitSession(runtime, parsed.secret, session, observed);
 }
 
 /**
@@ -260,6 +262,18 @@ export async function admitSession(
   return touched ?? session;
 }
 
+/**
+ * The session that goes on, for a request that carries the cookie before it (`rotationGraceMs`). Both its clocks
+ * are asked and neither is moved: nothing this request does shows in, or prolongs, what the other cookie opens.
+ */
+export function admitHeir(runtime: SessionRuntime, session: AuthSession | null): AuthSession {
+  if (session === null) throw sessionUnknown();
+  const { policy, clock } = runtime;
+  const { absoluteExpired, idleExpired } = sessionExpiry(session, policy, clock.now());
+  if (absoluteExpired || idleExpired) throw sessionUnknown();
+  return markOldCookie(session);
+}
+
 /** What a rotation puts in the place of `session`: a new id and secret, and the lifetime it had. */
 export const replacing = (
   session: AuthSession,
@@ -286,19 +300,18 @@ export async function rotateSession(
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
+  // Let in by the cookie before this one: a new one is for whoever holds the session's own.
+  if (byOldCookie(session)) throw sessionUnknown();
   // S' is minted first so `rotated` is announced while S still stands. A listener that fails to
   // move a device is logged by the announce, not fatal: undoing a mint here cannot undo a row an
   // earlier listener already moved, and the caller's S is invalidated by the delete below.
   const issued = await createSession(runtime, replacing(session, patch));
   // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
-  // a privilege change would orphan it where no sign-out can find it. A listener that fails is
-  // reported by the announce; it cannot hold back the rotation S' has already been minted for.
-  await announceSessionEvent({
-    kind: 'rotated',
-    userId: session.userId,
-    from: session.id,
-    to: issued.session.id,
-  } as const);
+  // a privilege change would orphan it where no sign-out can find it. Inside a transaction it is said
+  // once that is committed, and so after the claim: a rotation that lost it has nothing to say then.
+  const event = { userId: session.userId, from: session.id, to: issued.session.id };
+  const held = heldByTransaction(runtime.store);
+  if (!held) await tellRotated(runtime.store, event);
   // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
   // answer resurrected a session revoked between verify and rotate, and let two concurrent
   // rotations fork one session into two live ones. The caller whose delete did not land ends its
@@ -307,6 +320,7 @@ export async function rotateSession(
     await endSession(runtime.store, issued.session);
     throw sessionUnknown();
   }
+  if (held) await tellRotated(runtime.store, event);
   return issued;
 }
 
@@ -326,7 +340,10 @@ export function remainingMaxAgeSeconds(session: AuthSession, now: Date): number 
 export async function revokeSession(runtime: SessionRuntime, sessionId: string): Promise<boolean> {
   const session = hasSessionListeners() ? await runtime.store.getSession(sessionId) : null;
   if (session !== null) return await endSession(runtime.store, session);
-  return await runtime.store.deleteSession(sessionId);
+  if (await runtime.store.deleteSession(sessionId)) return true;
+  // Renewed a moment ago, and named as the list on somebody's screen still shows it.
+  const heir = await heirOfId(runtime, sessionId);
+  return heir === null ? false : await revokeSession(runtime, heir);
 }
 
 export async function revokeOtherSessions(

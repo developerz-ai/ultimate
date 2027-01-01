@@ -11,7 +11,7 @@ import type {
   MeasureMap,
   MeasureReads,
 } from './measures';
-import { measuresUnsupported } from './measures';
+import { assertMeasureCount, measuresUnsupported } from './measures';
 import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { Repo } from './repo';
@@ -273,18 +273,28 @@ const predicatesOf = (
   where: readonly (readonly [string, Operator, unknown?])[] | undefined,
 ) => (where ?? []).map(([column, op, value]) => checkedPredicate(entityName, column, op, value));
 
+const isObject = (value: unknown): boolean => typeof value === 'object' && value !== null;
+
+/** What untyped code sent for a map, a measure or its filter goes on as it is: `planMeasures` refuses it by name. */
+const unjudged = <T>(sent: unknown): T => sent as T;
+
 /** A chain's measures as the repository's, every filter judged on the line that wrote it. */
 const measuresFrom = <Row, S extends SealedKeySet>(
   entityName: string,
   measures: Readonly<Record<string, MeasureInput<Row, S>>>,
-): AskedMeasures =>
+): AskedMeasures => {
+  if (!isObject(measures)) return unjudged(measures);
   // `fromEntries` and never `map[name] = …`: a name is the caller's, and `__proto__` is a setter there.
-  Object.fromEntries(
-    Object.entries(measures).map(([name, { where, ...rest }]): [string, AskedMeasures[string]] => [
-      name,
-      where === undefined ? rest : { ...rest, where: predicatesOf(entityName, where) },
-    ]),
+  return Object.fromEntries(
+    Object.entries(measures).map(([name, measure]): [string, AskedMeasures[string]] => {
+      if (!isObject(measure)) return [name, unjudged(measure)];
+      const { where, ...rest } = measure;
+      if (where === undefined) return [name, rest];
+      if (!Array.isArray(where)) return [name, unjudged(measure)];
+      return [name, { ...rest, where: predicatesOf(entityName, where) }];
+    }),
   );
+};
 
 /** `countDistinct` of a repository that has no word for it: `countBy`'s groups ARE the values. */
 const distinctByGroups = async (
@@ -292,9 +302,14 @@ const distinctByGroups = async (
   { column = '', where = [] }: AskedMeasures[string],
   args: Parameters<Repo['count']>[0],
 ): Promise<number> => {
-  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with.
-  const groups = await repo.countBy(column, { ...args, where: [...(args?.where ?? []), ...where] });
-  return [...groups.keys()].filter((value) => value !== null).length;
+  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with,
+  // and NULL is no value, so its group may not be the one too many that a `countBy` refuses.
+  const present = { column, op: 'is-not-null', value: null } as const;
+  const groups = await repo.countBy(column, {
+    ...args,
+    where: [...(args?.where ?? []), ...where, present],
+  });
+  return groups.size;
 };
 
 export const readAggregates = <Row, S extends SealedKeySet>(
@@ -336,6 +351,8 @@ export const readAggregates = <Row, S extends SealedKeySet>(
       repo.aggregateBy === undefined && fn === 'countDistinct';
     const known = Object.fromEntries(asked.filter((one) => !isNew(one))) as MeasureMap;
     const later = asked.filter(isNew);
+    // Of the whole call: what is left for `aggregates` is a part of it, or nothing it would judge.
+    if (later.length > 0) assertMeasureCount(entity, asked.length);
     const answers =
       later.length > 0 && later.length === asked.length
         ? []

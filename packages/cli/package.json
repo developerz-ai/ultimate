@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@babel/core": "^8.1.7",
-    "@solidjs/babel-plugin": "2.0.4",
+    "@solidjs/babel-plugin": "2.0.5",
     "@ultimat3/action": "33.5.1",
     "@ultimat3/admin": "33.5.1",
     "@ultimat3/ai": "33.5.1",
