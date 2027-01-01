@@ -21,7 +21,7 @@
 - `@ultimat3/mcp`: `read_resource` spends the `read` allowance (120 a minute), not the `write` one (20).
 - `@ultimat3/mcp`: under `errorAudience: 'caller'`, a 429 tells the agent to wait and repeat the call, and a 413 to send less. Both told it to change the server's configuration.
 - `@ultimat3/mcp`: a `delete_resource` preview whose call had `confirmed_by_user: false` inside `params` gives a `commit_with` that commits. The nested `false` is read first, so the call it gave was refused.
-- `@ultimat3/realtime`: a device's frames and the requests for it stop when its grant's `expiresAt` passes. They ran under the ended grant until the next beat saw it, and a frame queued behind a slow `onFrame` even after. Such a frame is answered `X_SOCKET_UNAUTHENTICATED`, and the socket closes.
+- `@ultimat3/realtime`: a device's frames and the requests for it stop when its grant's `expiresAt` passes. They ran under the ended grant until the next beat saw it, and a frame queued behind a slow `onFrame` even after. Such a frame is answered `X_SOCKET_UNAUTHENTICATED`, and the socket closes: at once, or with `finishExpiredMs` once it owes no answer. An answer that arrives after `expiresAt` is handed over only within `finishExpiredMs`.
 
 ### Security
 

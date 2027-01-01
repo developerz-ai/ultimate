@@ -4,7 +4,7 @@
 // holds, until the last of them or the deadline, which a timer keeps and not the next beat.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { isUltimateError } from '@ultimat3/core';
+import { type Clock, isUltimateError } from '@ultimat3/core';
 import {
   deviceActor,
   type FakeDeviceWs,
@@ -42,7 +42,12 @@ const requestsTo = (ws: FakeDeviceWs) =>
 
 /** A device whose grant ends after `GRANT`, one beat into it, and one request handed to it. */
 async function holding(
-  options: { finishExpiredMs?: number; onFrame?: DeviceFrameHandler; request?: boolean } = {},
+  options: {
+    finishExpiredMs?: number;
+    onFrame?: DeviceFrameHandler;
+    request?: boolean;
+    seen?: (clock: Clock) => Clock;
+  } = {},
 ) {
   const clock = testClock();
   const timers = manualScheduler(clock);
@@ -58,16 +63,15 @@ async function holding(
     heartbeatMs: BEAT,
     finishExpiredMs: options.finishExpiredMs,
   });
-  attachments.push(
-    await link.attach({
-      transport: new InProcessTransport(),
-      clock,
-      rng: () => 0.5,
-      schedule: timers.schedule,
-      serve: true,
-      lifecycle: false,
-    }),
-  );
+  const attachment = await link.attach({
+    transport: new InProcessTransport(),
+    clock: options.seen?.(clock) ?? clock,
+    rng: () => 0.5,
+    schedule: timers.schedule,
+    serve: true,
+    lifecycle: false,
+  });
+  attachments.push(attachment);
   const target = upgradeTarget(link.websocket);
   await link.fetch(upgradeRequest(link.path, 'token'), target);
   await flush();
@@ -83,7 +87,7 @@ async function holding(
   const answer = options.request === false ? undefined : ask('write');
   await flush();
   const respond = () => say({ type: 'response', id: requestsTo(ws)[0]?.id, frame: { ok: true } });
-  return { clock, timers, ws, say, ask, answer, respond };
+  return { attachment, clock, timers, ws, say, ask, answer, respond };
 }
 
 const delivered = (error: unknown) =>
@@ -122,6 +126,31 @@ describe('unit · a device socket whose grant ended', () => {
     expect(delivered(await ask('next'))).toEqual(['X_DEVICE_OFFLINE', false]);
     expect(requestsTo(ws)).toEqual([]);
     expect(ws.closed).toEqual(EXPIRED);
+  });
+
+  test('hands over no answer either, before any sweep saw it', async () => {
+    const { clock, ws, answer, respond } = await holding();
+    clock.advance(BEAT);
+    respond();
+    expect(ws.closed).toEqual(EXPIRED);
+    expect(delivered(await answer)).toEqual(['X_DEVICE_OFFLINE', true]);
+  });
+
+  test('nor where time passes between two looks at the clock, as it does', async () => {
+    let looks = 0;
+    const { clock, ws, answer, respond } = await holding({
+      seen: (base) => ({
+        now: () => base.now(),
+        monotonic: () => {
+          looks += 1;
+          return base.monotonic() + looks / 1_000;
+        },
+      }),
+    });
+    clock.advance(BEAT);
+    respond();
+    expect(ws.closed).toEqual(EXPIRED);
+    expect(delivered(await answer)).toEqual(['X_DEVICE_OFFLINE', true]);
   });
 
   test('does not start a frame that was waiting its turn when it ended', async () => {
@@ -201,6 +230,45 @@ describe('unit · finishExpiredMs', () => {
     expect(timers.pending).toBe(beatOnly + 1);
     respond();
     expect(timers.pending).toBe(beatOnly - 1);
+  });
+
+  test('an answer that is the first to find the grant ended is in time, and the last', async () => {
+    const { clock, ws, answer, respond } = await holding({ finishExpiredMs: 3_000 });
+    clock.advance(BEAT);
+    respond();
+    expect(await answer).toEqual({ ok: true });
+    expect(ws.closed).toEqual(EXPIRED);
+  });
+
+  test('a stopped attachment keeps no timer, and no socket whose grant ended', async () => {
+    const { attachment, ws, timers, answer } = await holding({ finishExpiredMs: 600_000 });
+    timers.advance(BEAT);
+    expect(ws.closed).toBeNull();
+    attachment.stop();
+    expect(timers.pending).toBe(0);
+    // Nobody is left to take the answer it owes, or to close it at the deadline.
+    expect(ws.closed).toEqual(EXPIRED);
+    expect(delivered(await answer)).toEqual(['X_DEVICE_OFFLINE', true]);
+  });
+
+  test('nor does one that finds the grant ended after it stopped', async () => {
+    let release = (): void => undefined;
+    const { attachment, clock, timers, say, ws } = await holding({
+      finishExpiredMs: 600_000,
+      onFrame: () =>
+        new Promise<undefined>((resolve) => {
+          release = () => resolve(undefined);
+        }),
+    });
+    say({ type: 'frame', frame: 'slow' });
+    say({ type: 'frame', frame: 'queued' });
+    await flush();
+    attachment.stop();
+    clock.advance(BEAT);
+    release();
+    await flush();
+    expect(timers.pending).toBe(0);
+    expect(ws.closed).toEqual(EXPIRED);
   });
 
   test('a bound that is no time a request may take is refused at declaration', async () => {

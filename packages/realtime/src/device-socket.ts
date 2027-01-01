@@ -459,6 +459,7 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
           for (const unregister of hooks) unregister();
           cancelSweep();
           accepting = false;
+          ownHost?.stop();
           ownBus.stop();
           bus = null;
           host = null;

@@ -89,6 +89,7 @@ export class DeviceHost implements DeviceBusHandlers {
   readonly #held = new Map<string, Held>();
   readonly #byDevice = new Map<string, string>();
   readonly #outage: BusOutage = busOutage();
+  #stopped = false;
 
   constructor(options: DeviceHostOptions) {
     this.#options = options;
@@ -149,8 +150,10 @@ export class DeviceHost implements DeviceBusHandlers {
       return;
     }
     if (frame.type === 'response') {
-      // At the deadline it is late, whether or not the timer that says so has run.
-      if (held.endsBy !== null && held.lastSeen >= held.endsBy) {
+      // At the deadline it is late, whether or not the timer that says so has run: with no grace the
+      // deadline is the instant the grant ended, which this answer may be the first to find.
+      const ended = this.#ended(held);
+      if (ended && this.#left(held) <= 0) {
         this.#windDown(held);
         return;
       }
@@ -161,7 +164,7 @@ export class DeviceHost implements DeviceBusHandlers {
         this.#options.bus.reply(asked.from, { kind: 'response', id: frame.id, frame: frame.frame }),
         'device.reply',
       );
-      if (held.endsBy !== null) this.#windDown(held);
+      if (ended) this.#windDown(held);
     } else if (frame.type === 'frame') {
       if (this.#ended(held)) this.#refuse(held);
       else this.#enqueue(held, frame.frame);
@@ -291,6 +294,16 @@ export class DeviceHost implements DeviceBusHandlers {
   }
 
   /**
+   * This host is let go, and a timer of its own would hold it and its sockets. A socket whose grant
+   * ended stays for an answer nobody can be handed any more, so it is closed; the rest stay open, as
+   * a caller that wanted them gone drained first.
+   */
+  stop(): void {
+    this.#stopped = true;
+    for (const held of [...this.#held.values()]) if (this.#ended(held)) this.#windDown(held);
+  }
+
+  /**
    * Whether its grant ended, by the clock and not by the sweep that notices. Asked wherever work
    * starts under its actor: a frame that arrives, one whose turn comes, a request to hand over.
    */
@@ -303,11 +316,16 @@ export class DeviceHost implements DeviceBusHandlers {
     return true;
   }
 
+  /** What an ended socket has until its deadline. */
+  #left(held: Held): number {
+    return (held.endsBy ?? 0) - this.#options.clock.monotonic();
+  }
+
   /** An ended socket closed once it owes no answer, and at its deadline by a timer of its own. */
   #windDown(held: Held): void {
     const close = (): void => this.#shut(held, CLOSE.policy, 'grant expired');
-    const left = (held.endsBy ?? 0) - this.#options.clock.monotonic();
-    if (held.requests.size === 0 || left <= 0) close();
+    const left = this.#left(held);
+    if (this.#stopped || held.requests.size === 0 || left <= 0) close();
     else held.cancelEnd ??= this.#options.schedule(close, left);
   }
 
@@ -321,6 +339,7 @@ export class DeviceHost implements DeviceBusHandlers {
   /** Every close this node makes: the first reason is the one `onClose` reads. */
   #shut(held: Held, code: number, reason: string): void {
     held.reason ??= reason;
+    held.cancelEnd?.();
     held.ws.close(code, reason);
   }
 
