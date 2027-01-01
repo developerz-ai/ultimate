@@ -563,7 +563,8 @@ object kind, numbered in the order a database is built in, one file per named ob
   and cloned triggers are not, the parent's recreate them. `As of 2026-11-06`.
 - What the calendar made is left out, `As of 2027-01-01`. `calendarPartitions({ client, catalog, migrations })` asks a
   SCRATCH database which partitions the call in `11_partitions/` makes again just as they are: it drops each, makes
-  the call, compares, and undoes it (`calendar-partitions.ts`). Anything else stays, and so does a partition a migration
+  the call, compares, and undoes it, then makes the call once more with all that stays in place: refused there, the dump
+  has every partition and no call (`calendar-partitions.ts`). Anything else stays, and so does a partition a migration
   names. Hand the answer to `renderSchemaDump(catalog, { calendar })`; without it every partition is rendered. An app
   that has the function of 33.3 or older alone keeps them all: that one holds no list of its tables.
 - Row security is `10_policies/<table>.sql`: `enable`, `force`, then each policy with every clause

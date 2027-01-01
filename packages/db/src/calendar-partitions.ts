@@ -162,29 +162,20 @@ async function taken(...statements: readonly string[]): Promise<boolean> {
   }
 }
 
-/**
- * `children` dropped and the call made: those that went, or `undefined` where the server refuses it.
- * It is made as of `started` too, for what a replay made before a month ended, and there a refusal
- * counts for nothing: the day the dump is loaded is the call's own.
- */
-async function remade(
-  entry: PartitionRegistration,
+/** `children` dropped, and which of them went: not one that a view or a key over it alone needs. */
+async function dropped(
+  { table }: PartitionRegistration,
   children: readonly CatalogTable[],
-  started: Date,
-): Promise<readonly CatalogTable[] | undefined> {
+): Promise<readonly CatalogTable[]> {
   const gone: CatalogTable[] = [];
   for (const child of children) {
-    // Refused while a view or a key over it alone needs it.
     const drop = [
-      `alter table ${quoted(entry.table)} detach partition ${quoted(child.name)}`,
+      `alter table ${quoted(table)} detach partition ${quoted(child.name)}`,
       `drop table ${quoted(child.name)}`,
     ];
     if (await taken(...drop)) gone.push(child);
   }
-  await taken(partitionCallSql(entry, started));
-  // Refused, nothing it would make is known, so nothing is left out, and the dump does not hold a call
-  // that failed in the very database it is of. On another day, with other bounds, it may not fail.
-  return (await taken(partitionCallSql(entry))) ? gone : undefined;
+  return gone;
 }
 
 /**
@@ -215,7 +206,11 @@ export async function calendarPartitions(
     async (tx) => {
       const before = heldOf(catalog, await besides(tx));
       await tx.execute(raw('savepoint as_replayed'));
-      const gone: (readonly [child: CatalogTable, names: ReadonlySet<string>])[] = [];
+      const asked: (readonly [
+        PartitionRegistration,
+        readonly CatalogTable[],
+        names: ReadonlySet<string>,
+      ])[] = [];
       for (const each of registered) {
         const names = namesOf(each.table, statements);
         const entry = { ...each, ahead: aheadOf(each, names, statements) };
@@ -223,14 +218,23 @@ export async function calendarPartitions(
           (table) =>
             table.partitionOf?.table === entry.table && !text.includes(table.name.toLowerCase()),
         );
-        const went = await remade(entry, children, started);
-        if (went === undefined) continue;
-        maintained.push(entry);
-        gone.push(...went.map((child) => [child, names] as const));
+        const gone = await dropped(entry, children);
+        // For what a replay made before a month ended. A refusal counts for nothing here: the day the
+        // dump is loaded is the call's own.
+        await taken(partitionCallSql(entry, started));
+        // Refused, nothing it would make is known, and the dump does not hold a call that failed in the
+        // very database it is of. On another day, with other bounds, it may not fail.
+        if (await taken(partitionCallSql(entry))) asked.push([entry, gone, names]);
       }
       const after = heldOf(await introspectCatalog({ client: tx }), await besides(tx));
-      for (const [child, names] of gone) {
-        if (isRemade(before, after, child, names)) omitted.add(child.name);
+      await tx.execute(raw('rollback to savepoint as_replayed'));
+      // As the dump is loaded: what stays was out of the call's way when it was asked, and is not now.
+      for (const [entry, gone, names] of asked) {
+        const again = gone.filter((child) => isRemade(before, after, child, names));
+        await dropped(entry, again);
+        if (!(await taken(partitionCallSql(entry)))) continue;
+        maintained.push(entry);
+        for (const child of again) omitted.add(child.name);
       }
       await tx.execute(raw('rollback to savepoint as_replayed'));
     },

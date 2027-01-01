@@ -254,6 +254,22 @@ describe('the schema dump · which partitions the calendar made', () => {
     expect((await loadedInMay(files, ups, 'events')).partitions).toEqual([...kept(files)]);
   });
 
+  // Dropped with the rest while the call was asked for, and back in its way in the dump: half of the
+  // month, by hand, in place of the one the function made.
+  test('a call that what stays is in the way of is not in the dump, which loads that day', async () => {
+    const ups = [plain, onThisMonth('drop table %I'), made('20261215', '2026-12-15', '2027-01-01')];
+    const stays = ['events_p20261215', 'events_p20270101', 'events_p20270201'];
+    const files = await on(NEW_YEARS_EVE, () => replay(ups));
+    expect(kept(files)).toEqual(stays);
+    expect(content(files, '11_partitions/events.sql')).toBe('');
+    await on(NEW_YEARS_EVE, async () => {
+      await reset();
+      await loadSchemaDump({ client, files });
+      expect(await dump(ups)).toEqual(files);
+    });
+    expect(await partitionsOf(client, 'events')).toEqual(stays);
+  });
+
   test('a month ahead of the call is there by name, in a later month too', async () => {
     const ups = [plain, made('20270601', '2027-06-01', '2027-07-01')];
     const files = await on(NEW_YEARS_EVE, () => replay(ups));
