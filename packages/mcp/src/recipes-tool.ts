@@ -1,12 +1,14 @@
 /**
  * `docs` — recipes for clients that ignore resources: `{}` lists (JSON, or a text map grouped by
- * section), `{ name }` / `{ uri }` reads one, `{ q }` inlines the best match or names the nearest.
+ * section), `{ name }` / `{ uri }` reads one, or with an `#anchor` one heading of it; `{ q }` inlines
+ * the best match, an error code's heading or the matching parts of a long doc, or names the nearest.
  * Gated per recipe by the tools it names, so hidden and unknown are one miss (an error, or with
  * `miss: 'closest'` the nearest URIs); a caller's own recipes are marked `source: 'caller'`.
  */
 
-import { renderCauseValue, UltimateError } from '@ultimat3/core';
-import { MAX_QUERY_LENGTH, rankRecipes } from './recipe-search';
+import { FRAMEWORK_CODE, renderCauseValue, UltimateError } from '@ultimat3/core';
+import { nearestPart, partAt, partsOf } from './recipe-parts';
+import { MAX_INLINE_CHARS, MAX_QUERY_LENGTH, matchingParts, rankRecipes } from './recipe-search';
 import type { RecipeTarget } from './recipe-target';
 import type { McpRecipe } from './recipes';
 import {
@@ -116,13 +118,19 @@ export function recipesTool(
             ? args['uri']
             : undefined;
       if (named !== undefined) {
-        const uri = uriOfKey(named);
+        // No name holds a `#` (`NAME`), so what follows one is the heading an error's link names.
+        const hash = named.indexOf('#');
+        const doc = hash === -1 ? named : named.slice(0, hash);
+        const uri = uriOfKey(doc);
         const found = visible.find((entry) => uriOf(entry.recipe) === uri);
         if (found === undefined) {
-          if (options.miss !== 'closest') throw notFound(named, call());
-          return text(missed(visible, named, typeof args['name'] === 'string', call()));
+          if (options.miss !== 'closest') throw notFound(doc, call());
+          return text(missed(visible, doc, typeof args['name'] === 'string', call()));
         }
-        return text(renderRecipe(found.recipe));
+        const anchor = hash === -1 ? '' : named.slice(hash + 1);
+        return text(
+          anchor === '' ? renderRecipe(found.recipe) : readPart(found, anchor, options, call),
+        );
       }
       if (typeof args['q'] === 'string' && args['q'].trim() !== '') {
         return text(answerQuery(visible, args['q'], call));
@@ -169,8 +177,78 @@ function renderMap(visible: readonly SourcedRecipe[]): string {
 /** The `docs` call this caller sends to read recipe `name`, or with none to list them all. */
 type DocsCall = (name?: string) => string;
 
+/**
+ * One heading of a doc. A caller's own doc is answered whole: its text may be marked as a whole, as
+ * untrusted, and a part cut out of it would have lost the mark.
+ */
+function readPart(
+  { recipe, source }: SourcedRecipe,
+  anchor: string,
+  options: DocsToolOptions,
+  call: DocsCall,
+): string {
+  const body = renderRecipe(recipe);
+  if (source === 'caller') return body;
+  const parts = partsOf(body);
+  const part = partAt(parts, anchor);
+  if (part !== undefined) return part.text;
+  const near = nearestPart(parts, anchor);
+  const whole = call(recipeKey(recipe));
+  if (options.miss === 'closest') {
+    const closest =
+      near === undefined ? '' : ` Closest:\n- ${uriOf(recipe)}#${near.anchor}  ${near.heading}`;
+    return `No such heading in ${uriOf(recipe)}.${closest}\nThe whole of it: ${whole}\n`;
+  }
+  const fix =
+    near === undefined
+      ? `${whole}   # the whole of it, every heading`
+      : `${call(`${recipeKey(recipe)}#${near.anchor}`)}   # the closest heading; the whole of it is ${whole}`;
+  throw new UltimateError({
+    code: 'X_MCP_TOOL_UNKNOWN',
+    cause: `no such heading in ${uriOf(recipe)}`,
+    fix,
+    callerFix: fix,
+  });
+}
+
+/** The heading an error code has in one of the app's docs: an agent searches for what it was told. */
+function codeAnswer(visible: readonly SourcedRecipe[], q: string): string | undefined {
+  const code = q.trim();
+  if (!FRAMEWORK_CODE.test(code.toUpperCase())) return undefined;
+  for (const { recipe, source } of visible) {
+    if (source === 'caller') continue;
+    const part = partAt(partsOf(renderRecipe(recipe)), code);
+    if (part !== undefined) return `${part.text}\n---\nFrom ${uriOf(recipe)}\n`;
+  }
+  return undefined;
+}
+
+/** A match too long for an answer: what of it holds the words, and the calls that read the rest. */
+function excerpt({ recipe, source }: SourcedRecipe, q: string, call: DocsCall): string {
+  const key = recipeKey(recipe);
+  const whole = `the whole of it: ${call(key)}`;
+  const long = `${uriOf(recipe)} is too long to show whole, ${String(renderRecipe(recipe).length)} characters.`;
+  const parts = source === 'caller' ? [] : partsOf(renderRecipe(recipe));
+  if (parts.length === 0) return `${long}\nRead ${whole}\n`;
+  const { shown, named } = matchingParts(parts, q);
+  return [
+    shown.length === 0 ? `${long}\n` : `${long} What matches in it:\n`,
+    ...shown.map((part) => part.own),
+    '---',
+    ...(named.length === 0
+      ? []
+      : [
+          'More in it:',
+          ...named.map((part) => `- ${call(`${key}#${part.anchor}`)} — ${part.heading}`),
+        ]),
+    `One heading of it: ${call(`${key}#<heading>`)}, ${whole}\n`,
+  ].join('\n');
+}
+
 /** The best match inlined, with the runners-up named; a miss names the nearest instead. */
 function answerQuery(visible: readonly SourcedRecipe[], q: string, call: DocsCall): string {
+  const ofCode = codeAnswer(visible, q);
+  if (ofCode !== undefined) return ofCode;
   const sources = new Map(visible.map((entry) => [uriOf(entry.recipe), entry]));
   const { matches, nearest } = rankRecipes(
     visible.map((entry) => entry.recipe),
@@ -181,9 +259,12 @@ function answerQuery(visible: readonly SourcedRecipe[], q: string, call: DocsCal
   const [best, ...rest] = matches;
   if (best !== undefined) {
     const related = rest.slice(0, 4);
+    const body = renderRecipe(best);
+    const entry = sources.get(uriOf(best)) ?? { recipe: best, source: 'caller' };
+    const shown = body.length > MAX_INLINE_CHARS ? excerpt(entry, q, call) : body;
     return related.length === 0
-      ? renderRecipe(best)
-      : `${renderRecipe(best)}\n---\nAlso matching:\n${related.map(line).join('\n')}\n`;
+      ? shown
+      : `${shown}\n---\nAlso matching:\n${related.map(line).join('\n')}\n`;
   }
   if (nearest.length === 0) return 'No recipes are available to this caller.\n';
   return `No recipe matches ${JSON.stringify(q)}. Nearest:\n${nearest.map(line).join('\n')}\n`;

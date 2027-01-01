@@ -1,10 +1,12 @@
 /**
  * `docs({ q })`'s ranking, stated so it can be argued with: a recipe scores the query words it
- * contains — 3 in name, title or aliases, 2 in description, 1 in body — each word once.
- * The best positive score is the hit. With none, the nearest names by edit distance are offered,
+ * contains — 3 in name, title or aliases, 2 in description, 1 in body — each word once. A body of
+ * more than `TYPICAL_WORDS` different words gives less for each: a long reference holds every word.
+ * The best positive score is the hit, and one too long to show whole is answered by its parts. With none, the nearest names by edit distance are offered,
  * so a miss is never an empty answer while any recipe exists.
  */
 
+import type { RecipePart } from './recipe-parts';
 import type { McpRecipe } from './recipes';
 import { renderRecipe, uriOf } from './recipes';
 
@@ -14,6 +16,15 @@ const MAX_PROBE_LENGTH = 64;
 const MAX_PROBES = 16;
 /** `docs`' schema refuses a longer `q`; `words` and `closeness` stay linear below it and above. */
 export const MAX_QUERY_LENGTH = 1000;
+/** Different words in the body of a long recipe; a reference of every error code has over 1,000. */
+const TYPICAL_WORDS = 400;
+/** The longest doc a search answers whole, in characters: about 4,000 tokens nobody asked to read. */
+export const MAX_INLINE_CHARS = 16_000;
+/** What a search shows of a longer one: parts of it, this many characters at most and this many. */
+const MAX_PARTS_CHARS = 6_000;
+const MAX_PARTS = 5;
+/** Different words under one heading of a reference. */
+const TYPICAL_PART_WORDS = 60;
 
 const words = (text: string): ReadonlySet<string> =>
   new Set(
@@ -56,13 +67,49 @@ function scoreOf(recipe: McpRecipe, asked: readonly string[]): number {
   const named = words(`${recipe.name} ${recipe.title} ${aliasText(recipe)}`);
   const described = words(recipe.description);
   const body = words(renderRecipe(recipe));
+  const inBody = Math.min(1, TYPICAL_WORDS / Math.max(1, body.size));
   let score = 0;
   for (const word of asked) {
     if (named.has(word)) score += 3;
     else if (described.has(word)) score += 2;
-    else if (body.has(word)) score += 1;
+    else if (body.has(word)) score += inBody;
   }
   return score;
+}
+
+/**
+ * The parts of a long doc that hold the query's words, best first: `shown` fit an answer, `named`
+ * are the next few. Ties keep the order of the doc.
+ */
+export function matchingParts(
+  parts: readonly RecipePart[],
+  q: string,
+): { readonly shown: readonly RecipePart[]; readonly named: readonly RecipePart[] } {
+  const asked = [...words(q)];
+  const scored = parts
+    .map((part) => ({ part, score: partScore(part, asked) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const shown: RecipePart[] = [];
+  const named: RecipePart[] = [];
+  let length = 0;
+  for (const { part } of scored) {
+    if (shown.length < MAX_PARTS && length + part.own.length <= MAX_PARTS_CHARS) {
+      shown.push(part);
+      length += part.own.length;
+    } else if (named.length < NEAREST) named.push(part);
+  }
+  return { shown, named };
+}
+
+function partScore(part: RecipePart, asked: readonly string[]): number {
+  const heading = words(part.heading);
+  const body = words(part.own);
+  const inBody = Math.min(1, TYPICAL_PART_WORDS / Math.max(1, body.size));
+  return asked.reduce(
+    (score, word) => score + (heading.has(word) ? 3 : body.has(word) ? inBody : 0),
+    0,
+  );
 }
 
 /**
