@@ -29,6 +29,7 @@ import { fixtureFindings, fixtureLines } from './upgrade-fixtures-findings';
 import { nextRelease } from './upgrade-fixtures-packument';
 import { packHead } from './upgrade-fixtures-registry';
 import { runFixture, scaffoldHead } from './upgrade-fixtures-run';
+import { stopFixtureServices } from './upgrade-fixtures-services';
 
 const SCRIPT = 'upgrade-fixtures';
 
@@ -150,7 +151,11 @@ if (import.meta.main) {
         headScaffold,
       });
       runs.push(one);
-      if (!keep) rmSync(dirname(one.dir), { recursive: true, force: true });
+      if (!keep) {
+        const left = await stopFixtureServices(one.dir, env);
+        if (left !== undefined) console.error(left);
+        rmSync(dirname(one.dir), { recursive: true, force: true });
+      }
     }
   } finally {
     rmSync(packDir, { recursive: true, force: true });
