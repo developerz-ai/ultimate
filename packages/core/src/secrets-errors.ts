@@ -22,7 +22,7 @@ export type SecretsErrorCode = (typeof SECRETS_ERROR_CODES)[number];
 
 const SECRETS_ERROR_TITLES: Readonly<Record<SecretsErrorCode, string>> = {
   X_SECRETS_KEY_MISSING: 'no master key for the encrypted secrets file',
-  X_SECRETS_KEY_INVALID: 'the master key is not 32 bytes of hex',
+  X_SECRETS_KEY_INVALID: 'the master key is not 32 bytes of hex or base64',
   X_SECRETS_KEY_MISMATCH: 'the secrets file was sealed with a different master key',
   X_SECRETS_FILE_MISSING: 'the encrypted secrets file does not exist',
   X_SECRETS_FILE_INVALID: 'the encrypted secrets file is not a readable envelope',
@@ -87,7 +87,7 @@ export class SecretsKeyMissingError extends UltimateError {
 const keySourceOf = (at: string): 'env' | 'file' | 'source' =>
   at === 'ULTIMATE_SECRETS_KEY' ? 'env' : /\.secrets\.key(\.next)?$/.test(at) ? 'file' : 'source';
 
-/** Key material that is not 64 lowercase hex characters. A truncated paste is the usual cause. */
+/** Key material that is not 32 bytes of hex or base64. A truncated paste is the usual cause. */
 export class SecretsKeyInvalidError extends UltimateError {
   constructor(input: { at: string; found: number; expected: number }) {
     const from = keySourceOf(input.at);
@@ -97,10 +97,10 @@ export class SecretsKeyInvalidError extends UltimateError {
       // a key file — so the file branch says what cannot be done here and the fix measures it.
       cause:
         from === 'env'
-          ? `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters`
+          ? `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters, or the same 32 bytes in base64`
           : from === 'file'
-            ? `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters — the key FILE is what is wrong, so re-exporting it changes nothing: restore it from wherever the team keeps the key, because a lost key cannot be recovered or regenerated`
-            : `the master key the installed secret source read at ${renderCauseValue(input.at)} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters`,
+            ? `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters, or the same 32 bytes in base64 — the key FILE is what is wrong, so re-exporting it changes nothing: restore it from wherever the team keeps the key, because a lost key cannot be recovered or regenerated`
+            : `the master key the installed secret source read at ${renderCauseValue(input.at)} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters, or the same 32 bytes in base64`,
       // Branches on WHERE the bad key was read. From the variable, re-reading the file repairs
       // it. From the FILE, that same line reads the truncated file into the variable and is
       // refused again, so the command is the measurement that says when the restore worked. From
@@ -130,7 +130,7 @@ export class SecretsRingKeyInvalidError extends UltimateError {
       : 'the variable the cause names';
     super({
       code: 'X_SECRETS_KEY_INVALID',
-      cause: `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters`,
+      cause: `the master key in ${input.at} is ${input.found} character(s); an AES-256 key is ${input.expected} lowercase hex characters, or the same 32 bytes in base64`,
       fix: `x secrets edit   # ${variable} holds ${input.expected}-character lowercase hex keys separated by commas: correct or remove the entry the cause names — the variable is a line of secrets.enc.json, and a platform that ALSO sets it wins, so correct it there too`,
       meta: { at: input.at },
     });

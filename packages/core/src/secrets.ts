@@ -26,6 +26,8 @@ export const SECRETS_KEY_ID_LENGTH = 16;
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 const HEX_KEY = /^[0-9a-f]+$/;
+/** 32 bytes in padded base64, canonical: the last character carries 4 bits, so 16 are possible. */
+const BASE64_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const KEY_ID = /^[0-9a-f]{16}$/;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
@@ -87,7 +89,10 @@ export function generateMasterKey(): string {
 }
 
 /**
- * 64 lowercase hex characters, or `X_SECRETS_KEY_INVALID`. Whitespace is trimmed, never repaired.
+ * 64 lowercase hex characters, or the same 32 bytes as padded base64, or `X_SECRETS_KEY_INVALID`.
+ * Hex is what this framework writes; base64 is what a platform that generates a secret hands over
+ * (a Blueprint's `generateValue`, `openssl rand -base64 32`), and the two never share a length, so
+ * neither is ever read as the other. Whitespace is trimmed, never repaired.
  * `variable` names the variable a key OTHER than the current one was read from, so the refusal's
  * fix edits that variable instead of re-exporting a current key that is fine.
  */
@@ -96,14 +101,13 @@ export function parseMasterKey(
   at: string,
   variable?: string,
 ): Uint8Array<ArrayBuffer> {
-  const hex = raw.trim();
-  if (hex.length !== SECRETS_KEY_HEX_LENGTH || !HEX_KEY.test(hex)) {
-    const shape = { at, found: hex.length, expected: SECRETS_KEY_HEX_LENGTH };
-    throw variable === undefined
-      ? new SecretsKeyInvalidError(shape)
-      : new SecretsRingKeyInvalidError({ ...shape, variable });
-  }
-  return decodeHex(hex);
+  const text = raw.trim();
+  if (text.length === SECRETS_KEY_HEX_LENGTH && HEX_KEY.test(text)) return decodeHex(text);
+  if (BASE64_KEY.test(text)) return decodeBase64(text);
+  const shape = { at, found: text.length, expected: SECRETS_KEY_HEX_LENGTH };
+  throw variable === undefined
+    ? new SecretsKeyInvalidError(shape)
+    : new SecretsRingKeyInvalidError({ ...shape, variable });
 }
 
 /**
