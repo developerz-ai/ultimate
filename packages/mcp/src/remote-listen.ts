@@ -38,7 +38,7 @@ export interface Listener {
 }
 
 /**
- * The longest event the stream may leave open. What is listened for is a notification, which is a
+ * The longest event the stream may send. What is listened for is a notification, which is a
  * method name: past this the server is sending something else, and the stream is given back.
  */
 export const MAX_LISTEN_EVENT_CHARS = 1_048_576;
