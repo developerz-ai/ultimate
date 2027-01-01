@@ -18,8 +18,8 @@ const copies = (path: string): Route => ({
   path,
   meta: { name: path, auth: 'public' },
   handler: async (request) => {
-    // What a limiter that asks a database does to a request: it waits for a socket, not a microtask.
-    await Bun.sleep(2);
+    // A limiter that asks a database waits for a socket: a turn of the event loop, not a microtask.
+    await new Promise((resolve) => setImmediate(resolve));
     const copy = await new Response(request.raw.clone().body).text();
     return jsonResponse({ copy, own: new TextDecoder().decode(await request.bodyBytes()) });
   },
