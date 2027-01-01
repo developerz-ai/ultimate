@@ -35,7 +35,7 @@ export interface PushToActorOptions {
   readonly onlyEndpoints?: readonly string[] | undefined;
   /**
    * Synchronously replace the caller's retry selection once the selected sends settle, even on
-   * cancellation. Endpoints are in store order; an empty list clears the previous selection.
+   * cancellation. Endpoints are in endpoint order; an empty list clears the previous selection.
    * Keep these capability URLs in trusted state. An unanswered POST may already have been accepted.
    */
   readonly onRetryEndpoints?: ((endpoints: readonly string[]) => void) | undefined;
@@ -149,6 +149,7 @@ export async function pushToActor(
     if (row === undefined) continue;
     if (outcome.status === 'rejected') {
       unexpected ??= { error: outcome.reason };
+      pending.push(row.endpoint);
       continue;
     }
     switch (outcome.value.kind) {
@@ -200,10 +201,17 @@ export async function pushToActor(
   } catch (error) {
     observer = { error };
   }
-  const primary = cancellation() ?? unexpected ?? retry ?? cleanup ?? observer;
+  const primary =
+    (pending.length > 0 ? cancellation() : undefined) ?? unexpected ?? retry ?? cleanup ?? observer;
   // Store and observer throws can contain capability URLs. Never log their text.
-  if (cleanup !== undefined && primary !== cleanup) logger.error('pwa.push.cleanup');
-  if (observer !== undefined && primary !== observer) logger.error('pwa.push.retry-observer');
+  if (cleanup !== undefined && primary !== cleanup)
+    logger.error('pwa.push.cleanup', {
+      code: isUltimateError(cleanup.error) ? cleanup.error.code : 'uncoded',
+    });
+  if (observer !== undefined && primary !== observer)
+    logger.error('pwa.push.retry-observer', {
+      code: isUltimateError(observer.error) ? observer.error.code : 'uncoded',
+    });
   if (primary !== undefined) throw primary.error;
   return { delivered, removed, refused, removedEndpoints };
 }

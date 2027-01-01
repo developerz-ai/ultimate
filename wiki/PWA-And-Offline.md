@@ -460,8 +460,9 @@ ES256) signing on WebCrypto. `As of 26.1.0`.
 **Direct retries:** pass `onRetryEndpoints` in the fourth argument and replace your selection with
 its readonly, endpoint-ordered list once the sends settle, even on cancellation. Pass that list as
 `onlyEndpoints` on the next attempt for the same actor and notification, with a fresh signal. Omit
-`onlyEndpoints` for all current subscriptions; `[]` selects none. Only retryable or unconfirmed
-cancelled deliveries appear in the list. A POST interrupted or unanswered may already have been
+`onlyEndpoints` for all current subscriptions; `[]` selects none. Retryable deliveries, render
+failures, unexpected send failures and unconfirmed cancelled deliveries appear in the list.
+A POST interrupted or unanswered may already have been
 accepted. Keep endpoint capability URLs in trusted application state. [Notify](Notify#push) still
 retries the whole delivery.
 

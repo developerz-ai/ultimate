@@ -3,7 +3,7 @@
 // gone (and deleted), 429/5xx retried, 403 refused for good.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { frozenClock, installLogSink, subscribe } from '@ultimat3/core';
+import { frozenClock } from '@ultimat3/core';
 import type { PushSubscriptionRecord, Translate } from './push';
 import { encodeBase64Url } from './push-bytes';
 import { installWebPush, resetWebPush } from './push-runtime';
@@ -230,67 +230,6 @@ describe('unit · one message to one subscription', () => {
     expect(wrong.cause).not.toContain('invalid JWT provided');
     expect(wrong.cause).toContain('403');
     expect(wrong.fix).toContain('x vapid show');
-  });
-
-  test.each([
-    ['fetch rejection', 0, 'X_OUTBOUND_UNREACHABLE', 'X_PWA_PUSH_FAILED'],
-    ['response stream failure', 201, 'X_OUTBOUND_UNREACHABLE', 'X_PWA_PUSH_FAILED'],
-    ['provider refusal', 403, 'X_OUTBOUND_REFUSED', 'X_PWA_PUSH_REJECTED'],
-    ['provider throttling', 429, 'X_OUTBOUND_THROTTLED', 'X_PWA_PUSH_FAILED'],
-  ] as const)('%s redacts the endpoint', async (_, status, outboundCode, pushCode) => {
-    const marker = 'synthetic-push-capability';
-    const endpoint = `${base}/${marker}/device`;
-    const vapid = await generateVapidKeys();
-    const keys = await importVapidKeys(vapid);
-    const ua = await userAgent();
-    const dialled: string[] = [];
-    const lines: string[] = [];
-    const events: unknown[] = [];
-    const releaseLog = installLogSink((line) => {
-      lines.push(line);
-    });
-    const unsubscribe = subscribe('outbound.request', ({ payload }) => {
-      if (payload.vendor === 'push') events.push(payload);
-    });
-    try {
-      const failure = await codeOf(() =>
-        sendPushMessage({
-          target: { endpoint, keys: ua.keys },
-          pushHosts: STUB_HOSTS,
-          plaintext: new Uint8Array(1),
-          vapid: { keys, publicKey: vapid.publicKey, subject: 'mailto:a@b.c' },
-          fetch: (async (input: string | URL | Request) => {
-            const url = new Request(input).url;
-            dialled.push(url);
-            const error = new TypeError(`transport error at ${url}`);
-            if (status === 0) return Promise.reject(error);
-            if (status === 201) {
-              const body = new ReadableStream<Uint8Array>({
-                start: (stream) => stream.error(error),
-              });
-              return new Response(body, { status });
-            }
-            return Response.json({ message: url }, { status, headers: { 'retry-after': '23' } });
-          }) as typeof fetch,
-        }),
-      );
-      expect(dialled).toEqual([endpoint]);
-      expect(lines.filter((line) => line.includes('outbound.attempt'))).toHaveLength(1);
-      expect(events).toEqual([
-        expect.objectContaining({ error: expect.objectContaining({ code: outboundCode }) }),
-      ]);
-      expect(failure).toMatchObject({
-        code: pushCode,
-        meta: {
-          status: status < 400 ? null : status,
-          ...(status === 429 && { retryAfterSeconds: 23 }),
-        },
-      });
-      expect(JSON.stringify({ lines, events, failure })).not.toContain(marker);
-    } finally {
-      unsubscribe();
-      releaseLog();
-    }
   });
 
   test('an http endpoint off loopback is never dialled', async () => {

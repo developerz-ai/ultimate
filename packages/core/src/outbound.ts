@@ -91,6 +91,7 @@ function prepare(request: OutboundRequest, deps: OutboundDeps, originOnly: boole
   const proxy = request.proxy === undefined ? ambientOutboundProxy() : request.proxy;
   return {
     site,
+    originOnly,
     url,
     method,
     headers: { ...request.headers },

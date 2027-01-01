@@ -30,6 +30,8 @@ import { readWithinLimit } from './read-capped';
 import { isRetryableStatus } from './retryable-status';
 
 export interface AttemptCall extends HopCall {
+  /** Capability URL diagnostics must never keep transport-supplied text. */
+  readonly originOnly: boolean;
   /** The call's own signal, heard beside the ambient one. */
   readonly signal: AbortSignal | undefined;
   /** Monotonic instant the whole call must end by. */
@@ -221,17 +223,13 @@ export async function runAttempt(call: AttemptCall, attempt: number): Promise<At
     if (isUltimateError(error)) return error;
     if (deadline.timedOut()) return timedOut();
     if (idle) return outboundTimeout(call.site, 'idle', call.idleMs);
-    // An empty diagnostic path means origin-only.
-    return outboundUnreachable(
-      call.site,
-      call.site.path === '' ? 'transport detail withheld' : error,
-    );
+    return outboundUnreachable(call.site, call.originOnly ? 'transport detail withheld' : error);
   };
   const failure = (cause: WatchedFailure): unknown => {
     if (cause.kind === 'too-large') return outboundTooLarge(call.site, call.maxBytes);
     // Even a coded source error can echo a capability URL. Only the stream's error is discarded;
     // coded() still sees caller aborts and the attempt's own bounds.
-    return coded(cause.kind === 'source' && call.site.path !== '' ? cause.error : undefined);
+    return coded(cause.kind === 'source' && !call.originOnly ? cause.error : undefined);
   };
   let status: number | undefined;
   try {

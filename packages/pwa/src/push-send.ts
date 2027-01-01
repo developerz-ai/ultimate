@@ -7,6 +7,7 @@ import {
   abandonment,
   classifyAddress,
   isRetryableStatus,
+  isUltimateError,
   retryAfterSecondsOf,
 } from '@ultimat3/core';
 import { outboundResponse } from '@ultimat3/core/outbound';
@@ -170,7 +171,11 @@ export async function sendPushMessage(input: PushSendInput): Promise<PushSendOut
     // The CALLER cancelled: not the push service's fault, so not the retryable class — a retry
     // would re-deliver to every device already served. Rethrown as is; the fan-out stops.
     if (input.signal?.aborted === true || abandonment() !== undefined) throw error;
-    throw new PwaPushFailedError({ origin, status: null, detail: 'with no usable response' });
+    throw new PwaPushFailedError({
+      origin,
+      status: null,
+      detail: `with no usable response${isUltimateError(error) ? ` (${error.code})` : ''}`,
+    });
   }
   if (response.status >= 200 && response.status < 300) {
     await response.body?.cancel();
@@ -193,5 +198,5 @@ export async function sendPushMessage(input: PushSendInput): Promise<PushSendOut
     });
   }
   await response.body?.cancel();
-  throw new PwaPushRejectedError({ origin, status: response.status, body: '' });
+  throw new PwaPushRejectedError({ origin, status: response.status });
 }
