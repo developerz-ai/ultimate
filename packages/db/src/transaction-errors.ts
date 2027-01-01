@@ -81,8 +81,8 @@ export const commitUnknown = (sourceError: unknown): DbError =>
 
 /**
  * A nested scope for another tenant, each side by its kind: an id in a cause would reach logs and a
- * monitor. Logged in 33.x and thrown from 34.0.0 on. Terminal: the same call finds the same
- * transaction open around it.
+ * monitor. `sayTenantChange` logs it, and says from when on it is thrown. Terminal: the same call
+ * finds the same transaction open around it.
  */
 export const tenantChanged = (outer: string, inner: string): DbError =>
   new DbError({

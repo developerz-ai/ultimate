@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ctxOf, logger, runWithContext, serviceActor, userActor } from '@ultimat3/core';
 import { recordingClient } from './fake';
 import { withTransaction } from './transaction';
-import { resetTenantNotices, setTransactionSettings } from './transaction-settings';
+import { setTransactionSettings } from './transaction-settings';
 
 const STAFF = userActor({ id: 'staff' });
 const A = userActor({ id: 'ana', orgId: 'org-a' });
@@ -35,7 +35,6 @@ const as = <T>(actor: Who, run: () => Promise<T>): Promise<T> => {
   });
 };
 
-beforeEach(resetTenantNotices);
 afterEach(() => {
   setTransactionSettings(undefined);
 });
@@ -165,20 +164,24 @@ describe('without row security', () => {
   });
 });
 
-test('it is said once for each place, two callers of one helper apart', async () => {
+test('it is said once for each place of a pool, two callers of one helper apart', async () => {
   const inTransaction = (): Promise<unknown> => withTransaction(async () => 'ran');
   const one = async (): Promise<unknown> => await inTransaction();
   const two = async (): Promise<unknown> => await inTransaction();
-  const lines = await said(async () => {
-    for (let round = 0; round < 3; round += 1) {
-      await as(A, () =>
-        withTransaction(() => as(B, async () => [await one(), await two()]), {
-          client: recordingClient(),
-        }),
-      );
-    }
-  });
-  const places = lines.map((line) => String(line.fields['at']));
-  expect(places).toHaveLength(2);
+  const threeRounds = async () => {
+    const client = recordingClient();
+    const lines = await said(async () => {
+      for (let round = 0; round < 3; round += 1) {
+        await as(A, () =>
+          withTransaction(() => as(B, async () => [await one(), await two()]), { client }),
+        );
+      }
+    });
+    return lines.map((line) => String(line.fields['at']));
+  };
+  const places = await threeRounds();
   expect(new Set(places).size).toBe(2);
+  expect(places).toHaveLength(2);
+  // A second database in the process has its own operator to tell, and a second run its own log.
+  expect(await threeRounds()).toHaveLength(2);
 });

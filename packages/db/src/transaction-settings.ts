@@ -4,6 +4,7 @@
 // `currentWriteOrigin`: a value read at the moment of use, never threaded through a parameter.
 
 import { logger, tryUseContext } from '@ultimat3/core';
+import type { DbClient } from './client';
 import type { LocalSettings } from './local-settings';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
 import { tenantChanged } from './transaction-errors';
@@ -58,8 +59,11 @@ export function scopeTenant(settings = transactionSettings()): ScopeTenant {
   return { armed: false, tenant: org === undefined || org === null ? undefined : String(org) };
 }
 
-/** Places already told. They are places in code, so there are only so many. */
-const told = new Set<string>();
+/**
+ * Places already told, kept with the pool they were told of: another pool in the same process is
+ * another database. They are places in code, so there are only so many.
+ */
+const told = new WeakMap<DbClient, Set<string>>();
 
 /** A frame of the runtime's, or of the framework's as an app has it installed. */
 const NOT_THE_APPS = /\((?:node|bun):|\/node_modules\/@ultimat3\//;
@@ -91,12 +95,17 @@ function placeUnder(opener: (...args: never[]) => unknown): string {
  * Postgres is never told the new tenant instead. The setting is the connection's, so a statement of
  * the outer scope that runs beside this one would be judged by it, and read another tenant's rows.
  */
-export function sayTenantChange(root: ScopeTenant, opener: (...args: never[]) => unknown): void {
+export function sayTenantChange(
+  root: ScopeTenant,
+  pool: DbClient,
+  opener: (...args: never[]) => unknown,
+): void {
   const own = scopeTenant();
   if (own.tenant === undefined || own.tenant === root.tenant) return;
   const at = placeUnder(opener);
-  if (told.has(at)) return;
-  told.add(at);
+  const places = told.get(pool) ?? new Set<string>();
+  if (places.has(at)) return;
+  told.set(pool, places.add(at));
   const outer =
     root.tenant === undefined
       ? 'no tenant'
@@ -115,6 +124,3 @@ export function sayTenantChange(root: ScopeTenant, opener: (...args: never[]) =>
     fix,
   });
 }
-
-/** Test seam: every place is told again. */
-export const resetTenantNotices = (): void => told.clear();

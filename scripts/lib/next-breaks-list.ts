@@ -197,6 +197,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
       },
     ],
   },
+  {
+    ids: 'nested tenant',
+    title: 'a transaction for another tenant inside an open one is refused',
+    change:
+      '`withTransaction` for one tenant, or under `crossTenant()`, inside one opened for another tenant or for none throws `X_DB_TENANT_CHANGED`, with and without `database.rowSecurity`, where 33.x runs it and logs `db.transaction.tenant_changed` with the place, once for each; open the tenant transaction outermost, one after the other, and give an admin action over an org `savesAsItGoes: true`',
+    sources: [
+      {
+        path: 'packages/db/src/transaction-settings.ts',
+        anchor: '34.0.0 throws what is logged here.',
+      },
+    ],
+    removes: [{ path: 'packages/db/src/transaction-settings.ts', symbol: 'sayTenantChange' }],
+  },
 ];
 
 /** A Known-Gaps row that parks its fix on `next`: each must be the source of a row above. */

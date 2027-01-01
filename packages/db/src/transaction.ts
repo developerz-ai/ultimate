@@ -187,7 +187,7 @@ async function runNested<T>(
 ): Promise<T> {
   refuseIfFinished(outer.tx.id, outer.outcome.value);
   refuseAbandoned(outer.completing);
-  sayTenantChange(outer.tenant, withTransaction);
+  sayTenantChange(outer.tenant, outer.tx.origin, withTransaction);
   // Held to the end of this function, on every exit: the next sibling's SAVEPOINT is sent only
   // after this scope's RELEASE or ROLLBACK TO has been answered. Under a deadline, because a body
   // awaiting a sibling queued behind it is a cycle (`sibling-turn.ts`).
