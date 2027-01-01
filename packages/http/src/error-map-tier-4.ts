@@ -140,6 +140,9 @@ export const TIER_4_ERROR_STATUS = {
   X_AGENT_TRANSCRIPT_INVALID: 422,
   // @ultimat3/ai — the upstream ended a turn with a reason nobody knows and an incomplete answer
   X_AI_PROVIDER_UNEXPECTED: 502,
+  // @ultimat3/mcp — no tool, resource or action of that name for this caller: absent and hidden alike.
+  // Unclassified it was a 500, so a remote caller read "the server failed" in place of its cause.
+  X_MCP_TOOL_UNKNOWN: 404,
   // @ultimat3/mcp — a meta-split action was called through the wrong dispatcher
   X_MCP_WRONG_TOOL: 400,
   // @ultimat3/mcp — a delete_resource commit did not carry confirmed_by_user: true

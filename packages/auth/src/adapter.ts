@@ -342,6 +342,11 @@ export interface ApiKeyStore {
   listApiKeysByOrg?(orgId: string, page: ApiKeyPage): Promise<Page<ApiKeyListing>>;
   touchApiKey(id: string, at: Date): Promise<void>;
   revokeApiKey(id: string, at: Date): Promise<boolean>;
+  /**
+   * Delete at most `limit` keys revoked or expired strictly before `before`; answers how many went.
+   * Optional as `listApiKeysByOrg` is: `deleteEndedApiKeys(auth, …)` is refused without it.
+   */
+  deleteEndedApiKeys?(before: Date, limit: number): Promise<number>;
 }
 
 /** Which ceremony a stored challenge was issued for; a challenge redeems only for its own. */

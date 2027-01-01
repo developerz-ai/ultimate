@@ -2,8 +2,8 @@
 // per-address failure meter that decides one of them. `{ code, cause, fix }` and a status, never a
 // JSON-RPC envelope — nothing was called. Split from `transport-http.ts`, which keeps the order.
 
-import type { Clock, UltimateError } from '@ultimat3/core';
-import { addressNetwork, proveSameOrigin } from '@ultimat3/core';
+import type { Clock, ErrorAudience, UltimateError } from '@ultimat3/core';
+import { addressNetwork, fixFor, proveSameOrigin } from '@ultimat3/core';
 import type { Bucket, RateLimitStore } from '@ultimat3/http';
 import {
   McpHostRefusedError,
@@ -21,11 +21,17 @@ import type { JsonRpcResponse } from './wire';
 export const NO_STORE_HEADERS = { 'cache-control': 'no-store' } as const;
 const JSON_HEADERS = { 'content-type': 'application/json', ...NO_STORE_HEADERS } as const;
 
-const refusal = (error: UltimateError, status: number, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify({ code: error.code, cause: error.cause, fix: error.fix }), {
-    status,
-    headers: { ...JSON_HEADERS, ...headers },
-  });
+/** `fix` is the developer's line or the caller's, as every answer of the same server picks it. */
+const refusal = (
+  error: UltimateError,
+  status: number,
+  headers: Record<string, string> = {},
+  audience: ErrorAudience = 'developer',
+) =>
+  new Response(
+    JSON.stringify({ code: error.code, cause: error.cause, fix: fixFor(error, audience) }),
+    { status, headers: { ...JSON_HEADERS, ...headers } },
+  );
 
 export function json(response: JsonRpcResponse, status: number): Response {
   return new Response(JSON.stringify(response), { status, headers: JSON_HEADERS });
@@ -36,9 +42,14 @@ export function json(response: JsonRpcResponse, status: number): Response {
  * number the `fix:` line names, because an agent reads one of the two and must not get different
  * answers from them.
  */
-export function throttled(verbClass: string, limit: number, retryAfterSeconds: number): Response {
+export function throttled(
+  verbClass: string,
+  limit: number,
+  retryAfterSeconds: number,
+  audience: ErrorAudience,
+): Response {
   const error = new McpRateLimitedError({ verbClass, limit, retryAfterSeconds });
-  return refusal(error, 429, { 'retry-after': String(retryAfterSeconds) });
+  return refusal(error, 429, { 'retry-after': String(retryAfterSeconds) }, audience);
 }
 
 /**
@@ -46,12 +57,17 @@ export function throttled(verbClass: string, limit: number, retryAfterSeconds: n
  * writes nothing) and answers the 429 when not one more failure fits; `spend` charges one
  * failure and answers the 429 when that one did not fit. `undefined` from either: carry on.
  */
-export function failureMeter(store: RateLimitStore, bucket: Bucket, clock: Clock) {
+export function failureMeter(
+  store: RateLimitStore,
+  bucket: Bucket,
+  clock: Clock,
+  audience: ErrorAudience,
+) {
   // The NETWORK, as `@ultimat3/http`'s limiter keys it: one IPv6 host holds a /64, and keying the full
   // address handed it ~2^64 allowances of guesses.
   const keyOf = (address: string): string => `mcp:unauthenticated|ip:${addressNetwork(address)}`;
   const refused = (retryAfterSeconds: number): Response =>
-    throttled('unauthenticated', bucket.capacity, retryAfterSeconds);
+    throttled('unauthenticated', bucket.capacity, retryAfterSeconds, audience);
   return {
     async refusing(address: string | undefined): Promise<Response | undefined> {
       if (address === undefined) return undefined;

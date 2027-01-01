@@ -29,8 +29,20 @@ export type {
   UserStore,
   VerificationStore,
 } from './adapter';
-export type { ApiKeyStatus, ListOrgApiKeysOptions, OrgApiKey } from './api-key-listing';
-export { DEFAULT_API_KEY_PAGE, listOrgApiKeys, MAX_API_KEY_PAGE } from './api-key-listing';
+export type {
+  ApiKeyStatus,
+  DeleteEndedApiKeysOptions,
+  ListOrgApiKeysOptions,
+  OrgApiKey,
+} from './api-key-listing';
+export {
+  DEFAULT_API_KEY_PAGE,
+  DEFAULT_ENDED_API_KEY_BATCH,
+  deleteEndedApiKeys,
+  listOrgApiKeys,
+  MAX_API_KEY_PAGE,
+  MAX_ENDED_API_KEY_BATCH,
+} from './api-key-listing';
 export type { ApiKeyCaller, ApiKeyResolverOptions } from './api-key-resolver';
 export { apiKeyResolver } from './api-key-resolver';
 export type {

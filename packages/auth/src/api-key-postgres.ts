@@ -60,5 +60,13 @@ export function postgresApiKeyStore(client: () => DbClient): Required<ApiKeyStor
       );
       return changed > 0;
     },
+    async deleteEndedApiKeys(before, limit) {
+      // `skip locked`: a key somebody is revoking or touching is the next pass's. Reads the table, as
+      // no index leads with either instant: a sweep of once a day is not worth two on every insert.
+      return client().execute(sql`
+        delete from x_api_keys where id = any(array(
+          select id from x_api_keys where revoked_at < ${before} or expires_at < ${before}
+          limit ${limit} for update skip locked))`);
+    },
   };
 }

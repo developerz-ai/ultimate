@@ -57,11 +57,17 @@ interface Held {
   readonly requests: Map<string, { readonly from: string; readonly until: number }>;
   /** Why this node closed it, set by the first close this node makes; `null` until then. */
   reason: string | null;
+  /** The grant ended: the socket stays for the answers it owes, until this instant at the latest. */
+  endsBy: number | null;
+  /** Stops the timer that closes it at `endsBy`; `null` while none is armed. */
+  cancelEnd: (() => void) | null;
 }
 
 export interface DeviceHostOptions {
   readonly path: string;
   readonly heartbeatMs: number;
+  /** `DeviceSocketOptions.finishExpiredMs`, screened. */
+  readonly finishExpiredMs: number;
   readonly onFrame: DeviceFrameHandler;
   readonly bus: DeviceBus;
   readonly principals: PrincipalSockets;
@@ -83,6 +89,7 @@ export class DeviceHost implements DeviceBusHandlers {
   readonly #held = new Map<string, Held>();
   readonly #byDevice = new Map<string, string>();
   readonly #outage: BusOutage = busOutage();
+  #stopped = false;
 
   constructor(options: DeviceHostOptions) {
     this.#options = options;
@@ -108,6 +115,8 @@ export class DeviceHost implements DeviceBusHandlers {
       queued: 0,
       requests: new Map(),
       reason: null,
+      endsBy: null,
+      cancelEnd: null,
     });
     this.#byDevice.set(key, socketId);
     this.#send(ws, {
@@ -141,6 +150,13 @@ export class DeviceHost implements DeviceBusHandlers {
       return;
     }
     if (frame.type === 'response') {
+      // At the deadline it is late, whether or not the timer that says so has run: with no grace the
+      // deadline is the instant the grant ended, which this answer may be the first to find.
+      const ended = this.#ended(held);
+      if (ended && this.#left(held) <= 0) {
+        this.#windDown(held);
+        return;
+      }
       const asked = held.requests.get(frame.id);
       if (asked === undefined) return;
       held.requests.delete(frame.id);
@@ -148,7 +164,11 @@ export class DeviceHost implements DeviceBusHandlers {
         this.#options.bus.reply(asked.from, { kind: 'response', id: frame.id, frame: frame.frame }),
         'device.reply',
       );
-    } else if (frame.type === 'frame') this.#enqueue(held, frame.frame);
+      if (ended) this.#windDown(held);
+    } else if (frame.type === 'frame') {
+      if (this.#ended(held)) this.#refuse(held);
+      else this.#enqueue(held, frame.frame);
+    }
   }
 
   close(ws: DeviceWs): void {
@@ -157,6 +177,7 @@ export class DeviceHost implements DeviceBusHandlers {
     this.#options.principals.release(socketId);
     if (held === undefined) return;
     this.#held.delete(socketId);
+    held.cancelEnd?.();
     this.#options.hooks?.closed(ws.data, held.reason ?? PEER_CLOSED);
     // The frame was written to this socket before it closed: the device may have acted on it.
     for (const [id, asked] of held.requests)
@@ -176,6 +197,11 @@ export class DeviceHost implements DeviceBusHandlers {
     }
     if (request.socketId !== undefined && request.socketId !== socketId) {
       this.#offline(request.from, request.id, `socket ${request.socketId} no longer holds it`);
+      return;
+    }
+    if (this.#ended(held)) {
+      this.#offline(request.from, request.id, 'its grant expired and its socket is closing');
+      this.#windDown(held);
       return;
     }
     if (held.requests.size >= DEVICE_REQUESTS_OUTSTANDING_MAX) {
@@ -219,7 +245,6 @@ export class DeviceHost implements DeviceBusHandlers {
   /** One pass: silent and expired sockets closed, live ones re-registered, stale requests forgotten. */
   sweep(): void {
     const now = this.#options.clock.monotonic();
-    const wall = this.#options.clock.now().getTime();
     const silentAfter = this.#options.heartbeatMs * SILENT_BEATS;
     for (const held of this.#held.values()) {
       const { grant, tenant, socketId } = held.ws.data;
@@ -227,11 +252,11 @@ export class DeviceHost implements DeviceBusHandlers {
         this.#shut(held, CLOSE.idle, 'no beat');
         continue;
       }
-      if (grant.expiresAt !== undefined && !(grant.expiresAt > wall)) {
-        this.#shut(held, CLOSE.policy, 'grant expired');
+      for (const [id, asked] of held.requests) if (asked.until <= now) held.requests.delete(id);
+      if (this.#ended(held)) {
+        this.#windDown(held);
         continue;
       }
-      for (const [id, asked] of held.requests) if (asked.until <= now) held.requests.delete(id);
       this.#background(
         this.#options.bus.refresh(tenant, grant.deviceId, socketId, this.#registrationTtl()),
         'device.refresh',
@@ -268,9 +293,53 @@ export class DeviceHost implements DeviceBusHandlers {
     for (const entry of [...this.#held.values()]) this.#shut(entry, CLOSE.goingAway, 'drain');
   }
 
+  /**
+   * This host is let go, and a timer of its own would hold it and its sockets. A socket whose grant
+   * ended stays for an answer nobody can be handed any more, so it is closed; the rest stay open, as
+   * a caller that wanted them gone drained first.
+   */
+  stop(): void {
+    this.#stopped = true;
+    for (const held of [...this.#held.values()]) if (this.#ended(held)) this.#windDown(held);
+  }
+
+  /**
+   * Whether its grant ended, by the clock and not by the sweep that notices. Asked wherever work
+   * starts under its actor: a frame that arrives, one whose turn comes, a request to hand over.
+   */
+  #ended(held: Held): boolean {
+    if (held.endsBy !== null) return true;
+    const { clock, finishExpiredMs } = this.#options;
+    const { expiresAt } = held.ws.data.grant;
+    if (expiresAt === undefined || expiresAt > clock.now().getTime()) return false;
+    held.endsBy = clock.monotonic() + finishExpiredMs;
+    return true;
+  }
+
+  /** What an ended socket has until its deadline. */
+  #left(held: Held): number {
+    return (held.endsBy ?? 0) - this.#options.clock.monotonic();
+  }
+
+  /** An ended socket closed once it owes no answer, and at its deadline by a timer of its own. */
+  #windDown(held: Held): void {
+    const close = (): void => this.#shut(held, CLOSE.policy, 'grant expired');
+    const left = this.#left(held);
+    if (this.#stopped || held.requests.size === 0 || left <= 0) close();
+    else held.cancelEnd ??= this.#options.schedule(close, left);
+  }
+
+  /** An ended grant speaks for nobody: what it still owes is an answer, never a frame of its own. */
+  #refuse(held: Held): void {
+    if (!this.#held.has(held.ws.data.socketId)) return;
+    this.#send(held.ws, { type: 'error', code: 'X_SOCKET_UNAUTHENTICATED' });
+    this.#windDown(held);
+  }
+
   /** Every close this node makes: the first reason is the one `onClose` reads. */
   #shut(held: Held, code: number, reason: string): void {
     held.reason ??= reason;
+    held.cancelEnd?.();
     held.ws.close(code, reason);
   }
 
@@ -282,7 +351,9 @@ export class DeviceHost implements DeviceBusHandlers {
     held.queued += 1;
     held.lane = held.lane.then(async () => {
       try {
-        await this.#handle(held, frame);
+        // It may have waited behind a slow one for longer than the grant had left.
+        if (this.#ended(held)) this.#refuse(held);
+        else await this.#handle(held, frame);
       } finally {
         held.queued -= 1;
       }

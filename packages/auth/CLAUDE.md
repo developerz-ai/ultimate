@@ -141,7 +141,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
   `getSessionWithUser`, `findUsersByIds`, `findVerification`, `replacePasswordHash`
   and `removeFromOrg`, with fallbacks; `listSessionsCreatedBefore` (without it no `ended` is announced);
-  `replaceSecondFactor`, `listApiKeysByOrg`, `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
+  `replaceSecondFactor`, `listApiKeysByOrg`, `deleteEndedApiKeys`, `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
   selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret

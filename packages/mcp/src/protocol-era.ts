@@ -5,7 +5,7 @@
 
 import { isJsonObject } from '@ultimat3/core';
 import { McpHeaderMismatchError, McpProtocolUnsupportedError } from './errors-transport';
-import { SPLIT_DISPATCHERS } from './meta-split';
+import { READ_RESOURCE, SPLIT_DISPATCHERS } from './meta-split';
 import type { MetaSurface } from './meta-surface';
 import { MANAGE_RESOURCE, META_TOOL_NAMES } from './meta-surface';
 import type { McpVerbClass, ToolRegistry } from './registry';
@@ -128,11 +128,12 @@ export function discoverResult(instructions: string | undefined): Record<string,
   };
 }
 
-/** A modern result: `resultType`, `serverInfo` in `_meta`, and `ttlMs: 0` where the spec caches. */
+/** A modern result: `resultType`, `serverInfo` in `_meta`, and the cache pair where the spec caches. */
 export function stamped(
   response: JsonRpcResponse,
   method: string,
   serverInfo: ServerInfo,
+  ttlMs: number,
 ): JsonRpcResponse {
   const result = response.result;
   if (!isJsonObject(result)) return response;
@@ -142,7 +143,7 @@ export function stamped(
     // `input_required` is the one other type this server answers (`url-elicitation.ts`).
     resultType: result['resultType'] === 'input_required' ? 'input_required' : 'complete',
     _meta: { ...meta, [META_SERVER_INFO]: serverInfo },
-    ...(CACHEABLE.has(method) ? { ttlMs: 0, cacheScope: 'private' } : {}),
+    ...(CACHEABLE.has(method) ? { ttlMs, cacheScope: 'private' } : {}),
   });
 }
 
@@ -196,6 +197,9 @@ export function classifyBody(
   // broken client — it never hands an unproven verb the cheap one.
   if (typeof name !== 'string') return 'write';
   if (meta !== undefined && (name === MANAGE_RESOURCE || SPLIT_DISPATCHERS.includes(name))) {
+    // By its door: `read_resource` refuses whatever is not a read before it runs. The registry holds
+    // no tool of a per-caller `catalog:`, so asked by name each read of one was billed as a write.
+    if (name === READ_RESOURCE && meta.servable().includes('meta-split')) return 'read';
     // Billed as the tool it reaches, so the dispatcher is never a cheap door to a write.
     const args = params?.['arguments'];
     const action = isJsonObject(args) ? args['action'] : undefined;

@@ -7,6 +7,7 @@ import { devShellStyle } from '@ultimat3/admin/dev';
 import type { Role } from '@ultimat3/core';
 import { subscribe, subscribeSemconvMetrics, systemClock } from '@ultimat3/core';
 import { installBuildId } from '@ultimat3/core/adapter';
+import { configureOutboundProxy } from '@ultimat3/core/outbound';
 import type { OverlayNotice, RequestContext } from '@ultimat3/http';
 import { asCtx, subscribeRequestTimings } from '@ultimat3/http';
 import { loadSignInPath } from './app-auth';
@@ -134,6 +135,24 @@ export async function startDev(options: StartDevOptions): Promise<DevServer> {
   // and that needs the import graph recorded as each module is first loaded (`app-reload-graph.ts`).
   enableReloadTracking(true);
   await pinConfig(options.root);
+  // `serve.ts`'s `releaseBoot` shape: everything acquired from here on is released, newest first,
+  // if the boot throws — a failed `x dev` left PGlite holding `.x/pgdata` for the retry to meet.
+  const acquired: (() => void | Promise<void>)[] = [];
+  try {
+    // `serve-boot.ts`'s line, at its point: before any service or app module can send, so what the
+    // proxy does to the app's own calls is seen here and not first in a container.
+    acquired.push(configureOutboundProxy((await loadAppConfig(options.root))?.outbound));
+    return await bootServices(options, acquired);
+  } catch (error) {
+    await releaseBoot(acquired);
+    throw error;
+  }
+}
+
+async function bootServices(
+  options: StartDevOptions,
+  acquired: (() => void | Promise<void>)[],
+): Promise<DevServer> {
   // The declaration lands on `process.env`; the env this boot passes on must carry it too, or every
   // service resolved from `options.env` still reads no `ULTIMATE_ENV`.
   const env = needsDevEnvironmentDeclaration(options.env)
@@ -167,15 +186,8 @@ export async function startDev(options: StartDevOptions): Promise<DevServer> {
   const notices = started.notice === undefined ? [] : [started.notice];
   // The events binding the boot line reports is the bus the runtime chose, read off it.
   const services = withRealtimeEvents(resolved, env, appRuntime?.transport !== undefined);
-  // `serve.ts`'s `releaseBoot` shape: everything acquired from here on is released, newest first,
-  // if the boot throws — a failed `x dev` left PGlite holding `.x/pgdata` for the retry to meet.
-  const acquired: (() => void | Promise<void>)[] = [() => runtime.stop()];
-  try {
-    return await bootDev(options, services, runtime, acquired, appRuntime, notices);
-  } catch (error) {
-    await releaseBoot(acquired);
-    throw error;
-  }
+  acquired.push(() => runtime.stop());
+  return bootDev(options, services, runtime, acquired, appRuntime, notices);
 }
 
 async function bootDev(
