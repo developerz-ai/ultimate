@@ -11,3 +11,5 @@ CREATE INDEX x_admin_audit_org_idx ON public.x_admin_audit USING btree (org_id, 
 CREATE INDEX x_admin_audit_request_idx ON public.x_admin_audit USING btree (request_id);
 
 CREATE INDEX x_admin_audit_start_idx ON public.x_admin_audit USING btree (start_id) WHERE (start_id IS NOT NULL);
+
+CREATE INDEX x_admin_audit_started_idx ON public.x_admin_audit USING btree (at DESC, id DESC) WHERE (started IS TRUE);

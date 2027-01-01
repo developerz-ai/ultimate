@@ -4,7 +4,9 @@
 // transaction is the outermost one, and its rows, its entry and the call's own two are all there.
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import * as core from '@ultimat3/core';
 import { ctxOf, logger, runWithContext, userActor, withChildContext } from '@ultimat3/core';
+import * as database from '@ultimat3/db';
 import {
   db,
   enableRowSecuritySql,
@@ -18,6 +20,7 @@ import {
   withTransaction,
 } from '@ultimat3/db';
 import { rowSecuritySettings } from '@ultimat3/entity';
+import * as schema from '@ultimat3/schema';
 import { invokeAdminAction } from './action-gate';
 import { postgresAuditLog } from './audit-pg';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
@@ -82,13 +85,17 @@ const suspendOne = (org: string): AdminAction => ({
 });
 
 /** As the host runs it: a person of staff, in no org. */
-const press = (action: AdminAction, requestId: string) =>
+const press = (
+  action: AdminAction,
+  requestId: string,
+  input: Readonly<Record<string, unknown>> = {},
+) =>
   runWithContext(ctxOf({ actor: userActor({ id: 'staff' }) }), () =>
     invokeAdminAction({
       action,
-      input: {},
+      input,
       actor: { id: 'staff', roles: ['ops'] },
-      authz: staticAuthz(['admin:write', 'orgs:write']),
+      authz: staticAuthz(['admin:write', 'orgs:write', 'orgs:suspend']),
       audit: log,
       requestId,
     }),
@@ -105,7 +112,43 @@ const suspended = (org: string): Promise<boolean | undefined> =>
 const trail = async (requestId: string) =>
   [...(await log.entries({ requestId }))]
     .reverse()
-    .map((entry) => [entry.operation, entry.outcome, entry.reason]);
+    .map((entry) => [
+      entry.operation,
+      entry.started === true ? 'started' : entry.outcome,
+      entry.reason,
+    ]);
+
+const HEADING = '#### What an action saves, and when';
+
+/** The README's `suspendOrgs` as written: its imports this checkout's modules, its `declare`s ours. */
+async function readmeAction(stubs: {
+  readonly staffOf: (org: string) => core.Actor;
+  readonly suspend: (org: string) => Promise<void>;
+}): Promise<AdminAction> {
+  const readme = await Bun.file(new URL('../README.md', import.meta.url)).text();
+  const fence = /```ts\n([\s\S]*?)```/.exec(readme.slice(readme.indexOf(HEADING)))?.[1];
+  if (fence === undefined || !readme.includes(HEADING)) {
+    return expect.unreachable('the README has its action over a list of orgs');
+  }
+  const body = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(fence)
+    .replace(
+      /import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["'];?/g,
+      (_all, names: string, from: string) => `const {${names}} = modules[${JSON.stringify(from)}];`,
+    )
+    .replace(/export\s+(const|var|let)\s/g, '$1 ');
+  const build = new Function('modules', 'staffOf', 'suspend', `${body}\nreturn suspendOrgs;`) as (
+    modules: unknown,
+    ...rest: readonly unknown[]
+  ) => AdminAction;
+  const modules = {
+    '@ultimat3/admin': { postgresAuditLog },
+    '@ultimat3/core': core,
+    '@ultimat3/db': database,
+    '@ultimat3/schema': schema,
+  };
+  return build(modules, stubs.staffOf, stubs.suspend);
+}
 
 describe('contract · a staff action over another tenant’s rows, row security on', () => {
   test('as one unit with its entry it changes nothing and reads as done, and the log says why', async () => {
@@ -129,9 +172,32 @@ describe('contract · a staff action over another tenant’s rows, row security 
     await press({ ...suspendOne(B), savesAsItGoes: true }, 'r-saves');
     expect(await suspended(B)).toBe(true);
     expect(await trail('r-saves')).toEqual([
-      ['org.suspend_from_console', 'started', 'admin.policy.all-granted'],
+      ['org.suspend_from_console', 'started', 'admin.audit.let-through'],
       ['org.suspend', 'allowed', 'changed 1'],
       ['org.suspend_from_console', 'allowed', 'admin.policy.all-granted'],
     ]);
+  });
+
+  test('the README’s own, over a list: each org is changed, and has its entry on its trail', async () => {
+    const readme = await readmeAction({
+      staffOf: (org) => userActor({ id: 'staff', orgId: org }),
+      suspend: async (org) => {
+        await db().execute(sql`update saves_orgs set suspended = true where org_id = ${org}`);
+      },
+    });
+    await client.execute(raw('update saves_orgs set suspended = false'));
+    expect(await press(readme, 'r-readme', { orgs: [A, B] })).toMatchObject({ ok: true });
+    expect([await suspended(A), await suspended(B)]).toEqual([true, true]);
+    for (const orgId of [A, B]) {
+      const own = await log.entries({ requestId: 'r-readme', orgId });
+      expect(own).toMatchObject([
+        { operation: 'org.suspend', entityId: orgId, actor: { id: 'staff' } },
+      ]);
+    }
+    // A list that is none opens no transaction, and nothing of it is done.
+    for (const input of [{}, { orgs: 'one, two' }, { orgs: [A, ''] }]) {
+      expect(await press(readme, 'r-readme-none', input)).toMatchObject({ ok: false });
+    }
+    expect((await trail('r-readme-none')).some(([, outcome]) => outcome === 'started')).toBe(false);
   });
 });

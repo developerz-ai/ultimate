@@ -53,7 +53,15 @@ export {
   memoryAuditLog,
 } from './audit';
 export { type PostgresAuditLogOptions, postgresAuditLog } from './audit-pg';
-export { type AuditRequest, auditHref, auditRequestOf, HISTORY_PARAM } from './audit-request';
+export {
+  type AuditPageRequest,
+  type AuditRequest,
+  auditHref,
+  auditPageHref,
+  auditPageRequestOf,
+  auditRequestOf,
+  HISTORY_PARAM,
+} from './audit-request';
 // The audit table's DDL is `@ultimat3/admin/schema`'s alone — one import path for one statement.
 export {
   type AdminActor,

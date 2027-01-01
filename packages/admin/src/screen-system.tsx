@@ -7,13 +7,14 @@ import { t } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, Field, Input, Link, Select } from '@ultimat3/ui';
 import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
-import { type AuditEntry, type AuditQuery, auditCursorOf, auditEntryMatches } from './audit';
 import {
   AUDIT_OUTCOMES,
-  type AuditPageRequest,
-  auditPageHref,
-  auditPageRequestOf,
-} from './audit-request';
+  type AuditEntry,
+  type AuditQuery,
+  auditCursorOf,
+  auditEntryMatches,
+} from './audit';
+import { type AuditPageRequest, auditPageHref, auditPageRequestOf } from './audit-request';
 import { canOperate } from './crud';
 import { AuditDiff, auditVerdict, operationLabel } from './detail';
 import { rowPath } from './row-path';

@@ -10,6 +10,7 @@ import {
   type AuditLog,
   deniedDraft,
 } from './audit';
+import { storedDespite } from './audit-copies';
 import { appendEnd } from './audit-end';
 import type { AdminDecision } from './authz';
 import type { CrudCtx, CrudResult } from './crud';
@@ -55,6 +56,11 @@ export async function refuse<Row extends AdminRow>(
 
 /** The reason on a `failed` entry. A key, never the database's message. */
 const WRITE_FAILED_REASON = 'admin.audit.write-failed';
+
+/** The reason on a start: that it was let through, and nothing of what it did. */
+const STARTED_REASON = 'admin.audit.let-through';
+/** The reason on the end of a call whose handler never ran: its start could not be handed on. */
+const NOT_BEGUN_REASON = 'admin.audit.not-begun';
 
 /** What every entry of one audited write shares: who, what, on which table, under which grant. */
 export type AuditedEntry = Pick<
@@ -133,12 +139,21 @@ export const auditedAsItGoes: typeof atomicallyAudited = async (
   write,
   written,
 ) => {
-  const started = await audit.append({
+  const start = {
     ...entry,
     entityId,
-    outcome: 'started',
-    reason: reasons.allowed,
-    diff: [],
+    outcome: 'allowed',
+    reason: STARTED_REASON,
+    started: true,
+  } as const;
+  const started = await audit.append(start).catch(async (error: unknown) => {
+    // A copy of it failed: the start is in the trail, and would read as a call that was cut off.
+    const kept = storedDespite(error, start);
+    if (kept !== undefined) {
+      const end = { ...entry, entityId, outcome: 'failed', startId: kept.id } as const;
+      await appendEnd(audit, { ...end, reason: NOT_BEGUN_REASON });
+    }
+    throw error;
   });
   const startId = started.id;
   let value: Awaited<ReturnType<typeof write>>;

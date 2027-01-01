@@ -301,17 +301,23 @@ export async function batchWrite(
   );
   if (action === undefined) return missing();
   const url = new URL(request.url);
+  /** The list refused its own URL, or a row store a filter of it: that page, and no form. */
+  const unread = (error: AdminFilterInvalidError): AdminRouteResponse =>
+    framed(app, request, resource.titleKey, <ErrorState error={error} />, 400);
   const all = posted(form, BATCH_SELECTION_FIELD) === 'all';
   const after = posted(form, AFTER_FIELD);
   const ids = postedList(form, BATCH_IDS_FIELD);
-  const selection: BatchSelection = all
-    ? {
-        kind: 'all',
-        // The list's own URL grammar: a parameter it does not derive is refused there, by name.
-        request: pageRequestOf(resource, url),
-        ...(after === undefined ? {} : { after }),
-      }
-    : { kind: 'ids', ids };
+  let selection: BatchSelection = { kind: 'ids', ids };
+  if (all) {
+    try {
+      // The list's own URL grammar: a parameter it does not derive is refused there, by name.
+      const asked = pageRequestOf(resource, url);
+      selection = { kind: 'all', request: asked, ...(after === undefined ? {} : { after }) };
+    } catch (error) {
+      if (!(error instanceof AdminFilterInvalidError)) throw error;
+      return unread(error);
+    }
+  }
   // What the form posts back: the selection, as it was.
   const hidden: readonly (readonly [string, string])[] = [
     [BATCH_SELECTION_FIELD, all ? 'all' : 'checked'],
@@ -368,11 +374,16 @@ export async function batchWrite(
       confirmation,
       ...(batchPlan(action) === null ? {} : { enqueue: batchEnqueue(app.basePath) }),
     }),
-  );
+  ).catch((error: unknown) => {
+    // Of the rows "all matching" reads. One thrown by a `matching` handler is about a list of its
+    // own, and a fault like any other it throws: no row is read for that one.
+    const handlers = all && action.matching !== undefined;
+    if (handlers || !(error instanceof AdminFilterInvalidError)) throw error;
+    return { unread: error };
+  });
+  if ('unread' in done) return unread(done.unread);
   if ('refusal' in done) {
     const { refusal } = done;
-    // The list's own refusal, of the URL it was posted at: no form here changes that.
-    if (refusal.thrown instanceof AdminFilterInvalidError) throw refusal.thrown;
     // It ran, so what was typed to confirm is the token this selection asks for.
     const token = action.destructive === true ? (confirmation ?? null) : null;
     return answering(refusal, formOf(token, null, [], refusal.status, refusal));

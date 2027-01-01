@@ -18,9 +18,11 @@ const MATCHING_FAILED_REASON = 'admin.error.action-failed';
 export const matchingConfirmationToken = (entity: string): string =>
   confirmationToken(entity, 'all matching');
 
-export type MatchingAnswer =
-  | { readonly ok: true; readonly result: AdminMatchingResult }
-  | { readonly ok: false; readonly token: string; readonly decision: AdminDecision };
+/** What a destructive set still has to be told, before anything else is asked of its input. */
+export interface MatchingUnconfirmed {
+  readonly token: string;
+  readonly decision: AdminDecision;
+}
 
 export interface MatchingInput {
   readonly resource: AdminResource;
@@ -29,27 +31,33 @@ export interface MatchingInput {
   readonly request: Pick<AdminListRequest, 'scope' | 'filters'>;
   /** Already validated against the action's schema. */
   readonly input: Readonly<Record<string, unknown>>;
-  readonly confirmation?: string | undefined;
   /** The batch's own grant, decided before this is called. */
   readonly decision: AdminDecision;
 }
 
-export async function runMatching(args: MatchingInput): Promise<MatchingAnswer> {
-  const { resource, action, ctx } = args;
+/** Asked before the input is judged: the form it opens is the first its operator sees of the input. */
+export function matchingUnconfirmed(
+  resource: Pick<AdminResource, 'name'>,
+  action: Pick<AdminAction, 'destructive'>,
+  confirmation: string | undefined,
+): MatchingUnconfirmed | undefined {
   // `expected`, as the gate names it: a typed-to-confirm echo the page prints, not a secret.
   const expected = matchingConfirmationToken(resource.name);
-  if (action.destructive === true && args.confirmation !== expected) {
-    return {
-      ok: false,
-      token: expected,
-      decision: {
-        allowed: false,
-        permission: ADMIN_DESTROY,
-        reason: CONFIRMATION_REQUIRED_REASON,
-        trace: [`confirmation: expected "${expected}"`],
-      },
-    };
-  }
+  if (action.destructive !== true || confirmation === expected) return undefined;
+  return {
+    token: expected,
+    decision: {
+      allowed: false,
+      permission: ADMIN_DESTROY,
+      reason: CONFIRMATION_REQUIRED_REASON,
+      trace: [`confirmation: expected "${expected}"`],
+    },
+  };
+}
+
+/** The set-based write of a batch that is confirmed. */
+export async function runMatching(args: MatchingInput): Promise<AdminMatchingResult> {
+  const { resource, action, ctx } = args;
   // The list's own composition, the row scope first: an org-scoped operator's set is that org's.
   const { where } = listWhere(resource, ctx.actor, args.request);
   const actionCtx: AdminActionCtx = {
@@ -61,7 +69,7 @@ export async function runMatching(args: MatchingInput): Promise<MatchingAnswer> 
   // The set-based write and its one entry commit together or not at all — a `matching` verb that
   // rides the ambient transaction is rolled back with an entry that could not be written, and the
   // log says `failed`. Or, for an action that saves as it goes, its start and its end.
-  const { value: result } = await auditedFor(action)(
+  const { value } = await auditedFor(action)(
     ctx.audit,
     {
       requestId: ctx.requestId,
@@ -82,5 +90,5 @@ export async function runMatching(args: MatchingInput): Promise<MatchingAnswer> 
       ],
     }),
   );
-  return { ok: true, result };
+  return value;
 }

@@ -3,7 +3,7 @@
 // older link is a URL. One parser and one builder, so the two cannot disagree about a name. A
 // parameter the screen does not answer is REFUSED — never the unfiltered trail.
 //
-//   ?entity=<name>  ?actor=<id>  ?outcome=<started|allowed|denied|failed>  ?changes=1
+//   ?entity=<name>  ?actor=<id>  ?outcome=<allowed|denied|failed>  ?changes=1
 //   ?request=<id>  every entry of one request     ?unfinished=1  the starts with no end
 //   ?since=<instant>  ?until=<instant>   ISO-8601 with an offset, YYYY-MM-DD as UTC, or the
 //                                        form's YYYY-MM-DDTHH:mm, given the Z its UTC label states
@@ -12,7 +12,7 @@
 // An EMPTY value is no parameter at all: a GET form submits every input it holds. `orgId` is
 // never a parameter — it is the actor's (`screen-system.tsx`), so `?org=` is unknown and a 400.
 
-import type { AuditCursor, AuditOutcome, AuditQuery } from './audit';
+import { AUDIT_OUTCOMES, type AuditCursor, type AuditQuery } from './audit';
 import { AdminFilterInvalidError } from './errors';
 import { instantOf, utcFormInstantOf } from './list-filters';
 
@@ -39,8 +39,6 @@ export function historyCursorOf(raw: string | null): AuditCursor | undefined {
   return instant === undefined || !UUID.test(id) ? undefined : { at: instant, id };
 }
 
-export const AUDIT_OUTCOMES: readonly AuditOutcome[] = ['started', 'allowed', 'denied', 'failed'];
-
 /** The parameter names, in the order the builder writes them. */
 export const AUDIT_PARAMS = [
   'entity',
@@ -59,7 +57,7 @@ export const AUDIT_PARAMS = [
  * every parameter it reads named beside it.
  */
 export const auditUrlFix = (path: string): string =>
-  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (started|allowed|denied|failed), request, since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, unfinished=1, before; drop every other parameter`;
+  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (allowed|denied|failed), request, since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, unfinished=1, before; drop every other parameter`;
 
 type AuditParam = (typeof AUDIT_PARAMS)[number];
 
@@ -133,7 +131,10 @@ export function auditPageRequestOf(url: URL): AuditPageRequest {
   return out;
 }
 
-/** The URL of one slice of the trail, rooted at the screen's own path. */
+/**
+ * The URL of one slice of the trail, rooted at the screen's own path: for an app, the link from its
+ * own record of a request to every entry of it, `auditPageHref('/admin/audit', { requestId })`.
+ */
 export function auditPageHref(path: string, request: AuditPageRequest): string {
   const query = new URLSearchParams();
   if (request.entity !== undefined) query.set('entity', request.entity);
@@ -154,7 +155,7 @@ export function auditRequestOf(url: URL): AuditRequest {
   return auditPageRequestOf(url);
 }
 
-/** `auditPageHref`, for an app's own link to a slice of the trail. */
+/** `auditPageHref` of an `AuditRequest`: an app's own link to a slice of the trail. */
 export function auditHref(path: string, request: AuditRequest): string {
   return auditPageHref(path, request);
 }

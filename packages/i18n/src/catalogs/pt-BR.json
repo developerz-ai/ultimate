@@ -216,7 +216,9 @@
         "failed": "Falhou"
       },
       "request": "Requisição {id}",
-      "write-failed": "A gravação falhou e nada foi salvo.",
+      "let-through": "Foi liberada. Como terminou é um registro à parte.",
+      "not-begun": "Não foi executada: não foi possível gravar uma cópia do início.",
+      "write-failed": "A gravação falhou.",
       "older": "Registros mais antigos"
     },
     "brand": {

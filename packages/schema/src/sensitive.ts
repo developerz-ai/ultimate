@@ -6,7 +6,7 @@ import { SensitiveOutputError } from './errors';
 import { isSchemaNode, type SchemaNode } from './node';
 import { tryIntrospect } from './provider';
 
-/** Whether anything under a node is flagged. Memoised per node: an unflagged action pays one read. */
+/** Whether anything under a node is flagged. Kept per node: an unflagged action pays one read. */
 const flagged = new WeakMap<SchemaNode, boolean>();
 
 function children(node: SchemaNode): readonly SchemaNode[] {
@@ -20,12 +20,20 @@ function children(node: SchemaNode): readonly SchemaNode[] {
 
 /** Whether a node, or anything under it, is `.sensitive()`. */
 export function holdsSensitive(node: SchemaNode): boolean {
-  const known = flagged.get(node);
-  if (known !== undefined) return known;
-  // Seeded false before the walk, so a node graph that reaches itself terminates.
-  flagged.set(node, false);
-  const answer = node.sensitive === true || children(node).some(holdsSensitive);
-  flagged.set(node, answer);
+  const seen = new Set<SchemaNode>();
+  const reaches = (at: SchemaNode): boolean => {
+    const known = flagged.get(at) ?? (at.sensitive === true ? true : undefined);
+    if (known !== undefined) return known;
+    // A node graph may reach itself: what is under a node met before is being looked at already.
+    if (seen.has(at)) return false;
+    seen.add(at);
+    return children(at).some(reaches);
+  };
+  const answer = reaches(node);
+  // None is the answer of every node met, for all under them was. One is this node's alone: the walk
+  // stopped there, and a node met on the way may have had its own answer cut short.
+  if (answer) flagged.set(node, true);
+  else for (const at of seen) flagged.set(at, false);
   return answer;
 }
 
@@ -102,11 +110,16 @@ export function maskSensitive(schema: unknown, value: unknown, replacement: stri
   return node === undefined ? value : mask(node, value, replacement);
 }
 
-function sensitivePath(node: SchemaNode, at: string): string | undefined {
-  if (!holdsSensitive(node)) return undefined;
+function sensitivePath(
+  node: SchemaNode,
+  at: string,
+  above: ReadonlySet<SchemaNode> = new Set(),
+): string | undefined {
+  if (above.has(node) || !holdsSensitive(node)) return undefined;
   if (node.sensitive === true) return at;
+  const here = new Set([...above, node]);
   for (const [key, child] of Object.entries(node.properties ?? {})) {
-    const found = sensitivePath(child, at === '' ? key : `${at}.${key}`);
+    const found = sensitivePath(child, at === '' ? key : `${at}.${key}`, here);
     if (found !== undefined) return found;
   }
   const nested = [
@@ -115,7 +128,7 @@ function sensitivePath(node: SchemaNode, at: string): string | undefined {
     ...(node.anyOf ?? []).map((branch) => [branch, at] as const),
   ];
   for (const [child, path] of nested) {
-    const found = sensitivePath(child, path);
+    const found = sensitivePath(child, path, here);
     if (found !== undefined) return found;
   }
   return undefined;

@@ -20,9 +20,11 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
  * operator with an org, whose every page is filtered by it: over the second index a page of a small
  * org read the whole trail to be full. Each is a write cost paid on every audited request.
  *
- * **And two that hold a call together.** `(request_id)` is every entry of one request, the link each
- * entry has on that screen. `(start_id)` answers whether a `started` entry has its end, once for each
- * one a page shows; only an end has the column, so the index holds those alone.
+ * **And three that hold a call together.** `(request_id)` is every entry of one request, the link each
+ * entry has on that screen. `(start_id)` answers whether a start has its end, once for each one a page
+ * shows; only an end has the column, so the index holds those alone. `(at desc, id desc)` over the
+ * starts alone is the screen asked for what never ended: most starts did, so a page of the others is
+ * looked for among them, and not in the whole trail.
  *
  * **`diff` is what the admin already redacted.** A sealed column and a `sensitive` field reach it
  * as `[redacted]` (`crud-input.ts`'s `rowDiff`), so no plaintext is ever a value in this table.
@@ -63,8 +65,13 @@ alter table x_admin_audit add column if not exists actor_class text;
 
 alter table x_admin_audit add column if not exists start_id uuid;
 
+alter table x_admin_audit add column if not exists started boolean;
+
 create index if not exists x_admin_audit_request_idx on x_admin_audit (request_id);
 
 create index if not exists x_admin_audit_start_idx
   on x_admin_audit (start_id) where start_id is not null;
+
+create index if not exists x_admin_audit_started_idx
+  on x_admin_audit (at desc, id desc) where started is true;
 `;

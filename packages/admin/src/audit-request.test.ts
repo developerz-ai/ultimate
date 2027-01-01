@@ -94,9 +94,9 @@ describe('unit · the audit trail’s URL', () => {
   });
 
   test('one request, and the starts with no end, are parameters both ways', () => {
-    const asked = { requestId: 'r-1', outcome: 'started', unfinished: true } as const;
+    const asked = { requestId: 'r-1', outcome: 'allowed', unfinished: true } as const;
     const href = auditPageHref('/admin/audit', asked);
-    expect(href).toBe('/admin/audit?outcome=started&request=r-1&unfinished=1');
+    expect(href).toBe('/admin/audit?outcome=allowed&request=r-1&unfinished=1');
     expect(auditPageRequestOf(new URL(href, 'http://localhost'))).toEqual(asked);
     // The published pair carries them, under the type it was published with.
     expect(auditHref('/admin/audit', auditRequestOf(new URL(href, 'http://localhost')))).toBe(href);

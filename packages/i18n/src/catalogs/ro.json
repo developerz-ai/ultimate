@@ -218,7 +218,9 @@
         "failed": "Eșuat"
       },
       "request": "Cererea {id}",
-      "write-failed": "Scrierea a eșuat și nu s-a salvat nimic.",
+      "let-through": "A fost lăsată să treacă. Cum s-a încheiat este o înregistrare separată.",
+      "not-begun": "Nu a rulat: nu s-a putut scrie o copie a începutului.",
+      "write-failed": "Scrierea a eșuat.",
       "older": "Intrări mai vechi"
     },
     "brand": {

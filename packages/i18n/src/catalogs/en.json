@@ -216,7 +216,9 @@
         "failed": "Failed"
       },
       "request": "Request {id}",
-      "write-failed": "The write failed, and nothing was saved.",
+      "let-through": "Let through. How it ended is an entry of its own.",
+      "not-begun": "Not run: a copy of its start could not be written.",
+      "write-failed": "The write failed.",
       "older": "Older entries"
     },
     "brand": {

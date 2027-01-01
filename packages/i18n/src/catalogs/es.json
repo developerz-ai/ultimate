@@ -216,7 +216,9 @@
         "failed": "Fallido"
       },
       "request": "Petición {id}",
-      "write-failed": "La escritura falló y no se guardó nada.",
+      "let-through": "Se dejó pasar. Cómo terminó es una entrada aparte.",
+      "not-begun": "No se ejecutó: no se pudo escribir una copia de su inicio.",
+      "write-failed": "La escritura falló.",
       "older": "Entradas anteriores"
     },
     "brand": {

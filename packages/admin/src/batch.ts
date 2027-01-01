@@ -7,7 +7,7 @@ import { expectedQueryLoop } from '@ultimat3/db';
 import { adminPermissionForAction, decideAction } from './action-gate';
 import { invokeRowAction } from './action-row';
 import type { AdminDecision } from './authz';
-import { runMatching } from './batch-matching';
+import { matchingUnconfirmed, runMatching } from './batch-matching';
 import { queueBatch } from './batch-queue';
 import { type CrudCtx, decideOperation } from './crud';
 import { type AdminListRequest, listWhere } from './list-scope';
@@ -309,38 +309,30 @@ async function matchingBatch(
   decision: AdminDecision,
 ): Promise<AdminBatchAnswer> {
   if (input.selection.kind !== 'all') return { ok: false, kind: 'denied', decision };
+  const unconfirmed = matchingUnconfirmed(input.resource, action, input.confirmation);
+  if (unconfirmed !== undefined) return { ok: false, kind: 'confirm', count: null, ...unconfirmed };
   let own = input.input ?? {};
   if (action.input !== undefined) {
     const parsed = await validateInput(action.input, own);
     if (!parsed.ok) return { ok: false, kind: 'invalid', issues: parsed.issues };
     own = parsed.value;
   }
-  const answer = await runMatching({
+  const result = await runMatching({
     resource: input.resource,
     action,
     ctx: input.ctx,
     request: input.selection.request,
     input: own,
-    confirmation: input.confirmation,
     decision,
   });
-  if (!answer.ok) {
-    return {
-      ok: false,
-      kind: 'confirm',
-      token: answer.token,
-      count: null,
-      decision: answer.decision,
-    };
-  }
   return {
     ok: true,
-    done: answer.result.affected,
+    done: result.affected,
     refused: 0,
     failed: 0,
     queued: 0,
     jobs: [],
-    remaining: answer.result.remaining,
+    remaining: result.remaining,
     // A set has no row to continue after: running it again IS the continuation.
     after: null,
     rows: [],

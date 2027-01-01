@@ -111,6 +111,10 @@ describe('unit · an admin action that refuses, over HTTP', () => {
     expect(response.headers.get('content-type')).toStartWith('text/html');
     expect(response.headers.get('retry-after')).toBe('30');
     expect(response.headers.get('cache-control')).toContain('no-store');
+    // What the router goes by, status 409 or not (`navigation-forms.test.ts`): a page, and no address
+    // to go to instead.
+    expect(response.headers.get('x-ultimate-location')).toBeNull();
+    expect(response.headers.get('x-ultimate-refused')).toBeNull();
     const html = await response.text();
     expect(html).toContain('a second person runs it with approval code K7-QX');
     expect(html).toContain('acme, globex');

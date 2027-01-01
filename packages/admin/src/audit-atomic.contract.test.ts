@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { UltimateError } from '@ultimat3/core';
 import { db, pgliteClient, raw, setDbClient, sql, withTransaction } from '@ultimat3/db';
 import { invokeAdminAction } from './action-gate';
+import type { AuditEntry } from './audit';
 import { postgresAuditLog } from './audit-pg';
 import { ADMIN_AUDIT_TABLE, SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 import { staticAuthz } from './authz';
@@ -50,9 +51,14 @@ const probeRows = async (): Promise<readonly string[]> =>
 const outcomesFor = async (requestId: string): Promise<readonly string[]> =>
   (
     await client.query<{ outcome: string }>(
-      raw(`select outcome from ${ADMIN_AUDIT_TABLE} where request_id = '${requestId}'`),
+      raw(
+        `select case when started then 'started' else outcome end as outcome from ${ADMIN_AUDIT_TABLE} where request_id = '${requestId}'`,
+      ),
     )
   ).map((row) => row.outcome);
+
+/** A start is let through, as what ends well is, and says that it is one. */
+const which = (entry: AuditEntry): string => (entry.started === true ? 'started' : entry.outcome);
 
 const invoke = (id: string, failingSink: boolean) =>
   invokeAdminAction({
@@ -188,7 +194,7 @@ describe('contract · an action that saves as it goes, on Postgres', () => {
     const saved = await probeRows();
     expect(orgs.filter((org) => saved.includes(org))).toEqual(['org-a', 'org-c', 'org-e']);
     const entries = [...(await log.entries({ requestId: 'r-half' }))].reverse();
-    expect(entries.map((entry) => [entry.operation, entry.entityId, entry.outcome])).toEqual([
+    expect(entries.map((entry) => [entry.operation, entry.entityId, which(entry)])).toEqual([
       ['org.suspend-all', null, 'started'],
       ['org.suspend', 'org-a', 'allowed'],
       ['org.suspend', 'org-c', 'allowed'],
@@ -202,6 +208,7 @@ describe('contract · an action that saves as it goes, on Postgres', () => {
 
   test('its start is committed before it begins, whatever becomes of it', async () => {
     let seen: readonly string[] = [];
+    let was: string | undefined;
     await invokeAdminAction({
       action: {
         ...suspendAll,
@@ -209,6 +216,13 @@ describe('contract · an action that saves as it goes, on Postgres', () => {
           // Another transaction, undone: a start that had joined one would be gone with it.
           await withTransaction(() => Promise.reject(refused)).catch(() => undefined);
           seen = await outcomesFor('r-start');
+          // Not only visible from here, which a transaction around both would be too: over.
+          const [row] = await client.query<{ was: string }>(
+            raw(
+              `select pg_xact_status(xmin::text::xid8) as was from ${ADMIN_AUDIT_TABLE} where request_id = 'r-start'`,
+            ),
+          );
+          was = row?.was;
         },
       },
       input: {},
@@ -218,6 +232,7 @@ describe('contract · an action that saves as it goes, on Postgres', () => {
       requestId: 'r-start',
     });
     expect(seen).toEqual(['started']);
+    expect(was).toBe('committed');
     expect(await log.entries({ requestId: 'r-start', unfinished: true })).toEqual([]);
   });
 
@@ -229,8 +244,27 @@ describe('contract · an action that saves as it goes, on Postgres', () => {
     };
     await invokeAll('r-cut', ['org-f'], deaf);
     const open = await log.entries({ unfinished: true });
-    expect(open.map((entry) => [entry.requestId, entry.outcome, entry.unfinished])).toEqual([
+    expect(open.map((entry) => [entry.requestId, which(entry), entry.unfinished])).toEqual([
       ['r-cut', 'started', true],
     ]);
+  });
+
+  test('an end whose copy a sink refuses is in the trail, and is what the call answers', async () => {
+    const copied = postgresAuditLog({
+      sinks: [
+        {
+          write: (entry) => {
+            if (entry.startId !== undefined) throw refused;
+          },
+        },
+      ],
+    });
+    const result = await invokeAll('r-copy', ['org-g'], copied);
+    expect(result).toMatchObject({ ok: true });
+    if (!result.ok) return;
+    const [end, , start] = await log.entries({ requestId: 'r-copy' });
+    expect(result.audit.id).toBe(end?.id ?? 'no end');
+    expect(end?.startId).toBe(start?.id ?? 'no start');
+    expect(start?.unfinished).toBeUndefined();
   });
 });

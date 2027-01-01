@@ -231,9 +231,9 @@ describe('unit · /admin/audit shows a call that saves as it goes as one', () =>
 
   beforeEach(async () => {
     trail = memoryAuditLog({ capacity: 5_000 });
-    const start = await trail.append(call(ENDED, { outcome: 'started' }));
+    const start = await trail.append(call(ENDED, { started: true }));
     await trail.append(call(ENDED, { entityId: rowId, reason: 'swept-by-hand' }));
-    await trail.append(call(CUT, { outcome: 'started', entityId: rowId }));
+    await trail.append(call(CUT, { started: true, entityId: rowId }));
     await trail.append(
       call(ENDED, {
         outcome: 'failed',
@@ -270,6 +270,7 @@ describe('unit · /admin/audit shows a call that saves as it goes as one', () =>
     const [, cut, , begun] = lines(all.html);
     const open = 'Started, with no end recorded: it is still running, or it stopped';
     expect(cut).toContain(open);
+    expect(cut).toContain('data-outcome="started"');
     expect(begun).toContain('>Started<');
     expect(begun).not.toContain(open);
     // On the history of the row it was pressed on, too.

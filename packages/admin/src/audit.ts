@@ -4,6 +4,7 @@
 
 import { canonicalJson, finiteCount, REDACTED } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
+import { copyEntry } from './audit-copies';
 import type { AdminActor, AdminDecision } from './authz';
 import { AdminFilterInvalidError } from './errors';
 import { instantOf } from './list-filters';
@@ -18,11 +19,15 @@ export interface AuditFieldDiff {
   readonly after: unknown;
 }
 
-/**
- * `started` is written only for an action that saves as it goes (`AdminAction.savesAsItGoes`),
- * before its handler begins; `allowed` or `failed` then says how that call ended.
- */
-export type AuditOutcome = 'started' | 'allowed' | 'denied' | 'failed';
+export type AuditOutcome = 'allowed' | 'denied' | 'failed';
+
+const OUTCOMES: Readonly<Record<AuditOutcome, true>> = {
+  allowed: true,
+  denied: true,
+  failed: true,
+};
+/** Every outcome there is: the one list a store decodes by and the trail's filter offers. */
+export const AUDIT_OUTCOMES = Object.keys(OUTCOMES) as readonly AuditOutcome[];
 
 export interface AuditEntry {
   readonly id: string;
@@ -45,6 +50,12 @@ export interface AuditEntry {
   /** i18n key or policy rule name explaining the outcome. */
   readonly reason: string;
   readonly diff: readonly AuditFieldDiff[];
+  /**
+   * The start of a call, and not its end: written before the handler of an action that saves as it
+   * goes (`AdminAction.savesAsItGoes`). Its outcome is `allowed`, for it was let through. How it came
+   * out is the entry whose `startId` names this one.
+   */
+  readonly started?: true;
   /** The `started` entry of the call this one is the end of. */
   readonly startId?: string;
   /**
@@ -74,6 +85,8 @@ export interface AuditDraft {
   readonly outcome: AuditOutcome;
   readonly reason: string;
   readonly diff?: readonly AuditFieldDiff[];
+  /** `AuditEntry.started`. The admin's to set, as `startId` is: an entry of an app's own starts no call. */
+  readonly started?: true;
   /** `AuditEntry.startId`. The admin's to set: an entry of an app's own ends no call. */
   readonly startId?: string;
 }
@@ -103,7 +116,7 @@ export interface AuditQuery {
   readonly outcome?: AuditOutcome;
   /** Only the entries of one request: a call's start, what it changed, and its end. */
   readonly requestId?: string;
-  /** Only `started` entries with no end (`AuditEntry.unfinished`). */
+  /** Only the starts with no end (`AuditEntry.unfinished`). */
   readonly unfinished?: boolean;
   /**
    * Only entries at or after this instant: ISO-8601 with an offset, or a bare `YYYY-MM-DD` as that
@@ -116,10 +129,13 @@ export interface AuditQuery {
 
 export interface AuditLog {
   /**
-   * Write one entry. Inside an open transaction it joins it: the entry is there when that commits,
-   * and gone when it rolls back. Outside one it is committed when this resolves. That holds wherever
-   * it is called from, a handler that saves as it goes included: one entry for each thing it changed,
-   * appended in the transaction of that change, is there exactly if the change is.
+   * Write one entry. A log that stores in the database joins the transaction open on ITS client: the
+   * entry is there when that commits, and gone when it rolls back; outside one it is committed when
+   * this resolves. So with `postgresAuditLog()` one entry for each thing a handler changed, appended
+   * in the transaction of that change, is there exactly if the change is. A log with no such store
+   * joins nothing: `memoryAuditLog()` holds the entry at once, whatever becomes of the transaction.
+   *
+   * `postgresAuditLog()` answers the entry of an allowed read and does not store it, unless `reads`.
    */
   append(draft: AuditDraft): Promise<AuditEntry>;
   /**
@@ -127,7 +143,8 @@ export interface AuditLog {
    * mutated through what it hands out. Async because the record is a table, not this process.
    * A log of an app's own must honour EVERY field of `AuditQuery`: `/admin/audit` re-checks each
    * returned entry against the query (`auditEntryMatches`) and drops what does not match, so a log
-   * that ignores `outcome` or a bound draws a short page — never an unfiltered one.
+   * that ignores `outcome` or a bound draws a short page — never an unfiltered one. `before` and
+   * `limit` are the log's alone to apply: an entry cannot tell which page it is on.
    */
   entries(query?: AuditQuery): Promise<readonly AuditEntry[]>;
   /**
@@ -227,7 +244,7 @@ export const auditEntryMatches = (entry: AuditEntry, query: AuditQuery): boolean
   (query.orgId === undefined || entry.actor.orgId === query.orgId) &&
   (query.outcome === undefined || entry.outcome === query.outcome) &&
   (query.requestId === undefined || entry.requestId === query.requestId) &&
-  (query.unfinished !== true || (entry.outcome === 'started' && entry.unfinished === true)) &&
+  (query.unfinished !== true || (entry.started === true && entry.unfinished === true)) &&
   (query.since === undefined || Date.parse(entry.at) >= Date.parse(query.since)) &&
   (query.until === undefined || Date.parse(entry.at) < Date.parse(query.until)) &&
   (query.changes !== true || !isAllowedRead(entry));
@@ -260,6 +277,7 @@ export function auditEntry(draft: AuditDraft, id: string, at: Date): AuditEntry 
     outcome: draft.outcome,
     reason: draft.reason,
     diff: draft.diff ?? [],
+    ...(draft.started === true ? { started: true as const } : {}),
     ...(draft.startId === undefined ? {} : { startId: draft.startId }),
   };
 }
@@ -283,7 +301,7 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
       const entry = auditEntry(draft, nextId(), at);
       log.push(entry);
       if (log.length > capacity) log.splice(0, log.length - capacity);
-      for (const sink of sinks) await sink.write(entry);
+      await copyEntry(sinks, entry);
       return entry;
     },
     async entries(asked = {}): Promise<readonly AuditEntry[]> {
@@ -302,7 +320,7 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
       const ended = new Set(log.map((entry) => entry.startId));
       return older
         .map((entry) =>
-          entry.outcome !== 'started' || ended.has(entry.id)
+          entry.started !== true || ended.has(entry.id)
             ? entry
             : { ...entry, unfinished: true as const },
         )

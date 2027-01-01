@@ -121,6 +121,19 @@ describe('with row security on', () => {
     expect(lines).toEqual([]);
   });
 
+  test('the root is known by what its BEGIN sent, not by a second answer of the provider', async () => {
+    const answers = [undefined, { 'x.tenant': 'org-a' }, { 'x.tenant': 'org-a' }];
+    setTransactionSettings(() => answers.shift());
+    const { lines } = await nested(STAFF, A);
+    expect(lines).toMatchObject([{ fields: { outer: 'no tenant', inner: 'one tenant' } }]);
+  });
+
+  test('it says what goes wrong both ways: inside a narrower one, and inside a wider one', async () => {
+    const [line] = (await nested(CROSS, B)).lines;
+    expect(String(line?.fields['cause'])).toContain('does not find its rows');
+    expect(String(line?.fields['cause'])).toContain('finds the rows of them all');
+  });
+
   test('another setting of the app’s own provider is no tenant', async () => {
     setTransactionSettings(() => ({ 'app.user': asking.id, 'x.tenant': 'org-a' }));
     expect((await nested(A, B)).lines).toEqual([]);

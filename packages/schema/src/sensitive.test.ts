@@ -5,7 +5,8 @@
 import { describe, expect, test } from 'bun:test';
 import { isSchemaError } from './errors';
 import { toJsonSchema } from './json-schema';
-import { assertNoSensitiveOutput, maskSensitive } from './sensitive';
+import type { SchemaNode } from './node';
+import { assertNoSensitiveOutput, holdsSensitive, maskSensitive } from './sensitive';
 import { t } from './t';
 
 const R = '[redacted]';
@@ -135,5 +136,41 @@ describe('assertNoSensitiveOutput', () => {
   test('accepts an output with no flag, and a schema nothing can describe', () => {
     expect(() => assertNoSensitiveOutput('q', t.object({ note: t.string }))).not.toThrow();
     expect(() => assertNoSensitiveOutput('q', { not: 'a schema' })).not.toThrow();
+  });
+});
+
+// A schema provider may hand over a graph that reaches itself: a tree of comments, a folder in a folder.
+describe('a node that reaches itself', () => {
+  /** `a` holds `b` and `b` holds `a`; `last` is the property of `a` after `b`. */
+  const cycle = (last: SchemaNode) => {
+    const a: { kind: 'object'; properties: Record<string, SchemaNode> } = {
+      kind: 'object',
+      properties: {},
+    };
+    const b: SchemaNode = { kind: 'object', properties: { a } };
+    a.properties = { b, last };
+    return { a: a as SchemaNode, b };
+  };
+  const secret: SchemaNode = { kind: 'string', sensitive: true };
+
+  test('the flag is found from every node of it, whichever is asked first', () => {
+    const one = cycle(secret);
+    expect([holdsSensitive(one.a), holdsSensitive(one.b)]).toEqual([true, true]);
+    const other = cycle(secret);
+    expect([holdsSensitive(other.b), holdsSensitive(other.a)]).toEqual([true, true]);
+  });
+
+  test('none is none from every node, and the walk ends', () => {
+    const { a, b } = cycle({ kind: 'string' });
+    expect([holdsSensitive(a), holdsSensitive(b)]).toEqual([false, false]);
+  });
+
+  test('a value is masked as deep as it goes, and an output is refused by the shortest path', () => {
+    const { a, b } = cycle(secret);
+    expect(holdsSensitive(a)).toBe(true);
+    expect(maskSensitive(b, { a: { last: 'pan', b: { a: { last: 'pan' } } } }, R)).toEqual({
+      a: { last: R, b: { a: { last: R } } },
+    });
+    expect(() => assertNoSensitiveOutput('the folder action', a)).toThrow('last');
   });
 });

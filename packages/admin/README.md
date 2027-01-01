@@ -254,7 +254,7 @@ export const suspendUser: AdminAction = {
 | Piece | Behaviour |
 |---|---|
 | `input` | the button links to `<row>?action=<name>`; the form posts `input.<field>`, labelled `admin.input.<name>.<field>`; a refusal is a 422 with each issue on its field |
-| refused by the handler | a 4xx it throws is answered on the action's form, in the admin's frame (`As of 2027-01`): the error's code, cause and `callerFix`, over what was typed. Never an input that is `.sensitive()` or named like a credential: those are password boxes, empty again. The same for a generated create, edit or delete. A program (`accept` without HTML) reads the problem document, and a fault stays the error page |
+| refused by the handler | a 4xx it throws is answered on the action's form, in the admin's frame (`As of 2027-01`): the error's code, cause and `callerFix`, over what was typed. Never an input that is `.sensitive()` or named like a credential, at any depth of it: a string is a password box, and a JSON box that holds one is empty again. The same for a generated create or edit. A delete has no form to draw again: its refusal stands alone, with a link back to the row. A program (`accept` without HTML) reads the problem document, and a fault stays the error page |
 | `landing({ id, output })` | where the browser goes when the action is done, and where Cancel leads (`As of 2027-01`): an address rooted at `basePath`, `/orgs?org=<id>` for a page of `pages:`. `output` is the handler's answer, absent for Cancel. Absent: the row, or the home. One outside the admin is reported, not followed |
 | `savesAsItGoes: true` | what the handler saved stays saved when it throws (`As of 2027-01`). [Below](#what-an-action-saves-and-when). Absent: the handler and its audit entry are one transaction |
 | `when(row)` | hides the button where it answers false and is asked again before the handler: `X_ADMIN_ACTION_NOT_APPLICABLE`, a 409. The row carries no sealed column |
@@ -291,6 +291,7 @@ That is all it promises. Four handlers need something else, and say so with `sav
 import { type AdminAction, postgresAuditLog } from '@ultimat3/admin';
 import { type Actor, useContext, withChildContext } from '@ultimat3/core';
 import { withTransaction } from '@ultimat3/db';
+import { t } from '@ultimat3/schema';
 
 declare const staffOf: (org: string) => Actor;
 declare function suspend(org: string): Promise<void>;
@@ -299,17 +300,20 @@ export const audit = postgresAuditLog(); // the one `defineAdmin({ audit })` is 
 export const suspendOrgs: AdminAction = {
   name: 'orgs.suspend_many',
   permission: 'orgs:suspend',
+  // Typed as JSON, `["org_1", "org_2"]`, and judged whole before the first transaction opens.
+  input: t.object({ orgs: t.array(t.string.min(1)) }),
   savesAsItGoes: true,
   handle: async ({ input, ctx }) => {
     const { actor } = useContext();
-    for (const org of String(input['orgs']).split(',')) {
+    for (const org of input['orgs'] as readonly string[]) {
       // The org's actor first, then its transaction; the change and its entry in that one.
       await withChildContext({ actor: staffOf(org) }, () =>
         withTransaction(async () => {
           await suspend(org);
           await audit.append({
             requestId: ctx.requestId, // the call's own: the trail shows its entries together
-            actor: { id: actor.id, kind: actor.kind },
+            // Who pressed it, on the trail of the org it was done to: its own auditors see it there.
+            actor: { id: actor.id, kind: actor.kind, orgId: org },
             operation: 'org.suspend',
             kind: 'action',
             entity: 'orgs',
@@ -327,13 +331,14 @@ export const suspendOrgs: AdminAction = {
 
 | Entry | When it is written |
 |---|---|
-| `started` | before the handler begins, committed by itself. If it cannot be, the handler does not run |
+| its start (`started: true`, outcome `allowed`) | before the handler begins, committed by itself. If it cannot be, the handler does not run |
 | one for each thing changed | by the handler, in the transaction of that change. Without them, a list that was half done is a `failed` in the trail, and nothing says which half |
-| `allowed` or `failed` | after it, by itself, naming its `started` (`startId`). If it cannot be, that is logged (`admin.audit.end_lost`), counted (`admin_audit_ends_lost_total`), and the handler's own answer stands: a done write is no error page, and a refusal keeps its words |
+| its end, `allowed` or `failed` | after it, by itself, naming its start (`startId`). If it cannot be, that is logged (`admin.audit.end_lost`), counted (`admin_audit_ends_lost_total`), and the handler's own answer stands: a done write is no error page, and a refusal keeps its words. One that is there and that a sink did not take is `admin.audit.copy_lost`, and not counted |
 
-`append` inside an open transaction joins it; outside one it is committed when it resolves. That
-holds wherever you call it from, so an entry of yours is there exactly if its change is. Call the
-admin's action inside a transaction of your own, and its entries are that transaction's.
+`append` of a `postgresAuditLog()` inside an open transaction of its client joins it; outside one it
+is committed when it resolves. So an entry of yours is there exactly if its change is. A
+`memoryAuditLog()` joins nothing and keeps the entry of a change that was undone. Call the admin's
+action inside a transaction of your own, and its start and its end are that transaction's.
 
 On a queue, a row of such an action is not run again because its end could not be written. A
 `matching` verb follows the same flag. A queued batch's own enqueues are one unit with their entry,
@@ -402,14 +407,16 @@ org's own admin role.
 bare `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, given its
 `Z` by `utcFormInstantOf` and nowhere else; `until` is exclusive), `?changes=1`, `?unfinished=1`, and the
 keyset `?before=`, which the older link writes with the filters kept. `auditRequestOf(url)`
-is the one parser and `auditHref(path, request)` the one builder; a parameter it does not
+is the one parser and `auditPageHref(path, request)` the one builder, such as
+`auditPageHref('/admin/audit', { requestId })` from your own record of a call; a parameter it does not
 read (`?org=` too: the tenant is the actor's) is `X_ADMIN_FILTER_INVALID`, a 400. Both stores
 take `outcome`, `requestId`, `unfinished`, `since` and `until` (`AuditQuery`). Each entry says why
-(`reason`, in words where the catalog has them) and links to every entry of its request. A `started`
+(`reason`, in words where the catalog has them) and links to every entry of its request. A start
 with no end says so: the call is still running, or it stopped (`AuditEntry.unfinished`, which a log
 of your own sets when it reads; without it the page says `Started` and no more). An app's own log should too: the screen
 re-checks every entry it returns with `auditEntryMatches`, so a log that ignores a field draws
-a short page, never another tenant's or another outcome's entry. A diff on either screen
+a short page, never another tenant's or another outcome's entry. Not `before`: a log that ignores it
+answers the first page for every older one. A diff on either screen
 masks a `sensitive`, `hidden` or sealed field's value, whatever the stored entry holds.
 
 ### `sensitive` and `hidden`

@@ -49,8 +49,11 @@ export interface ScopeTenant {
 /** Every tenant, as `crossTenant()` opens it. No org id holds a space. */
 const EVERY_TENANT = 'every tenant';
 
-/** Asked at each BEGIN and each nested scope. `settings` is what a BEGIN is about to send. */
-export function scopeTenant(settings = transactionSettings()): ScopeTenant {
+/**
+ * Asked at each BEGIN, of what it is about to send, and at each nested scope, of what a BEGIN there
+ * would. No default: `undefined` is an answer of the provider's, and a second one may differ from it.
+ */
+export function scopeTenant(settings: LocalSettings | undefined): ScopeTenant {
   if (transactionSettingsInstalled()) {
     const every = settings?.[CROSS_TENANT_SETTING] === 'on';
     return { armed: true, tenant: every ? EVERY_TENANT : settings?.[TENANT_SETTING] };
@@ -100,7 +103,7 @@ export function sayTenantChange(
   pool: DbClient,
   opener: (...args: never[]) => unknown,
 ): void {
-  const own = scopeTenant();
+  const own = scopeTenant(transactionSettings());
   if (own.tenant === undefined || own.tenant === root.tenant) return;
   const at = placeUnder(opener);
   const places = told.get(pool) ?? new Set<string>();

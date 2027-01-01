@@ -87,16 +87,10 @@ export function listScreen(app: AdminApp, resource: AdminResource): AdminScreen 
     // A batch is posted at the list's own URL: its query string is what "all matching" means.
     if (request.method === 'POST') {
       const form = request.form ?? {};
-      if (posted(form, OPERATION_FIELD) !== BATCH_OPERATION)
-        return notFound(app, resource, request);
-      try {
-        return await batchWrite(app, request, resource, form, () =>
-          notFound(app, resource, request),
-        );
-      } catch (error) {
-        if (!(error instanceof AdminFilterInvalidError)) throw error;
-        return framed(app, request, resource.titleKey, <ErrorState error={error} />, 400);
-      }
+      const none = (): AdminRouteResponse => notFound(app, resource, request);
+      return posted(form, OPERATION_FIELD) === BATCH_OPERATION
+        ? batchWrite(app, request, resource, form, none)
+        : none();
     }
     // Refused BEFORE the URL is read: an actor who may not list the table learns nothing about
     // its filters or scopes from the answer. `adminList` makes and audits the refusal.

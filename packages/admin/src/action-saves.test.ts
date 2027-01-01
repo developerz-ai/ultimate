@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { collectMetrics, logger, UltimateError } from '@ultimat3/core';
 import { invokeAdminAction } from './action-gate';
-import { type AuditDraft, type AuditLog, type AuditOutcome, memoryAuditLog } from './audit';
-import { AUDIT_END_LOST, AUDIT_ENDS_LOST_TOTAL } from './audit-end';
+import { type AuditDraft, type AuditEntry, type AuditLog, memoryAuditLog } from './audit';
+import { AUDIT_COPY_LOST, AUDIT_END_LOST, AUDIT_ENDS_LOST_TOTAL } from './audit-end';
 import { watched } from './audit-seam';
 import { staticAuthz } from './authz';
 import type { AdminAction } from './registry';
@@ -19,7 +19,10 @@ const needsApproval = () =>
   new UltimateError({ code: 'X_FORBIDDEN', cause: 'approve with code 4711', fix: 'x doctor' });
 
 const happened: string[] = [];
-const broken = new Set<AuditOutcome>();
+const broken = new Set<string>();
+/** Which of a call's entries it is: a start is let through, as what ends well is, and says it is one. */
+const which = (entry: AuditDraft | AuditEntry): string =>
+  entry.started === true ? 'started' : entry.outcome;
 let inside = false;
 
 /** A memory log that says what was written when, and refuses the outcomes in `broken`. */
@@ -29,8 +32,8 @@ const journal = (): AuditLog => {
     kind: 'journal',
     entries: (query) => inner.entries(query),
     async append(draft: AuditDraft) {
-      happened.push(`${draft.outcome}${inside ? ' in a unit' : ''}`);
-      if (broken.has(draft.outcome)) throw sinkDown();
+      happened.push(`${which(draft)}${inside ? ' in a unit' : ''}`);
+      if (broken.has(which(draft))) throw sinkDown();
       return inner.append(draft);
     },
     async atomic(run) {
@@ -80,6 +83,7 @@ async function lostEnds(work: () => Promise<unknown>) {
     await work();
     return {
       lines: error.mock.calls.filter(([message]) => message === AUDIT_END_LOST),
+      copies: error.mock.calls.filter(([message]) => message === AUDIT_COPY_LOST),
       allowed: counted('allowed') - before.allowed,
       failed: counted('failed') - before.failed,
     };
@@ -100,7 +104,14 @@ describe('unit · an action that saves as it goes', () => {
     expect(happened).toEqual(['started', 'handler', 'allowed']);
     expect(result).toMatchObject({ ok: true, value: 'answer', audit: { outcome: 'allowed' } });
     const [end, start] = await log.entries();
-    expect(start).toMatchObject({ outcome: 'started', entityId: 'org-1', requestId: 'r-1' });
+    expect(start).toMatchObject({
+      started: true,
+      outcome: 'allowed',
+      reason: 'admin.audit.let-through',
+      entityId: 'org-1',
+      requestId: 'r-1',
+    });
+    expect(end?.started).toBeUndefined();
     expect(end?.startId).toBe(start?.id ?? 'no start');
     expect(start?.unfinished).toBeUndefined();
   });
@@ -128,7 +139,7 @@ describe('unit · an action that saves as it goes', () => {
     const lost = await lostEnds(async () => {
       const result = await run(log, async () => 'answer');
       // The entry it can answer with: the call's own start.
-      expect(result).toMatchObject({ ok: true, value: 'answer', audit: { outcome: 'started' } });
+      expect(result).toMatchObject({ ok: true, value: 'answer', audit: { started: true } });
     });
     expect(lost).toMatchObject({ allowed: 1, failed: 0 });
     expect(lost.lines).toHaveLength(1);
@@ -137,7 +148,7 @@ describe('unit · an action that saves as it goes', () => {
       outcome: 'allowed',
       requestId: 'r-1',
     });
-    expect((await log.entries())[0]).toMatchObject({ outcome: 'started', unfinished: true });
+    expect((await log.entries())[0]).toMatchObject({ started: true, unfinished: true });
   });
 
   test('nor does it replace the refusal, which holds the code a second person needs', async () => {
@@ -147,6 +158,42 @@ describe('unit · an action that saves as it goes', () => {
       expect(run(journal(), () => Promise.reject(refusal))).rejects.toBe(refusal),
     );
     expect(lost).toMatchObject({ allowed: 0, failed: 1 });
+  });
+
+  /** A log that keeps every entry, and hands those of `refusedBy` to a sink that is down. */
+  const copied = (refusedBy: string): AuditLog =>
+    memoryAuditLog({
+      sinks: [
+        {
+          write: (entry) => {
+            if (which(entry) === refusedBy) throw sinkDown();
+          },
+        },
+      ],
+    });
+
+  test('an end that is there and was not copied is no lost end: it is the answer', async () => {
+    const log = copied('allowed');
+    const lost = await lostEnds(async () => {
+      const result = await run(log, async () => 'answer');
+      expect(result).toMatchObject({ ok: true, value: 'answer' });
+      expect(result.audit.startId).toBeDefined();
+    });
+    expect(lost).toMatchObject({ allowed: 0, failed: 0, lines: [] });
+    expect(lost.copies).toHaveLength(1);
+    expect(await log.entries({ unfinished: true })).toEqual([]);
+  });
+
+  test('a start that was not copied stops the call, which the trail says and does not leave open', async () => {
+    const log = copied('started');
+    const lost = await lostEnds(() =>
+      expect(run(log, async () => 'answer')).rejects.toBeUltimateError('X_ADMIN_INVALID'),
+    );
+    expect(happened).toEqual([]);
+    expect(lost).toMatchObject({ lines: [], copies: [] });
+    const [end, start] = await log.entries();
+    expect(end).toMatchObject({ outcome: 'failed', reason: 'admin.audit.not-begun' });
+    expect(end?.startId).toBe(start?.id ?? 'no start');
   });
 
   test('on a worker a lost start stops the chunk, and a lost end does not run the row again', async () => {

@@ -118,15 +118,14 @@ Every package (1).
 ### 33.6.0: not breaking, but you will see it
 
 `As of 2027-01`. A minor: nothing here stops your app booting or compiling. **Migrate before the new
-pods start**, as on every deploy: `x_admin_audit` gets a nullable `start_id` and two indexes, built
-`concurrently` on a large table, and a new pod in front of the migrate step fails on the missing
+pods start**, as on every deploy: `x_admin_audit` gets two nullable columns and three indexes, each
+built `concurrently` on a table past 8 MB, and a new pod in front of the migrate step fails on the missing
 column. An app that commits the framework's schema dump runs `x db gen` once.
 
 | What | You see | Do |
 |---|---|---|
 | a `withTransaction` for one tenant, or under `crossTenant()`, inside one opened for another tenant or for none (**33.6.0**) | it runs as it did. `db.transaction.tenant_changed` says so once for each place in your code (`at`): at `error` with `database.rowSecurity: true`, where Postgres goes on judging by the outer tenant, so an insert is refused with `42501` and an update matches no row and answers as done; at `warn` without. **34.0.0 refuses it in both, `X_DB_TENANT_CHANGED`**, also where the scope only touches tables without a tenant and does what it says today | search the log of a production day for the name. Open the tenant's transaction outermost, its actor installed before it. An admin action's handler runs inside the admin's transaction: declare [`savesAsItGoes`](Admin-Dashboard#what-an-action-saves-and-when) |
-| `/admin/audit` and a row's history (**33.6.0**) | each entry says why, and which request it belongs to | an `AuditLog` of your own honours two new `AuditQuery` fields, `requestId` and `unfinished`: one that ignores them draws a short page |
-| an exhaustive `Record` or `switch` over `AuditOutcome` (**33.6.0**) | a fourth member, `started`, which only an action with `savesAsItGoes` writes | add it |
+| `/admin/audit` and a row's history (**33.6.0**) | each entry says why, and which request it belongs to | an `AuditLog` of your own honours two new `AuditQuery` fields, `requestId` and `unfinished`: one that ignores them draws a short page. It stores `started` and `startId` too: without them a start reads as `Allowed`, and no call as cut off |
 | an admin batch whose handler throws (**33.6.0**) | a refusal is shown per row in its own words. A fault is logged as `admin.batch.row_fault` and reported, where nothing said it | nothing. Words a caller may not read belong in `meta`, never in a 4xx's cause |
 | an admin write refused while the audit log is down (**33.6.0**) | the refusal, where the log's own error stood in its place; `admin.audit.end_lost` and `admin_audit_ends_lost_total` say what the trail lacks | alert on the counter |
 

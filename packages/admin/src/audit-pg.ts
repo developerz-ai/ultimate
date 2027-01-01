@@ -6,18 +6,19 @@ import { isUltimateError, uuidV7 } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
 import { type DbClient, db, withTransaction } from '@ultimat3/db';
 import {
+  AUDIT_OUTCOMES,
   AUDIT_READ_OPERATIONS,
   type AuditDraft,
   type AuditEntry,
   type AuditFieldDiff,
   type AuditLog,
-  type AuditOutcome,
   type AuditQuery,
   auditEntry,
   auditLimit,
   auditWindow,
   isAllowedRead,
 } from './audit';
+import { copyEntry } from './audit-copies';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 import { jsonText } from './json-text';
 
@@ -27,17 +28,17 @@ const SUBJECT = 'postgresAuditLog';
 export const SQL_ADMIN_AUDIT_INSERT = `
 insert into x_admin_audit (
   id, at, request_id, actor_id, actor_roles, org_id,
-  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class, start_id
+  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class, start_id, started
 ) values (
   $1::uuid, $2::timestamptz, $3, $4, $5::jsonb, $6,
-  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::uuid
+  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::uuid, $17::boolean
 )
 `;
 
-/** A `started` entry that no entry names as its start. One probe of the start index an entry. */
-const UNFINISHED = `(outcome = 'started' and not exists (select 1 from ${ADMIN_AUDIT_TABLE} ended where ended.start_id = entry.id))`;
+/** A start that no entry names as its own. One probe of the start index for each start. */
+const UNFINISHED = `(entry.started is true and not exists (select 1 from ${ADMIN_AUDIT_TABLE} ended where ended.start_id = entry.id))`;
 
-const COLUMNS = `id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff, start_id, ${UNFINISHED} as unfinished`;
+const COLUMNS = `id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff, start_id, started, ${UNFINISHED} as unfinished`;
 
 function retentionClass(actor: AuditDraft['actor']): 'human' | 'machine' | null {
   const kind = actor.onBehalfOf?.actorKind ?? actor.kind;
@@ -62,6 +63,7 @@ interface AuditRow {
   readonly reason: string;
   readonly diff: unknown;
   readonly start_id: string | null;
+  readonly started: boolean | null;
   readonly unfinished: boolean;
 }
 
@@ -75,12 +77,10 @@ const parsed = (value: unknown): unknown => {
   }
 };
 
-const OUTCOMES: readonly AuditOutcome[] = ['started', 'allowed', 'denied', 'failed'];
-
 const entryOf = (row: AuditRow): AuditEntry => {
   const roles = parsed(row.actor_roles);
   const diff = parsed(row.diff);
-  const outcome = OUTCOMES.find((known) => known === row.outcome) ?? 'failed';
+  const outcome = AUDIT_OUTCOMES.find((known) => known === row.outcome) ?? 'failed';
   return {
     id: row.id,
     at: (row.at instanceof Date ? row.at : new Date(row.at)).toISOString(),
@@ -98,6 +98,7 @@ const entryOf = (row: AuditRow): AuditEntry => {
     outcome,
     reason: row.reason,
     diff: Array.isArray(diff) ? (diff as readonly AuditFieldDiff[]) : [],
+    ...(row.started === true ? { started: true as const } : {}),
     ...(row.start_id === null ? {} : { startId: row.start_id }),
     ...(row.unfinished ? { unfinished: true as const } : {}),
   };
@@ -203,10 +204,11 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
             jsonText(entry.diff),
             retentionClass(draft.actor),
             entry.startId ?? null,
+            entry.started ?? null,
           ],
         });
       }
-      for (const sink of sinks) await sink.write(entry);
+      await copyEntry(sinks, entry);
       return entry;
     },
     async entries(asked = {}): Promise<readonly AuditEntry[]> {

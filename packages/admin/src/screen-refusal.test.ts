@@ -16,6 +16,7 @@ import {
 import { t } from '@ultimat3/schema';
 import type { AdminApp } from './admin';
 import { memoryAuditLog } from './audit';
+import { AdminFilterInvalidError } from './errors';
 import { adminRepoFor } from './repo-entity';
 import type { AdminRouteResponse } from './screen-frame';
 
@@ -63,6 +64,9 @@ const fields = {
   passphrase: t.string.sensitive(),
   api_token: t.string.optional(),
   hooks: t.object({ url: t.string, key: t.string.sensitive() }).optional(),
+  // Nothing says `.sensitive()` of these: a name does, in the schema and in what was typed.
+  target: t.object({ url: t.string, auth: t.array(t.object({ api_token: t.string })) }).optional(),
+  labels: t.record(t.string).optional(),
 };
 const run = async () => {
   if (thrown !== undefined) throw thrown;
@@ -224,7 +228,10 @@ describe('unit · an action that refuses', () => {
     passphrase: 'correct horse',
     api_token: 'tok-typed',
     hooks: '{"url":"https://a.test","key":"battery staple"}',
+    target: '{"url":"https://b.test","auth":[{"api_token":"tok-nested"}]}',
+    labels: '{"team":"blue","password":"hunter-typed"}',
   };
+  const SECRETS = ['correct horse', 'tok-typed', 'battery staple', 'tok-nested', 'hunter-typed'];
 
   test('is answered on its own form: the words, what was typed, and no secret', async () => {
     const error = new SecondPersonError({ approval: 'K7-QX' });
@@ -239,9 +246,7 @@ describe('unit · an action that refuses', () => {
     expect(html).toContain('Hand the code to a second person.');
     expect(html).not.toContain('bun test');
     expect(html).toContain('abuse of the api');
-    for (const secret of ['correct horse', 'tok-typed', 'battery staple']) {
-      expect(html).not.toContain(secret);
-    }
+    for (const secret of SECRETS) expect(html).not.toContain(secret);
     expect(html).toMatch(/<input[^>]*name="input.passphrase"[^>]*>/);
     expect(html.match(/<input[^>]*name="input.passphrase"[^>]*>/)?.[0]).toContain(
       'type="password"',
@@ -258,8 +263,16 @@ describe('unit · an action that refuses', () => {
     );
     expect(statusOf(answer)).toBe(422);
     expect(html).toContain('value="no"');
-    expect(html).not.toContain('correct horse');
-    expect(html).not.toContain('battery staple');
+    for (const secret of SECRETS) expect(html).not.toContain(secret);
+  });
+
+  test('a credential typed under a name of its own is not drawn back, in JSON that is none either', async () => {
+    const asked = (labels: string) =>
+      ask(`${LIST}/${id}`, action('org.suspend', { ...typed, reason: 'no', labels }));
+    const { html: broken } = await asked('{"team": "blue", "api_token": "tok-half",');
+    expect(broken).not.toContain('tok-half');
+    const { html: harmless } = await asked('{"team":"blue"}');
+    expect(harmless).toContain('blue');
   });
 
   test('one without input has its button again, under the words', async () => {
@@ -297,6 +310,27 @@ describe('unit · an action that refuses', () => {
     expect(html).toContain('approval code K10');
     expect(html).toContain('left over');
     expect(html).toContain(`${ENTITY}:all matching`);
+  });
+
+  test('a filter error of a set’s own handler is a fault, and never the list’s word on its URL', async () => {
+    const own = new AdminFilterInvalidError({
+      entity: 'tickets',
+      asked: 'state=lost',
+      cause: 'is not a state of a ticket',
+      known: ['state=open'],
+    });
+    const form = {
+      _operation: 'batch',
+      name: 'org.drop',
+      _step: 'run',
+      selection: 'all',
+      confirmation: `${ENTITY}:all matching`,
+      'input.reason': 'left over',
+    };
+    await expect(refusing(own, LIST, form)).rejects.toBe(own);
+    const { answer, html } = await ask(`${LIST}?nope=1`, form);
+    expect(statusOf(answer)).toBe(400);
+    expect(html).toContain('nope');
   });
 
   test('a fault, a sign-in and a hang-up stay thrown: the host answers those', async () => {

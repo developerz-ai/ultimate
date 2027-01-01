@@ -31,12 +31,32 @@ export interface ActionInputField {
   readonly node: SchemaNode;
 }
 
+/** Whether the logs would redact anything under `node` by its name, at any depth. */
+function namesSecret(node: SchemaNode, above: ReadonlySet<SchemaNode> = new Set()): boolean {
+  if (above.has(node)) return false;
+  const here = new Set([...above, node]);
+  const { properties = {}, items, valueNode, anyOf = [] } = node;
+  return (
+    Object.keys(properties).some(isRedactedKey) ||
+    [...Object.values(properties), items, valueNode, ...anyOf].some(
+      (under) => under !== undefined && namesSecret(under, here),
+    )
+  );
+}
+
 /**
- * Typed in and never drawn again: an input declared `.sensitive()`, at any depth of it, or one the
- * logs redact by its name.
+ * Typed in and never drawn again: an input declared `.sensitive()`, or one the logs redact by its
+ * name, at any depth of it.
  */
 const isSecretInput = (name: string, node: SchemaNode): boolean =>
-  holdsSensitive(node) || isRedactedKey(name);
+  holdsSensitive(node) || isRedactedKey(name) || namesSecret(node);
+
+/** What may be a name in front of its value, in JSON as it was typed, which need not be JSON yet. */
+const TYPED_NAME = /([\w$-]+)["']?\s*:/g;
+
+/** A name the schema never said, as in `t.record` or an unknown: the typed text is what holds it. */
+const typedSecret = (raw: string): boolean =>
+  [...raw.matchAll(TYPED_NAME)].some(([, name = '']) => isRedactedKey(name));
 
 const controlOf = (name: string, node: SchemaNode): ActionInputControl => {
   switch (node.kind) {
@@ -148,7 +168,8 @@ export function postedActionInput(
   for (const field of actionInputFields(action)) {
     if (isSecretInput(field.name, field.node)) continue;
     const raw = posted(form, `${ACTION_INPUT_PREFIX}${field.name}`);
-    if (raw !== undefined) out[field.name] = raw;
+    if (raw === undefined || (field.control === 'json' && typedSecret(raw))) continue;
+    out[field.name] = raw;
   }
   return out;
 }

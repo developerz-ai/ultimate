@@ -4,9 +4,12 @@
 
 import { counter, failureFields, logger, reportError } from '@ultimat3/core';
 import type { AuditDraft, AuditEntry, AuditLog } from './audit';
+import { storedDespite } from './audit-copies';
 
 /** Logged when the end of a call could not be written: which call's, and why. */
 export const AUDIT_END_LOST = 'admin.audit.end_lost';
+/** Logged when that end is in the trail and a sink did not take its copy. Nothing is missing there. */
+export const AUDIT_COPY_LOST = 'admin.audit.copy_lost';
 /** Calls whose end is missing from the trail, by the outcome it would have said. */
 export const AUDIT_ENDS_LOST_TOTAL = 'admin_audit_ends_lost_total';
 
@@ -15,7 +18,7 @@ const lost = counter(AUDIT_ENDS_LOST_TOTAL, {
   description: 'Calls whose end could not be written to the admin audit trail, by its outcome',
 });
 
-/** The entry, or `undefined` where the log refused it. Never throws. */
+/** The entry, or `undefined` where it is not in the log. Never throws. */
 export async function appendEnd(
   audit: AuditLog,
   draft: AuditDraft,
@@ -24,8 +27,9 @@ export async function appendEnd(
     return await audit.append(draft);
   } catch (error) {
     const { requestId, operation, entity, entityId, outcome } = draft;
-    lost.add(1, { outcome });
-    logger.error(AUDIT_END_LOST, {
+    const kept = storedDespite(error, draft);
+    if (kept === undefined) lost.add(1, { outcome });
+    logger.error(kept === undefined ? AUDIT_END_LOST : AUDIT_COPY_LOST, {
       operation,
       entity,
       entityId,
@@ -37,6 +41,6 @@ export async function appendEnd(
       source: 'http',
       scope: { requestId, operation: `admin.audit ${operation}` },
     });
-    return undefined;
+    return kept;
   }
 }

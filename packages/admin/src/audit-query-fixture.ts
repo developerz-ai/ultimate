@@ -39,7 +39,7 @@ const callDraft = (requestId: string, over: Partial<AuditDraft>): AuditDraft => 
   kind: 'action',
   entity: CALLS,
   permission: `${CALLS}:write`,
-  outcome: 'started',
+  outcome: 'allowed',
   reason: 'admin.policy.granted',
   ...over,
 });
@@ -71,13 +71,16 @@ export async function seedAuditCases(log: AuditLog): Promise<void> {
       ...row.over,
     });
   }
-  const first = await log.append(callDraft('c1', {}));
-  await log.append(callDraft('c1', { outcome: 'allowed', entityId: 'changed-by-c1' }));
-  await log.append(callDraft('c2', {}));
+  const first = await log.append(callDraft('c1', { started: true }));
+  await log.append(callDraft('c1', { entityId: 'changed-by-c1' }));
+  await log.append(callDraft('c2', { started: true }));
   await log.append(callDraft('c1', { outcome: 'failed', startId: first.id }));
 }
 
-/** What a store answers about those two calls: `[request, outcome, unfinished]`, newest first. */
+/**
+ * What a store answers about those two calls: `[request, outcome, unfinished]`, newest first. `started`
+ * stands for the outcome of a start, which is `allowed` with a flag.
+ */
 export const AUDIT_CALL_CASES: readonly {
   readonly name: string;
   readonly query: AuditQuery;
@@ -110,9 +113,10 @@ export const AUDIT_CALL_CASES: readonly {
   {
     // The end is outside what was asked for: the start is no less finished.
     name: 'an end that the filter leaves out still ends its call',
-    query: { outcome: 'started' },
+    query: { outcome: 'allowed' },
     expected: [
       ['c2', 'started', true],
+      ['c1', 'allowed', undefined],
       ['c1', 'started', undefined],
     ],
   },
@@ -128,7 +132,14 @@ export async function answerCallCase(
   query: AuditQuery,
 ): Promise<readonly (readonly [string, string, true | undefined])[]> {
   const page = await log.entries({ entity: CALLS, orgId: ORG, ...query });
-  return page.map((entry) => [entry.requestId, entry.outcome, entry.unfinished] as const);
+  return page.map(
+    (entry) =>
+      [
+        entry.requestId,
+        entry.started === true ? 'started' : entry.outcome,
+        entry.unfinished,
+      ] as const,
+  );
 }
 
 export interface AuditQueryCase {

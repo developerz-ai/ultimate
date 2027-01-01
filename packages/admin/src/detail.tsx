@@ -73,11 +73,12 @@ const idEnd = (id: string): string => (id.length > 12 ? `…${id.slice(-8)}` : i
  * `requestHref` is where every entry of its request is, for a viewer who may read the trail.
  */
 export function auditVerdict(entry: AuditEntry, requestHref?: string): JSX.Element {
-  const outcome = entry.unfinished === true ? 'unfinished' : entry.outcome;
+  const outcome = entry.started === true ? 'started' : entry.outcome;
+  const said = entry.unfinished === true ? 'unfinished' : outcome;
   const request = t('admin.audit.request', { id: idEnd(entry.requestId) });
   return (
     <>
-      <span data-outcome={entry.outcome}>{t(`admin.audit.outcome.${outcome}`)}</span>{' '}
+      <span data-outcome={outcome}>{t(`admin.audit.outcome.${said}`)}</span>{' '}
       <span>{reasonText(entry.reason)}</span>{' '}
       {requestHref === undefined ? <span>{request}</span> : <a href={requestHref}>{request}</a>}
     </>
