@@ -16,12 +16,12 @@ import {
 import { hostname, tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
-import { throwawayProfile } from './cdp-launch-profile';
+import { POSIX_TEMP_ROOT, throwawayProfile } from './cdp-launch-profile';
 import { claimProfile, PROFILE_PREFIX, sweepProfiles } from './profile-owner';
 
 const roots: string[] = [];
-const tempRoot = (): string => {
-  const root = mkdtempSync(join(tmpdir(), 'x-own-'));
+const tempRoot = (parent = tmpdir()): string => {
+  const root = mkdtempSync(join(parent, 'x-own-'));
   roots.push(root);
   return root;
 };
@@ -54,9 +54,12 @@ describe('unit · a profile whose owner is gone', () => {
   });
 
   test('is removed by the next launch, and the one it makes names this process', async () => {
-    const root = tempRoot();
+    // A long ambient TMPDIR would make the launcher sweep its fallback instead of the fixture.
+    const root = tempRoot(process.platform === 'win32' ? tmpdir() : POSIX_TEMP_ROOT);
     const left = profile(root, 'dead01', `${here()}\n${String(await deadPid())}\n`);
     const mine = throwawayProfile(root);
+    roots.push(mine.path);
+    expect(mine.tempRoot).toBe(root);
     expect(existsSync(left)).toBe(false);
     expect(await Bun.file(join(mine.path, 'ultimate-owner')).text()).toBe(
       `${here()}\n${String(process.pid)}\n`,

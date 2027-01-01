@@ -12,6 +12,7 @@ import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 interface Step {
+  readonly id?: string;
   readonly name?: string;
   readonly run?: string;
 }
@@ -30,6 +31,109 @@ const expr = (body: string): string => ['$', '{{ ', body, ' }}'].join('');
 
 const runsOf = (job: string): string =>
   (ci.jobs?.[job]?.steps ?? []).map((step) => step.run ?? '').join('\n');
+
+const windowsCheck = ci.jobs?.['windows']?.steps?.find((step) => step.id === 'check')?.run ?? '';
+const pwsh = Bun.which('pwsh') ?? undefined;
+
+test('Windows scaffold verify bounds diagnostics and preserves its exit code', () => {
+  const run = windowsCheck;
+  expect(run).toMatch(/bun run verify --json > \$doc\s+\$status = \$LASTEXITCODE/);
+  expect(run).toContain('if (-not $step.ok -and -not $step.skipped -and $step.output)');
+  expect(run).toContain('Select-Object -Last 40');
+  expect(run).toContain('[Math]::Min($line.Length, 400)');
+  expect(run.trimEnd().endsWith('exit $status')).toBe(true);
+});
+
+test.skipIf(pwsh === undefined)(
+  'Windows scaffold verdict renderer preserves diagnostics and status',
+  async () => {
+    await using tree = tempTree('windows-verdict-');
+    const script = join(tree.path, 'check.ps1');
+    // Run the actual workflow body, substituting only what the native verify invocation returns.
+    await Bun.write(
+      script,
+      `$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+function bun {
+  & $env:FIXTURE_BUN -e 'process.stdout.write(process.env.FIXTURE_VERDICT); process.exit(Number(process.env.FIXTURE_STATUS))'
+}
+${windowsCheck}`,
+    );
+    const render = async (verdict: string, status: number) => {
+      const child = tree.spawn([pwsh ?? 'pwsh', '-NoProfile', '-File', script], {
+        cwd: tree.path,
+        env: {
+          ...Bun.env,
+          RUNNER_TEMP: tree.path,
+          FIXTURE_BUN: process.execPath,
+          FIXTURE_VERDICT: verdict,
+          FIXTURE_STATUS: String(status),
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [code, out, err] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(code, err).toBe(status);
+      return out;
+    };
+
+    const output = [
+      'omitted preamble',
+      ...Array<string>(15).fill('preamble'),
+      '\x1b[31massertion detail from the MCP contract\x1b[0m',
+      '(fail) exposes actions as tools',
+      ...Array<string>(60).fill('middle noise'),
+      `${'x'.repeat(600)} omitted line suffix`,
+      'suite tail',
+    ].join('\r\n');
+    const contract = { name: 'contract', durationMs: 221158, output };
+    const red = await render(JSON.stringify({ steps: [{ ...contract, ok: false }] }), 7);
+    expect(red).toContain('FAIL contract');
+    expect(red).toContain('assertion detail from the MCP contract');
+    expect(red).toContain('(fail) exposes actions as tools');
+    expect(red).toContain('suite tail');
+    expect(red).not.toContain('\x1b');
+    expect(red).not.toContain('omitted');
+    expect(red.match(/middle noise/g)?.length).toBeLessThan(40);
+
+    const markers = ['# Unhandled error in hook', 'worker crashed: fixture', 'test timed out'];
+    const markedOutput = [
+      ...markers.flatMap((marker) => [marker, ...Array<string>(20).fill('marker spacing')]),
+      ...Array<string>(60).fill('marker tail'),
+    ].join('\n');
+    const marked = await render(
+      JSON.stringify({ steps: [{ ...contract, ok: false, output: markedOutput }] }),
+      7,
+    );
+    for (const marker of markers) expect(marked).toContain(marker);
+
+    const cappedOutput = [
+      ...Array.from({ length: 6 }, (_, i) => [
+        `(fail) capped block ${i + 1}`,
+        ...Array<string>(20).fill('block spacing'),
+      ]).flat(),
+      ...Array<string>(60).fill('cap tail'),
+    ].join('\n');
+    const capped = await render(
+      JSON.stringify({ steps: [{ ...contract, ok: false, output: cappedOutput }] }),
+      7,
+    );
+    for (let i = 1; i <= 5; i += 1) expect(capped).toContain(`(fail) capped block ${i}`);
+    expect(capped).not.toContain('(fail) capped block 6');
+    expect(capped).toContain('cap tail');
+
+    const green = await render(JSON.stringify({ steps: [{ ...contract, ok: true }] }), 0);
+    expect(green).toContain('ok contract');
+    expect(green).not.toContain('suite tail');
+    const invalid = await render('not JSON: do not dump this payload', 9);
+    expect(invalid).toContain('could not render Windows scaffold verdict');
+    expect(invalid).not.toContain('do not dump this payload');
+  },
+);
 
 describe('unit · ci.yml · which run supersedes which', () => {
   // Every workflow's group is held to this one in `ci-workflow-main-only.test.ts`.
