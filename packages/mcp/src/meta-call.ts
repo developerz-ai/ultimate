@@ -51,9 +51,14 @@ export async function metaCall(
     );
   }
   if (name === DESCRIBE_RESOURCE) {
-    const described = meta.describe(args.value['resources'] as readonly string[], caller);
+    const names = args.value['resources'] as readonly string[];
+    const only = args.value['actions'] as readonly string[] | undefined;
+    const described = meta.describe(names, caller, only);
     if (!described.ok) {
-      const asked = { resource: described.name };
+      const asked =
+        described.kind === 'action'
+          ? { resource: names[0] ?? '', action: described.name }
+          : { resource: described.name };
       const unreached = host.unreached(id, name, caller, () =>
         nearestAddresses(meta.listResources(caller), asked),
       );
@@ -63,7 +68,7 @@ export async function metaCall(
       return errorResponse(
         id,
         METHOD_NOT_FOUND,
-        `resource not found: ${described.name} — ${META_UNKNOWN_FIX}`,
+        `${described.kind} not found: ${described.name} — ${META_UNKNOWN_FIX}`,
       );
     }
     host.audit.toolCall({ tool: name, outcome: 'ok', caller });

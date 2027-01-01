@@ -97,7 +97,8 @@ export class RecipeTarget {
       if (!meta.entries(surface).some((entry) => entry.name === tool)) return false;
       if (tool === DESCRIBE_RESOURCE) {
         const named = literalNames(example?.['resources']);
-        return named.length === 0 || this.#dynamic || meta.describe(named, caller).ok;
+        if (named.length === 0 || this.#dynamic) return true;
+        return meta.describe(named, caller, this.#actionsNamed(example)).ok;
       }
       const target = addressed(meta, example);
       if (target === undefined) return true;
@@ -120,12 +121,15 @@ export class RecipeTarget {
     if (door.name === DESCRIBE_RESOURCE) {
       const named = literalNames(example['resources']);
       const missing = named.filter((name) => !meta.hasResource(name));
-      return missing.length === 0 || this.#dynamic
+      const lost = this.#actionsNamed(example).filter(
+        (action) => !named.some((name) => meta.addressed(name, action) !== undefined),
+      );
+      return this.#dynamic
         ? undefined
-        : invalid(
-            door.name,
-            missing.map((name) => `resources: no resource "${name}"`),
-          );
+        : invalid(door.name, [
+            ...missing.map((name) => `resources: no resource "${name}"`),
+            ...lost.map((name) => `actions: no action "${name}" of them`),
+          ]);
     }
     const resource = literal(example['resource']);
     const action = literal(example['action']);
@@ -145,6 +149,13 @@ export class RecipeTarget {
     const handed = door.name === DELETE_RESOURCE ? withoutFlags(params, tool) : params;
     const lines = issuesOf(schemaOf(tool), handed).map((line) => `params.${line}`);
     return invalid(`${door.name} → ${resource}/${action}`, lines);
+  }
+
+  /** The literal `actions` of a describe step, none where a placeholder stands for a resource of them. */
+  #actionsNamed(example: Readonly<Record<string, unknown>> | undefined): readonly string[] {
+    const resources = example?.['resources'];
+    const open = Array.isArray(resources) && literalNames(resources).length < resources.length;
+    return open ? [] : literalNames(example?.['actions']);
   }
 
   /**
