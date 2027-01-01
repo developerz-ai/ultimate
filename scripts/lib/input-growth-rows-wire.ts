@@ -9,7 +9,7 @@ import { problemOf } from '../../packages/core/src/client-wire';
 import { parseColor } from '../../packages/core/src/image/color';
 import { jsonbRefusal } from '../../packages/core/src/json-storable';
 import { transportText } from '../../packages/core/src/outbound-errors';
-import { takeFrames } from '../../packages/core/src/sse-frames';
+import { sseFrameReader, takeFrames } from '../../packages/core/src/sse-frames';
 import { redactUrlPassword } from '../../packages/core/src/url-userinfo';
 import { reviveWireDates } from '../../packages/core/src/wire-dates';
 import { likeMatches } from '../../packages/entity/src/like';
@@ -22,6 +22,7 @@ import { isPinnedCertificateUrl, snsTopicRegion } from '../../packages/mail/src/
 import { decodeHeader } from '../../packages/mcp/src/protocol-era';
 import { assertReadOnlyQuery } from '../../packages/mcp/src/readonly-sql';
 import { rankRecipes } from '../../packages/mcp/src/recipe-search';
+import { MAX_LISTEN_EVENT_CHARS } from '../../packages/mcp/src/remote-listen';
 import {
   parseJson,
   readNotifications,
@@ -134,6 +135,17 @@ export const WIRE_ROWS: readonly InputRow[] = [
     },
     starts: ['=?base64?', 'resource_metadata="', 'data: ', '{"a":'],
     pumps: ['data: a\n\n', 'data: a\n', 'resource_metadata="', '\r\n', 'event:', ':\n'],
+  },
+  {
+    name: 'An event another MCP server streams, in the pieces it arrives in',
+    reads: ['packages/core/src/sse-frames.ts#sseFrameReader'],
+    limit: MAX_LISTEN_EVENT_CHARS,
+    run: (text) => {
+      const reader = sseFrameReader(MAX_LISTEN_EVENT_CHARS);
+      for (let at = 0; at < text.length; at += 64) reader.push(text.slice(at, at + 64));
+    },
+    starts: ['data: ', ''],
+    pumps: ['x', 'data: a\n', '\r\n', 'data: a\n\n', '\r'],
   },
   {
     name: 'SQL an agent sends to be run read-only',

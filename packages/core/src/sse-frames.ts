@@ -40,3 +40,48 @@ export function takeFrames(buffer: string): {
   }
   return { frames, rest };
 }
+
+const BOUNDARY = /\r?\n\r?\n/;
+/** The longest boundary, less one: what of a piece may be the start of a boundary the next one ends. */
+const STRADDLE = 3;
+
+export interface SseFrameReader {
+  /** The frames `text` completes. Nothing once `over`. */
+  push(text: string): readonly SseFrame[];
+  /** The open event passed the cap: whoever reads stops here, and says so in its own error. */
+  readonly over: boolean;
+}
+
+/**
+ * `takeFrames` for a stream: each piece is looked at once, and the open event is joined when it
+ * ends. Calling `takeFrames` on the growing buffer splits an event that never ends again for every
+ * piece of it. `maxChars` holds the OPEN event, which is all this keeps.
+ */
+export function sseFrameReader(maxChars: number): SseFrameReader {
+  let open: string[] = [];
+  let length = 0;
+  let edge = '';
+  const hold = (text: string): void => {
+    open.push(text);
+    length += text.length;
+    edge = `${edge}${text}`.slice(-STRADDLE);
+  };
+  return {
+    get over() {
+      return length > maxChars;
+    },
+    push(text) {
+      if (length > maxChars) return [];
+      if (!BOUNDARY.test(`${edge}${text}`)) {
+        hold(text);
+        return [];
+      }
+      const { frames, rest } = takeFrames(`${open.join('')}${text}`);
+      open = [];
+      length = 0;
+      edge = '';
+      hold(rest);
+      return frames;
+    },
+  };
+}

@@ -22,7 +22,7 @@ JSON.stringify({ dsn }); // the value never prints: a Secret redacts by value, a
 | an APP code's one declaration — title, HTTP status, retry and class — `defineError()` | `define-error.ts` |
 | an action's or a query's `errors:` — `checkDeclaredErrors` (the list), `judgeThrown` / `enforceDeclared` / `withDeclaredErrors` (a throw out of a handler; `X_ERROR_UNDECLARED` in test and dev, `undeclared_errors_total` in production), `describeDeclaredErrors` (a tool's description); the OpenAPI half `withDeclaredResponses`; the contract's source scan `scanHandlerSource` + `definedErrorClassCodes` (test-time). The status is passed in: `@ultimat3/http` is above this package | `declared-errors.ts`, `declared-errors-openapi.ts`, `declared-errors-scan.ts` |
 | the app's half of the HTTP status table, written by `defineError` and `@ultimat3/http`'s `registerErrorStatus` — internal, on `@ultimat3/core/internal/error-status` only | `error-status-declared.ts` |
-| the one SSE frame reader (`takeFrames`), read by `clientStream` and `@ultimat3/mcp`'s remote client — internal, on `@ultimat3/core/internal/sse-frames` only | `sse-frames.ts` |
+| the one SSE frame reader (`takeFrames` for a body read whole, `sseFrameReader` for one that arrives in pieces: each piece looked at once, the open event held to a cap), read by `clientStream` and `@ultimat3/mcp`'s remote client — internal, on `@ultimat3/core/internal/sse-frames` only | `sse-frames.ts` |
 | the one lazy `AsyncLocalStorage`, every ambient scope in the framework | `async-context.ts` |
 | request context on that seam | `context.ts` |
 | `Actor` (`user \| service \| agent \| anonymous`) | `actor.ts` |
