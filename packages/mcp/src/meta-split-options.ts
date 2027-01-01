@@ -1,7 +1,8 @@
 // `split:` — what an app adds to the `'meta-split'` dispatchers: string fields of its own on their
 // envelopes (a `reason`, a change ticket), a `stricter` hook that sends one call to
 // `delete_resource` by its arguments, a `previewing` hook that refuses a call before it is
-// rehearsed, and a `miss` hook that answers a call locating nothing.
+// rehearsed, a `commitParams` hook that says what its commit still needs, and a `miss` hook that
+// answers a call locating nothing.
 //
 // A field belongs to the CALL, never to the action: it is validated on the envelope and handed on
 // as `caller.door.fields`, so no action input ever carries it. Boot check and the published
@@ -84,6 +85,23 @@ export interface McpSplitOptions {
    */
   readonly previewing?: (call: McpSplitCall) => void | Promise<void>;
   /**
+   * What the commit of this call needs in its `params` and the caller did not send: param name → the
+   * words to put there, a `"<why, in one sentence>"`. Asked where `delete_resource` tells the caller
+   * how to commit, and said in both of those answers: `commit_with.params` of the framework's preview
+   * and `retry_with.params` of the confirmation prompt, each the whole params, so the call as given
+   * is the one that runs. Without it a commit your tool refuses for a missing reason is the one the
+   * framework told the agent to send. `undefined` or `{}`: both answers are what they were.
+   *
+   * It names a param and grants nothing: `live` and `confirmed_by_user` are left out, and the tool
+   * still decides the commit. A throw is the call's answer, as a throw of `previewing` is.
+   */
+  readonly commitParams?: (
+    call: McpSplitCall,
+  ) =>
+    | Readonly<Record<string, string>>
+    | undefined
+    | Promise<Readonly<Record<string, string>> | undefined>;
+  /**
    * Asked when a dispatcher's `{ resource, action }` locates no tool THIS caller can see — after
    * the tenant step, so `caller` is the tenant actor. Returning (any value) keeps the hidden
    * answer, byte for byte the not-found of a tool that does not exist. A throw is the call's
@@ -127,6 +145,10 @@ export function assertSplit(split: McpSplitOptions, canSplit: boolean): void {
   const previewing: unknown = split.previewing;
   if (previewing !== undefined && typeof previewing !== 'function') {
     refuse(`split.previewing is ${renderCauseValue(previewing)}, and it has to be a function`);
+  }
+  const commitParams: unknown = split.commitParams;
+  if (commitParams !== undefined && typeof commitParams !== 'function') {
+    refuse(`split.commitParams is ${renderCauseValue(commitParams)}, and it has to be a function`);
   }
   const miss: unknown = split.miss;
   if (miss !== undefined && typeof miss !== 'function') {
@@ -286,5 +308,23 @@ export async function previewRefusal(
     asked(call.caller, signal, () =>
       split.previewing?.({ ...own(call), params: structuredClone(call.params) }),
     ),
+  );
+}
+
+/** What the dispatcher decides itself, so no hook may say it. */
+const DECIDED: readonly string[] = ['live', 'confirmed_by_user'];
+
+/** Ask the `commitParams` hook: what the commit still needs in its params, `{}` for nothing. */
+export async function commitParamsOf(
+  split: McpSplitOptions | undefined,
+  call: McpSplitCall,
+  signal?: AbortSignal,
+): Promise<Readonly<Record<string, string>>> {
+  if (split?.commitParams === undefined) return {};
+  const added = await asked(call.caller, signal, () =>
+    split.commitParams?.({ ...own(call), params: structuredClone(call.params) }),
+  );
+  return Object.fromEntries(
+    Object.entries(added ?? {}).filter(([name]) => !DECIDED.includes(name)),
   );
 }

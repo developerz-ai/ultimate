@@ -14,7 +14,13 @@ import type { MetaHost } from './meta-host';
 import { notLocated, resolveAddressed } from './meta-host';
 import { DELETE_RESOURCE, effectOf, toolForEffect } from './meta-split';
 import type { McpSplitCall } from './meta-split-options';
-import { demandsStricter, fieldsOf, missRefusal, previewRefusal } from './meta-split-options';
+import {
+  commitParamsOf,
+  demandsStricter,
+  fieldsOf,
+  missRefusal,
+  previewRefusal,
+} from './meta-split-options';
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
@@ -145,6 +151,16 @@ export async function splitCall(
     const never = await previewRefusal(meta.split, asking(resolved.args), signal);
     if (never !== undefined) return host.refuse(id, action, never.thrown, caller);
   }
+  // An action that declares `live` authors its own preview: it is handed `live: false` and runs.
+  if (!unconfirmed && (lifted.live || lifted.ownsPreview)) {
+    return host.dispatch(id, action, resolved, caller);
+  }
+  let needs: Readonly<Record<string, string>>;
+  try {
+    needs = await commitParamsOf(meta.split, asking(resolved.args), signal);
+  } catch (thrown) {
+    return host.refuse(id, action, thrown, caller);
+  }
   if (unconfirmed) {
     return host.refuse(
       id,
@@ -153,6 +169,7 @@ export async function splitCall(
         resource,
         action,
         params: lifted.params,
+        needs,
         // Every other top-level argument the caller sent: the dispatcher's declared envelope fields,
         // and the tenant, which `tenantStep` stripped before this door saw the call (#1727).
         extra: withTenant(args, host.tools.tenantArg, caller.tenant),
@@ -162,15 +179,18 @@ export async function splitCall(
       caller,
     );
   }
-  // An action that declares `live` authors its own preview: it is handed `live: false` and runs.
-  if (lifted.live || lifted.ownsPreview) return host.dispatch(id, action, resolved, caller);
   const preview = previewResult({
     preview: true,
     ran: false,
     resource,
     action,
     params: resolved.args,
-    commit_with: { live: true, [CONFIRMED]: true },
+    commit_with: {
+      live: true,
+      [CONFIRMED]: true,
+      // Whole, so that it can be laid over the call as it is given.
+      ...(Object.keys(needs).length === 0 ? {} : { params: { ...resolved.args, ...needs } }),
+    },
   });
   host.audit.toolCall({
     tool: action,

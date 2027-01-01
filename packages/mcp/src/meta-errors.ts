@@ -151,6 +151,7 @@ export class McpWrongToolError extends UltimateError {
  * A `delete_resource` commit (`live: true`) without the user's approval. Nothing ran.
  * `extra`: the caller's other top-level arguments, the tenant included. `nestedApproval`: its params
  * carry a `confirmed_by_user` of their own, which the dispatcher reads before the top-level one.
+ * `needs`: params the app says this commit still lacks, each with the words to put there.
  */
 export class McpUserConfirmationRequiredError extends UltimateError {
   constructor(input: {
@@ -159,7 +160,11 @@ export class McpUserConfirmationRequiredError extends UltimateError {
     params?: unknown;
     extra?: Readonly<Record<string, unknown>>;
     nestedApproval?: boolean;
+    needs?: Readonly<Record<string, string>>;
   }) {
+    const needs = input.needs ?? {};
+    const named = Object.keys(needs);
+    const filled = named.length === 0 ? '' : ` and ${named.join(', ')} filled in`;
     // One call, said twice: the text of both fixes and `meta.retry_with` cannot name other arguments.
     const call = retryCall({
       tool: 'delete_resource',
@@ -169,12 +174,13 @@ export class McpUserConfirmationRequiredError extends UltimateError {
       params: input.params,
       flags: ['live', 'confirmed_by_user'],
       nestedApproval: input.nestedApproval === true,
+      needs,
     });
     super({
       code: 'X_MCP_USER_CONFIRMATION_REQUIRED',
       cause: `${input.resource}.${input.action} commits only with confirmed_by_user: true; nothing ran`,
       fix: `${call.text}   # once the user approved this change, directly or by authorizing the task that includes it; live: false previews it without running`,
-      callerFix: `ask the user to approve ${input.resource}.${input.action}, then call ${call.text} with the same params`,
+      callerFix: `ask the user to approve ${input.resource}.${input.action}, then call ${call.text} with the same params${filled}`,
       // `retry_with` is the `delete_resource` call that runs: what the caller sent, plus the
       // approval. Published through the reviewed row in `@ultimat3/http`'s `FRAMEWORK_PROBLEM_META`.
       meta: {

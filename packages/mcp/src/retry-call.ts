@@ -101,10 +101,16 @@ const argsOf = (parts: readonly Argument[]): Record<string, unknown> =>
 const paramsText = (input: {
   readonly nestedApproval?: boolean;
   readonly leaves?: readonly string[];
+  readonly needs?: Readonly<Record<string, string>>;
 }): string => {
-  if (input.nestedApproval === true) return 'params: { ...params, confirmed_by_user: true }';
-  const left = (input.leaves ?? []).map((name) => `${name}: undefined`);
-  return left.length === 0 ? 'params' : `params: { ...params, ${left.join(', ')} }`;
+  const changed = [
+    ...(input.nestedApproval === true ? ['confirmed_by_user: true'] : []),
+    ...(input.leaves ?? []).map((name) => `${name}: undefined`),
+    ...Object.entries(input.needs ?? {}).map(
+      ([name, words]) => `${name}: ${JSON.stringify(words)}`,
+    ),
+  ];
+  return changed.length === 0 ? 'params' : `params: { ...params, ${changed.join(', ')} }`;
 };
 
 /**
@@ -125,6 +131,8 @@ export function retryCall(input: {
   readonly nestedApproval?: boolean;
   /** What the caller put in its params and this tool refuses there: the retry leaves it out. */
   readonly leaves?: readonly string[];
+  /** Params the call lacks, each with the words to put there: the app's, not the caller's input. */
+  readonly needs?: Readonly<Record<string, string>>;
 }): RetryCall {
   const envelope = envelopeArguments(input.sent);
   const echoed = argsOf(envelope);
@@ -141,7 +149,7 @@ export function retryCall(input: {
       name: 'params',
       // Always by name: the caller holds them, and a line an agent reads is no place for 2 KB.
       text: paramsText(input),
-      ...(params === undefined ? {} : { echo: { value: params } }),
+      ...(params === undefined ? {} : { echo: { value: { ...params, ...input.needs } } }),
     },
     ...(input.flags ?? []).map((flag) => said(flag, true)),
   ];
