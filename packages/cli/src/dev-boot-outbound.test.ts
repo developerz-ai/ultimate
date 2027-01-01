@@ -29,8 +29,9 @@ async function proxyOf(url: string): Promise<OutboundInit['proxy']> {
   return seen[0]?.proxy;
 }
 
-/** An app of its own folder, since a module is loaded once; `runtime` is its `runtime.ts`. */
-async function app(name: string, runtime: string): Promise<string> {
+/** An app in a folder no run had, since a module is loaded once; `runtime` is its `runtime.ts`. */
+async function app(kind: string, runtime: string): Promise<string> {
+  const name = `${kind}-${crypto.randomUUID()}`;
   const root = join(ROOT, name);
   await Bun.write(join(root, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
   await Bun.write(

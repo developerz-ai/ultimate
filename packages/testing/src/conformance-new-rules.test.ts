@@ -40,7 +40,10 @@ const HELD_ENTITY = 264;
 /** Of the auth suite, and the rules on a member no adapter had by then: nobody's proof can break by them. */
 const HELD_AUTH = 41;
 const ON_A_NEW_MEMBER = AUTH_ADAPTER_CHECKS.filter(
-  ({ name }) => name.includes('enrolments of one') || name.startsWith('replaceSecondFactor '),
+  ({ name }) =>
+    name.includes('enrolments of one') ||
+    name.startsWith('replaceSecondFactor ') ||
+    name.startsWith('ended api keys '),
 );
 const HELD_TRANSPORT = 9;
 const HELD_CACHE = 8;
@@ -55,7 +58,7 @@ test('every check added since 33.4 is marked as one', () => {
   expect(added(ENTITY_DRIVER_CHECKS)).toEqual(ADDED);
   expect(ENTITY_DRIVER_CHECKS.length - ADDED.length).toBe(HELD_ENTITY);
   expect(added(AUTH_ADAPTER_CHECKS)).toEqual([]);
-  expect(ON_A_NEW_MEMBER).toHaveLength(2);
+  expect(ON_A_NEW_MEMBER).toHaveLength(3);
   expect(AUTH_ADAPTER_CHECKS.length - ON_A_NEW_MEMBER.length).toBe(HELD_AUTH);
   expect(added(TRANSPORT_CHECKS)).toEqual([LIFETIMES]);
   expect(TRANSPORT_CHECKS.length - 1).toBe(HELD_TRANSPORT);
