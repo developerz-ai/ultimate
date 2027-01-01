@@ -3,6 +3,7 @@
 /// <reference path="../../types/babel-modules.d.ts" />
 
 import type { BabelPath } from '@babel/core';
+import { BABEL_ALONE } from '../babel-alone';
 
 export async function visitSolidSource(
   source: string,
@@ -14,8 +15,7 @@ export async function visitSolidSource(
   try {
     ast = await parseAsync(source, {
       filename,
-      babelrc: false,
-      configFile: false,
+      ...BABEL_ALONE,
       parserOpts: { plugins: ['typescript', 'jsx'] },
     });
   } catch {
