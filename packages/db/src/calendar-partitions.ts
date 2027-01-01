@@ -149,12 +149,11 @@ function heldOf(catalog: CatalogDescription, more: ReadonlyMap<string, string>):
   };
 }
 
-/** In the open transaction: dropped, unless a view or a key over it alone needs it. Then it is as it was. */
-async function dropped(parent: string, name: string): Promise<boolean> {
+/** Whether the server took all of `statements`, in the open transaction. Refused one, it is as it was. */
+async function taken(...statements: readonly string[]): Promise<boolean> {
   try {
     await withTransaction(async (tx) => {
-      await tx.execute(raw(`alter table ${quoted(parent)} detach partition ${quoted(name)}`));
-      await tx.execute(raw(`drop table ${quoted(name)}`));
+      for (const statement of statements) await tx.execute(raw(statement));
     });
     return true;
   } catch (error) {
@@ -163,27 +162,29 @@ async function dropped(parent: string, name: string): Promise<boolean> {
   }
 }
 
-/** `children` dropped and the call made: those that went, or `undefined` where the server refuses it. */
+/**
+ * `children` dropped and the call made: those that went, or `undefined` where the server refuses it.
+ * It is made as of `started` too, for what a replay made before a month ended, and there a refusal
+ * counts for nothing: the day the dump is loaded is the call's own.
+ */
 async function remade(
   entry: PartitionRegistration,
   children: readonly CatalogTable[],
-  days: readonly Date[],
+  started: Date,
 ): Promise<readonly CatalogTable[] | undefined> {
-  try {
-    return await withTransaction(async (tx) => {
-      const gone: CatalogTable[] = [];
-      for (const child of children) {
-        if (await dropped(entry.table, child.name)) gone.push(child);
-      }
-      for (const day of days) await tx.execute(raw(partitionCallSql(entry, day)));
-      return gone;
-    });
-  } catch (error) {
-    // Nothing it would make is known, so nothing is left out, and the dump does not hold a call that
-    // failed in the very database it is of. On another day, with other names and bounds, it may not fail.
-    if (error instanceof DbError) return undefined;
-    throw error;
+  const gone: CatalogTable[] = [];
+  for (const child of children) {
+    // Refused while a view or a key over it alone needs it.
+    const drop = [
+      `alter table ${quoted(entry.table)} detach partition ${quoted(child.name)}`,
+      `drop table ${quoted(child.name)}`,
+    ];
+    if (await taken(...drop)) gone.push(child);
   }
+  await taken(partitionCallSql(entry, started));
+  // Refused, nothing it would make is known, so nothing is left out, and the dump does not hold a call
+  // that failed in the very database it is of. On another day, with other bounds, it may not fail.
+  return (await taken(partitionCallSql(entry))) ? gone : undefined;
 }
 
 /**
@@ -213,7 +214,6 @@ export async function calendarPartitions(
   await withTransaction(
     async (tx) => {
       const before = heldOf(catalog, await besides(tx));
-      const days = [started, await databaseClock(tx)];
       await tx.execute(raw('savepoint as_replayed'));
       const gone: (readonly [child: CatalogTable, names: ReadonlySet<string>])[] = [];
       for (const each of registered) {
@@ -223,7 +223,7 @@ export async function calendarPartitions(
           (table) =>
             table.partitionOf?.table === entry.table && !text.includes(table.name.toLowerCase()),
         );
-        const went = await remade(entry, children, days);
+        const went = await remade(entry, children, started);
         if (went === undefined) continue;
         maintained.push(entry);
         gone.push(...went.map((child) => [child, names] as const));

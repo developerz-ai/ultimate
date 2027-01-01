@@ -305,6 +305,18 @@ describe('the schema dump · which partitions the calendar made', () => {
     expect(await late()).toEqual(files);
   });
 
+  // The call of 31 March is refused, for the partition by hand holds the second half of that month. The
+  // one a load makes is April's, which nothing is in the way of.
+  test('a call refused for the day the replay began is no less the dump’s', async () => {
+    const ups = [plain, made('20270315', '2027-03-15', '2027-04-01')];
+    const april = '2027-04-01T00:00:01.000Z';
+    const files = await on(april, () => replay(ups));
+    expect(kept(files)).toEqual(['events_p20270315']);
+    expect(content(files, '11_partitions/events.sql')).toContain("'month', 2,");
+    const across = await on(april, () => dump(ups, new Date('2027-03-31T23:59:59.000Z')));
+    expect(across).toEqual(files);
+  });
+
   test('the look leaves the database as it was, what is on a partition included', async () => {
     const ups = [
       guarded,

@@ -24,6 +24,7 @@ import {
   pgliteClient,
   pgliteVersion,
   raw,
+  stripSqlNoise,
 } from '@ultimat3/db';
 import { applyFrameworkSchema, FRAMEWORK_SCHEMA } from './framework-schema';
 import { readMigrations } from './migrations';
@@ -93,16 +94,20 @@ async function buildTemplate(
   }
 }
 
+const PARTITIONED = /\bpartition\s+by\s+(?:range|list|hash)\b/i;
+
 /**
  * The day, for an app with a partitioned table: its partitions are made around the day the migrations
- * RUN, so a template kept longer refuses the rows of today. UTC, as they are. The word alone is the
- * sign, wherever it stands in the SQL: a table made by hand has it, inside a `do` block and with a
- * comment before its `by` too. Where nothing is partitioned it costs one template a day.
+ * RUN, so a template kept longer refuses the rows of today. UTC, as they are. Read off the
+ * SQL, where a table made by hand stands too: as written, for a clause inside a `do` block, and past
+ * its comments. One with a comment inside the clause inside a block is not seen.
  */
 const partitionDay = (migrations: readonly Migration[]): readonly string[] =>
   migrations.some(
     ({ up, snapshot }) =>
-      /\bpartition/i.test(up) || snapshot?.tables.some((table) => table.partitioned === true),
+      PARTITIONED.test(up) ||
+      PARTITIONED.test(stripSqlNoise(up)) ||
+      snapshot?.tables.some((table) => table.partitioned === true),
   )
     ? [new Date().toISOString().slice(0, 10)]
     : [];

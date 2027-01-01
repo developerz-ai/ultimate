@@ -115,6 +115,22 @@ describe('migratedDatabase', () => {
         'visits_p' || to_char(month, 'YYYYMMDD'), month, month + interval '1 month');
     end $$;`;
 
+  // A name like that is in many an app, and its template was then built anew every day.
+  test(
+    'no other app’s template is of a day: a column with the word in its name makes none',
+    async () => {
+      await migration(
+        '20261101000000_shards',
+        'create table shards (partition_id int); create view firsts as select row_number() over (partition by partition_id) from shards;',
+      );
+      for (const day of ['2026-12-31T12:00:00.000Z', '2027-05-09T12:00:00.000Z']) {
+        await withFrozenClock(day, async () => (await migratedDatabase({ root })).close());
+      }
+      expect(templates()).toHaveLength(1);
+    },
+    PGLITE_BOOT_MS,
+  );
+
   // Cached without its day, the template made on 31 December was laid down in May by `x db reset`
   // and by every test file: a migrated database that refuses every row of the day.
   test.each([
