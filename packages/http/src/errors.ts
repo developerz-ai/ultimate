@@ -101,6 +101,13 @@ const routeArg = (pathname: string): string => {
 };
 
 /**
+ * A caller's fix for every miss, one text whatever was asked: a path that is hidden from this caller
+ * (`bearer-mount.ts`) answers as one that is not there, so no near path is named, and no list.
+ */
+const MISSED_CALLER_FIX =
+  "check the method and the path against this API's documentation: nothing here answers them for you, and a retry is answered the same";
+
+/**
  * The pathname is whatever an anonymous caller typed, and `fix:` is a COMMAND POSITION — so it
  * goes through `renderFixShellArg`, which passes an ordinary path through and substitutes a
  * placeholder for anything a shell would read. `renderFixLiteral` is the wrong tool here and
@@ -118,6 +125,7 @@ export const routeNotFound = (method: string, pathname: string): HttpError => {
       code: 'X_ROUTE_NOT_FOUND',
       cause,
       fix: 'x routes --json   # /api/* is an action or query mounted by defineApi() — call one it lists',
+      callerFix: MISSED_CALLER_FIX,
     });
   }
   return new HttpError({
@@ -126,6 +134,7 @@ export const routeNotFound = (method: string, pathname: string): HttpError => {
     // Looks before it writes: a page in a folder no scan reads answers this 404 too, and only
     // `x routes`, which has the disk, can name it. A second page would hide it for good.
     fix: `x routes --json   # it names a page left in the wrong folder, with the command that moves it; if it names none: x g route ${routeArg(pathname)}`,
+    callerFix: MISSED_CALLER_FIX,
   });
 };
 
@@ -138,6 +147,7 @@ export const methodNotAllowed = (
     code: 'X_METHOD_NOT_ALLOWED',
     cause: `${pathname} accepts ${allow.join(', ')} but the request used ${method}`,
     fix: `x routes --json   # ${pathname} has no ${method} route: add one, or call it with ${allow[0] ?? 'GET'}`,
+    callerFix: `send it with ${allow.length === 0 ? 'GET' : allow.join(' or ')}: this path answers no other method`,
   });
 
 /**

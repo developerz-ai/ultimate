@@ -248,6 +248,40 @@ describe('pg · the finished-job sweep', () => {
     expect((await remaining()).jobs).toEqual(new Set([suspended]));
   });
 
+  test('a stranded record goes by its age, wherever its run id sorts', async () => {
+    const { executor } = await embeddedPg();
+    const now = Date.now();
+    // Spelled out: `uuidV7` never mints one older than its last.
+    const ranAt = (daysAgo: number): string => {
+      const ms = (now - daysAgo * DAY_MS).toString(16).padStart(12, '0');
+      return `${ms.slice(0, 8)}-${ms.slice(8)}-7abc-8def-0123456789ab`;
+    };
+    for (const [name, runId, age] of [
+      ['minted old', ranAt(20), 20],
+      ['minted young', ranAt(3), 3],
+      // Ids of an app's own: below every minted one, above them all, and in between.
+      ['own, low', '00000000-0000-4000-8000-000000000001', 20],
+      ['own, high', 'f0000000-0000-4000-8000-000000000001', 20],
+      ['own, high and young', 'f0000000-0000-4000-8000-000000000002', 3],
+      ['own, between', ranAt(10), 20],
+    ] as const) {
+      await executor.query(
+        `insert into x_job_steps (run_id, name, status, started_at)
+         values ($1, $2, 'done', now() - $3::int * interval '1 day')`,
+        [runId, name, age],
+      );
+    }
+    const names = async () =>
+      (
+        await executor.query<{ name: string }>('select name from x_job_steps order by name', [])
+      ).map((row) => row.name);
+    await (await target()).purgeExpired(now);
+    expect(await names()).toEqual(['minted young', 'own, between', 'own, high and young']);
+    // The window moves over the one in between: as it does by itself four days later.
+    await executor.query(SQL_JOBS_RETENTION_ORPHANS, [9 * DAY_MS, 100]);
+    expect(await names()).toEqual(['minted young', 'own, high and young']);
+  });
+
   test('a window that is not a positive number is refused at construction', async () => {
     const { executor } = await embeddedPg();
     expect(() =>
