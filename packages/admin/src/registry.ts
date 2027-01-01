@@ -381,6 +381,15 @@ export interface AdminAction<Input = Readonly<Record<string, unknown>>, Output =
     readonly input: Input;
     readonly ctx: AdminActionCtx;
   }) => Promise<AdminMatchingResult>;
+  /**
+   * Where the browser goes when the action is done, and where its form's Cancel leads: an address of
+   * this admin, rooted at its `basePath` as a page's `path` is (`/orgs?org=<id>`, never
+   * `/admin/orgs`). `id` is the row's, `null` for an app-wide action; `output` is what the handler
+   * answered, absent when Cancel asks. Encode what you put in it. For an entity whose page is one
+   * of `pages:`, where the generated detail is refused. Absent: the row, or the home. A batch
+   * answers with its counts, and an address outside the admin is reported and not followed.
+   */
+  landing?(at: { readonly id: string | null; readonly output?: Output | undefined }): string;
   handle(args: { input: Input; ctx: AdminActionCtx }): Promise<Output>;
 }
 

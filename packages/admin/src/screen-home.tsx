@@ -6,6 +6,7 @@ import { t } from '@ultimat3/i18n';
 import { AdminActionForm } from './action-form';
 import { actionButtons, invokeAdminAction } from './action-gate';
 import { decodeActionInput, postedActionInput } from './action-input';
+import { landingOf } from './action-landing';
 import { ACTION_OPERATION, ACTION_PARAM, AdminActions, OPERATION_FIELD } from './actions';
 import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
@@ -13,6 +14,7 @@ import { decideAll } from './authz';
 import { posted } from './control-text';
 import { canOperate } from './crud';
 import { confirmationToken } from './permissions';
+import { type AdminRefusal, answering, attempted } from './refusal';
 import type { AdminAction } from './registry';
 import {
   type AdminRouteRequest,
@@ -45,19 +47,26 @@ async function globalWrite(
     return framed(app, request, route.titleKey, <p>{t('admin.actions.unknown')}</p>, 404);
   }
   const confirmation = posted(form, 'confirmation');
-  const result = await invokeAdminAction({
-    action,
-    input: decodeActionInput(action, form),
-    actor: request.ctx.actor,
-    authz: request.ctx.authz,
-    audit: request.ctx.audit,
-    requestId: request.ctx.requestId,
-    ...(confirmation === undefined ? {} : { confirmation }),
-  });
-  if (result.ok) return { kind: 'redirect', location: app.basePath };
-  if (result.kind === 'invalid') {
-    return globalForm(app, route, request, action, postedActionInput(action, form), result.issues);
+  const again = (issues: readonly ValidationIssue[], refusal?: AdminRefusal): AdminRouteResponse =>
+    globalForm(app, route, request, action, postedActionInput(action, form), issues, refusal);
+  const done = await attempted(() =>
+    invokeAdminAction({
+      action,
+      input: decodeActionInput(action, form),
+      actor: request.ctx.actor,
+      authz: request.ctx.authz,
+      audit: request.ctx.audit,
+      requestId: request.ctx.requestId,
+      ...(confirmation === undefined ? {} : { confirmation }),
+    }),
+  );
+  if ('refusal' in done) return answering(done.refusal, again([], done.refusal));
+  const result = done.value;
+  if (result.ok) {
+    const at = { id: null, output: result.value };
+    return { kind: 'redirect', location: landingOf(app, action, at, app.basePath) };
   }
+  if (result.kind === 'invalid') return again(result.issues);
   // A global action has no row, so its `when` is never asked: only a refusal is left.
   return refused(app, request, route.titleKey, result.decision);
 }
@@ -70,6 +79,7 @@ function globalForm(
   action: AdminAction,
   values: Readonly<Record<string, string>>,
   issues: readonly ValidationIssue[],
+  refusal?: AdminRefusal,
 ): AdminRouteResponse {
   return framed(
     app,
@@ -81,11 +91,12 @@ function globalForm(
       operation={ACTION_OPERATION}
       values={values}
       issues={issues}
+      refusal={refusal?.shown}
       confirmation={action.destructive === true ? confirmationToken('admin', '') : null}
       subject={t('admin.actions.subject.app')}
-      cancelHref={app.basePath}
+      cancelHref={landingOf(app, action, { id: null }, app.basePath)}
     />,
-    issues.length === 0 ? 200 : 422,
+    refusal?.status ?? (issues.length === 0 ? 200 : 422),
   );
 }
 

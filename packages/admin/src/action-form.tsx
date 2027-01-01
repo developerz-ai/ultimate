@@ -4,11 +4,13 @@
 // no script, so the round trip to the server IS the confirmation dialog.
 
 import type { JSX } from '@solidjs/web';
+import type { UltimateError } from '@ultimat3/core';
 import { t } from '@ultimat3/i18n';
 import {
   Button,
   Card,
   Checkbox,
+  ErrorState,
   Field,
   Input,
   Link,
@@ -39,6 +41,8 @@ export interface AdminActionFormProps {
   /** What was typed, on a refused post. Empty on the first render. */
   readonly values: Readonly<Record<string, string>>;
   readonly issues: readonly ValidationIssue[];
+  /** What the action itself refused with, in its words. */
+  readonly refusal?: UltimateError | undefined;
   /** The token a destructive action makes the operator type. `null`: not destructive. */
   readonly confirmation: string | null;
   /** One line above the fields saying what the action will run on — a row, or a count. */
@@ -103,6 +107,8 @@ function control(
           )}
         />
       );
+    case 'secret':
+      return <Input {...shared} name={name} type="password" autocomplete="off" />;
     case 'json':
       return <Textarea {...shared} class="x-admin-json" name={name} value={value ?? ''} />;
     case 'datetime':
@@ -133,6 +139,7 @@ export function AdminActionForm(props: AdminActionFormProps): JSX.Element {
           <input type="hidden" name={name} value={value} />
         ))}
         <p class={styles['note']}>{props.subject}</p>
+        {props.refusal === undefined ? null : <ErrorState error={props.refusal} />}
 
         {props.issues.length === 0 ? null : (
           <div class="x-admin-issues" role="alert" tabindex={-1}>

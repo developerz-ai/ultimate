@@ -2,7 +2,14 @@
 // schema is the action's own (`t.object({ … })`); this file reads its introspectable node — the
 // one IR OpenAPI, MCP and HTTP coercion read — and never writes a second description of it.
 
-import { coerceNode, requiredKeys, type SchemaNode, tryIntrospect } from '@ultimat3/schema';
+import { isRedactedKey } from '@ultimat3/core';
+import {
+  coerceNode,
+  holdsSensitive,
+  requiredKeys,
+  type SchemaNode,
+  tryIntrospect,
+} from '@ultimat3/schema';
 import { posted } from './control-text';
 import type { AdminAction } from './registry';
 
@@ -10,7 +17,8 @@ import type { AdminAction } from './registry';
 export const ACTION_INPUT_PREFIX = 'input.';
 
 /** The control one property of an action's input is drawn as. */
-export type ActionInputControl = 'text' | 'number' | 'checkbox' | 'select' | 'datetime' | 'json';
+export type ActionInputControl =
+  'text' | 'secret' | 'number' | 'checkbox' | 'select' | 'datetime' | 'json';
 
 export interface ActionInputField {
   readonly name: string;
@@ -23,9 +31,17 @@ export interface ActionInputField {
   readonly node: SchemaNode;
 }
 
-const controlOf = (node: SchemaNode): ActionInputControl => {
+/**
+ * Typed in and never drawn again: an input declared `.sensitive()`, at any depth of it, or one the
+ * logs redact by its name.
+ */
+const isSecretInput = (name: string, node: SchemaNode): boolean =>
+  holdsSensitive(node) || isRedactedKey(name);
+
+const controlOf = (name: string, node: SchemaNode): ActionInputControl => {
   switch (node.kind) {
     case 'string':
+      if (isSecretInput(name, node)) return 'secret';
       return node.format === 'date-time' ? 'datetime' : 'text';
     case 'number':
       return 'number';
@@ -57,7 +73,7 @@ export function actionInputFields(
     // Under `admin.input`, never under the action's own `admin.action.<name>`: a JSON catalog is
     // a tree, so the action's label (a leaf) could not also hold its fields (a branch).
     labelKey: `admin.input.${action.name}.${name}`,
-    control: controlOf(property),
+    control: controlOf(name, property),
     required: required.includes(name),
     values: (property.values ?? []).map(String),
     node: property,
@@ -107,7 +123,7 @@ export function decodeActionInput(
     if (raw === undefined || raw === '') {
       if (!field.required) continue;
       if (field.node.nullable === true) out[field.name] = null;
-      else if (field.control === 'text') out[field.name] = '';
+      else if (field.control === 'text' || field.control === 'secret') out[field.name] = '';
       continue;
     }
     if (field.control === 'checkbox') {
@@ -123,13 +139,14 @@ export function decodeActionInput(
   return out;
 }
 
-/** What a refused form shows again: the strings that were typed, by field. */
+/** What a refused form shows again: the strings that were typed, by field. Never a secret. */
 export function postedActionInput(
   action: Pick<AdminAction, 'name' | 'input'>,
   form: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const field of actionInputFields(action)) {
+    if (isSecretInput(field.name, field.node)) continue;
     const raw = posted(form, `${ACTION_INPUT_PREFIX}${field.name}`);
     if (raw !== undefined) out[field.name] = raw;
   }
