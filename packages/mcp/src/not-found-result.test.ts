@@ -315,6 +315,59 @@ describe('what the answer says', () => {
     }
   });
 
+  describe('a tool that only the caller’s own catalog holds', () => {
+    let fails = false;
+    /** The person is shown `quote`, and `wages` where they may see it; in a tenant, neither is. */
+    const serving = (holds: boolean, notFound: 'result' | 'error' = 'result') =>
+      mcpServer({
+        tools: [read('docs')],
+        notFound,
+        tenant: membership,
+        catalog: async (caller) => {
+          if (fails) throw new TypeError('the connections cannot be read');
+          const mine = [read('quote'), ...(holds ? [read('wages', ADMIN)] : [])];
+          return { tools: caller.tenant === undefined ? mine : [] };
+        },
+      });
+
+    test('is out of reach by the tenant, as one of the boot’s is', async () => {
+      const server = serving(true);
+      for (const project of ['acme/app', 'acme/ap', 'rival/app']) {
+        const answer = await ask(server, 'quote', { project });
+        expect(answer?.error).toBeUndefined();
+        expect(text(answer)).toStartWith('X_MCP_TOOL_UNKNOWN: ');
+      }
+    });
+
+    test('and one it hides, or does not hold, stays the unknown tool', async () => {
+      for (const project of ['acme/app', 'rival/app']) {
+        const hidden = await ask(serving(true), 'wages', { project });
+        expect(hidden?.error?.code).toBe(METHOD_NOT_FOUND);
+        expect(JSON.stringify(hidden)).toBe(
+          JSON.stringify(await ask(serving(false), 'wages', { project })),
+        );
+      }
+    });
+
+    test('a catalog that cannot be read says so, for every name and tenant alike', async () => {
+      fails = true;
+      try {
+        const answers = new Set<string>();
+        for (const name of ['quote', 'wages', 'nope']) {
+          const answer = await ask(serving(true), name, { project: 'rival/app' });
+          answers.add(JSON.stringify(answer));
+        }
+        expect([...answers]).toHaveLength(1);
+        expect([...answers][0]).toContain('X_MCP_CATALOG_UNRESOLVED');
+        // Where nobody asked for a result, the catalog of a person is not read for a stranger's tenant.
+        const plain = await ask(serving(true, 'error'), 'quote', { project: 'rival/app' });
+        expect(plain?.error?.code).toBe(METHOD_NOT_FOUND);
+      } finally {
+        fails = false;
+      }
+    });
+  });
+
   test('unsaid, every answer is the protocol error it was', async () => {
     const { server } = twin({ hidden: true, input: { notFound: undefined, tenant: membership } });
     for (const project of ['acme/app', 'rival/app']) {

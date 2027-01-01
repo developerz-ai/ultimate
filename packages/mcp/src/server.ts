@@ -9,7 +9,6 @@ import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
 import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './errors';
-import { callerLeft } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { McpAddress } from './meta-host';
@@ -39,7 +38,7 @@ import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
-import { catalogRefusal, listedTools, metaServed, viewOf } from './server-catalog';
+import { catalogRefusal, listedTools, metaServed, thrownOf, viewOf } from './server-catalog';
 import type { McpServerInput } from './server-input';
 import { resourcesList, resourcesRead } from './server-resources';
 import type { McpServerVoice } from './server-voice';
@@ -305,6 +304,7 @@ export class McpServer {
     // answers exactly as a hidden tool — `notFound`, the same call the dispatch below makes.
     let who = caller;
     let rawArgs: unknown = params['arguments'];
+    const { errorAudience } = this.voice;
     // A call naming none meets a door first (`tenant-discover.ts`): the tenant list, or the person.
     const tenant = this.perCall?.tenant;
     const door = tenant === undefined ? 'person' : tenantDoor(tenant, name, rawArgs);
@@ -316,7 +316,7 @@ export class McpServer {
       const step = await tenantStep(tenant, rawArgs, caller);
       if (step.kind === 'not-member') {
         return (
-          this.unreachedTool(id, name, caller, caller) ??
+          (await this.unreachedTool(id, name, caller, caller)) ??
           this.notFound(
             id,
             name,
@@ -327,19 +327,14 @@ export class McpServer {
       }
       if (step.kind === 'refused') {
         const { error, outcome } = step;
-        const { errorAudience } = this.voice;
         return thrownResponse(id, name, error, caller, errorAudience, this.audit, outcome);
       }
       who = step.caller;
       rawArgs = step.args;
     }
     const view = await this.viewFor(who);
-    if ('error' in view) {
-      // A resolver cut short by the caller's hang-up is that, and no fault of the catalog's.
-      const { error } = view;
-      const thrown = callerLeft(error.sourceError) ? error.sourceError : error;
-      return thrownResponse(id, name, thrown, who, this.voice.errorAudience, this.audit);
-    }
+    if ('error' in view)
+      return thrownResponse(id, name, thrownOf(view), who, errorAudience, this.audit);
     const meta = metaServed(view.meta, who);
     if (meta !== undefined) {
       const answered = await metaCall(
@@ -352,7 +347,7 @@ export class McpServer {
           notFound: (at, tool, who, fix) => this.notFound(at, tool, who, fix),
           unreached: (at, tool, who, nearest) => this.unreached(at, tool, who, nearest),
           refuse: (at, tool, error, who) =>
-            thrownResponse(at, tool, error, who, this.voice.errorAudience, this.audit),
+            thrownResponse(at, tool, error, who, errorAudience, this.audit),
         },
         meta,
         { id, name, rawArgs, caller: who, signal },
@@ -360,8 +355,9 @@ export class McpServer {
       if (answered !== undefined) return answered;
     }
     const resolved = view.tools.resolve(name, rawArgs ?? {}, who);
-    const unreached =
-      resolved.kind === 'not-found' ? this.unreachedTool(id, name, caller, who) : undefined;
+    // Without a tenant `view` is the person's own, and what it does not resolve it does not list.
+    const lost = resolved.kind === 'not-found' && who !== caller;
+    const unreached = lost ? await this.unreachedTool(id, name, caller, who) : undefined;
     return unreached ?? this.dispatch(id, name, resolved, who, signal, req);
   }
 
@@ -385,13 +381,18 @@ export class McpServer {
    * The same for a tool the PERSON was shown and the tenant of this call puts out of reach. A name
    * `tools/list` never showed them is an unknown tool, in any tenant: the protocol's own error.
    */
-  private unreachedTool(
+  private async unreachedTool(
     id: JsonRpcId,
     name: string,
     person: McpCaller,
     who: McpCaller,
-  ): JsonRpcResponse | undefined {
-    return this.list(person).some((tool) => tool.name === name)
+  ): Promise<JsonRpcResponse | undefined> {
+    const { notFound, errorAudience } = this.voice;
+    if (notFound !== 'result') return undefined;
+    const view = await this.viewFor(person);
+    if ('error' in view)
+      return thrownResponse(id, name, thrownOf(view), person, errorAudience, this.audit);
+    return listedTools(view, this.perCall?.tenant, person).some((tool) => tool.name === name)
       ? this.unreached(id, name, who, () => [])
       : undefined;
   }

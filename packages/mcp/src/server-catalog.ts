@@ -87,6 +87,10 @@ export interface CatalogRefused {
   readonly error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError;
 }
 
+/** What a call says of it: a resolver cut short by the caller's hang-up is that, and no catalog's fault. */
+export const thrownOf = ({ error }: CatalogRefused): unknown =>
+  hangUpOf(error.sourceError) === undefined ? error : error.sourceError;
+
 /** The boot view when there is no catalog source, else this caller's merged one, or its refusal. */
 export async function viewOf(
   perCall: PerCall | undefined,
