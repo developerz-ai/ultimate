@@ -28,6 +28,8 @@ const ENVELOPE = new Set(['resource', 'action', 'params', 'live', 'confirmed_by_
  */
 const MAX_ECHO_BYTES = 2048;
 const MAX_ECHO_DEPTH = 8;
+/** The longest the text says of one param the app asks for: a hint, and the app's own to keep short. */
+const MAX_HINT_CHARS = 200;
 
 const bytesOf = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -46,33 +48,43 @@ function cleanEcho(value: unknown, depth: number): boolean {
 }
 
 /**
- * The caller's own params, if they are fit to hand back, else `undefined` (the call then names them
- * and the caller resends its own). Fit means ALL of: plain JSON, nested no deeper than
+ * The caller's own params with what the call still `needs`, if they are fit to hand back together,
+ * else `undefined` (the call then names them and the caller resends its own). Fit means ALL of: plain JSON, nested no deeper than
  * `MAX_ECHO_DEPTH` levels, at most `MAX_ECHO_BYTES` UTF-8 bytes, and no field NAME the framework
  * redacts (`isRedactedKey`, the one answer logs and audit rows ask) at any depth.
  *
- * What this guarantees, exactly: the echo is built from the call's own params and nothing else, so
- * no server-side value can enter it, and a field the framework would redact by name never rides a
+ * What this guarantees, exactly: the echo is built from the call's own params and the words the app
+ * gave for the missing ones, so no server-side value can enter it, and a field the framework would redact by name never rides a
  * document that is logged, stored in a transcript or relayed by an HTTP door. What it does NOT
  * claim: it reads names and shapes, never free-text VALUES, so a credential the caller typed into a
  * field that is not named like one (a `note`) is echoed back to that same caller, as the preview
  * (`params: resolved.args`) already returns it. Where that is not acceptable, an app names the
  * field like a credential, or an action declares nothing it should not take as input.
  */
-function echoedParams(params: unknown): Readonly<Record<string, unknown>> | undefined {
+function echoedParams(
+  params: unknown,
+  needs: Readonly<Record<string, string>> = {},
+): Readonly<Record<string, unknown>> | undefined {
   if (params === null || typeof params !== 'object' || Array.isArray(params)) return undefined;
-  if (!cleanEcho(params, 0)) return undefined;
-  if (bytesOf(params) > MAX_ECHO_BYTES) return undefined;
+  if (!cleanEcho(params, 0) || !cleanEcho(needs, 0)) return undefined;
   // A tool that DECLARES `live` or `confirmed_by_user` keeps them in its params, and the dispatcher
   // reads a nested one before the top-level one (a nested `false` beside a top-level `true` is a
   // refusal). The echo is the call that runs, so the approval is said where it is read: left as the
   // caller sent it, a nested `false` would refuse the retry again, every time.
-  const echo: Record<string, unknown> = { ...(params as Record<string, unknown>) };
+  const echo: Record<string, unknown> = { ...(params as Record<string, unknown>), ...needs };
   for (const flag of ['live', 'confirmed_by_user']) {
     if (Object.hasOwn(echo, flag)) echo[flag] = true;
   }
   return echo;
 }
+
+const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
+
+/** A property name as source text: `change-ticket` is one only in quotes. */
+const keyText = (name: string): string => (PLAIN_NAME.test(name) ? name : JSON.stringify(name));
+
+const hintText = (words: string): string =>
+  JSON.stringify(words.length > MAX_HINT_CHARS ? `${words.slice(0, MAX_HINT_CHARS)}…` : words);
 
 /**
  * The call's OTHER top-level arguments: the tenant, and the envelope fields an app's dispatcher
@@ -90,7 +102,7 @@ function envelopeArguments(sent: Readonly<Record<string, unknown>>): readonly Ar
 
 const said = (name: string, value: unknown): Argument => ({
   name,
-  text: `${name}: ${JSON.stringify(value)}`,
+  text: `${keyText(name)}: ${JSON.stringify(value)}`,
   echo: { value },
 });
 
@@ -105,9 +117,9 @@ const paramsText = (input: {
 }): string => {
   const changed = [
     ...(input.nestedApproval === true ? ['confirmed_by_user: true'] : []),
-    ...(input.leaves ?? []).map((name) => `${name}: undefined`),
+    ...(input.leaves ?? []).map((name) => `${keyText(name)}: undefined`),
     ...Object.entries(input.needs ?? {}).map(
-      ([name, words]) => `${name}: ${JSON.stringify(words)}`,
+      ([name, words]) => `${keyText(name)}: ${hintText(words)}`,
     ),
   ];
   return changed.length === 0 ? 'params' : `params: { ...params, ${changed.join(', ')} }`;
@@ -136,7 +148,7 @@ export function retryCall(input: {
 }): RetryCall {
   const envelope = envelopeArguments(input.sent);
   const echoed = argsOf(envelope);
-  let params = echoedParams(input.params);
+  let params = echoedParams(input.params, input.needs);
   // The budget is the params' own bytes plus the envelope fields' own bytes: no structure of its
   // own, so with no envelope field the cap is on the params alone, as it always was.
   const spent = Object.keys(echoed).length === 0 ? 0 : bytesOf(echoed);
@@ -149,7 +161,7 @@ export function retryCall(input: {
       name: 'params',
       // Always by name: the caller holds them, and a line an agent reads is no place for 2 KB.
       text: paramsText(input),
-      ...(params === undefined ? {} : { echo: { value: { ...params, ...input.needs } } }),
+      ...(params === undefined ? {} : { echo: { value: params } }),
     },
     ...(input.flags ?? []).map((flag) => said(flag, true)),
   ];

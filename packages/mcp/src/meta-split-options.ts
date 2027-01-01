@@ -87,8 +87,15 @@ export interface McpSplitOptions {
    * What the commit of this call needs in its `params` and the caller did not send: param name → the
    * words to put there, a `"<why, in one sentence>"`. Asked where `delete_resource` tells the caller
    * how to commit, and said in both of those answers: `commit_with.params` of the framework's preview
-   * and `retry_with.params` of the confirmation prompt, each the whole params, so the call as given
-   * is the one that runs. Without it a commit your tool refuses for a missing reason is the one the
+   * and `retry_with.params` of the confirmation prompt, each the caller's params and these together,
+   * so the call as given is the one that runs.
+   *
+   * `retry_with` has no `params` where those two together are over 2,048 bytes, nested past 8 levels
+   * or hold a name the framework redacts (`api_token`): sent as it is, that object is not the whole
+   * call. Its `fix` then says `params: { ...params, _reason: "…" }`: the caller's own params, and
+   * these added. There a hint is cut at 200 characters, so keep it to one sentence.
+   *
+   * Without the hook a commit your tool refuses for a missing reason is the one the
    * framework told the agent to send. `undefined` or `{}`: both answers are what they were.
    *
    * It names a param and grants nothing: `live` and `confirmed_by_user` are left out, and the tool

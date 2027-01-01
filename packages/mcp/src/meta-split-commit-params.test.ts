@@ -26,7 +26,7 @@ const agent: McpCaller = { actor: agentActor({ id: 'a1', orgId: 'o1' }), scopes:
 let ran: unknown[] = [];
 let asked: McpSplitCall[] = [];
 
-const tool = (name: string, live = false): AnyMcpTool => ({
+const tool = (name: string, flag?: 'live' | 'confirmed_by_user'): AnyMcpTool => ({
   name,
   description: name,
   effect: 'delete',
@@ -36,7 +36,7 @@ const tool = (name: string, live = false): AnyMcpTool => ({
       issue: { type: 'number' },
       note: { type: 'string', default: 'none' },
       _reason: { type: 'string' },
-      ...(live ? { live: { type: 'boolean' } } : {}),
+      ...(flag === undefined ? {} : { [flag]: { type: 'boolean' } }),
     },
     required: ['issue'],
     additionalProperties: false,
@@ -48,7 +48,7 @@ const tool = (name: string, live = false): AnyMcpTool => ({
     return jsonResult({ ok: true });
   },
 });
-const TOOLS = [tool('remove'), tool('own', true), tool('other')];
+const TOOLS = [tool('remove'), tool('own', 'live'), tool('asks', 'confirmed_by_user')];
 
 const server = (split?: McpSplitOptions, extra: Partial<McpServerInput> = {}) =>
   mcpServer({
@@ -137,6 +137,63 @@ describe('split.commitParams', () => {
     const prompt = await send(server(why), { ...CALL, params: { issue: 4, note }, live: true });
     expect(Object.keys(retryOf(prompt))).not.toContain('params');
     expect(text(prompt)).toContain(`params: { ...params, _reason: ${JSON.stringify(WHY)} }`);
+  });
+
+  test('a hint too long to repeat leaves the params out as well, and is cut in the text', async () => {
+    const long = `<${'why '.repeat(1300)}>`;
+    const mcp = server({ commitParams: () => ({ _reason: long }) });
+    const prompt = await send(mcp, { ...CALL, live: true });
+    expect(retryOf(prompt)).toEqual({
+      resource: 'issues',
+      action: 'remove',
+      live: true,
+      confirmed_by_user: true,
+    });
+    expect(text(prompt)).toContain('params: { ...params, _reason: "<why why');
+    expect(text(prompt).length).toBeLessThan(1000);
+  });
+
+  test('the caller’s params and the hint are one budget', async () => {
+    const mcp = server({ commitParams: () => ({ _reason: `<${'w'.repeat(1200)}>` }) });
+    const note = 'x'.repeat(1200);
+    const prompt = await send(mcp, { ...CALL, params: { issue: 4, note }, live: true });
+    expect(Object.keys(retryOf(prompt))).not.toContain('params');
+  });
+
+  test('a param the framework redacts by name is named and not repeated, the app’s hint too', async () => {
+    const mcp = server({ commitParams: () => ({ api_token: '<the token>' }) });
+    const prompt = await send(mcp, { ...CALL, live: true });
+    expect(Object.keys(retryOf(prompt))).not.toContain('params');
+    expect(text(prompt)).toContain('params: { ...params, api_token: "<the token>" }');
+  });
+
+  test('a name that is no plain word is quoted, so the call as text is one', async () => {
+    const mcp = server({ commitParams: () => ({ 'change-ticket': '<its number>' }) });
+    const prompt = text(await send(mcp, { ...CALL, live: true }));
+    const call = prompt.slice(
+      prompt.indexOf('delete_resource({'),
+      prompt.indexOf(' with the same'),
+    );
+    expect(call).toContain('"change-ticket": "<its number>"');
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(call)).not.toThrow();
+  });
+
+  test('a nested approval of `false` does not outlive the preview: what it gives to send commits', async () => {
+    const params = { issue: 4, confirmed_by_user: false };
+    for (const [action, split] of [
+      ['asks', why],
+      // Nothing to add, and the call as it was sent still holds the `false` that is read first.
+      ['asks', undefined],
+      ['remove', undefined],
+    ] as const) {
+      ran = [];
+      const mcp = server(split);
+      const call = { ...CALL, action, params: { ...params, ...(split ? {} : { _reason: WHY }) } };
+      const preview = JSON.parse(text(await send(mcp, call)));
+      expect(ran).toEqual([]);
+      expect(text(await send(mcp, { ...call, ...preview.commit_with }))).toBe('{"ok":true}');
+      expect(ran).toHaveLength(1);
+    }
   });
 
   test('an action that previews by itself still gets it in the prompt', async () => {

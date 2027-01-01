@@ -179,18 +179,22 @@ export async function splitCall(
       caller,
     );
   }
+  // A nested approval is read before the top-level one, so a `false` the caller sent there would
+  // refuse the very call this tells it to send: then, and where the app adds a param, the params are
+  // said too, whole, so that `commit_with` can be laid over the call as it is given.
+  const nested = [LIVE, CONFIRMED].some((flag) => Object.hasOwn(params, flag));
+  const approval = Object.hasOwn(resolved.args, CONFIRMED) ? { [CONFIRMED]: true } : {};
+  const committed =
+    nested || Object.keys(needs).length > 0
+      ? { params: { ...resolved.args, ...needs, ...approval } }
+      : {};
   const preview = previewResult({
     preview: true,
     ran: false,
     resource,
     action,
     params: resolved.args,
-    commit_with: {
-      live: true,
-      [CONFIRMED]: true,
-      // Whole, so that it can be laid over the call as it is given.
-      ...(Object.keys(needs).length === 0 ? {} : { params: { ...resolved.args, ...needs } }),
-    },
+    commit_with: { live: true, [CONFIRMED]: true, ...committed },
   });
   host.audit.toolCall({
     tool: action,
