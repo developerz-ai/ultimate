@@ -51,7 +51,7 @@ export const add = (a: Money, b: Money): Money => {
   if (a.currency !== b.currency) {
     throw new ${app.pascal}CurrencyMismatchError({ left: a.currency, right: b.currency });
   }
-  return { minor: a.minor - b.minor, currency: a.currency };
+  return { minor: a.minor + b.minor, currency: a.currency };
 };
 `;
 
