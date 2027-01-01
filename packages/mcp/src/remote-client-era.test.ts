@@ -3,6 +3,7 @@
 // era. A legacy server that answers the same code still gets the legacy handshake.
 
 import { describe, expect, test } from 'bun:test';
+import { versionRefusal } from './legacy-peer-fixture';
 import { mcpClient } from './remote-client';
 import { MCP_MODERN_VERSIONS } from './wire';
 
@@ -99,9 +100,12 @@ describe('a fresh client whose first call names a tool the server lacks', () => 
             { headers: { 'mcp-session-id': 'sess-1' } },
           );
         }
-        if (body.id === undefined) return new Response(null, { status: 202 });
+        if (body.id === undefined)
+          return versionRefusal(init) ?? new Response(null, { status: 202 });
         if (new Headers(init.headers).get('mcp-session-id') === null)
           return error(body.id, -32602, status);
+        const refused = versionRefusal(init);
+        if (refused !== undefined) return refused;
         return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [] } });
       });
       expect(await client.callTool('search', {})).toMatchObject({ isError: false });

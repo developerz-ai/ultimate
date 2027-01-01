@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
+import { versionRefusal } from './legacy-peer-fixture';
 import { mcpClient } from './remote-client';
 import { writeToolsLock } from './remote-lock';
 import { mcpTools } from './remote-tools';
@@ -151,6 +152,8 @@ describe('the legacy GET stream', () => {
     const gets: (string | null)[] = [];
     const fetch = async (_url: string, init: RequestInit) => {
       if (init.method === 'GET') {
+        const refused = versionRefusal(init);
+        if (refused !== undefined) return refused;
         gets.push(new Headers(init.headers).get('mcp-session-id'));
         return stream(init.signal ?? new AbortController().signal);
       }
@@ -161,7 +164,7 @@ describe('the legacy GET stream', () => {
           { headers: { 'mcp-session-id': 'sess-1' } },
         );
       }
-      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.id === undefined) return versionRefusal(init) ?? new Response(null, { status: 202 });
       if (new Headers(init.headers).get('mcp-session-id') === null) {
         return Response.json({
           jsonrpc: '2.0',
@@ -169,7 +172,7 @@ describe('the legacy GET stream', () => {
           error: { code: -32022, message: 'unsupported version' },
         });
       }
-      return rpcResult(body.id, { tools: [] });
+      return versionRefusal(init) ?? rpcResult(body.id, { tools: [] });
     };
     return { fetch, gets };
   };
@@ -288,14 +291,15 @@ describe('the call itself', () => {
         method: string;
         params?: unknown;
       };
-      if (body.method === 'notifications/cancelled') notices.push(body.params);
+      const refused = versionRefusal(init);
+      if (body.method === 'notifications/cancelled' && !refused) notices.push(body.params);
       if (body.method === 'initialize') {
         return Response.json(
           { jsonrpc: '2.0', id: body.id, result: { protocolVersion: '2025-06-18' } },
           { headers: { 'mcp-session-id': 'sess-1' } },
         );
       }
-      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.id === undefined) return versionRefusal(init) ?? new Response(null, { status: 202 });
       if (new Headers(init.headers).get('mcp-session-id') === null) {
         return Response.json({
           jsonrpc: '2.0',
@@ -303,6 +307,7 @@ describe('the call itself', () => {
           error: { code: -32022, message: 'v' },
         });
       }
+      if (refused !== undefined) return refused;
       if (body.method === 'tools/list') return rpcResult(body.id, { tools: [] });
       controller.abort();
       return Promise.reject(controller.signal.reason);
@@ -326,7 +331,8 @@ describe('era negotiation and request ids', () => {
         method: string;
         params?: unknown;
       };
-      if (body.method === 'notifications/cancelled') seen.notices.push(body.params);
+      const refused = versionRefusal(init);
+      if (body.method === 'notifications/cancelled' && !refused) seen.notices.push(body.params);
       if (body.method === 'initialize') {
         seen.initialize += 1;
         return Response.json(
@@ -334,7 +340,7 @@ describe('era negotiation and request ids', () => {
           { headers: { 'mcp-session-id': 'sess-1' } },
         );
       }
-      if (body.id === undefined) return new Response(null, { status: 202 });
+      if (body.id === undefined) return versionRefusal(init) ?? new Response(null, { status: 202 });
       if (new Headers(init.headers).get('mcp-session-id') === null) {
         return Response.json({
           jsonrpc: '2.0',
@@ -342,6 +348,7 @@ describe('era negotiation and request ids', () => {
           error: { code: -32022, message: 'v' },
         });
       }
+      if (refused !== undefined) return refused;
       return onCall?.(body.id, body.method) ?? rpcResult(body.id, { tools: [], content: [] });
     };
     return { fetch, seen };
