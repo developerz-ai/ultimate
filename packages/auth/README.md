@@ -947,9 +947,11 @@ one caller), registrations and metadata fetches alike. The client it writes has 
 window that no grant, code or device code names; a `c_` client is never purged. A metadata-document client carries
 `host`, its `client_id`'s host — the one thing on the consent page its author does not choose:
 show it beside `name`. It is public when `none` is in its document's
-`token_endpoint_auth_methods_supported`, whichever method it prefers; one that offers only others is
-`invalid_client`, naming them. A `client_assertion`, which nothing here verifies, is refused on every
-route. Full table and the rule each test holds:
+`token_endpoint_auth_methods_supported`, whichever method of that list it prefers; one that offers
+only others, or prefers a `client_secret_*` even beside `none`, is `invalid_client`, naming them, and
+one that prefers a method its list lacks is an unknown client. A `client_assertion`, which nothing
+here verifies, is `invalid_client` in a well-formed form to `/oauth/token`, `/oauth/revoke`,
+`/oauth/introspect` and `/oauth/device`. Full table and the rule each test holds:
 [wiki Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#authorization-server).
 
 | File | Job |
