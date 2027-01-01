@@ -1594,11 +1594,31 @@ export const next = page.hasMore ? await listOrgApiKeys(auth, orgId, { after: pa
 | `listOrgApiKeys(auth, orgId, { after?, limit? })` | |
 |---|---|
 | answers | core's `Page`: newest first; `limit` defaults to 50, never more than `MAX_API_KEY_PAGE` (200) |
-| a row | `describeApiKey`'s fields, `userId`, and `status`: `active`, `revoked` or `expired`. Ended keys are marked, never left out. No hash: the statement does not select it |
+| a row | `describeApiKey`'s fields, `userId`, and `status`: `active`, `revoked` or `expired`. Ended keys are marked, not left out, until you delete them. No hash: the statement does not select it |
 | `status: 'active'` | is about the key. A key whose owner is disabled is still refused at `verifyApiKey` |
 | authorization | none: it lists the org it is given, as `listOrgUsers` does. Your policy runs first |
 | a cursor from another org | `X_CURSOR_INVALID` |
 | an adapter of your own | implements `listApiKeysByOrg(orgId, { after, limit })`, optional on the seam: without it the call is `X_NOT_IMPLEMENTED`, everything else works. `authAdapterConformance` holds it |
+
+Nothing deletes an ended key by itself. `deleteEndedApiKeys(auth, { before, limit? })` (`As of 2027-01`)
+takes the keys revoked or expired before an instant, at most `limit` a call (1,000, never more than
+10,000), and answers how many went. An instant ahead of `auth.clock` counts as now, so no key in use
+goes. Run it from a `cronJob`:
+
+```ts
+import { type Auth, deleteEndedApiKeys } from '@ultimat3/auth';
+
+declare const auth: Auth;
+const QUARTER_MS = 90 * 24 * 3_600_000;
+
+export async function purgeEndedKeys(now: Date): Promise<void> {
+  const before = new Date(now.getTime() - QUARTER_MS);
+  while ((await deleteEndedApiKeys(auth, { before, limit: 1_000 })) === 1_000);
+}
+```
+
+A deleted key is refused as a revoked one is, and is gone from `listOrgApiKeys`. An adapter of your own
+implements `deleteEndedApiKeys(before, limit)`; without it the call is `X_NOT_IMPLEMENTED`.
 
 Quotas, projects and delegation are your app's: keep them in a table keyed on the key's `id`. **Moving
 off your own key table:** a side table that only named keys becomes one `update`; a table that held the

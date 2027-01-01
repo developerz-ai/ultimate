@@ -1,5 +1,7 @@
-// Single responsibility: an org's API keys as its admin reads them — newest first, a page at a time,
-// revoked and expired ones marked rather than missing, and never a hash.
+// Single responsibility: API keys after their issue. An org's as its admin reads them — newest first,
+// a page at a time, revoked and expired ones marked rather than missing, and never a hash — and the
+// ended ones leaving the store, a batch at a time, when the app says: how long a marked key is worth
+// keeping is the app's answer, so nothing here runs by itself.
 
 import {
   CursorInvalidError,
@@ -124,3 +126,60 @@ export function pageOrgApiKeys(
         }),
   );
 }
+
+export const DEFAULT_ENDED_API_KEY_BATCH = 1_000;
+/** The most one call deletes, whatever `limit` asked. */
+export const MAX_ENDED_API_KEY_BATCH = 10_000;
+
+export interface DeleteEndedApiKeysOptions {
+  /** Keys that were revoked or expired before this instant go. Never one that still works. */
+  readonly before: Date;
+  /** Default `DEFAULT_ENDED_API_KEY_BATCH`, never more than `MAX_ENDED_API_KEY_BATCH`. */
+  readonly limit?: number | undefined;
+}
+
+/** An adapter written before `deleteEndedApiKeys`: the member is optional, so it is asked per call. */
+const purgeUnsupported = (adapter: string): NotImplementedError =>
+  new NotImplementedError({
+    cause: `the auth adapter ${renderCauseValue(adapter)} has no deleteEndedApiKeys method, so its ended api keys cannot be deleted`,
+    fix: 'defineAuth({ adapter: postgresAuthAdapter() })   // or memoryAuthAdapter(); an adapter of your own implements deleteEndedApiKeys(before, limit), held by authAdapterConformance',
+    meta: { adapter },
+  });
+
+/**
+ * One batch: answers how many keys went, and `limit` of them means there may be more. A deleted key
+ * is refused in the words a revoked one is, `X_API_KEY_INVALID`.
+ */
+export async function deleteEndedApiKeys(
+  auth: Auth,
+  options: DeleteEndedApiKeysOptions,
+): Promise<number> {
+  const remove = auth.adapter.deleteEndedApiKeys;
+  if (remove === undefined) throw purgeUnsupported(auth.adapter.name);
+  const before = assertFiniteAuthCount(
+    'deleteEndedApiKeys.before',
+    options.before.getTime(),
+    'no key ended before an instant that is none',
+    0,
+  );
+  const limit = assertFiniteAuthCount(
+    'deleteEndedApiKeys.limit',
+    options.limit ?? DEFAULT_ENDED_API_KEY_BATCH,
+    'a batch of that size deletes nothing',
+    1,
+  );
+  // An `expires_at` still ahead is a key in use: "before" an instant to come is before now.
+  const ended = new Date(Math.min(before, auth.clock.now().getTime()));
+  return remove.call(auth.adapter, ended, Math.min(limit, MAX_ENDED_API_KEY_BATCH));
+}
+
+/** The in-memory twin of the Postgres adapter's `where`: the ids one batch takes. */
+export const endedApiKeyIds = (
+  keys: Iterable<AuthApiKeyRecord>,
+  before: Date,
+  limit: number,
+): readonly string[] =>
+  [...keys]
+    .filter((key) => [key.revokedAt, key.expiresAt].some((at) => at !== null && at < before))
+    .slice(0, limit)
+    .map((key) => key.id);
