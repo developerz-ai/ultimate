@@ -65,20 +65,33 @@ function policyFor(request: OutboundRequest, site: OutboundSite): RetryPolicy {
   return { ...policy, timeBudgetMs: Math.min(budget, request.deadlineMs) };
 }
 
-function prepare(request: OutboundRequest, deps: OutboundDeps): AttemptCall {
+/** A capability can be echoed even without a URL, so keep no transport-supplied text. */
+async function withoutTransportDetail<T>(work: () => T | Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch {
+    // Leave it uncoded so the attempt still recognizes its abort or timeout before classifying it.
+    return Promise.reject('transport detail withheld');
+  }
+}
+
+function prepare(request: OutboundRequest, deps: OutboundDeps, originOnly: boolean): AttemptCall {
   const url = new URL(request.url);
   const method = request.method ?? 'GET';
   const site: OutboundSite = {
     vendor: request.vendor,
     method,
     origin: url.origin,
-    path: redactedPath(url.pathname),
+    path: originOnly ? '' : redactedPath(url.pathname),
   };
   const deadlineMs = finiteCount('outbound()', 'deadlineMs', request.deadlineMs, 1);
   const now = deps.now ?? ((): number => systemClock.monotonic());
   const send = deps.fetch ?? platformFetch;
+  // Unsaid is the app-wide proxy; a resolver answering `undefined` is direct.
+  const proxy = request.proxy === undefined ? ambientOutboundProxy() : request.proxy;
   return {
     site,
+    originOnly,
     url,
     method,
     headers: { ...request.headers },
@@ -86,18 +99,19 @@ function prepare(request: OutboundRequest, deps: OutboundDeps): AttemptCall {
     dial: request.dial,
     redirect: request.redirect ?? 'error',
     local: isLocal({ env: deps.env, fallback: 'production' }),
-    fetch: send,
+    fetch: originOnly ? (target, init) => withoutTransportDetail(() => send(target, init)) : send,
     resolve: deps.resolve,
-    // Unsaid is the app-wide proxy (`outbound.proxy`, installed by the boot); a resolver
-    // answering `undefined` is direct.
-    proxy: request.proxy === undefined ? ambientOutboundProxy() : request.proxy,
+    proxy:
+      originOnly && typeof proxy === 'function'
+        ? (target: URL) => withoutTransportDetail(() => proxy(target))
+        : proxy,
     endsAt: now() + deadlineMs,
     deadlineMs,
     idleMs: finiteCount('outbound()', 'idleMs', request.idleMs ?? OUTBOUND_IDLE_MS, 1),
     maxBytes: finiteCount('outbound()', 'maxBytes', request.maxBytes ?? OUTBOUND_MAX_BYTES),
     read: request.read ?? 'bytes',
-    refusal: request.refusal,
-    refusalHeaders: refusalHeaderNames(request.refusal?.headers, site),
+    refusal: originOnly ? { detail: false } : request.refusal,
+    refusalHeaders: originOnly ? undefined : refusalHeaderNames(request.refusal?.headers, site),
     signal: request.signal,
     now,
     timer: deps.timer ?? platformDeadlineTimer,
@@ -168,11 +182,29 @@ export async function outbound(
   request: OutboundRequest & { readonly read?: 'bytes' | undefined },
   deps?: OutboundDeps,
 ): Promise<OutboundAnswer>;
-export async function outbound(
+export function outbound(
   request: OutboundRequest,
   deps: OutboundDeps = {},
 ): Promise<OutboundAnswer | OutboundStreamAnswer> {
-  const call = prepare(request, deps);
+  return execute(request, deps, false);
+}
+
+function execute(
+  request: OutboundRequest & { readonly read: 'bytes' },
+  deps: OutboundDeps,
+  originOnly: boolean,
+): Promise<OutboundAnswer>;
+function execute(
+  request: OutboundRequest,
+  deps: OutboundDeps,
+  originOnly: boolean,
+): Promise<OutboundAnswer | OutboundStreamAnswer>;
+async function execute(
+  request: OutboundRequest,
+  deps: OutboundDeps,
+  originOnly: boolean,
+): Promise<OutboundAnswer | OutboundStreamAnswer> {
+  const call = prepare(request, deps, originOnly);
   const policy = policyFor(request, call.site);
   // Per breaker key: retries at most a fifth of calls, so a partial outage the breaker does not
   // trip on is not multiplied by the attempt count. A refused retry answers the last attempt's code.
@@ -202,10 +234,13 @@ export async function outbound(
  * whatever its status. Every property above still holds — deadline, signal, retry, caps, redaction
  * (a refusal's body is its redacted 200-character `meta.detail`) — and a call that got no answer
  * still throws its code. For a driver mapping statuses onto codes it already shipped.
+ * Use `origin-only` for a capability URL: keep the origin, not the path, and omit refusal body
+ * excerpts and transport exception text without changing the URL that is dialled.
  */
 export async function outboundResponse(
   request: OutboundRequest & { readonly read?: 'bytes' | undefined },
   deps: OutboundDeps = {},
+  diagnosticSite?: 'origin-only',
 ): Promise<Response> {
   // The last answer's HEADERS, kept for the refusal rebuilt below: a vendor names its error type
   // in one (SES's `x-amzn-ErrorType`), and a cause never carries a header.
@@ -217,7 +252,11 @@ export async function outboundResponse(
     return response;
   };
   try {
-    const answer = await outbound(request, { ...deps, fetch: recording });
+    const answer = await execute(
+      { ...request, read: 'bytes' },
+      { ...deps, fetch: recording },
+      diagnosticSite === 'origin-only',
+    );
     return new Response(answer.bytes.slice(), { status: answer.status, headers: answer.headers });
   } catch (error) {
     const refused = refusalResponse(error, lastHeaders);

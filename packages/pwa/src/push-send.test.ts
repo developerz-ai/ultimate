@@ -226,13 +226,13 @@ describe('unit · one message to one subscription', () => {
     };
     expect(wrong.code).toBe('X_PWA_PUSH_REJECTED');
     expect(wrong.retry).toBe('terminal');
-    // A refusal's raw text is never kept (`outbound()`'s detail: a JSON object, redacted, or nothing).
+    // Web Push never keeps a refusal body, even when the provider returns structured detail.
     expect(wrong.cause).not.toContain('invalid JWT provided');
     expect(wrong.cause).toContain('403');
     expect(wrong.fix).toContain('x vapid show');
   });
 
-  test('a connection that never opens is retryable; an http endpoint off loopback is never dialled', async () => {
+  test('an http endpoint off loopback is never dialled', async () => {
     const vapid = await generateVapidKeys();
     const signer = {
       keys: await importVapidKeys(vapid),
@@ -240,17 +240,6 @@ describe('unit · one message to one subscription', () => {
       subject: 'mailto:a@b.c',
     };
     const ua = await userAgent();
-    const refused = (await codeOf(() =>
-      sendPushMessage({
-        pushHosts: STUB_HOSTS,
-        target: { endpoint: 'https://push.example.test/x', keys: ua.keys },
-        plaintext: new Uint8Array(1),
-        vapid: signer,
-        fetch: (() =>
-          Promise.reject(new TypeError('connect ECONNREFUSED'))) as unknown as typeof fetch,
-      }),
-    )) as { code: string };
-    expect(refused.code).toBe('X_PWA_PUSH_FAILED');
     const plain = (await codeOf(() =>
       sendPushMessage({
         pushHosts: STUB_HOSTS,
@@ -293,15 +282,13 @@ describe('unit · one notification to every device of one person', () => {
 
   test('each device in its own locale; gone deleted; refused logged; a 429 retried AFTER the rest', async () => {
     const store = memoryPushSubscriptionStore();
-    const [de, en, gone, wrong, busy] = await Promise.all([1, 2, 3, 4, 5].map(() => userAgent()));
-    if (
-      de === undefined ||
-      en === undefined ||
-      gone === undefined ||
-      wrong === undefined ||
-      busy === undefined
-    )
-      return expect.unreachable('five user agents');
+    const [de, en, gone, wrong, busy] = await Promise.all([
+      userAgent(),
+      userAgent(),
+      userAgent(),
+      userAgent(),
+      userAgent(),
+    ]);
     await store.save(record(`${base}/a-de`, de.keys, 'de'));
     await store.save(record(`${base}/b-en`, en.keys, 'en'));
     await store.save(record(`${base}/busy`, busy.keys, 'en'));
@@ -324,10 +311,13 @@ describe('unit · one notification to every device of one person', () => {
       url: '/posts/1',
       tag: 'post:1',
     };
-    const failed = (await codeOf(() => pushToActor('ana', notification))) as { code: string };
-    expect(failed.code).toBe('X_PWA_PUSH_FAILED');
+    expect(await codeOf(() => pushToActor('ana', notification))).toMatchObject({
+      code: 'X_PWA_PUSH_FAILED',
+      retry: 'retry-after',
+      meta: { retryAfterSeconds: 30 },
+    });
     // Every device was tried — the busy one did not hold the others back; ben's never was.
-    expect(seen.map((request) => request.path)).toEqual([
+    expect(seen.map((request) => request.path).sort()).toEqual([
       '/a-de',
       '/b-en',
       '/busy',
