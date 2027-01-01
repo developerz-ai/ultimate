@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DbError } from './errors';
 import { introspectCatalog } from './introspect-catalog';
+import { partitionCallSql, partitionSetupSql } from './partition-function';
 import { type PgliteModule, pgliteClient } from './pglite';
 import { PGLITE_PACKAGE } from './pglite-package';
 import {
@@ -26,6 +27,8 @@ import { statementsOf } from './statement-split';
 
 // A WASM compile plus an initdb, against bun's 5s default — a hang detector, not a budget.
 const PGLITE_BOOT_MS = 60_000;
+
+const VISITS = { table: 'visits', kind: 'date', unit: 'month', ahead: 1, keepMs: null };
 
 /** One object of every kind the dump renders, named so no two sort the way they were created. */
 const SCHEMA = `
@@ -67,6 +70,9 @@ const SCHEMA = `
     using (org_id = nullif(current_setting('x.tenant', true), '')::uuid)
     with check (org_id = nullif(current_setting('x.tenant', true), '')::uuid);
   create policy posts_titled on posts as restrictive for select to public using (title <> '');
+  create table visits (day date not null) partition by range (day);
+  ${partitionSetupSql([VISITS]).join('\n')}
+  ${partitionCallSql(VISITS)}
 `;
 
 const paths = (files: readonly SchemaDumpFile[]): readonly string[] => files.map((f) => f.path);

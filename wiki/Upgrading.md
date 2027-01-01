@@ -115,6 +115,12 @@ Every package (1).
 |---|---|---|
 | 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
+### 33.6.0: not breaking, but you will see it
+
+| What | You see | Do |
+|---|---|---|
+| a committed schema dump, in an app with an entity that declares `partitionBy` (**33.6.0**) | `X_SCHEMA_DUMP_DRIFT` until the first `x db gen`, which `x upgrade` runs for you. It writes no migration for this. `04_tables/<table>.sql` loses its `<table>_p<date>` lines, `10_policies/<table>_p<date>.sql` goes, and `11_partitions/<table>.sql` comes, with the call that makes them. A partition one of your migrations names stays. After that the first of a month changes nothing | commit `packages/db/schema/`. Two branches that both regenerated it: merge, then `x db gen` |
+
 ### 33.5.0: not breaking, but you will see it
 
 `As of 2026-12-30`. A minor: nothing here stops your app booting or compiling. Two things first:

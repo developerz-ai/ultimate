@@ -1868,6 +1868,11 @@ correct database terminally.
   drops the `ONLY`. `unrendered.sql` loses `partitioned table` and `partition`; `partition or
   inheritance child` is now `inheritance child`. A `timestamptz` bound is spelled in the session
   `TimeZone`, so the bytes are the scratch engine's (PGlite: UTC). `schema-dump-partitioned.test.ts`.
+  Since 2027-01-01 not the ones `partitionBy`'s function made: they are those around the day of the
+  replay, so the committed dump was wrong on the first of each month with no change to the app.
+  `11_partitions/` holds the call, after the policies, because the function closes what it makes. It
+  closes declared ones too, which the replay left open, so the file opens those again and load
+  equals replay. `schema-dump-calendar.test.ts`.
 - **Moved out of `CLAUDE.md` for the ceiling, same day:** the schema dump's embedded boots are
   `schema-dump.test.ts`, `schema-dump-fidelity.test.ts` and `schema-dump-partitioned.test.ts`;
   `dbDrift()` is the only one because `@ultimat3/entity`'s copy was deleted.

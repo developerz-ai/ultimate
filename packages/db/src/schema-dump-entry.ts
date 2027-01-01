@@ -44,7 +44,7 @@ export type {
 } from './migration-fork';
 export { migrationFork } from './migration-fork';
 export { unexpectedObjects } from './object-drift';
-export type { SchemaDumpFile } from './schema-dump';
+export type { RenderSchemaDumpOptions, SchemaDumpFile } from './schema-dump';
 export { renderSchemaDump } from './schema-dump';
 export type { LoadSchemaDumpOptions, SchemaLoadReport } from './schema-load';
 export { loadSchemaDump } from './schema-load';

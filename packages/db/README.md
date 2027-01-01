@@ -533,7 +533,7 @@ callers run them — `x db gen`, `x db migrate`, the gate's `drift` step — and
 every role's boot graph, where these ten modules served nothing. `schema-dump-entry.test.ts` holds
 both halves: the barrel evaluates none of them, and no name has two homes.
 
-`renderSchemaDump(await introspectCatalog({ client }))` is the schema as files: one directory per
+`renderSchemaDump(await introspectCatalog({ client }), { migrations })` is the schema as files: one directory per
 object kind, numbered in the order a database is built in, one file per named object.
 
 | Directory | Holds |
@@ -547,6 +547,8 @@ object kind, numbered in the order a database is built in, one file per named ob
 | `07_views/` | views; a materialized view with its indexes |
 | `08_functions/` | per name, overloads together |
 | `09_triggers/` | per table |
+| `10_policies/` | per table, `enable`, `force`, its policies |
+| `11_partitions/` | per table `partitionBy`'s function maintains, the call that makes its partitions |
 
 - An object whose owner — its table, else itself — starts with `x_` goes to a `framework/` twin of
   the same layout. The rule is `FRAMEWORK_TABLE_PREFIX`, the one `appTables()` already holds.
@@ -556,9 +558,13 @@ object kind, numbered in the order a database is built in, one file per named ob
 - A name becomes a file name with everything outside `[A-Za-z0-9_-]` percent-encoded.
 - A file over 500 lines (`SCHEMA_DUMP_MAX_LINES`, the `filesize` ceiling) is split `<name>.1.sql`, `<name>.2.sql`;
   `loadSchemaDump()` joins the parts in numeric order.
-- A partitioned table is rendered with `partition by`, each partition `partition of … for values` in
+- A partitioned table is rendered with `partition by`, each partition a migration declares `partition of … for values` in
   its root's file, parent first (`partition-order.ts`); a partition's attached indexes, cloned keys
   and cloned triggers are not, the parent's recreate them. `As of 2026-11-06`.
+- What the clock of the replay made is left out (`schema-dump-partitions.ts`), `As of 2027-01-01`: a partition of a
+  table on the list of `ultimate_maintain_partitions`, named and bounded as that function does it, that no migration
+  names. `renderSchemaDump(catalog, { migrations })` is how it knows; without `migrations` it takes each for the
+  clock's. An app with the function of 33.3 or older alone keeps them all: that one has no list.
 - Row security is `10_policies/<table>.sql`: `enable`, `force`, then each policy with every clause
   (`catalog-policies.ts`, `schema-dump-policies.ts`). `As of 2026-11-06`.
 - What cannot be spelled — inheritance children, foreign tables, composite and range types,

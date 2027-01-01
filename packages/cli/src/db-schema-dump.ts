@@ -63,7 +63,7 @@ export async function replaySchema(
     await applyFrameworkSchema((statement) => client.execute(raw(statement)));
     await migrate({ migrations, client });
     const catalog = await introspectCatalog({ client });
-    const files = renderSchemaDump(catalog);
+    const files = renderSchemaDump(catalog, { migrations });
     if (options.reload !== true || catalog.unrendered.length > 0) {
       return { catalog, files, reload: [] };
     }
@@ -78,7 +78,7 @@ export async function replaySchema(
       if (refused === undefined) throw error;
       return { catalog, files, reload: [refused] };
     }
-    const reloaded = renderSchemaDump(await introspectCatalog({ client }));
+    const reloaded = renderSchemaDump(await introspectCatalog({ client }), { migrations });
     return { catalog, files, reload: reloadDifferences(files, reloaded) };
   });
 }

@@ -117,6 +117,41 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
   return `${literal(json).text}::jsonb`;
 }
 
+/** One entry of that list, under the names it has there. */
+interface HeldRegistration extends Omit<PartitionRegistration, 'table' | 'keepMs'> {
+  readonly keep_ms: number | null;
+}
+
+const REGISTRY = /^ {2}registered jsonb := (E?)'((?:[^']|'')*)'::jsonb -> parent;$/m;
+
+/** `registryLiteral` read back, from the function's text as the catalog holds it. Empty for any other. */
+export function registeredPartitions(definition: string): readonly PartitionRegistration[] {
+  const [, escaped, literalText] = REGISTRY.exec(definition) ?? [];
+  if (literalText === undefined) return [];
+  const json = literalText.replaceAll("''", "'");
+  const held: Readonly<Record<string, HeldRegistration>> = JSON.parse(
+    escaped === '' ? json : json.replaceAll('\\\\', '\\'),
+  );
+  return Object.entries(held).map(([table, { keep_ms: keepMs, ...rest }]) => ({
+    table,
+    ...rest,
+    keepMs,
+  }));
+}
+
+/**
+ * The call that makes the current partition and `ahead` more, by the clock of whoever runs it, and
+ * retires none. Every argument is there, and typed, so that it can only ever mean the function here.
+ */
+export const partitionCallSql = (table: Omit<PartitionRegistration, 'keepMs'>): string =>
+  `select ${NAME}(${[
+    literal(table.table).text,
+    literal(table.kind).text,
+    literal(table.unit).text,
+    String(table.ahead),
+    'null::bigint, now(), null::timestamptz',
+  ].join(', ')});`;
+
 /**
  * Creates every partition from `since`'s (the current one when `since` is null) through `ahead`
  * past `instant`'s. A partition that exists is left alone, so a double fire is a no-op, and so is one
