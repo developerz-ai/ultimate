@@ -45,8 +45,8 @@ export interface AdminActionFormProps {
   readonly refusal?: UltimateError | undefined;
   /** The token a destructive action makes the operator type. `null`: not destructive. */
   readonly confirmation: string | null;
-  /** One line above the fields saying what the action will run on — a row, or a count. */
-  readonly subject: string;
+  /** One line above the fields saying what it will run on: a row, or a count. None: it is of no row. */
+  readonly subject?: string | undefined;
   /** Posted back untouched: the selection of a batch, its filter position. */
   readonly hidden?: readonly (readonly [name: string, value: string])[];
   readonly cancelHref: string;
@@ -138,7 +138,7 @@ export function AdminActionForm(props: AdminActionFormProps): JSX.Element {
         {(props.hidden ?? []).map(([name, value]) => (
           <input type="hidden" name={name} value={value} />
         ))}
-        <p class={styles['note']}>{props.subject}</p>
+        {props.subject === undefined ? null : <p class={styles['note']}>{props.subject}</p>}
         {props.refusal === undefined ? null : <ErrorState error={props.refusal} />}
 
         {props.issues.length === 0 ? null : (

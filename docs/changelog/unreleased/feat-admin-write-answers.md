@@ -20,6 +20,7 @@
 - `@ultimat3/admin`: a 4xx that an action, or a generated create, edit or delete, throws is shown on the form it came from, in the admin's frame, with its words and what was typed; for a delete, which has no such form, with a link back to the row. It was the bare error page with a code and a request id. A program still reads the problem document, and a fault is still the error page.
 - `@ultimat3/admin`: a batch tells what each row was refused with, on the page and to an agent, where both read "action failed". A row whose handler broke is logged and reported; nothing said it.
 - `@ultimat3/admin`: a destructive batch over every matching row, whose action takes input, opens its form with nothing marked wrong, and asks for the input once. It opened with errors on boxes nobody had filled, and asked for a secret a second time.
+- `@ultimat3/admin`: the prompt in the console's search box fits it in Spanish, Portuguese and Romanian, where it was cut in the middle of a word. The form of an app-wide action no longer says that it runs once, for the whole app.
 - `@ultimat3/admin`: when the entry of a failed write cannot be written, the write's own error is still the answer. The log's error stood in its place, and with it went the code an approval needs.
 
 ### Security

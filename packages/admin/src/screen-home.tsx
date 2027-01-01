@@ -93,7 +93,6 @@ function globalForm(
       issues={issues}
       refusal={refusal?.shown}
       confirmation={action.destructive === true ? confirmationToken('admin', '') : null}
-      subject={t('admin.actions.subject.app')}
       cancelHref={landingOf(app, action, { id: null }, app.basePath)}
     />,
     refusal?.status ?? (issues.length === 0 ? 200 : 422),

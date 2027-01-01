@@ -174,8 +174,7 @@
       "unknown": "That action is not one this dashboard declares.",
       "back": "Back to the row",
       "subject": {
-        "row": "Runs on {id}.",
-        "app": "Runs once, for the whole app."
+        "row": "Runs on {id}."
       }
     },
     "ai": {

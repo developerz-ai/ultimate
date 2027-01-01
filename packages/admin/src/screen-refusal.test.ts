@@ -295,6 +295,10 @@ describe('unit · an action that refuses', () => {
     expect(statusOf(answer)).toBe(409);
     expect(html).toContain('approval code K9');
     expect(html).toContain('a, b');
+    // It is of no row, so no line above its fields says what it runs on.
+    const form = /<form(?:(?!<\/form>).)*name="input.orgs"/s.exec(html)?.[0] ?? '';
+    expect(form).not.toBe('');
+    expect(form).not.toContain('class="note_');
   });
 
   test('a batch that refuses as a whole is answered on its form, the selection kept', async () => {

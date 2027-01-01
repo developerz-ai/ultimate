@@ -174,8 +174,7 @@
       "unknown": "Este panel no declara esa acción.",
       "back": "Volver a la fila",
       "subject": {
-        "row": "Se ejecuta sobre {id}.",
-        "app": "Se ejecuta una vez, para toda la aplicación."
+        "row": "Se ejecuta sobre {id}."
       }
     },
     "ai": {
@@ -382,7 +381,7 @@
     "search": {
       "title": "Búsqueda",
       "label": "Buscar",
-      "placeholder": "Buscar en todas las entidades",
+      "placeholder": "Buscar en todo",
       "skipped": {
         "forbidden": "esta cuenta no puede buscar en esa entidad",
         "no-text-fields": "esa entidad no tiene ningún campo de texto donde buscar",

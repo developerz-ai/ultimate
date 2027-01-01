@@ -174,8 +174,7 @@
       "unknown": "Este painel não declara essa ação.",
       "back": "Voltar para a linha",
       "subject": {
-        "row": "Executa em {id}.",
-        "app": "Executa uma vez, para o app inteiro."
+        "row": "Executa em {id}."
       }
     },
     "ai": {
@@ -382,7 +381,7 @@
     "search": {
       "title": "Pesquisa",
       "label": "Pesquisar",
-      "placeholder": "Pesquisar em todas as entidades",
+      "placeholder": "Pesquisar em tudo",
       "skipped": {
         "forbidden": "esta conta não pode pesquisar nessa entidade",
         "no-text-fields": "essa entidade não tem campo de texto para pesquisar",

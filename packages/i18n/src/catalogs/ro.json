@@ -176,8 +176,7 @@
       "unknown": "Acțiunea nu este declarată de acest panou.",
       "back": "Înapoi la rând",
       "subject": {
-        "row": "Rulează pe {id}.",
-        "app": "Rulează o dată, pentru toată aplicația."
+        "row": "Rulează pe {id}."
       }
     },
     "ai": {
@@ -384,7 +383,7 @@
     "search": {
       "title": "Căutare",
       "label": "Caută",
-      "placeholder": "Caută în toate entitățile",
+      "placeholder": "Caută peste tot",
       "skipped": {
         "forbidden": "contul nu are voie să caute în această entitate",
         "no-text-fields": "entitatea nu are niciun câmp text în care să caute",
