@@ -15,18 +15,22 @@ import { startWorkerWake } from './role-wake';
 import { armRowSecurity } from './row-security-boot';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
-/** Roles and session names are server-wide: a run beside this one must not meet these. */
-const BOUND = `x_doctor_listen_${String(process.pid)}`;
+/** Roles and session names are server-wide: a run beside this one, on any machine, has others. */
+const BOUND = `x_doctor_listen_${crypto.randomUUID().slice(0, 8)}`;
+/** Nobody else on that server may log in as it meanwhile. */
+const PASSWORD = crypto.randomUUID();
+/** Straight to the server, whatever `DATABASE_POOLER` this run was started with. */
+const DIRECT = {};
 setDefaultTimeout(30_000);
 
 describe.skipIf(url === '')('live · x doctor · LISTEN sessions', () => {
   const roots: string[] = [];
   let admin: PostgresClient;
   beforeAll(async () => {
-    admin = postgresClient({ url, role: 'migrate', profile: { max: 1 } });
+    admin = postgresClient({ url, role: 'migrate', env: DIRECT, profile: { max: 1 } });
     await admin.execute(raw(`drop role if exists ${BOUND}`));
     await admin.execute(
-      raw(`create role ${BOUND} login password '${BOUND}' nosuperuser nobypassrls`),
+      raw(`create role ${BOUND} login password '${PASSWORD}' nosuperuser nobypassrls`),
     );
   });
   afterAll(async () => {
@@ -59,24 +63,36 @@ describe.skipIf(url === '')('live · x doctor · LISTEN sessions', () => {
   async function seen(role: Role, rowSecurity: boolean): Promise<number> {
     const at = new URL(url);
     at.username = BOUND;
-    at.password = BOUND;
+    at.password = PASSWORD;
     const applicationName = `${BOUND}-${role}-${String(rowSecurity)}`;
-    const client = postgresClient({ url: at.href, role, applicationName, profile: { max: 2 } });
+    const client = postgresClient({
+      url: at.href,
+      role,
+      applicationName,
+      env: DIRECT,
+      profile: { max: 2 },
+    });
+    const sessions = async (): Promise<number> =>
+      (
+        await admin.query(
+          sql`select pid from pg_stat_activity
+               where application_name = ${applicationName} and query ilike 'listen%'`,
+        )
+      ).length;
     setDbClient(client);
     const disarm = await armRowSecurity(rowSecurity);
-    const wake = role === 'worker' ? startWorkerWake(db()) : null;
+    let wake: ReturnType<typeof startWorkerWake> = null;
     try {
+      // The watch's own, before the wake: the one session below is then shared, not the wake's alone.
+      expect(await sessions()).toBe(rowSecurity ? 1 : 0);
+      if (role === 'worker') wake = startWorkerWake(db());
       // Proven once a notification has crossed it, so its channels are up. A bounded wait on the wire.
       const deadline = performance.now() + 10_000;
       while (wake !== null && !wake.live()) {
         if (performance.now() > deadline) return expect.unreachable('the wake never went live');
         await new Promise((turn) => setTimeout(turn, 0));
       }
-      const rows = await admin.query(
-        sql`select pid from pg_stat_activity
-             where application_name = ${applicationName} and query ilike 'listen%'`,
-      );
-      return rows.length;
+      return await sessions();
     } finally {
       await wake?.stop();
       await disarm();
