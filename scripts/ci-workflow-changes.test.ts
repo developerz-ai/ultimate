@@ -9,7 +9,7 @@ import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { type TempTree, tempTree } from '@ultimat3/testing';
 import { actionSteps } from './lib/ci/action-read';
 import { expr, type Job, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const ci = await readWorkflow('ci.yml');
 const job = (name: string): Job => jobOf(ci, name);
@@ -27,6 +27,7 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
     const outputs: unknown = (changes as Readonly<Record<string, unknown>>)['outputs'];
     expect(outputs).toEqual({
       heavy: expr('steps.classify.outputs.heavy'),
+      deploys: expr('steps.classify.outputs.deploys'),
       scaffold: expr('steps.classify.outputs.scaffold'),
     });
     expect(steps.find((step) => step.id === 'classify')?.uses).toBe(ACTION);
@@ -84,7 +85,9 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
       .filter(([, condition]) => condition.includes('needs.changes'));
     expect(readers.length).toBe(6);
     for (const [name, condition] of readers) {
-      expect({ [name]: condition.includes("needs.changes.outputs.heavy != 'false'") }).toEqual({
+      expect({
+        [name]: /needs\.changes\.outputs\.(?:heavy|deploys) != 'false'/.test(condition),
+      }).toEqual({
         [name]: true,
       });
       expect({ [name]: /needs\.changes\.outputs\.heavy (==|!=) 'true'/.test(condition) }).toEqual({
@@ -188,6 +191,37 @@ describe('unit · .github/actions/changes · the paths it finds', () => {
     const file = Bun.file(join(temp, 'changed.txt'));
     return (await file.exists()) ? await file.text() : undefined;
   }
+
+  /** The second step over a list of paths: what it leaves in `GITHUB_OUTPUT` for the jobs to read. */
+  async function answers(...changed: readonly string[]): Promise<Record<string, string>> {
+    const temp = join(tree.path, Bun.randomUUIDv7());
+    await Bun.write(join(temp, 'changed.txt'), `${changed.join('\n')}\n`);
+    const classify = text(asked.find((step) => step.id === 'classify')?.run);
+    const child = tree.spawn(['bash', '-e', '-o', 'pipefail', '-c', classify], {
+      cwd: repoRoot(),
+      env: {
+        PATH: Bun.env['PATH'] ?? '',
+        RUNNER_TEMP: temp,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_OUTPUT: join(temp, 'output'),
+      },
+    });
+    expect(await child.exited).toBe(0);
+    const lines = (await Bun.file(join(temp, 'output')).text()).trim().split('\n');
+    return Object.fromEntries(lines.map((line) => line.split(/=(.*)/s).slice(0, 2)));
+  }
+
+  test(
+    'a page the deploy proof executes answers deploys and not heavy; prose and code answer both alike',
+    async () => {
+      for (const page of ['wiki/Deploy-To-Render.md', 'wiki/Auth.md']) {
+        expect(await answers(page)).toMatchObject({ heavy: 'false', deploys: 'true' });
+      }
+      expect(await answers('wiki/Home.md')).toMatchObject({ heavy: 'false', deploys: 'false' });
+      expect(await answers('packages/a.ts')).toMatchObject({ heavy: 'true', deploys: 'true' });
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 
   const MOVED = 'a.md\npackages/a.ts\n';
 

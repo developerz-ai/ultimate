@@ -14,6 +14,9 @@ outputs:
   heavy:
     description: '"false" when every changed path is prose; "true" otherwise, and on any doubt.'
     value: ${{ steps.classify.outputs.heavy }}
+  deploys:
+    description: '"false" when `heavy` is and no page `compose-deploy` executes changed.'
+    value: ${{ steps.classify.outputs.deploys }}
   scaffold:
     description: The `scaffold-smoke` matrix for this diff, as JSON.
     value: ${{ steps.classify.outputs.scaffold }}
@@ -48,4 +51,5 @@ runs:
         bun --no-install run scripts/ci-changes.ts "$RUNNER_TEMP/changed.txt" --event "$GITHUB_EVENT_NAME" --json > "$RUNNER_TEMP/changes.json"
         jq -r '.summary, (.data.code[:20][] | "  " + .)' "$RUNNER_TEMP/changes.json"
         echo "heavy=$(jq -r '.data.heavy' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
+        echo "deploys=$(jq -r '.data.deploys' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"
         echo "scaffold=$(jq -c '.data.scaffold.matrix' "$RUNNER_TEMP/changes.json")" >> "$GITHUB_OUTPUT"

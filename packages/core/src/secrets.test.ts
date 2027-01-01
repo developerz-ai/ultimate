@@ -55,6 +55,23 @@ describe('unit · master keys', () => {
     expect(() => parseMasterKey(`${'a'.repeat(63)}z`, AT.key)).toThrow(/X_SECRETS_KEY_INVALID/);
   });
 
+  // A platform that mints the secret writes base64: refused, a one-click deploy has no master key
+  // until a person generates one by hand and pastes it.
+  test('the same 32 bytes in base64 are the same key', async () => {
+    const bytes = parseMasterKey(KEY, AT.key);
+    const base64 = btoa(String.fromCharCode(...bytes));
+    expect(base64.length).toBe(44);
+    expect(parseMasterKey(`${base64}\n`, AT.key)).toEqual(bytes);
+    expect(await openSecrets(await sealSecrets(VALUES, KEY, AT), base64, AT)).toEqual(VALUES);
+  });
+
+  test('base64 of any other length, unpadded, or with stray low bits is refused', () => {
+    const of = (length: number): string => btoa('k'.repeat(length));
+    for (const text of [of(31), of(33), of(48), of(32).slice(0, -1), `${of(32).slice(0, -2)}t=`]) {
+      expect(() => parseMasterKey(text, AT.key)).toThrow(/X_SECRETS_KEY_INVALID/);
+    }
+  });
+
   test('surrounding whitespace is trimmed — the key file ends in a newline', () => {
     expect(parseMasterKey(`  ${KEY}\n`, AT.key)).toEqual(parseMasterKey(KEY, AT.key));
   });

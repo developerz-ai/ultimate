@@ -47,7 +47,33 @@ const BIOME_PIN_WHY =
 const HARDCODED_SECRET_WHY =
   "the new guard runs built in, as a warning, in an existing app; only x new writes its error row into guards/shipped.json, because a stricter row written on upgrade would turn a green app red on a minor. The AGENTS.md row and the 200 B its budget grew by come with it: an app's brief and its budget are its own";
 
+const KEY_GRANTS_WHY =
+  'a key a person owns does what their roles allow. In an existing app that would widen, on an upgrade nobody read, what the keys already given out may do: who decides that is its owner. The changelog note has the edit, and wiki/MCP-And-AI.md says when it is needed';
+
+const ONLINE_WHY =
+  'the app README says how the app goes online and docker/README.md gives the release command a host can run without a shell; both files are the app’s own prose, and the wiki page they point at is read with x docs in any app';
+
+const BACKFILL_COMMENT_WHY =
+  'a comment only: the backfill service sets entrypoint and command as it did, which is right behind CMD and behind ENTRYPOINT';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...['docker/Dockerfile', 'packages/cli/src/templates/scaffold-container.ts'].map((template) => ({
+    template,
+    since: '33.6.0',
+    codemod: 'docker-command',
+  })),
+  ...[
+    'apps/web/app/auth/agent-token.ts',
+    'apps/web/app/auth/agent-token.test.ts',
+    'packages/cli/src/templates/scaffold-mcp-endpoint.ts',
+  ].map((template) => ({ template, since: '33.6.0', none: KEY_GRANTS_WHY })),
+  ...['README.md', 'docker/README.md', 'packages/cli/src/templates/scaffold-docs.ts'].map(
+    (template) => ({ template, since: '33.6.0', none: ONLINE_WHY }),
+  ),
+  ...[
+    'docker/docker-compose.prod.yml',
+    'packages/cli/src/templates/scaffold-container-compose.ts',
+  ].map((template) => ({ template, since: '33.6.0', none: BACKFILL_COMMENT_WHY })),
   ...['docker/Dockerfile', 'packages/cli/src/templates/scaffold-container.ts'].map((template) => ({
     template,
     since: '33.5.0',

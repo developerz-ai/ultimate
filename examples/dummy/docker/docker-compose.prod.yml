@@ -52,9 +52,9 @@ services:
   # file had no service for: the deploy rolled four roles and then exited X_DEPLOY_FAILED on
   # `no such service: backfill`, having already restarted web, sync, worker and scheduler.
   #
-  # The image's ENTRYPOINT is `bun apps/web/server.ts`, which reads ROLE and PORT and NOTHING ELSE
-  # — argv appended to it is discarded, so a bare `command:` here would serve HTTP as ROLE=web.
-  # Overriding the entrypoint is what makes the words below a command.
+  # Both halves, so the words below are a command whatever the image declares: behind an
+  # `ENTRYPOINT ["bun", "apps/web/server.ts"]` a bare `command:` is discarded and this service
+  # serves HTTP as ROLE=web.
   backfill:
     <<: *image
     entrypoint: ['bun', 'node_modules/@ultimat3/cli/src/bin.ts']

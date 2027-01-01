@@ -53,6 +53,7 @@ describe('unit · ci.yml · what the split may not change', () => {
   // fresh scaffold's Compose deploy boot, and does the scaffold gate green on a Mac.
   test('a fresh scaffold is deployed with Compose, and gated on macOS', () => {
     expect(runsOf(job('compose-deploy'))).toContain('bash docker/deploy-proof/compose.sh');
+    expect(runsOf(job('compose-deploy'))).toContain('bash docker/deploy-proof/render.sh');
     expect(runsOf(job('macos'))).toContain('scripts/scaffold-gate.ts');
   });
 

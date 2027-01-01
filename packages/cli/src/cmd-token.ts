@@ -3,9 +3,15 @@
 // `apiKeyResolver` accepts. The plaintext is shown once, by `create`, and never logged; `list`
 // answers `describeApiKey`'s shape, which holds no hash and no secret.
 
-import type { ApiKeySummary, ApiKeyVerifyStore, AuthApiKeyRecord } from '@ultimat3/auth';
-import { describeApiKey, issueApiKey, postgresAuthAdapter, revokeApiKey } from '@ultimat3/auth';
-import { type Clock, systemClock, tryResolveEnvironment } from '@ultimat3/core';
+import type { ApiKeySummary, ApiKeyVerifyStore, AuthApiKeyRecord, UserStore } from '@ultimat3/auth';
+import {
+  describeApiKey,
+  issueApiKey,
+  normaliseEmail,
+  postgresAuthAdapter,
+  revokeApiKey,
+} from '@ultimat3/auth';
+import { type Clock, renderCauseValue, systemClock, tryResolveEnvironment } from '@ultimat3/core';
 import { requireAppRoot } from './app-root';
 import { TOKEN_MAX_DAYS, TOKEN_SUBCOMMANDS, tokenSpec } from './cmd-token-spec';
 import type { CliCommand, CommandContext } from './command';
@@ -23,8 +29,11 @@ import type { CommandResult, JsonValue } from './output';
 import { flagList, flagString } from './parse';
 import { openAppQueue } from './runtime-boot-ports';
 
+/** The keys, and their owners by the two names `--user` takes. */
+export type TokenStore = ApiKeyVerifyStore & Pick<UserStore, 'findUserByEmail'>;
+
 export interface OpenTokenStore {
-  readonly store: ApiKeyVerifyStore;
+  readonly store: TokenStore;
   close(): Promise<void>;
 }
 
@@ -106,6 +115,31 @@ function createInput(ctx: CommandContext, clock: Clock) {
 }
 
 /**
+ * The record under its owner's id, in the owner's org where `--org` named none: a key with no org
+ * passes no tenant rule, so one issued with `--user` alone was refused by every tool over org rows.
+ * `--user` takes an address because that is what a person knows of an account; only the id is stored.
+ * An id nobody holds here is left alone: the app's own adapter may know it.
+ */
+async function underOwner(store: TokenStore, record: AuthApiKeyRecord): Promise<AuthApiKeyRecord> {
+  const named = record.userId;
+  if (named === null) return record;
+  const byAddress = named.includes('@');
+  const owner = byAddress
+    ? await store.findUserByEmail(normaliseEmail(named))
+    : await store.findUserById(named);
+  if (owner === null) {
+    if (!byAddress) return record;
+    throw new BadFlagError({
+      flag: 'user',
+      command: 'token create',
+      reason: `no account has the address ${renderCauseValue(named)}`,
+      fix: 'x token create --scopes post:read --org <org-id> --json   # a key no person owns; or create the account first, then name its address',
+    });
+  }
+  return { ...record, userId: owner.id, orgId: record.orgId ?? owner.orgId };
+}
+
+/**
  * What `verifyApiKey` will say of a key whose owner is in another org: no, from its first use. Told
  * and not refused: an app that keeps membership in a table of its own answers for itself.
  */
@@ -124,13 +158,15 @@ async function create(ctx: CommandContext, open: OpenToken, root: string, clock:
   const issued = issueApiKey(createInput(ctx, clock));
   const handle = await open(root, ctx);
   let warnings: readonly string[];
+  let record: AuthApiKeyRecord;
   try {
-    warnings = await ownerElsewhere(handle.store, issued.record);
-    await handle.store.putApiKey(issued.record);
+    record = await underOwner(handle.store, issued.record);
+    warnings = await ownerElsewhere(handle.store, record);
+    await handle.store.putApiKey(record);
   } finally {
     await handle.close();
   }
-  const key = describeApiKey(issued.record);
+  const key = describeApiKey(record);
   // The plaintext once per render: the human one prints `lines`, `--json` prints `data`. Never in
   // the summary, which both print.
   return ok('token', msg('cli.token.created', { prefix: key.prefix, count: key.scopes.length }), {
