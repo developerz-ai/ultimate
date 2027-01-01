@@ -278,6 +278,8 @@ describe('unit · an action that refuses', () => {
     ['with the name in escapes', '{"team":"blue","p\\u0061ssword":"hunter-typed"}'],
     ['deep in a list', '[{"a":[{"api_token":"hunter-typed"}]}]'],
     ['in JSON that is none yet', '{"team":"blue","note":"hunter-typed",'],
+    // Read, the last of the two is all there is. In the text both are.
+    ['under a name that is typed twice', '{"a":{"password":"hunter-typed"},"a":"blue"}'],
   ])('a credential typed %s is not drawn back', async (_how, labels) => {
     const { html } = await ask(
       `${LIST}/${id}`,

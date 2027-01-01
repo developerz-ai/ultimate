@@ -206,7 +206,7 @@ export function auditedWrite<T>(
 }
 
 /** The entity's version lock refused the write: the row moved between the admin's read and it. */
-const lostRace = (error: unknown): boolean =>
+export const lostRace = (error: unknown): boolean =>
   isUltimateError(error) && error.code === 'X_ENTITY_STALE';
 
 /**

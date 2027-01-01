@@ -265,6 +265,13 @@ describe('unit · /admin/audit shows a call that saves as it goes as one', () =>
     expect(one.html).not.toContain('…-stopped');
   });
 
+  test('an entry of no request links to none: an empty filter is the whole trail', async () => {
+    await trail.append(draft('u-nameless', { requestId: '' }));
+    const { html } = await get(paged, '/admin/audit?actor=u-nameless');
+    expect(lines(html)).toHaveLength(1);
+    expect(html).not.toMatch(/href="[^"]*\?request=/);
+  });
+
   test('a start with no end says so, and one that ended does not', async () => {
     const all = await get(paged, '/admin/audit?actor=u-caller');
     const [, cut, , begun] = lines(all.html);

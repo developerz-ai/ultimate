@@ -165,7 +165,13 @@ export function auditScreen(app: AdminApp, route: AdminRoute): AdminScreen {
                   <span>{operationLabel(entry)}</span>{' '}
                   <span class={styles['mono']}>{entry.entity}</span>{' '}
                   {href === null ? null : <a href={href}>{entry.entityId}</a>}{' '}
-                  {auditVerdict(entry, auditPageHref(here, { requestId: entry.requestId }))}
+                  {auditVerdict(
+                    entry,
+                    // No id is no filter: the link would show the whole trail.
+                    entry.requestId === ''
+                      ? undefined
+                      : auditPageHref(here, { requestId: entry.requestId }),
+                  )}
                   <AuditDiff
                     diff={entry.diff}
                     masked={resource === undefined ? new Set() : maskedFieldsOf(resource)}

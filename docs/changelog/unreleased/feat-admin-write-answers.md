@@ -26,4 +26,4 @@
 
 ### Security
 
-- `@ultimat3/admin`: a refused action form no longer writes a secret input back into the page: one that is `.sensitive()`, or named like a credential, at any depth of it or in the JSON that was typed. What was typed as JSON and is none is not written back either.
+- `@ultimat3/admin`: a refused action form no longer writes a secret input back into the page: one that is `.sensitive()`, or named like a credential, at any depth of it or in the JSON that was typed. JSON is written back as it was read, and what was typed as JSON and is none is not.

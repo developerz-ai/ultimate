@@ -54,27 +54,30 @@ const isSecretInput = (name: string, node: SchemaNode): boolean =>
   holdsSensitive(node) || isRedactedKey(name) || namesSecret(node);
 
 /**
- * Whether JSON as it was typed may hold a secret: under a name the schema never said, as in `t.record`
- * or an unknown, read as the parser reads it, escapes and all. Of text that is no JSON nobody can tell.
+ * JSON that was typed, as it may be drawn again: written from what the parser read, which is what the
+ * action was handed. Of a name typed twice the text holds both values and the parser only the last.
+ * `undefined` where a name in it is one the logs redact, which the schema never said (`t.record`, an
+ * unknown), and for text that is no JSON, of which nobody can tell.
  */
-function mayHoldSecret(raw: string): boolean {
-  let named = false;
+function redrawnJson(raw: string): string | undefined {
+  let secret = false;
+  let read: unknown;
   try {
-    JSON.parse(raw, (key, value: unknown) => {
-      named ||= isRedactedKey(key);
+    read = JSON.parse(raw, (key, value: unknown) => {
+      secret ||= isRedactedKey(key);
       return value;
     });
   } catch {
-    return true;
+    return undefined;
   }
-  return named;
+  return secret ? undefined : JSON.stringify(read, null, raw.includes('\n') ? 2 : undefined);
 }
 
 const controlOf = (node: SchemaNode, secret: boolean): ActionInputControl => {
   switch (node.kind) {
     case 'string':
       if (secret) return 'secret';
-      return node.format === 'date-time' ? 'datetime' : 'text';
+      return isInstant(node) ? 'datetime' : 'text';
     case 'number':
       return 'number';
     case 'boolean':
@@ -128,6 +131,9 @@ export const takesNone = (field: ActionInputField): boolean =>
 export const isThreeStateInput = (field: ActionInputField): boolean =>
   field.control === 'checkbox' && takesNone(field);
 
+const isInstant = (node: SchemaNode): boolean =>
+  node.kind === 'date' || (node.kind === 'string' && node.format === 'date-time');
+
 const LOCAL_MINUTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 
 const jsonOf = (raw: string): unknown => {
@@ -169,14 +175,15 @@ export function decodeActionInput(
     }
     if (field.control === 'json') out[field.name] = jsonOf(raw);
     // `datetime-local` posts `YYYY-MM-DDTHH:mm`, and the control says UTC beside the box.
-    else if (field.control === 'datetime' && LOCAL_MINUTE.test(raw)) {
+    // A secret one is a password box, and is typed the same way.
+    else if (isInstant(field.node) && LOCAL_MINUTE.test(raw)) {
       out[field.name] = coerceNode(field.node, `${raw}:00.000Z`);
     } else out[field.name] = coerceNode(field.node, raw);
   }
   return out;
 }
 
-/** What a refused form shows again: the strings that were typed, by field. Never a secret. */
+/** What a refused form shows again: what was typed, by field. Never a secret. */
 export function postedActionInput(
   action: Pick<AdminAction, 'name' | 'input'>,
   form: Readonly<Record<string, unknown>>,
@@ -185,8 +192,8 @@ export function postedActionInput(
   for (const field of actionInputFields(action)) {
     if (field.secret) continue;
     const raw = posted(form, `${ACTION_INPUT_PREFIX}${field.name}`);
-    if (raw === undefined || (field.control === 'json' && mayHoldSecret(raw))) continue;
-    out[field.name] = raw;
+    const shown = raw !== undefined && field.control === 'json' ? redrawnJson(raw) : raw;
+    if (shown !== undefined) out[field.name] = shown;
   }
   return out;
 }

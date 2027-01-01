@@ -4,6 +4,8 @@
 
 import { hasPublicCause, UltimateError } from '@ultimat3/core';
 import { toProblem } from '@ultimat3/http';
+import type { AuditLog } from './audit';
+import { watched } from './audit-seam';
 import type { AdminRouteResponse } from './screen-frame';
 
 export interface AdminRefusal {
@@ -28,14 +30,21 @@ export function refusalOf(thrown: unknown): AdminRefusal | null {
   };
 }
 
-/** Run a write: what it answered, or its refusal. Anything else it throws stays thrown. */
-export async function attempted<T>(
-  write: () => Promise<T>,
+/**
+ * Run a write under `ctx`: what it answered, or its refusal. Anything else it throws stays thrown, and
+ * so does the audit log's own error, whatever its status: it says nothing of the write, and it is what
+ * a denial throws that could not be recorded, which no form may be drawn for.
+ */
+export async function attempted<T, Ctx extends { readonly audit: AuditLog }>(
+  ctx: Ctx,
+  write: (ctx: Ctx) => Promise<T>,
 ): Promise<{ readonly value: T } | { readonly refusal: AdminRefusal }> {
+  const trail = watched(ctx.audit);
   try {
-    return { value: await write() };
+    return { value: await write({ ...ctx, audit: trail.log }) };
   } catch (error) {
-    const refusal = refusalOf(error);
+    const lost = trail.lost();
+    const refusal = lost !== undefined && lost.error === error ? null : refusalOf(error);
     if (refusal === null) throw error;
     return { refusal };
   }

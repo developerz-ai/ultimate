@@ -43,7 +43,7 @@ const action = (name: string, over: Partial<AdminAction>): AdminAction => ({
   name,
   permission: `${ENTITY}:write`,
   entity: ENTITY,
-  input: t.object({ reason: t.string, passphrase: t.string.sensitive() }),
+  input: t.object({ reason: t.string, passphrase: t.string.min(3).sensitive() }),
   batch: true,
   handle: async ({ input }) => {
     inputs.push(input);
@@ -159,6 +159,22 @@ describe('unit · the rest of a batch that took a secret', () => {
       for (const input of inputs) {
         expect(input).toMatchObject({ reason: 'abuse', passphrase: SECRET });
       }
+    },
+  );
+
+  test.each(['rows.final', 'set.final'])(
+    '%s: an input that is refused after the confirmation is corrected once, on one form',
+    async (name) => {
+      const form = await post({ _operation: 'batch', name, selection: 'all' });
+      const refused = await post(
+        filled(form, { 'input.reason': 'abuse', 'input.passphrase': 'ab' }),
+      );
+      expect(inputs).toEqual([]);
+      expect(refused).toContain('role="alert"');
+      // The secret and the confirmation together: asked for one by one, each form clears the other.
+      expect(Object.keys(formOn(refused))).toContain('confirmation');
+      await post(filled(refused, { 'input.passphrase': SECRET }));
+      expect(inputs.length).toBeGreaterThan(0);
     },
   );
 });

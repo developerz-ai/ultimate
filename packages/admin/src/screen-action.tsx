@@ -166,12 +166,12 @@ export async function rowActionWrite(
       values: postedActionInput(action, form),
       ...why,
     });
-  const done = await attempted(() =>
+  const done = await attempted(request.ctx, (ctx) =>
     invokeRowAction({
       resource,
       action,
       id,
-      ctx: request.ctx,
+      ctx,
       input: decodeActionInput(action, form),
       confirmation: posted(form, 'confirmation'),
     }),
@@ -364,11 +364,13 @@ export async function batchWrite(
   if (!run && asks && action.destructive !== true) return formOf(null, null, [], 200);
 
   const confirmation = posted(form, 'confirmation');
-  const done = await attempted(() =>
+  // Of a batch that got past it: what was typed to confirm is the token this selection asks for.
+  const confirmed = action.destructive === true ? (confirmation ?? null) : null;
+  const done = await attempted(request.ctx, (ctx) =>
     runAdminBatch({
       resource,
       action,
-      ctx: request.ctx,
+      ctx,
       selection,
       input: decodeActionInput(action, form),
       confirmation,
@@ -384,9 +386,7 @@ export async function batchWrite(
   if ('unread' in done) return unread(done.unread);
   if ('refusal' in done) {
     const { refusal } = done;
-    // It ran, so what was typed to confirm is the token this selection asks for.
-    const token = action.destructive === true ? (confirmation ?? null) : null;
-    return answering(refusal, formOf(token, null, [], refusal.status, refusal));
+    return answering(refusal, formOf(confirmed, null, [], refusal.status, refusal));
   }
   const result = done.value;
   if (result.ok) {
@@ -408,5 +408,5 @@ export async function batchWrite(
   if (result.kind === 'confirm') {
     return formOf(result.token, result.count, [], run ? 422 : 200);
   }
-  return formOf(null, null, result.issues, 422);
+  return formOf(confirmed, null, result.issues, 422);
 }

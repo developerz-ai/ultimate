@@ -27,6 +27,7 @@ import {
   canOperate,
   decideOperation,
 } from './crud';
+import { lostRace } from './crud-outcome';
 import { AdminDetail } from './detail';
 import { AdminFilterInvalidError } from './errors';
 import { AdminForm } from './form';
@@ -188,7 +189,9 @@ async function detailWrite(
   const landing = listHref(app.basePath, resource);
 
   if (posted(form, OPERATION_FIELD) === DELETE_OPERATION) {
-    const done = await attempted(() => adminDestroy(resource, request.ctx, id, confirmation));
+    const done = await attempted(request.ctx, (ctx) =>
+      adminDestroy(resource, ctx, id, confirmation),
+    );
     if ('refusal' in done) {
       const { shown, status } = done.refusal;
       const back = rowHref(app, resource, id);
@@ -382,7 +385,9 @@ export function createScreen(
       const drawn = await form(app, resource, request, 'create', values, issues, asked, refusal);
       return framed(app, request, resource.titleKey, drawn, status);
     };
-    const done = await attempted(() => adminCreate<AdminRow>(resource, request.ctx, asked.input));
+    const done = await attempted(request.ctx, (ctx) =>
+      adminCreate<AdminRow>(resource, ctx, asked.input),
+    );
     if ('refusal' in done) {
       return answering(done.refusal, await again([], done.refusal.status, done.refusal));
     }
@@ -430,14 +435,22 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
       const drawn = await form(app, resource, request, 'edit', over, issues, asked, refusal);
       return framed(app, request, resource.titleKey, drawn, status);
     };
-    const done = await attempted(() =>
-      adminUpdate<AdminRow>(resource, request.ctx, id, asked.input, {
+    const done = await attempted(request.ctx, (ctx) =>
+      adminUpdate<AdminRow>(resource, ctx, id, asked.input, {
         version,
         clear: asked.clear,
       }),
     );
     if ('refusal' in done) {
-      return answering(done.refusal, await again(row ?? {}, [], done.refusal.status, done.refusal));
+      const { thrown, status } = done.refusal;
+      // The row is drawn for who may change it, as on the way in: a rule may refuse by throwing.
+      if (!decideOperation(resource, 'update', request.ctx, id, row).allowed) throw thrown;
+      // The lock's own word, where the trail could not take the entry `stale` is answered with.
+      if (lostRace(thrown)) {
+        const now = (await findRow(resource, request.ctx.actor, id)) ?? row ?? {};
+        return again(now, [ROW_CHANGED_ISSUE], 409);
+      }
+      return answering(done.refusal, await again(row ?? {}, [], status, done.refusal));
     }
     const result = done.value;
     if (result.ok) return { kind: 'redirect', location: rowHref(app, resource, id) };

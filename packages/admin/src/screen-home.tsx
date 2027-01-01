@@ -49,14 +49,14 @@ async function globalWrite(
   const confirmation = posted(form, 'confirmation');
   const again = (issues: readonly ValidationIssue[], refusal?: AdminRefusal): AdminRouteResponse =>
     globalForm(app, route, request, action, postedActionInput(action, form), issues, refusal);
-  const done = await attempted(() =>
+  const done = await attempted(request.ctx, ({ actor, authz, audit, requestId }) =>
     invokeAdminAction({
       action,
       input: decodeActionInput(action, form),
-      actor: request.ctx.actor,
-      authz: request.ctx.authz,
-      audit: request.ctx.audit,
-      requestId: request.ctx.requestId,
+      actor,
+      authz,
+      audit,
+      requestId,
       ...(confirmation === undefined ? {} : { confirmation }),
     }),
   );
