@@ -52,6 +52,11 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
     await admin.close();
   });
 
+  // The NOT VALID cases leave old_tags referencing posts even after rollback.
+  beforeEach(async () => {
+    await client.execute(raw('drop table if exists tags, old_tags, posts, x_migrations'));
+  });
+
   for (const [name, next] of [
     ['another name', { ...OLD, name: 'posts_a_wide_key', include: ['z'] }],
     ['its own name', { ...OLD, include: ['z'] }],
