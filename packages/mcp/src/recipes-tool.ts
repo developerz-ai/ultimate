@@ -2,6 +2,7 @@
  * `docs` — recipes for clients that ignore resources: `{}` lists (JSON, or a text map grouped by
  * section), `{ name }` / `{ uri }` reads one, or with an `#anchor` one heading of it; `{ q }` inlines
  * the best match, an error code's heading or the matching parts of a long doc, or names the nearest.
+ *
  * Gated per recipe by the tools it names, so hidden and unknown are one miss (an error, or with
  * `miss: 'closest'` the nearest URIs); a caller's own recipes are marked `source: 'caller'`.
  */

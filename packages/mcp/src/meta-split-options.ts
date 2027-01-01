@@ -1,8 +1,7 @@
 // `split:` — what an app adds to the `'meta-split'` dispatchers: string fields of its own on their
-// envelopes (a `reason`, a change ticket), a `stricter` hook that sends one call to
-// `delete_resource` by its arguments, a `previewing` hook that refuses a call before it is
-// rehearsed, a `commitParams` hook that says what its commit still needs, and a `miss` hook that
-// answers a call locating nothing.
+// envelopes (a `reason`), and hooks: `stricter` sends one call to `delete_resource` by its arguments,
+// `previewing` refuses it before it is rehearsed, `commitParams` says what its commit still needs,
+// `miss` answers a call locating nothing.
 //
 // A field belongs to the CALL, never to the action: it is validated on the envelope and handed on
 // as `caller.door.fields`, so no action input ever carries it. Boot check and the published
