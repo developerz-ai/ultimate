@@ -9,7 +9,7 @@ import { problemOf } from '../../packages/core/src/client-wire';
 import { parseColor } from '../../packages/core/src/image/color';
 import { jsonbRefusal } from '../../packages/core/src/json-storable';
 import { transportText } from '../../packages/core/src/outbound-errors';
-import { takeFrames } from '../../packages/core/src/sse-frames';
+import { sseFrameReader, takeFrames } from '../../packages/core/src/sse-frames';
 import { redactUrlPassword } from '../../packages/core/src/url-userinfo';
 import { reviveWireDates } from '../../packages/core/src/wire-dates';
 import { likeMatches } from '../../packages/entity/src/like';
@@ -21,7 +21,8 @@ import { sesDeliveryEvents } from '../../packages/mail/src/delivery-event-ses';
 import { isPinnedCertificateUrl, snsTopicRegion } from '../../packages/mail/src/sns-signature';
 import { decodeHeader } from '../../packages/mcp/src/protocol-era';
 import { assertReadOnlyQuery } from '../../packages/mcp/src/readonly-sql';
-import { rankRecipes } from '../../packages/mcp/src/recipe-search';
+import { partAt, partsOf, rankRecipes } from '../../packages/mcp/src/recipe-search';
+import { MAX_LISTEN_EVENT_CHARS } from '../../packages/mcp/src/remote-listen';
 import {
   parseJson,
   readNotifications,
@@ -136,6 +137,17 @@ export const WIRE_ROWS: readonly InputRow[] = [
     pumps: ['data: a\n\n', 'data: a\n', 'resource_metadata="', '\r\n', 'event:', ':\n'],
   },
   {
+    name: 'An event another MCP server streams, in the pieces it arrives in',
+    reads: ['packages/core/src/sse-frames.ts#sseFrameReader'],
+    limit: MAX_LISTEN_EVENT_CHARS,
+    run: (text) => {
+      const reader = sseFrameReader(MAX_LISTEN_EVENT_CHARS);
+      for (let at = 0; at < text.length; at += 64) reader.push(text.slice(at, at + 64));
+    },
+    starts: ['data: ', ''],
+    pumps: ['x', 'data: a\n', '\r\n', 'data: a\n\n', '\r'],
+  },
+  {
     name: 'SQL an agent sends to be run read-only',
     reads: ['packages/mcp/src/readonly-sql.ts#assertReadOnlyQuery'],
     also: ['packages/mcp/src/readonly-sql-calls.ts', 'packages/db/src/sql-scan.ts'],
@@ -167,6 +179,20 @@ export const WIRE_ROWS: readonly InputRow[] = [
     limit: 1000,
     run: (text) => rankRecipes(RECIPES, text),
     pumps: ['ab ', 'page '],
+  },
+  {
+    name: 'The headings of a doc, and the one a link asks for',
+    reads: [
+      'packages/mcp/src/recipe-search.ts#partsOf',
+      'packages/mcp/src/recipe-search.ts#partAt',
+    ],
+    limit: DEFAULT_MCP_BODY_LIMIT_BYTES,
+    run: (text) => {
+      const parts = partsOf(text);
+      partAt(parts, text);
+      partAt(parts, 'a');
+    },
+    pumps: ['# a\n', '## a\n### b\n', '# a-1\n', '```\n', '`', '#', '%41'],
   },
   {
     name: 'A mail provider webhook body',

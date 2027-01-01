@@ -946,7 +946,12 @@ one caller), registrations and metadata fetches alike. The client it writes has 
 (`registerClient`'s are `c_`), and `purge` deletes a `d_` client created before the refresh idle
 window that no grant, code or device code names; a `c_` client is never purged. A metadata-document client carries
 `host`, its `client_id`'s host — the one thing on the consent page its author does not choose:
-show it beside `name`. Full table and the rule each test holds:
+show it beside `name`. It is public when `none` is in its document's
+`token_endpoint_auth_methods_supported`, whichever method of that list it prefers; one that offers
+only others, or prefers a `client_secret_*` even beside `none`, is `invalid_client`, naming them, and
+one that prefers a method its list lacks is an unknown client. A `client_assertion`, which nothing
+here verifies, is `invalid_client` in a well-formed form to `/oauth/token`, `/oauth/revoke`,
+`/oauth/introspect` and `/oauth/device`. Full table and the rule each test holds:
 [wiki Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#authorization-server).
 
 | File | Job |
@@ -1594,11 +1599,31 @@ export const next = page.hasMore ? await listOrgApiKeys(auth, orgId, { after: pa
 | `listOrgApiKeys(auth, orgId, { after?, limit? })` | |
 |---|---|
 | answers | core's `Page`: newest first; `limit` defaults to 50, never more than `MAX_API_KEY_PAGE` (200) |
-| a row | `describeApiKey`'s fields, `userId`, and `status`: `active`, `revoked` or `expired`. Ended keys are marked, never left out. No hash: the statement does not select it |
+| a row | `describeApiKey`'s fields, `userId`, and `status`: `active`, `revoked` or `expired`. Ended keys are marked, not left out, until you delete them. No hash: the statement does not select it |
 | `status: 'active'` | is about the key. A key whose owner is disabled is still refused at `verifyApiKey` |
 | authorization | none: it lists the org it is given, as `listOrgUsers` does. Your policy runs first |
 | a cursor from another org | `X_CURSOR_INVALID` |
 | an adapter of your own | implements `listApiKeysByOrg(orgId, { after, limit })`, optional on the seam: without it the call is `X_NOT_IMPLEMENTED`, everything else works. `authAdapterConformance` holds it |
+
+Nothing deletes an ended key by itself. `deleteEndedApiKeys(auth, { before, limit? })` (`As of 2027-01`)
+takes the keys revoked or expired before an instant, at most `limit` a call (1,000, never more than
+10,000), and answers how many went. An instant ahead of `auth.clock` counts as now, so no key in use
+goes. Run it from a `cronJob`:
+
+```ts
+import { type Auth, deleteEndedApiKeys } from '@ultimat3/auth';
+
+declare const auth: Auth;
+const QUARTER_MS = 90 * 24 * 3_600_000;
+
+export async function purgeEndedKeys(now: Date): Promise<void> {
+  const before = new Date(now.getTime() - QUARTER_MS);
+  while ((await deleteEndedApiKeys(auth, { before, limit: 1_000 })) === 1_000);
+}
+```
+
+A deleted key is refused as a revoked one is, and is gone from `listOrgApiKeys`. An adapter of your own
+implements `deleteEndedApiKeys(before, limit)`; without it the call is `X_NOT_IMPLEMENTED`.
 
 Quotas, projects and delegation are your app's: keep them in a table keyed on the key's `id`. **Moving
 off your own key table:** a side table that only named keys becomes one `update`; a table that held the

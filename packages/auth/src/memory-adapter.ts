@@ -23,7 +23,7 @@ import type {
   UserQuery,
 } from './adapter';
 import { endsInOneWrite } from './after-commit';
-import { pageOrgApiKeys } from './api-key-listing';
+import { endedApiKeyIds, pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
@@ -480,6 +480,12 @@ export class MemoryAuthAdapter implements AuthAdapter {
     if (key === undefined || key.revokedAt !== null) return false;
     this.#apiKeys.set(id, { ...key, revokedAt: at });
     return true;
+  }
+
+  async deleteEndedApiKeys(before: Date, limit: number): Promise<number> {
+    const ended = endedApiKeyIds(this.#apiKeys.values(), before, limit);
+    for (const id of ended) this.#apiKeys.delete(id);
+    return ended.length;
   }
 }
 

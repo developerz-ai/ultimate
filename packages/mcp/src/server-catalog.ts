@@ -5,7 +5,7 @@
 // The merge is made once for an answer its source declares `settled`; it holds no caller. A failure
 // fails the request (`X_MCP_CATALOG_*`), and neither it nor the answer it refused is kept.
 //
-// Never a smaller catalog, never one name twice.
+// Never a smaller catalog, never one name twice. `listedTools` is what one view shows one caller.
 
 import type { ErrorAudience } from '@ultimat3/core';
 import { fixFor, isJsonObject, logger, spellFix, stringField } from '@ultimat3/core';
@@ -16,10 +16,10 @@ import { asFrameworkError, forAudience } from './framework-error';
 import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
 import { META_TOOL_NAMES, MetaSurface } from './meta-surface';
-import type { AnyMcpTool, McpCaller } from './registry';
+import type { AnyMcpTool, McpCaller, ToolListEntry } from './registry';
 import { ToolRegistry } from './registry';
 import type { McpTenant } from './tenant';
-import { assertArgFree, LIST_TENANTS } from './tenant';
+import { assertArgFree, LIST_TENANTS, withTenantArg } from './tenant';
 import { raising } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, INTERNAL_ERROR } from './wire';
@@ -86,6 +86,10 @@ export interface PerCall {
 export interface CatalogRefused {
   readonly error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError;
 }
+
+/** What a call says of it: a resolver cut short by the caller's hang-up is that, and no catalog's fault. */
+export const thrownOf = ({ error }: CatalogRefused): unknown =>
+  hangUpOf(error.sourceError) === undefined ? error : error.sourceError;
 
 /** The boot view when there is no catalog source, else this caller's merged one, or its refusal. */
 export async function viewOf(
@@ -251,4 +255,31 @@ function refused<T>(check: () => T): T {
       sourceError: thrown,
     });
   }
+}
+
+/** `meta` when this caller is served it, else `undefined` — one rule for the boot and a resolved view. */
+export function metaServed(
+  meta: MetaSurface | undefined,
+  caller: McpCaller,
+): MetaSurface | undefined {
+  return meta !== undefined && meta.surfaceFor(caller) !== 'flat' ? meta : undefined;
+}
+
+export function listedTools(
+  view: CatalogView,
+  tenant: McpTenant | undefined,
+  caller: McpCaller,
+): readonly ToolListEntry[] {
+  const flat = view.tools.list(caller);
+  const meta = metaServed(view.meta, caller);
+  const withArg = (entries: readonly ToolListEntry[]) =>
+    tenant === undefined ? entries : withTenantArg(entries, tenant);
+  if (meta === undefined) return withArg(flat);
+  // Constant: the meta tools plus whatever the app left ungrouped (`docs`, `whoami`).
+  const entries = meta.entries(meta.surfaceFor(caller) === 'meta' ? 'meta' : 'meta-split');
+  return withArg(
+    [...flat.filter((tool) => !meta.isGrouped(tool.name)), ...entries].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    ),
+  );
 }

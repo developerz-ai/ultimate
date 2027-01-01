@@ -42,6 +42,11 @@ export class McpBodyTooLargeError extends UltimateError {
       fix: http
         ? `defineAppMcp({ bodyLimitBytes: ${raised} })   // or mcpHttpRoute({ bodyLimitBytes: ${raised} }), where the route is built — or send less in one request: page a large read, split a long prompt across calls`
         : `serveStdio({ lineLimitBytes: ${raised} })   // where the transport is started — or send one JSON-RPC message per line, each under the cap: split a large tool result into paged calls`,
+      ...(http
+        ? {
+            callerFix: `send less in one request, at most ${input.limit} bytes: split a long value over several calls, or send a reference to it`,
+          }
+        : {}),
       // The numbers as FIELDS, not only prose: a `--json` reader and the wire's `data` both want
       // the limit without re-parsing a sentence.
       meta: {
@@ -73,6 +78,11 @@ export class McpRateLimitedError extends UltimateError {
       code: 'X_MCP_RATE_LIMITED',
       cause: `this caller has spent its ${input.limit} ${input.verbClass} requests per minute; the bucket refills in ${input.retryAfterSeconds}s`,
       fix: `defineAppMcp({ rateLimits: { ...MCP_RATE_LIMITS, ${input.verbClass}: ${2 * input.limit} } })   // or mcpHttpRoute({ rateLimits }), where the route is built — or wait ${input.retryAfterSeconds}s: the Retry-After header carries the same number`,
+      // The agent that is throttled cannot edit this server.
+      callerFix:
+        input.verbClass === 'unauthenticated'
+          ? `wait ${input.retryAfterSeconds}s, then send a request with a valid bearer token`
+          : `wait ${input.retryAfterSeconds}s, as the Retry-After header says, then send the same call again; each caller may send ${input.limit} ${input.verbClass}${input.limit === 1 ? '' : 's'} a minute`,
       // why `meta` and not only the sentence: `transport-http.ts` writes `Retry-After` by hand, so
       // this route is correct today. `@ultimat3/http`'s `retryAfterOf` reads the header off
       // `meta.retryAfterSeconds` — so the day an MCP host is mounted inside that pipeline, an error

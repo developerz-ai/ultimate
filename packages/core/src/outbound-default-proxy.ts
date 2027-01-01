@@ -70,8 +70,8 @@ function cleartextWarner(): (target: URL) => void {
 }
 
 /**
- * Installs the ambient proxy and answers its release, which restores what was there. The boot's
- * call alone (`serve-boot.ts`): an app declares `outbound` in `app.config.ts` and never calls this.
+ * Installs the ambient proxy and answers its release, which restores what was there. The boots'
+ * call alone (`serve-boot.ts`, and `dev-boot.ts` for `x dev`): an app declares `outbound` in `app.config.ts` and never calls this.
  * The URL is checked per hop by `proxyFor`, so a `socks5:` here is still `X_OUTBOUND_PROXY_INVALID`.
  */
 export function configureOutboundProxy(config: OutboundProxyConfig | undefined): () => void {

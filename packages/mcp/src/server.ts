@@ -3,14 +3,16 @@
 // and an already-resolved caller, and returns a response or `null` for a notification.
 // Both transports (http, stdio) and every test drive this one function.
 
-import { fixFor, spellFix } from '@ultimat3/core';
+import type { ErrorAudience } from '@ultimat3/core';
+import { finiteCount, fixFor, spellFix } from '@ultimat3/core';
 import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { LOG_ONLY_AUDITOR, mcpAuditor } from './audit-hook';
 import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './errors';
-import { callerLeft } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
+import type { McpAddress } from './meta-host';
+import { McpUnreachedError } from './meta-host';
 import type { MetaResource } from './meta-surface';
 import { MetaSurface } from './meta-surface';
 import { promptListEntry, promptsGet, visiblePrompts } from './prompts-get';
@@ -36,7 +38,7 @@ import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
-import { catalogRefusal, viewOf } from './server-catalog';
+import { catalogRefusal, listedTools, metaServed, thrownOf, viewOf } from './server-catalog';
 import type { McpServerInput } from './server-input';
 import { resourcesList, resourcesRead } from './server-resources';
 import type { McpServerVoice } from './server-voice';
@@ -46,7 +48,7 @@ import {
   protocolRefusal,
   screenCatalogDetail,
 } from './server-voice';
-import { assertTenant, listTenantsTool, tenantStep, withTenantArg } from './tenant';
+import { assertTenant, listTenantsTool, tenantStep } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
 import { admitted, thrownResponse, transferToolError } from './tool-thrown';
 import { inputRequiredFor } from './url-elicitation';
@@ -94,6 +96,8 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
       instructions: input.instructions,
       errorAudience: input.errorAudience ?? 'developer',
       catalogDetail,
+      notFound: input.notFound,
+      toolsListTtlMs: finiteCount('mcpServer', 'toolsListTtlMs', input.toolsListTtlMs ?? 0),
     },
     input.onAudit === undefined && input.clock === undefined
       ? LOG_ONLY_AUDITOR
@@ -185,9 +189,9 @@ export class McpServer {
         supported: METHODS[era],
       });
     }
-    return era === 'modern'
-      ? transferToolError(answer, stamped(answer, body.method, this.serverInfo))
-      : answer;
+    if (era !== 'modern') return answer;
+    const ttlMs = body.method === 'tools/list' ? (this.voice.toolsListTtlMs ?? 0) : 0;
+    return transferToolError(answer, stamped(answer, body.method, this.serverInfo, ttlMs));
   }
 
   /** One method of `METHODS[era]`, answered. */
@@ -218,7 +222,7 @@ export class McpServer {
         if ('error' in view) {
           return catalogRefusal(id, view.error, this.voice.errorAudience, caller);
         }
-        return resultResponse(id, { tools: this.listIn(view, caller) });
+        return resultResponse(id, { tools: listedTools(view, this.perCall?.tenant, caller) });
       }
       case 'tools/call':
         return this.toolsCall(body, caller, signal);
@@ -252,23 +256,7 @@ export class McpServer {
    * `catalog` answers `tools/list` per request on top of it (`viewFor`).
    */
   list(caller: McpCaller): readonly ToolListEntry[] {
-    return this.listIn({ tools: this.tools, meta: this.meta }, caller);
-  }
-
-  private listIn(view: CatalogView, caller: McpCaller): readonly ToolListEntry[] {
-    const flat = view.tools.list(caller);
-    const meta = metaServed(view.meta, caller);
-    const tenant = this.perCall?.tenant;
-    const withArg = (entries: readonly ToolListEntry[]) =>
-      tenant === undefined ? entries : withTenantArg(entries, tenant);
-    if (meta === undefined) return withArg(flat);
-    // Constant: the meta tools plus whatever the app left ungrouped (`docs`, `whoami`).
-    const entries = meta.entries(meta.surfaceFor(caller) === 'meta' ? 'meta' : 'meta-split');
-    return withArg(
-      [...flat.filter((tool) => !meta.isGrouped(tool.name)), ...entries].sort((a, b) =>
-        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-      ),
-    );
+    return listedTools({ tools: this.tools, meta: this.meta }, this.perCall?.tenant, caller);
   }
 
   /** The boot view, or this caller's resolved catalog merged over it — one per request. */
@@ -287,6 +275,11 @@ export class McpServer {
   /** The meta surface when THIS caller is served it, else `undefined`. */
   private metaFor(caller: McpCaller): MetaSurface | undefined {
     return metaServed(this.meta, caller);
+  }
+
+  /** Whose `fix:` this server's refusals carry: the HTTP route's, before dispatch, as well. */
+  get errorAudience(): ErrorAudience {
+    return this.voice.errorAudience;
   }
 
   /** Rate-limit class of a body without executing it — see `classifyBody`. */
@@ -311,6 +304,7 @@ export class McpServer {
     // answers exactly as a hidden tool — `notFound`, the same call the dispatch below makes.
     let who = caller;
     let rawArgs: unknown = params['arguments'];
+    const { errorAudience } = this.voice;
     // A call naming none meets a door first (`tenant-discover.ts`): the tenant list, or the person.
     const tenant = this.perCall?.tenant;
     const door = tenant === undefined ? 'person' : tenantDoor(tenant, name, rawArgs);
@@ -321,28 +315,26 @@ export class McpServer {
     if (tenant !== undefined && door === 'step') {
       const step = await tenantStep(tenant, rawArgs, caller);
       if (step.kind === 'not-member') {
-        return this.notFound(
-          id,
-          name,
-          caller,
-          this.metaFor(caller) ? META_UNKNOWN_FIX : TOOL_UNKNOWN_FIX,
+        return (
+          (await this.unreachedTool(id, name, caller, caller)) ??
+          this.notFound(
+            id,
+            name,
+            caller,
+            this.metaFor(caller) ? META_UNKNOWN_FIX : TOOL_UNKNOWN_FIX,
+          )
         );
       }
       if (step.kind === 'refused') {
         const { error, outcome } = step;
-        const { errorAudience } = this.voice;
         return thrownResponse(id, name, error, caller, errorAudience, this.audit, outcome);
       }
       who = step.caller;
       rawArgs = step.args;
     }
     const view = await this.viewFor(who);
-    if ('error' in view) {
-      // A resolver cut short by the caller's hang-up is that, and no fault of the catalog's.
-      const { error } = view;
-      const thrown = callerLeft(error.sourceError) ? error.sourceError : error;
-      return thrownResponse(id, name, thrown, who, this.voice.errorAudience, this.audit);
-    }
+    if ('error' in view)
+      return thrownResponse(id, name, thrownOf(view), who, errorAudience, this.audit);
     const meta = metaServed(view.meta, who);
     if (meta !== undefined) {
       const answered = await metaCall(
@@ -353,15 +345,56 @@ export class McpServer {
           dispatch: (at, tool, resolved, who) =>
             this.dispatch(at, tool, resolved, who, signal, req),
           notFound: (at, tool, who, fix) => this.notFound(at, tool, who, fix),
+          unreached: (at, tool, who, nearest) => this.unreached(at, tool, who, nearest),
           refuse: (at, tool, error, who) =>
-            thrownResponse(at, tool, error, who, this.voice.errorAudience, this.audit),
+            thrownResponse(at, tool, error, who, errorAudience, this.audit),
         },
         meta,
         { id, name, rawArgs, caller: who, signal },
       );
       if (answered !== undefined) return answered;
     }
-    return this.dispatch(id, name, view.tools.resolve(name, rawArgs ?? {}, who), who, signal, req);
+    const resolved = view.tools.resolve(name, rawArgs ?? {}, who);
+    // Without a tenant `view` is the person's own, and what it does not resolve it does not list.
+    const lost = resolved.kind === 'not-found' && who !== caller;
+    const unreached = lost ? await this.unreachedTool(id, name, caller, who) : undefined;
+    return unreached ?? this.dispatch(id, name, resolved, who, signal, req);
+  }
+
+  /** `MetaHost.unreached`: outcome 1 as a result, audited as `notFound` audits it. */
+  private unreached(
+    id: JsonRpcId,
+    name: string,
+    caller: McpCaller,
+    nearest: () => readonly McpAddress[],
+  ): JsonRpcResponse | undefined {
+    if (this.voice.notFound !== 'result') return undefined;
+    const error = new McpUnreachedError({
+      tenant: this.perCall?.tenant,
+      doors: this.metaFor(caller) !== undefined,
+      nearest: nearest(),
+    });
+    return thrownResponse(id, name, error, caller, this.voice.errorAudience, this.audit, 'hidden');
+  }
+
+  /**
+   * The same for a tool the PERSON was shown and the tenant of this call puts out of reach. A name
+   * `tools/list` never showed them is an unknown tool, in any tenant: the protocol's own error.
+   */
+  private async unreachedTool(
+    id: JsonRpcId,
+    name: string,
+    person: McpCaller,
+    who: McpCaller,
+  ): Promise<JsonRpcResponse | undefined> {
+    const { notFound, errorAudience } = this.voice;
+    if (notFound !== 'result') return undefined;
+    const view = await this.viewFor(person);
+    if ('error' in view)
+      return thrownResponse(id, name, thrownOf(view), person, errorAudience, this.audit);
+    return listedTools(view, this.perCall?.tenant, person).some((tool) => tool.name === name)
+      ? this.unreached(id, name, who, () => [])
+      : undefined;
   }
 
   /** OUTCOME 1, the one answer for absent and hidden alike. See `dispatch`. */
@@ -461,9 +494,4 @@ export class McpServer {
     if (result.isError === true) payload['isError'] = true;
     return resultResponse(id, payload);
   }
-}
-
-/** `meta` when this caller is served it, else `undefined` — one rule for the boot and a resolved view. */
-function metaServed(meta: MetaSurface | undefined, caller: McpCaller): MetaSurface | undefined {
-  return meta !== undefined && meta.surfaceFor(caller) !== 'flat' ? meta : undefined;
 }

@@ -203,6 +203,7 @@ export { mcpClient } from './remote-client';
 export type { McpRemoteFailure } from './remote-errors';
 export {
   McpRemoteAuthRequiredError,
+  McpRemoteListTooLargeError,
   McpRemoteRefusedError,
   McpRemoteToolChangedError,
 } from './remote-errors';
@@ -242,7 +243,7 @@ export { withScopes } from './scopes';
 export type { McpServer, McpServerInput, McpWire } from './server';
 export { mcpServer } from './server';
 export type { McpCatalogSource, McpResolvedCatalog } from './server-catalog';
-export type { McpInstructions, McpServerVoice } from './server-voice';
+export type { McpInstructions, McpNotFound, McpServerVoice } from './server-voice';
 export type { McpSurfaceBudget, McpSurfaceSize } from './surface-budget';
 export { assertMcpSurfaceBudget, measureMcpSurface } from './surface-budget';
 export type { McpTenant, McpTenantEntry } from './tenant';

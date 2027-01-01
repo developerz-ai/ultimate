@@ -10,8 +10,11 @@ import {
   runToCompletion,
   tryUseContext,
 } from '@ultimat3/core';
+import { sseFrameReader } from '@ultimat3/core/internal/sse-frames';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { outbound } from '@ultimat3/core/outbound';
+import { McpRemoteRefusedError } from './remote-errors';
+import { parseJson } from './remote-wire';
 
 export interface ListenTarget {
   readonly name: string;
@@ -33,6 +36,12 @@ export interface Listener {
   readonly ended: Promise<ListenEnd>;
   close(): void;
 }
+
+/**
+ * The longest event the stream may send. What is listened for is a notification, which is a
+ * method name: past this the server is sending something else, and the stream is given back.
+ */
+export const MAX_LISTEN_EVENT_CHARS = 1_048_576;
 
 const ONE_ATTEMPT = { attempts: 1, base: 0, max: 0, jitter: 'none' } as const;
 
@@ -61,7 +70,7 @@ async function listen(target: ListenTarget, signal: AbortSignal): Promise<Listen
       },
       target.fetch === undefined ? {} : { fetch: target.fetch },
     );
-    await readEvents(answer.stream, target.heard);
+    await readEvents(target, answer.stream);
     return 'ended';
   } catch (error) {
     if (isUltimateError(error) && error.meta?.['status'] === 405) return 'unsupported';
@@ -77,38 +86,29 @@ async function listen(target: ListenTarget, signal: AbortSignal): Promise<Listen
   }
 }
 
-/** Server-sent events, split as they arrive: each blank-line-ended event's `data:` lines. */
-async function readEvents(
-  stream: ReadableStream<Uint8Array>,
-  heard: (method: string) => void,
-): Promise<void> {
+/** Each event of the stream as it ends, read by core's one frame reader. */
+async function readEvents(target: ListenTarget, stream: ReadableStream<Uint8Array>): Promise<void> {
   const decoder = new TextDecoder();
-  let pending = '';
+  const reader = sseFrameReader(MAX_LISTEN_EVENT_CHARS);
   for await (const chunk of stream) {
-    pending += decoder.decode(chunk, { stream: true });
-    const events = pending.split(/\r?\n\r?\n/);
-    pending = events.pop() ?? '';
-    for (const event of events) {
-      const method = notificationOf(event);
-      if (method !== undefined) heard(method);
+    for (const frame of reader.push(decoder.decode(chunk, { stream: true }))) {
+      const method = notificationOf(frame.data);
+      if (method !== undefined) target.heard(method);
+    }
+    if (reader.over) {
+      throw new McpRemoteRefusedError({
+        server: target.name,
+        url: target.url,
+        reason: `sent one event past ${String(MAX_LISTEN_EVENT_CHARS)} characters on its GET stream`,
+        failure: 'malformed',
+      });
     }
   }
 }
 
-function notificationOf(event: string): string | undefined {
-  const data = event
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith('data:'))
-    .map((line) => line.slice(5).replace(/^ /, ''))
-    .join('\n');
-  if (data.trim() === '') return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(data);
-  } catch {
-    // A keep-alive or a frame we cannot read: not a notification, and not ours to fail on.
-    return undefined;
-  }
-  if (!isJsonObject(parsed) || parsed['id'] !== undefined) return undefined;
-  return typeof parsed['method'] === 'string' ? parsed['method'] : undefined;
+/** The `method` of a message that is a notification (no `id`); a keep-alive or anything else has none. */
+function notificationOf(data: string): string | undefined {
+  const message = parseJson(data);
+  if (!isJsonObject(message) || message['id'] !== undefined) return undefined;
+  return typeof message['method'] === 'string' ? message['method'] : undefined;
 }

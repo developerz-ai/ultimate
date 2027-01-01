@@ -78,6 +78,7 @@ async function fleet() {
         : new DeviceHost({
             path: PATH,
             heartbeatMs: BEAT,
+            finishExpiredMs: 0,
             onFrame: ({ frame }) => frame,
             bus,
             principals: new PrincipalSockets(4),

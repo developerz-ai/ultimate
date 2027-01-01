@@ -19,12 +19,18 @@ import { errorResponse, INVALID_REQUEST } from './wire';
 /** See `McpServerInput.instructions`. */
 export type McpInstructions = string | ((caller: McpCaller) => string | undefined);
 
+/** See `McpServerInput.notFound`. */
+export type McpNotFound = 'error' | 'result';
+
 /** The server's per-caller wording: `initialize`'s advice and the audience of every `fix:` line. */
 export interface McpServerVoice {
   readonly instructions?: McpInstructions | undefined;
   readonly errorAudience: ErrorAudience;
   /** How much of each action `list_resources` says — `McpServerInput.catalogDetail`. */
   readonly catalogDetail?: McpCatalogDetail | undefined;
+  readonly notFound?: McpNotFound | undefined;
+  /** `McpServerInput.toolsListTtlMs`, screened. */
+  readonly toolsListTtlMs?: number | undefined;
 }
 
 /** The instructions THIS caller is handed, or `undefined`. Fail-closed to none, never a throw. */

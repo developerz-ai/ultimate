@@ -482,6 +482,9 @@ export class PostgresAuthAdapter implements AuthAdapter {
   revokeApiKey(id: string, at: Date): Promise<boolean> {
     return this.#apiKeys.revokeApiKey(id, at);
   }
+  deleteEndedApiKeys(before: Date, limit: number): Promise<number> {
+    return this.#apiKeys.deleteEndedApiKeys(before, limit);
+  }
 }
 
 /**

@@ -225,4 +225,34 @@ export const AUTH_ADAPTER_CREDENTIAL_CHECKS: readonly AuthAdapterCheck[] = [
       expect(await adapter.revokeApiKey(idOf('nobody'), clock.now())).toBe(false);
     },
   },
+  {
+    // Optional on the seam, and nothing is asked of an adapter without it. The instant is long past,
+    // so a store that already holds keys of its own loses none a test of it counts on.
+    name: 'ended api keys go a batch at a time, by when they ended, and no key that works',
+    async run({ adapter }) {
+      if (adapter.deleteEndedApiKeys === undefined) return;
+      const before = new Date('2001-01-01T00:00:00.000Z');
+      const earlier = new Date(before.getTime() - 1);
+      const put = async (name: string, over: Partial<AuthApiKeyRecord> = {}) => {
+        const { id } = await adapter.putApiKey({
+          ...apiKey(idOf(name), crypto.randomUUID(), '2000-01-01T00:00:00.000Z'),
+          ...over,
+        });
+        return id;
+      };
+      const live = await put('live');
+      const later = await put('later', { expiresAt: new Date('2999-01-01T00:00:00.000Z') });
+      const atTheInstant = await put('at', { expiresAt: before });
+      const expired = await put('expired', { expiresAt: earlier });
+      const [first, second] = [await put('first'), await put('second')];
+      for (const id of [first, second]) await adapter.revokeApiKey(id, earlier);
+
+      expect(await adapter.deleteEndedApiKeys(before, 2)).toBe(2);
+      expect(await adapter.deleteEndedApiKeys(before, 2)).toBe(1);
+      expect(await adapter.deleteEndedApiKeys(before, 2)).toBe(0);
+      const found = async (id: string) => (await adapter.findApiKeyById(id)) !== null;
+      for (const id of [expired, first, second]) expect(await found(id)).toBe(false);
+      for (const id of [live, later, atTheInstant]) expect(await found(id)).toBe(true);
+    },
+  },
 ];

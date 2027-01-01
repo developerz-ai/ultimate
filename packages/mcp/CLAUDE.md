@@ -55,7 +55,7 @@ import. The CLI wires it.
 
 - **Dual-era, per request** (`As of 2026-11`, MCP 2026-07-28). A `_meta` version in
   `MCP_MODERN_VERSIONS` → modern: stateless, `server/discover`, no `initialize`/`ping`, every result
-  stamped (`resultType`, `_meta` `serverInfo`; lists/reads `ttlMs: 0`, `cacheScope: 'private'`).
+  stamped (`resultType`, `_meta` `serverInfo`; lists/reads `ttlMs: 0`, or `toolsListTtlMs`; `cacheScope: 'private'`).
   None, or one in `MCP_LEGACY_VERSIONS` → legacy. Else `-32022`. Resource not found is one answer
   per era (`-32602` modern, `-32601` legacy, never `data`). A modern HTTP request's mirrored
   headers equal its body (`headerRefusal`): absent or unequal → 400 `-32020`.
@@ -89,7 +89,8 @@ import. The CLI wires it.
   object, whose reader is a function. `METHODS` and `classify` move with every new method.
 - Three outcomes, never blurred: role-hidden → `-32601` ToolNotFound with no `data`;
   scope → `-32600` `X_MCP_SCOPE_DENIED` naming the scope; policy → an `isError` result
-  carrying `X_FORBIDDEN`. Swapping any two is an enumeration oracle.
+  carrying `X_FORBIDDEN`. Swapping any two is an enumeration oracle. An ADDRESS that reaches nothing
+  is an `isError` under `notFound: 'result'`: same bytes hidden or absent, names off `listResources(caller)`.
 - `visibleTo` is **fail-closed** three ways: a role list admits only the roles it names (a
   caller with no role matches none), a predicate must return the literal `true`, and a
   predicate that THROWS hides the tool. A predicate takes the caller — never the arguments —
@@ -229,13 +230,11 @@ import. The CLI wires it.
   plus `Retry-After`, never a JSON-RPC envelope.
 - **A per-process store is the default and a lie for a fleet.** `mcpHttpRoute({ rateLimitStore })`
   and `defineAppMcp({ rateLimitStore })` are the seam; N replicas on the memory store enforce N x
-  every number, silently and only in production. Forwarded through `defineAppMcp` deliberately —
-  an app that builds its route through that one call has no other way to reach it.
+  every number, silently and only in production.
 - **Every authentication answer lands before `request.json()`.** A missing token, a token
   `resolveToken` rejects and a non-agent actor all return before the body is read: parsing first
   answered `400 parse error` for a malformed payload and `401` for a well-formed one under the
-  SAME rejected token, which is precisely the oracle the pre-parse 401 exists to remove. The parse
-  error still exists — it is what an authenticated agent gets. Failures spend a per-ADDRESS bucket
+  SAME rejected token, which is precisely the oracle the pre-parse 401 exists to remove. Failures spend a per-ADDRESS bucket
   (`seen.address`), and an exhausted address is `429` BEFORE `resolveToken` — a valid guess too.
 - **Confirmation order: visibility → scope → args → `admit` → confirmation (quorum + signed
   evidence when declared) → policy.** An approval

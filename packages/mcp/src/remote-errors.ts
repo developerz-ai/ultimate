@@ -28,22 +28,61 @@ export class McpRemoteRefusedError extends UltimateError {
     /** The JSON-RPC `error.code`, for an `rpc` failure. */
     readonly rpcCode?: number;
     readonly sourceError?: unknown;
+    /** A kind of refusal with a next step of its own says it here. */
+    readonly fix?: string;
+    readonly callerFix?: string;
+    readonly meta?: Readonly<Record<string, unknown>>;
   }) {
     super({
       code: 'X_MCP_REMOTE_REFUSED',
       cause: `the remote MCP server "${input.server}" (${renderCauseValue(input.url)}) ${input.reason}`,
       fix:
-        input.rpcCode === HEADER_MISMATCH
+        input.fix ??
+        (input.rpcCode === HEADER_MISMATCH
           ? 'await client.listTools()   // the list says which arguments this tool wants as headers: then call it again'
-          : `curl -sS -X POST ${renderFixShellArg(input.url, '<url>')} -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'   # then correct mcpTools({ url, auth })`,
+          : `curl -sS -X POST ${renderFixShellArg(input.url, '<url>')} -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'   # then correct mcpTools({ url, auth })`),
+      ...(input.callerFix === undefined ? {} : { callerFix: input.callerFix }),
       meta: {
         server: input.server,
         failure: input.failure,
         ...(input.status === undefined ? {} : { status: input.status }),
         ...(input.rpcCode === undefined ? {} : { rpcCode: input.rpcCode }),
+        ...input.meta,
       },
       ...(input.sourceError === undefined ? {} : { sourceError: input.sourceError }),
     });
+  }
+}
+
+/**
+ * A `tools/list` whose pages together pass the client's `listMaxBytes`: nothing of it is kept. The
+ * server answered, and what it answered cannot be used, so `meta.failure` is `'malformed'`, as it is
+ * for a cursor that never ends; the class, or `meta.listMaxBytes`, tells this one apart.
+ */
+export class McpRemoteListTooLargeError extends McpRemoteRefusedError {
+  readonly maxBytes: number;
+
+  constructor(input: {
+    readonly server: string;
+    readonly url: string;
+    readonly maxBytes: number;
+    /** Pages read whole before the one that did not fit. */
+    readonly pages: number;
+    /** That one is past `maxBytes` as well, so raising the list's cap alone reads no more of it. */
+    readonly liftsPage?: boolean;
+    readonly sourceError?: unknown;
+  }) {
+    const { maxBytes, pages, liftsPage, ...rest } = input;
+    const more = String(maxBytes * 4);
+    super({
+      ...rest,
+      failure: 'malformed',
+      reason: `lists more than ${String(maxBytes)} bytes of tools over its tools/list pages; the read stopped at the cap`,
+      fix: `mcpClient({ name, url, ${liftsPage === true ? `maxBytes: ${more}, ` : ''}listMaxBytes: ${more} })   // or the same of mcpTools(), for a server you trust with that much memory`,
+      callerFix: `ask whoever runs the MCP server ${renderCauseValue(input.server)} for a shorter tool list, or connect one that offers fewer tools`,
+      meta: { listMaxBytes: maxBytes, pages },
+    });
+    this.maxBytes = maxBytes;
   }
 }
 
