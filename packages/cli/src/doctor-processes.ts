@@ -15,7 +15,10 @@ export interface RoleProcesses {
   readonly resolved: ProcessCount | { readonly refused: Finding };
   /** The container's pool: `DATABASE_POOL_MAX`, else the role's profile (worker: slots + reserve). */
   readonly pool: number;
-  /** LISTEN sessions per process, outside the pool: a worker has one, and with row security all do. */
+  /**
+   * LISTEN sessions per process, outside the pool: a worker has one, and with row security every role,
+   * unless a transaction pooler is in the path.
+   */
   readonly listen: 0 | 1;
 }
 

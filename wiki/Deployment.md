@@ -376,7 +376,12 @@ Slots are `jobs.concurrency` summed over the queues the worker serves, capped by
 | `jobs.worker.announce-failed`, and the worker missing from `x status` while it is working | the announce waited behind held jobs and ended in `X_DB_POOL_EXHAUSTED`, so its registry row lapsed |
 | staged jobs that sit unpublished under load | the outbox claim waits on the same full pool |
 
-Size the server for the sum: worker replicas × (slots + 3), every other role's pool, and one LISTEN session per worker process, or with `database.rowSecurity` on per process of every role, all under `max_connections`. During a rollout the old pods and the new ones are there together: size it for both. Several processes in one container split a set `DATABASE_POOL_MAX`; unset, each adds its own 3 ([Processes per container](#processes-per-container)).
+Size the server for the sum, all under `max_connections`. During a rollout the old pods and the new ones are there together: size it for both.
+
+| One container of | holds, with N processes ([Processes per container](#processes-per-container)) |
+|---|---|
+| `worker` | its pool + N LISTEN sessions. The pool is `DATABASE_POOL_MAX`, split over the processes; unset, slots + 3 × N: 8 slots in two processes are 14 + 2 |
+| every other role | its pool, and with `database.rowSecurity` on N LISTEN sessions more, unless `DATABASE_POOLER=transaction` |
 
 ## Helm
 

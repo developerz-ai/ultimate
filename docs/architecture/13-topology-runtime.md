@@ -230,7 +230,7 @@ Rules:
 - **No rolling restart inside a container.** The image is immutable; a deploy replaces the container, and `server.reload` is dev-only.
 - **Production containers only.** `x dev` keeps its own supervisor (`dev-supervisor.ts`, restarts on save) and always runs one process of each role; the test runner never supervises.
 - **Control messages are strings, numbers and booleans** (`supervise-messages.ts`): JSON IPC turns a `Date` into a string and a `Map` into `{}` silently.
-- **What multiplies with N**: one LISTEN session per worker child, and with row security on per child of every role, the outbox relay's polling (lease-safe), per-process `perTenant` / `ratePerTenant` caps and per-actor socket caps. What does not: pool connections, job slots, fleet `concurrency` / `limiter()` (rows in the database).
+- **What multiplies with N**: one LISTEN session per worker child, and with row security on per child of every role (not behind `DATABASE_POOLER=transaction`: the worker's alone), the outbox relay's polling (lease-safe), per-process `perTenant` / `ratePerTenant` caps and per-actor socket caps. What does not: pool connections, job slots, fleet `concurrency` / `limiter()` (rows in the database).
 
 ## Leader election
 

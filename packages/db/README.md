@@ -811,7 +811,8 @@ await subscription.unlisten();
 | `canListen(client)` | `true` for both shipped clients. `false` for a replicated pair — listen on the primary it was built from, as the boot does |
 
 The framework has two callers: `@ultimat3/jobs`' `startQueueWake` on a worker, and with row security on
-`watchRowSecurityReach` in every serving role. So each process of such an app holds one session beside its pool.
+`watchRowSecurityReach` in every serving role, except behind `DATABASE_POOLER=transaction`. So each process of such
+an app holds one session beside its pool, a worker too: both are channels of one client.
 
 ## Migrations
 

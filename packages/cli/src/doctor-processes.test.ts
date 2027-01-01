@@ -195,7 +195,7 @@ describe('the LISTEN session beside the pool', () => {
     ],
   ] as const)('%s only the worker has one', async (_how, rowSecurity, env) => {
     const roles = Object.entries(await counted(rowSecurity, env));
-    expect(roles.filter(([, [listen]]) => listen === 1)).toEqual([['worker', [1, 14 + 2]]]);
+    expect(roles.filter(([, [listen]]) => listen !== 0)).toEqual([['worker', [1, 14 + 2]]]);
   });
 });
 
