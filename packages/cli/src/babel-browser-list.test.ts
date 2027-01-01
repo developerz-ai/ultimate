@@ -22,7 +22,7 @@ const parsed = (await parseSource(page, 'page.tsx')) !== undefined;
 console.log(JSON.stringify({ island, found: found.map((one) => one.code), visited, parsed }));
 `;
 
-test('no island, page or source under upgrade is read by the browser list of the app', async () => {
+test('neither an island nor a page is read by the browser list of the app', async () => {
   const child = Bun.spawn(['bun', '-e', PROBE], {
     env: { ...Bun.env, BROWSERSLIST: 'no-such-browser 1' },
     stdout: 'pipe',
