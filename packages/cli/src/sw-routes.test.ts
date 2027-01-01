@@ -132,7 +132,8 @@ describe('serviceWorkerRoutes', () => {
   });
 
   test('a build that changed the worker answers the old ETag with the new one', async () => {
-    const before = (await answered(SERVICE_WORKER_PATH)).headers.get('etag') ?? '';
+    const before = (await answered(SERVICE_WORKER_PATH)).headers.get('etag');
+    if (before === null) return expect.unreachable('the worker carries no ETag');
     const next = serviceWorkerRoutes({ ...build(), source: `${build().source}// next` })[0];
     if (next === undefined) return expect.unreachable('the sw route was not mounted');
     const url = new URL(`http://app.test${SERVICE_WORKER_PATH}`);
@@ -141,6 +142,9 @@ describe('serviceWorkerRoutes', () => {
     const request = new Request(url, { headers: { 'if-none-match': before } });
     const response = await next.handler(new UltimateRequest(request, ctx), ctx);
     expect(response.status).toBe(200);
+    const after = response.headers.get('etag');
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
     expect(await response.text()).toEndWith('// next');
   });
 

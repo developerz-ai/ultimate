@@ -71,6 +71,8 @@ interface Look {
   readonly asked: string | null;
   readonly status: number;
   readonly coding: string | null;
+  /** Whether the visitor's session came with it: what is somebody's own is never coded. */
+  readonly isSignedIn: boolean;
 }
 
 let build = deployed('build-1');
@@ -98,6 +100,7 @@ const server = Bun.serve({
         asked: request.headers.get('if-none-match'),
         status: response.status,
         coding: response.headers.get('content-encoding'),
+        isSignedIn: request.headers.get('cookie')?.includes('session=ada') === true,
       });
     }
     return response;
@@ -119,6 +122,21 @@ const look = (): Promise<unknown> =>
     await registration?.update();
     // Set by the time `update()` answers; the event that says so comes after it.
     return (registration?.installing ?? registration?.waiting ?? null) !== null;
+  });
+
+/** A look as above, and whether another worker than the one before is in control after it. */
+const takesOver = (): Promise<unknown> =>
+  page.evaluate(async () => {
+    const workers = navigator.serviceWorker;
+    const before = workers.controller;
+    const registration = await workers.getRegistration();
+    await registration?.update();
+    const isOver = () => workers.controller !== before && workers.controller?.state === 'activated';
+    const until = Date.now() + 15_000;
+    while (!isOver() && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return before !== null && isOver();
   });
 
 afterAll(() => server.stop(true));
@@ -146,12 +164,14 @@ describe.skipIf(chrome === undefined && !required)('a look for a new worker, in 
     expect(looks).toHaveLength(1);
     expect(looks[0]?.status).toBe(304);
     expect(looks[0]?.asked).not.toBeNull();
+    expect(looks[0]?.isSignedIn).toBe(true);
 
     build = deployed('build-2');
     looks.length = 0;
-    expect(await look()).toBe(true);
+    expect(await takesOver()).toBe(true);
     expect(looks).toHaveLength(1);
     expect(looks[0]?.status).toBe(200);
     expect(looks[0]?.coding).not.toBeNull();
+    expect(looks[0]?.isSignedIn).toBe(true);
   }, 45_000);
 });
