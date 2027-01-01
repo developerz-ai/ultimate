@@ -8,6 +8,7 @@ import { baseClient, type DbClient } from './client';
 import { APPEND_ONLY_DRIFT_CODE, compareAppendOnly } from './drift-append-only';
 import type { DriftDifference, DriftKind } from './drift-findings';
 import {
+  byHand,
   changedColumn,
   changedForeignKey,
   changedPrimaryKey,
@@ -40,6 +41,7 @@ import { type LedgerRow, type Migration, readLedger } from './migrate';
 import { partitionSetupIn } from './partition-written';
 import { sameColumns } from './primary-key';
 import { schemaLockedIn, tenantPoliciesIn } from './row-security-written';
+import { sql } from './sql';
 
 // Re-exported explicitly, never `export *`: `src/index.ts` publishes both from `'./drift'`, so the
 // split is invisible to `@ultimat3/db`'s public surface and no consumer moves with it.
@@ -247,28 +249,67 @@ function compareValidated(live: TableDescription, expected: TableDescription): D
     .map((name) => notValidConstraint(live.schema, live.name, name));
 }
 
-/**
- * The two key lists, compared in ORDER. The comment that used to stand here said a key on one side
- * only "is a difference the key comparison owns" — and no key comparison existed, so a table
- * re-keyed by hand, or one whose key no migration ever produced, read `ok: true`.
- */
+/** Primary key column order is part of the declared key. */
 function comparePrimaryKey(live: TableDescription, expected: TableDescription): DriftDifference[] {
   if (sameColumns(live.primaryKey, expected.primaryKey)) return [];
   const held = live.indexes.find((index) => index.primary)?.name;
   return [changedPrimaryKey(live.schema, live.name, live.primaryKey, held, expected.primaryKey)];
 }
 
-function compareTable(live: TableDescription, expected: TableDescription): DriftDifference[] {
+const TYPE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  int2: 'smallint',
+  int4: 'integer',
+  int: 'integer',
+  int8: 'bigint',
+  float4: 'real',
+  float8: 'double precision',
+  bool: 'boolean',
+  varchar: 'character varying',
+  decimal: 'numeric',
+  'timestamp without time zone': 'timestamp',
+  'timestamp with time zone': 'timestamptz',
+  'time without time zone': 'time',
+  'time with time zone': 'timetz',
+});
+
+// Compare type modifiers too, without folding quoted or qualified user types into builtins.
+function comparableType(type: string): string {
+  const match =
+    /^([a-z][a-z\d ]*?) *(\([\d,+ -]+\))?( with(?:out)? time zone)?((?: *\[\])*)$/i.exec(
+      type.trim().replace(/\s+/g, ' '),
+    );
+  if (match === null) return type.trim();
+  const [, name = '', modifier = '', zone = '', array = ''] = match;
+  const base = `${name}${zone}`.trim().toLowerCase();
+  const size = modifier.replaceAll(' ', '');
+  const suffix = array === '' ? '' : '[]';
+  if (base === 'float') {
+    return `${size !== '' && Number(size.slice(1, -1)) <= 24 ? 'real' : 'double precision'}${suffix}`;
+  }
+  if (base === 'char' || base === 'character') return `character${size || '(1)'}${suffix}`;
+  const alias = Object.hasOwn(TYPE_ALIASES, base) ? TYPE_ALIASES[base] : undefined;
+  return `${alias ?? base}${size}${suffix}`;
+}
+
+function compareTable(
+  live: TableDescription,
+  expected: TableDescription,
+  rollback?: ReadonlySet<string>,
+): DriftDifference[] {
   const differences: DriftDifference[] = [];
   const expectedColumns = new Map(expected.columns.map((column) => [column.name, column]));
   const liveColumns = new Map(live.columns.map((column) => [column.name, column]));
-  // A primary key column is `NOT NULL` in the catalog whether or not anything declared it —
-  // Postgres adds the constraint with the key — so a snapshot spelling its key column nullable is
-  // not drift. The DECLARED key only: a column the database alone keys stays NOT NULL after the
-  // stray constraint is dropped, which is a second fault and reported as one.
+  // Postgres makes the declared primary key columns NOT NULL regardless of the snapshot.
   const keyColumns = new Set(expected.primaryKey);
   for (const column of live.columns) {
     if (expectedColumns.has(column.name)) continue;
+    if (
+      rollback !== undefined &&
+      (column.nullable ||
+        column.default !== null ||
+        rollback.has(JSON.stringify([live.name, column.name])))
+    )
+      continue;
     differences.push(unexpectedColumn(live.name, column.name));
   }
   for (const column of expected.columns) {
@@ -277,9 +318,21 @@ function compareTable(live: TableDescription, expected: TableDescription): Drift
       differences.push(missingColumn(live.schema, live.name, column));
       continue;
     }
-    // Nullability, not the type: the catalog and a snapshot spell types differently often enough
-    // that comparing them here would report drift on a correct database, and `x db gen`'s
-    // `retypeColumn` already owns that question where both sides are generated.
+    if (
+      rollback !== undefined &&
+      comparableType(column.dataType) !== comparableType(counterpart.dataType)
+    ) {
+      differences.push({
+        kind: 'changed-column',
+        table: live.name,
+        column: column.name,
+        cause: `table "${live.name}" column "${column.name}" has type ${counterpart.dataType}; older migrations declare ${column.dataType}`,
+        fix: byHand(
+          'restore the type declared by the older build after checking data and dependents',
+          'the conversion is app-specific',
+        ),
+      });
+    }
     if (keyColumns.has(column.name)) continue;
     if (column.nullable !== counterpart.nullable) {
       differences.push(changedColumn(live.schema, live.name, column.name, counterpart.nullable));
@@ -306,11 +359,20 @@ export function diffSchema(
   expected: SchemaDescription,
   schema = 'public',
 ): DriftReport {
+  return compareSchema(live, expected, schema);
+}
+
+function compareSchema(
+  live: SchemaDescription,
+  expected: SchemaDescription,
+  schema: string,
+  rollback?: ReadonlySet<string>,
+): DriftReport {
   const differences: DriftDifference[] = [];
   for (const table of live.tables) {
     const counterpart = findTable(expected, table.name);
-    if (counterpart === undefined) differences.push(unexpectedTable(table.schema, table.name));
-    else differences.push(...compareTable(table, counterpart));
+    if (counterpart !== undefined) differences.push(...compareTable(table, counterpart, rollback));
+    else if (rollback === undefined) differences.push(unexpectedTable(table.schema, table.name));
   }
   for (const table of expected.tables) {
     if (findTable(live, table.name) === undefined) {
@@ -360,24 +422,9 @@ export function assertNoSchemaDrift(report: DriftReport): void {
 }
 
 /**
- * The schema the migration files themselves declare, ledger or no ledger, or `undefined` when
- * they do not declare one. Each generated migration carries the snapshot it leaves behind, so the
- * **newest** migration's snapshot is the claim. No SQL is re-parsed but the tenant policies', the
- * lockdown of the schema's and the partition function's, whose text no snapshot holds
- * (`row-security-written.ts`, `partition-written.ts`).
- *
- * The newest one, never the newest one that happens to have a snapshot: a later migration without
- * a sidecar has changed the schema in ways nothing wrote down, so an earlier snapshot is not a
- * partial answer but a wrong one. `0001` records `posts`, `0002` adds a column by hand, and
- * reaching back to `0001` reports the column the database correctly holds as `unexpected-column`
- * — drift against a schema that is exactly right, with `x db gen "add …"` as the fix for a
- * migration that already exists.
- *
- * An empty list has nothing to declare and is `{ tables: [] }`, which is a real answer: an app
- * with no migration yet owes the database no table.
- *
- * This is what `x db gen` diffs the app's entities against, and why generating a migration needs
- * no database: the previous migration already wrote down what it left behind.
+ * The newest migration's snapshot, not the newest snapshot: reaching past handwritten SQL can
+ * mistake its own schema changes for drift. No migrations is a known empty schema, not unknown.
+ * The same declaration drives `x db gen` without a database.
  */
 export function declaredSchema(migrations: readonly Migration[]): SchemaDescription | undefined {
   const ordered = [...migrations].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -408,17 +455,7 @@ export function expectedSchema(
   return declaredSchema(migrations.filter((migration) => applied.has(migration.id)));
 }
 
-/**
- * Framework bookkeeping is not app schema. The ledger, the job queue's tables, the outbox and
- * every `@ultimat3/auth` table are created by `create table if not exists` at boot — no migration
- * declares them and no snapshot carries them, so each one reads as `unexpected-table` against a
- * schema that is in fact correct. The `x_` prefix is the convention every framework table already
- * follows, so a table a future package adds needs no second list here.
- *
- * `introspectSchema()` keeps its own narrower default (`x_migrations` alone) on purpose: the admin
- * dashboard's schema view and the MCP `schema.describe` tool legitimately show `x_users`. Only
- * drift wants the whole namespace gone, so only drift declares it.
- */
+/** Drift alone excludes the whole framework namespace; admin and MCP show tables such as x_users. */
 export const FRAMEWORK_TABLE_PREFIX = 'x_';
 
 /** The live schema minus framework bookkeeping — what a migration snapshot can be compared to. */
@@ -430,31 +467,31 @@ export interface DriftOptions {
   readonly migrations: readonly Migration[];
   readonly client?: DbClient | undefined;
   readonly schema?: string | undefined;
+  /** Release role only, after the ledger has accepted a rollback. */
+  readonly releaseRollback?: boolean | undefined;
 }
 
-/**
- * **The post-migrate verification**: the live database against the ledger it just wrote. This is
- * the one drift question that needs a database, so it is asked where one is open — `runMigrations`
- * in `@ultimat3/cli`, which is `x db migrate`, `x db reset` and `ROLE=migrate` alike.
- *
- * The other drift question — "the entity source was edited and no migration recorded it" — needs
- * no database and is `x verify`'s `drift` step (`checkSourceDrift`, `@ultimat3/cli`). Two
- * conditions, two detectors, one `X_DB_DRIFT`; a check that opened a database in CI could not run
- * at all, and one that read files could not see a column added by hand.
- */
+/** Post-migrate verification reads the live catalog; `x verify` checks source instead. */
 export async function checkDrift(options: DriftOptions): Promise<DriftReport> {
   const client = options.client ?? baseClient();
   const ledger = await readLedger(client);
   const expected = expectedSchema(options.migrations, ledger);
-  // Unknowable, not clean: the newest applied migration wrote no snapshot, so there is nothing to
-  // compare the catalog to. Reported as its own difference rather than answered with a stale
-  // snapshot's verdict, because a wrong `ok: false` sends an author to fix a schema that is right
-  // and a wrong `ok: true` is the failure this check exists to prevent.
+  // Without the newest applied snapshot, neither a clean verdict nor a stale comparison is sound.
   if (expected === undefined)
     return { ok: false, differences: [unknownSchema(options.migrations)] };
-  const live = await introspectSchema({
-    client,
-    ...(options.schema === undefined ? {} : { schema: options.schema }),
-  });
-  return diffSchema(appTables(live), expected, options.schema);
+  const schema = options.schema ?? 'public';
+  const live = introspectSchema({ client, schema });
+  if (!options.releaseRollback) return diffSchema(appTables(await live), expected, schema);
+  // Introspection already has defaults, but identity and generation are separate catalog fields.
+  const [held, generated] = await Promise.all([
+    live,
+    client.query<{ table_name: string; column_name: string }>(sql`
+      select table_name, column_name from information_schema.columns
+      where table_schema = ${schema} and (is_identity = 'YES' or is_generated = 'ALWAYS')
+    `),
+  ]);
+  const omittable = new Set(
+    generated.map((row) => JSON.stringify([row.table_name, row.column_name])),
+  );
+  return compareSchema(appTables(held), expected, schema, omittable);
 }

@@ -106,7 +106,9 @@ describe('unit · the acceptance is wired into the post-migrate check', () => {
   test('runMigrations composes it around checkDrift, so both entrypoints get it', async () => {
     const serve = await Bun.file(`${import.meta.dir}/serve.ts`).text();
     expect(serve).toContain("import { acceptCreatedTables } from './db-accept-created'");
-    expect(serve).toContain('acceptCreatedTables(await checkDrift({ migrations }), migrations)');
+    expect(serve).toMatch(
+      /const drift = acceptCreatedTables\(\s*await checkDrift\(\{\s*migrations,\s*releaseRollback: options\.role === 'migrate' && report\.ahead\.length > 0,?\s*\}\),\s*migrations,?\s*\)/,
+    );
   });
 });
 

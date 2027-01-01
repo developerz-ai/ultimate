@@ -50,12 +50,9 @@ export type { MigratedApp, ServedApp, ServeOptions, StartedApp } from './serve-t
  * It boots the queue, not the whole runtime: this role touches the database and nothing else, and
  * `startQueue` is what installs `db()` for `migrate()` to find.
  *
- * The drift check is the post-condition, and it lives here rather than in `cmd-db.ts` for the same
- * reason the migrator does: it needs the connection this function opened, and a developer and a
- * release phase must not verify different things. It is **returned, never thrown** — the role's
- * contract is "apply every migration, then exit", and a schema difference after a clean apply is a
- * diagnostic, not a failed migration. `x db migrate` is where it is actionable, so `x db migrate`
- * is what fails on it.
+ * Drift is checked on the connection this function opens. The report is returned so the CLI can
+ * render all findings and the release role can fail on the first. Only the release role can
+ * tolerate extra tables and omittable columns, and only after the ledger accepts a rollback.
  */
 export async function runMigrations(options: ServeOptions): Promise<MigratedApp> {
   // `'apply'`, never the stamp-first default: this IS the step that applies, and an operator
@@ -85,7 +82,13 @@ export async function runMigrations(options: ServeOptions): Promise<MigratedApp>
     // the app owns that relation — and a snapshot records only what ENTITIES declare, so without
     // this a hand-written table is `unexpected-table` on this deploy and on every deploy after it
     // (issue #345). Only that one difference, only for a name a migration's SQL creates.
-    const drift = acceptCreatedTables(await checkDrift({ migrations }), migrations);
+    const drift = acceptCreatedTables(
+      await checkDrift({
+        migrations,
+        releaseRollback: options.role === 'migrate' && report.ahead.length > 0,
+      }),
+      migrations,
+    );
     // Logged with the first difference, not just a count: a release phase's log is the only place
     // an operator sees this, and "3 differences" names nothing to act on.
     if (!drift.ok) {

@@ -583,13 +583,13 @@ Two design-only companions — **specification, not shipped behaviour**: [`docs/
 
 Redeploy the previous image tag: `x deploy --image <previous> --json`. `helm rollback` runs the older build's migrate first only onto a revision a 31.29+ chart rendered (a `pre-rollback` hook; Helm runs the target revision's hooks); onto an older one it skips the checks below → [Kubernetes migrations](https://github.com/developerz-ai/ultimate/blob/main/docs/ops/01-kubernetes.md#migrations). Inside an `assets.retain` window (below) a rollback 404s nobody mid-session; without one, a tab holding the other build's document reloads.
 
-The older image's migrate role decides whether the schema allows it (`As of 2026-11`). Over ledger rows the newer build applied it applies nothing and logs them (`ahead`). Over a row the newer build RECORDED as destructive (`x_migrations.destructive`, written at apply) it refuses before anything serves:
+The older image's migrate role decides whether the schema allows it (`As of 2027-01`). After the ledger accepts a rollback, the role applies nothing, logs the ahead IDs, and ignores drift findings for extra tables and columns only. Other findings still fail the release, including missing or changed objects the older build's snapshots declare. `ROLLBACK_ALLOW_DESTRUCTIVE` overrides the ledger refusal, not that drift check.
 
 | Ledger ahead of the build | Migrate role |
 |---|---|
-| additive rows only | passes, warns `ultimate migrate ledger ahead of build` |
+| additive rows only | ledger accepts, warns `ultimate migrate ledger ahead of build`, then checks drift |
 | a destructive row | `X_MIGRATION_ROLLBACK_DESTRUCTIVE`: roll forward, or `ROLLBACK_ALLOW_DESTRUCTIVE=<id>[,<id>…]` naming every such row after checking the build |
-| a row with no bit (`null`: applied before the ledger kept one) | passes, warns: the framework cannot know |
+| a row with no bit (`null`: applied before the ledger kept one) | not refused by the ledger on that bit alone; the drift check still runs |
 
 The refusal is the ROLLED-BACK image's code, so it protects from the release after the one that ships it; a rollback to an older build cannot refuse. `x deploy verify --json` then proves the rolled-back build serves → [runbooks](https://github.com/developerz-ai/ultimate/blob/main/docs/ops/06-runbooks.md#a-migration-failed-mid-deploy).
 
