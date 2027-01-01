@@ -17,6 +17,7 @@
 
 - `@ultimat3/mcp`: `docs({ uri })` reads the heading an `#anchor` names, as an error's `docs` link gives it. It answered "No doc at that URI". A `q` that is an error code answers that code's heading.
 - `@ultimat3/auth`: ChatGPT's client metadata document is accepted. It prefers `private_key_jwt` and also lists `none`; only the preference was read. A document with `none` in `token_endpoint_auth_methods_supported` is a public client, with PKCE. One without is refused, and the refusal names the method ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth)).
+- `@ultimat3/cli`: `x dev` applies `outbound.proxy` and `outbound.direct`, as the container does. Leave the variable behind them unset on a machine that cannot reach the proxy ([Outbound HTTP](https://github.com/developerz-ai/ultimate/wiki/Outbound-HTTP)).
 - `@ultimat3/mcp`: `read_resource` spends the `read` allowance (120 a minute), not the `write` one (20).
 - `@ultimat3/mcp`: under `errorAudience: 'caller'`, a 429 tells the agent to wait and repeat the call, and a 413 to send less. Both told it to change the server's configuration.
 
