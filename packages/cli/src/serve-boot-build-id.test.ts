@@ -13,7 +13,7 @@ import { installedBuildId } from '@ultimat3/core/adapter';
 import { getJob } from '@ultimat3/jobs';
 import { appManifest } from './app-manifest';
 import { processRoot } from './process-root-fixture';
-import { PURGE_JOB_NAME } from './purge-names';
+import { PURGE_JOB_NAME } from './runtime-purge';
 import { serveApp } from './serve';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.serve-build-id-fixture'));

@@ -134,7 +134,7 @@ serve() {
 step "web and worker, each at its plan's size"
 serve web -e "PORT=$PORT" -p "127.0.0.1:0:$PORT"
 serve worker
-ORIGIN="http://$(docker port render-web "$PORT/tcp" | head -1)"
+ORIGIN="http://$(docker port render-web "$PORT/tcp" | sed -n 1p)"
 CODE=000
 for _ in $(seq 1 60); do
   CODE="$(curl -s -o /dev/null -w '%{http_code}' "$ORIGIN$(of web .health)" || true)"

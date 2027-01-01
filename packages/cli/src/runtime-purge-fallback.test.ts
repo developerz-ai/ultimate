@@ -14,9 +14,8 @@ import {
   resetTasks,
   stepRunner,
 } from '@ultimat3/jobs';
-import { PURGE_JOB_NAME } from './purge-names';
 import type { RetentionStores } from './runtime-purge';
-import { installRetentionSweep, SWEEP_LEASE_KEY } from './runtime-purge';
+import { installRetentionSweep, PURGE_JOB_NAME, SWEEP_LEASE_KEY } from './runtime-purge';
 import { startRetentionFallback } from './runtime-purge-fallback';
 
 const MINUTE = 60_000;

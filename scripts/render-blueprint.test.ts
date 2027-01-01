@@ -3,14 +3,16 @@
 // `compose-deploy` job; what a reader of the text can say is here, in the gate: it names the files
 // `x new` writes, gives every role what a deployed boot refuses to start without, and holds no secret.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { planNewApp } from '@ultimat3/cli';
 import { isRole } from '@ultimat3/core';
 import { frameworkSecretFindings } from '../packages/cli/src/framework-env';
 import { blueprintOf, RENDER_PAGE, type RenderHost, renderPlan } from './lib/render-blueprint';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
+
+setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
 const page = await Bun.file(join(repoRoot(), RENDER_PAGE)).text();
 const blueprint = blueprintOf(page);

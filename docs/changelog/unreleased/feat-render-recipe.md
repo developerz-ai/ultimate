@@ -10,10 +10,10 @@
 
 ### Changed
 
-- `x new`: `docker/Dockerfile` ends in `CMD`, no longer `ENTRYPOINT`. A host that keeps an image's entrypoint handed it the release command as arguments, so `env ROLE=migrate bun apps/web/server.ts` started a server and migrated nothing. An app you have: change that one word if a host runs your migrations by a command; Compose and the chart set `ROLE` and are not affected.
+- `x new`: `docker/Dockerfile` ends in `CMD`, no longer `ENTRYPOINT`. A host that keeps an image's entrypoint handed it the release command as arguments, so `env ROLE=migrate bun apps/web/server.ts` started a server and migrated nothing. `x upgrade` changes that one word in an app that still has the shipped line. Compose and the chart set `ROLE` and are not affected.
 
 ### Fixed
 
-- `x new`: an API key that belongs to a person does over `/mcp` what that person's roles allow. It listed every tool and was refused by each, because only permissions held directly were counted. An app you have: pass `grantsOf` to `apiKeyResolver` in `apps/web/app/auth/agent-token.ts`, as [the page](https://github.com/developerz-ai/ultimate/wiki/MCP-And-AI#connect-an-ai-client-to-a-deployed-app) says.
+- `x new`: an API key that belongs to a person does over `/mcp` what that person's roles allow. It listed every tool and was refused by each, because only permissions held directly were counted. An app you have: `x upgrade` leaves it, since the keys you gave out could then do more; if you want that, pass `grantsOf` to `apiKeyResolver` in `apps/web/app/auth/agent-token.ts`, as [the page](https://github.com/developerz-ai/ultimate/wiki/MCP-And-AI#connect-an-ai-client-to-a-deployed-app) says.
 - `x deploy verify --url` is green for an image built without `BUILD_ID`, which is every image a host builds from the Dockerfile itself. The id such an image computed at boot counted the framework's own hourly sweep and was never the one in `x.manifest.json`.
 - `x new`: the release command in `docker/README.md` is one a host can run without a shell.

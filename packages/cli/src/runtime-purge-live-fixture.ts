@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { ctxOf, probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import type { PurgeReport } from '@ultimat3/jobs';
 import { getJob, memoryStepStore, resetJobs, resetTasks, stepRunner } from '@ultimat3/jobs';
-import { PURGE_JOB_NAME } from './purge-names';
 import { resolveServices } from './runtime-bindings';
+import { PURGE_JOB_NAME } from './runtime-purge';
 import type { RunningServices } from './runtime-services';
 import { startServices } from './runtime-services';
 

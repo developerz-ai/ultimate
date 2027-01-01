@@ -28,6 +28,7 @@ import { codemod as defineErrorLeaf } from './define-error-leaf';
 import { codemod as dependabotGroup } from './dependabot-group';
 import { codemod as devSessionSecret } from './dev-session-secret';
 import { codemod as devViewerCause } from './dev-viewer-cause';
+import { codemod as dockerCommand } from './docker-command';
 import { codemod as dockerPatches } from './docker-patches';
 import { codemod as dockerignoreTests } from './dockerignore-tests';
 import { codemod as docsCiParts } from './docs-ci-parts';
@@ -148,4 +149,5 @@ export const CODEMODS: readonly Codemod[] = [
   offlineBudget,
   devViewerCause,
   dockerPatches,
+  dockerCommand,
 ];

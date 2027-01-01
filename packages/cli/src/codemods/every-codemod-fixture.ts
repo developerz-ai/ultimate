@@ -375,6 +375,9 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
     const path = 'apps/web/app/auth/authenticator.ts';
     return { [path]: undo(today(authFiles(names('shop')), path), [VIEWER_CAUSE]) };
   },
+  'docker-command': () => ({
+    'docker/Dockerfile': 'FROM oven/bun:1.5-alpine\nENTRYPOINT ["bun", "apps/web/server.ts"]\n',
+  }),
   'docker-patches': () => ({
     'docker/Dockerfile':
       "RUN find . ! -type d ! -name package.json ! -name bunfig.toml ! -name '*.tgz' -delete\n",

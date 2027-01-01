@@ -26,7 +26,7 @@ import { ssrHeaders } from '@ultimat3/render/server';
 import { loadApp } from './app-load';
 import { AppPackageInvalidError } from './errors';
 import type { Finding } from './output';
-import { PURGE_JOB_NAME, PURGE_TASK_NAME } from './purge-names';
+import { PURGE_JOB_NAME, PURGE_TASK_NAME } from './runtime-purge';
 
 export interface AppManifest {
   readonly manifest: Manifest;

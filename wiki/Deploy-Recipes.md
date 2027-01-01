@@ -15,7 +15,7 @@ What every host needs, whatever its words for it:
 | health path | `/readyz` (may it take traffic) — never a TCP check |
 | release command | the image's own entry with `ROLE=migrate`: `env ROLE=migrate bun apps/web/server.ts`, exit 0 before any role serves |
 | services | one per role from the one image, `ROLE` set on each: `web`, `worker`, `scheduler`; `sync` only once realtime is on ([Deployment](Deployment#routing-a-proxy-to-the-sync-role)) |
-| image | starts with `CMD`, so a release command replaces it (`x new` since 2027-01). An older app's `docker/Dockerfile` ends in `ENTRYPOINT ["bun", "apps/web/server.ts"]`: change the word to `CMD`, or a host that keeps an entrypoint serves `web` where it was asked to migrate |
+| image | starts with `CMD`, so a release command replaces it (`x new` since 2027-01). An older app's `docker/Dockerfile` ends in `ENTRYPOINT ["bun", "apps/web/server.ts"]`: `x upgrade` to 33.6.0 changes the word to `CMD`, and by hand it is the same edit. Left, a host that keeps an entrypoint serves `web` where it was asked to migrate |
 | environment | `ULTIMATE_ENV=production`, `DATABASE_URL`, `ULTIMATE_CURSOR_SECRET`, `STORAGE_SIGNING_SECRET` (unless `S3_ENDPOINT` and `S3_BUCKET` are set), `SESSION_SECRET`, `APP_URL` — `x env init --production` writes them all with fresh secrets; copy the values into the host's secret store. `NODE_ENV=production x env check --json` asks what a deployed boot would refuse |
 
 ## One box, Compose
