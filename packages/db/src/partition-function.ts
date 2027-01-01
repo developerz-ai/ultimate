@@ -3,6 +3,8 @@
 // definer`), so the serving role, which owns nothing, can ask for the next partition. All it can
 // ask about is the list the migration wrote into the body: a table, its interval, its retention.
 
+import { isJsonObject } from '@ultimat3/core';
+import type { CatalogFunction } from './catalog';
 import { APP_ROLE } from './row-security-roles';
 import { identifier, literal } from './sql';
 
@@ -116,6 +118,56 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
   const json = JSON.stringify(Object.fromEntries(entries)).replaceAll('$', '\\u0024');
   return `${literal(json).text}::jsonb`;
 }
+
+/** The function's own arguments, as `pg_get_function_identity_arguments` spells them. */
+const PARTITION_ARGUMENTS =
+  'parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamp with time zone, since timestamp with time zone';
+
+const REGISTRY = /^ {2}registered jsonb := (E?)'((?:[^']|'')*)'::jsonb -> parent;$/m;
+
+/**
+ * `registryLiteral` read back, from the function as the catalog holds it. Another function of that name,
+ * and a list somebody wrote by hand that is not one, register nothing: nobody knows what they make.
+ */
+export function registeredPartitions(
+  fn: Pick<CatalogFunction, 'name' | 'arguments' | 'definition'>,
+): readonly PartitionRegistration[] {
+  if (fn.name !== PARTITION_FUNCTION || fn.arguments !== PARTITION_ARGUMENTS) return [];
+  const [, escaped, text = 'null'] = REGISTRY.exec(fn.definition) ?? [];
+  const json = text.replaceAll("''", "'");
+  const held = parsedJson(escaped === 'E' ? json.replaceAll('\\\\', '\\') : json);
+  if (!isJsonObject(held)) return [];
+  return Object.entries(held).flatMap(([table, entry]) => {
+    if (!isJsonObject(entry)) return [];
+    const { kind, unit, ahead, keep_ms: keepMs } = entry;
+    return typeof kind === 'string' && typeof unit === 'string' && typeof ahead === 'number'
+      ? [{ table, kind, unit, ahead, keepMs: typeof keepMs === 'number' ? keepMs : null }]
+      : [];
+  });
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The server would refuse the same text at the first call, and say so there.
+    return undefined;
+  }
+}
+
+/**
+ * The call that makes the current partition and `ahead` more, by the clock of whoever runs it or as
+ * of `at`, and retires none. Every argument is there, and typed, so that it can only ever mean the
+ * function here.
+ */
+export const partitionCallSql = (table: Omit<PartitionRegistration, 'keepMs'>, at?: Date): string =>
+  `select ${NAME}(${[
+    literal(table.table).text,
+    literal(table.kind).text,
+    literal(table.unit).text,
+    String(table.ahead),
+    `null::bigint, ${at === undefined ? 'now()' : `${literal(at.toISOString()).text}::timestamptz`}, null::timestamptz`,
+  ].join(', ')});`;
 
 /**
  * Creates every partition from `since`'s (the current one when `since` is null) through `ahead`

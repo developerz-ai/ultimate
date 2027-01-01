@@ -13,10 +13,11 @@ import {
   PARTITION_HERE_SQL,
   PARTITION_SIGNATURE,
   type PartitionRegistration,
+  partitionCallSql,
   partitionSetupSql,
 } from './partition-function';
 import { sameSetup } from './partition-written';
-import { identifier, literal, raw, type SqlFragment, sql } from './sql';
+import { identifier, raw, type SqlFragment, sql } from './sql';
 
 export { PARTITION_FUNCTION } from './partition-function';
 
@@ -36,20 +37,17 @@ export const partitionKind = (
 
 /**
  * The migration's call: partitions from the APPLY time onward, never a retention sweep — a
- * migration replayed a year later (a fresh clone, a test database) still has this month's. Every
- * argument is there, and typed, so that the call can only ever mean the function above it.
+ * migration replayed a year later (a fresh clone, a test database) still has this month's.
  */
 export function partitionMigrationCall(entity: EntityDescriptionLike): string | null {
   const partition = entity.partition;
   if (partition === undefined) return null;
-  const args = [
-    literal(entity.table).text,
-    literal(partitionKind(entity, partition)).text,
-    literal(partition.interval).text,
-    String(Math.trunc(partition.ahead)),
-    'null::bigint, now(), null::timestamptz',
-  ].join(', ');
-  return `select ${identifier(PARTITION_FUNCTION).text}(${args});`;
+  return partitionCallSql({
+    table: entity.table,
+    kind: partitionKind(entity, partition),
+    unit: partition.interval,
+    ahead: Math.trunc(partition.ahead),
+  });
 }
 
 /**

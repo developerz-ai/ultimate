@@ -527,7 +527,7 @@ Proof: `generate-partition-fixture.ts`, on PGlite (`generate-partition-embedded.
 ## The schema dump
 
 **Imported from `@ultimat3/db/schema-dump`, never from the barrel** (23.0.0): `introspectCatalog`,
-`emptyCatalog`, the `Catalog*` types, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
+`emptyCatalog`, the `Catalog*` types, `calendarPartitions`, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
 `reloadDifferences`, `schemaDumpDrift`, `schemaDumpDifferenceOf` and `unexpectedObjects`. Three
 callers run them — `x db gen`, `x db migrate`, the gate's `drift` step — and `@ultimat3/db` is in
 every role's boot graph, where these ten modules served nothing. `schema-dump-entry.test.ts` holds
@@ -547,6 +547,8 @@ object kind, numbered in the order a database is built in, one file per named ob
 | `07_views/` | views; a materialized view with its indexes |
 | `08_functions/` | per name, overloads together |
 | `09_triggers/` | per table |
+| `10_policies/` | per table, `enable`, `force`, its policies |
+| `11_partitions/` | per table `partitionBy`'s function maintains, the call that makes its partitions |
 
 - An object whose owner — its table, else itself — starts with `x_` goes to a `framework/` twin of
   the same layout. The rule is `FRAMEWORK_TABLE_PREFIX`, the one `appTables()` already holds.
@@ -559,6 +561,12 @@ object kind, numbered in the order a database is built in, one file per named ob
 - A partitioned table is rendered with `partition by`, each partition `partition of … for values` in
   its root's file, parent first (`partition-order.ts`); a partition's attached indexes, cloned keys
   and cloned triggers are not, the parent's recreate them. `As of 2026-11-06`.
+- What the calendar made is left out, `As of 2027-01-01`. `calendarPartitions({ client, catalog, migrations })` asks a
+  SCRATCH database which partitions the call in `11_partitions/` makes again just as they are: it drops each, makes
+  the call, compares, and undoes it, then makes the call once more with all that stays in place: refused there, the dump
+  has every partition and no call (`calendar-partitions.ts`). Anything else stays, and so does a partition a migration
+  names. Hand the answer to `renderSchemaDump(catalog, { calendar })`; without it every partition is rendered. An app
+  that has the function of 33.3 or older alone keeps them all: that one holds no list of its tables.
 - Row security is `10_policies/<table>.sql`: `enable`, `force`, then each policy with every clause
   (`catalog-policies.ts`, `schema-dump-policies.ts`). `As of 2026-11-06`.
 - What cannot be spelled — inheritance children, foreign tables, composite and range types,

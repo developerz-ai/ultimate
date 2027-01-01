@@ -3,6 +3,8 @@
 // step — while `@ultimat3/db` is imported by every role of every app: on the barrel these modules
 // were evaluated by every web, worker and scheduler pod to serve nothing. The fork check too.
 
+export type { CalendarPartitionsOptions } from './calendar-partitions';
+export { calendarPartitions, databaseClock } from './calendar-partitions';
 export type {
   CatalogColumn,
   CatalogConstraint,
@@ -44,7 +46,8 @@ export type {
 } from './migration-fork';
 export { migrationFork } from './migration-fork';
 export { unexpectedObjects } from './object-drift';
-export type { SchemaDumpFile } from './schema-dump';
+export type { RenderSchemaDumpOptions, SchemaDumpFile } from './schema-dump';
 export { renderSchemaDump } from './schema-dump';
+export type { CalendarPartitions } from './schema-dump-partitions';
 export type { LoadSchemaDumpOptions, SchemaLoadReport } from './schema-load';
 export { loadSchemaDump } from './schema-load';

@@ -115,6 +115,13 @@ Every package (1).
 |---|---|---|
 | 1 | `engines.bun` `>=1.5.0`, `REQUIRED_BUN`, the scaffold's images | you run any Bun below 1.5.0 anywhere: `x` and `x doctor` refuse it with `X_BUN_VERSION`. Step 1 |
 
+### 33.6.0: not breaking, but you will see it
+
+| What | You see | Do |
+|---|---|---|
+| a committed schema dump, in an app with an entity that declares `partitionBy` (**33.6.0**) | `X_SCHEMA_DUMP_DRIFT` until the first `x db gen`, which `x upgrade` runs for you. `04_tables/<table>.sql` loses the `<table>_p<date>` lines of the months the calendar made, their files in `10_policies/` go, and `11_partitions/<table>.sql` comes, with the call that makes them. A partition that a migration names, or that holds something of its own, stays. After that the first of a month changes nothing, unless a migration changes the partition of the day it runs on: that one stays in the dump, and is another one next month. No migration is written for this; an app that has never run `x db gen` on 33.4 or newer gets that release's function first, once, and its dump changes only then | commit `packages/db/schema/`. Two branches that both regenerated it: merge, then `x db gen` |
+| `x db reset` and `migratedDatabase()` in such an app (**33.6.0**) | the migrated template is built again on the first use of a day, a few seconds. One made months ago was laid down with its old partitions, and refused every row of today | nothing |
+
 ### 33.5.0: not breaking, but you will see it
 
 `As of 2026-12-30`. A minor: nothing here stops your app booting or compiling. Two things first:

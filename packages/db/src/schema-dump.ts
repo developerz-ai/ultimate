@@ -6,6 +6,12 @@
 import type { CatalogDescription, CatalogType } from './catalog';
 import { FRAMEWORK_TABLE_PREFIX } from './drift';
 import { inLoadOrder } from './partition-order';
+import {
+  type CalendarPartitions,
+  NO_CALENDAR,
+  partitionStatements,
+  withoutCalendar,
+} from './schema-dump-partitions';
 import { policyStatement, rowSecurityStatements } from './schema-dump-policies';
 import { constraintClause, createSequence, tableStatements } from './schema-dump-table';
 import { literal, quoted } from './sql';
@@ -28,6 +34,7 @@ export const SCHEMA_DUMP_KINDS = [
   '08_functions',
   '09_triggers',
   '10_policies',
+  '11_partitions',
 ] as const;
 
 export type SchemaDumpKind = (typeof SCHEMA_DUMP_KINDS)[number];
@@ -100,7 +107,7 @@ class Buckets {
   }
 }
 
-function collect(catalog: CatalogDescription): Buckets {
+function collect(catalog: CatalogDescription, calendar: CalendarPartitions): Buckets {
   const out = new Buckets();
   const materialized = new Set(catalog.views.filter((v) => v.materialized).map((v) => v.name));
   for (const extension of catalog.extensions) {
@@ -155,6 +162,10 @@ function collect(catalog: CatalogDescription): Buckets {
   for (const policy of catalog.policies) {
     out.add('10_policies', policy.table, policy.table, policyStatement(policy));
   }
+  // After the policies: the function closes each partition of a table that has one.
+  for (const [table, statements] of partitionStatements(catalog, calendar.maintained)) {
+    out.add('11_partitions', table, table, ...statements);
+  }
   return out;
 }
 
@@ -186,13 +197,23 @@ function unrenderedFiles(catalog: CatalogDescription): readonly SchemaDumpFile[]
   }));
 }
 
+export interface RenderSchemaDumpOptions {
+  /** `calendarPartitions()` of the replayed database. Without it every partition is rendered. */
+  readonly calendar?: CalendarPartitions | undefined;
+}
+
 /**
  * The whole dump, sorted by path. Deterministic by construction: the catalog arrives sorted
- * (`introspectCatalog`), nothing here reads a clock, a version or an owner, and every file ends
- * in exactly one newline.
+ * (`introspectCatalog`), nothing here reads a clock, a version or an owner, what the calendar
+ * made is left out (`schema-dump-partitions.ts`), and every file ends in exactly one newline.
  */
-export function renderSchemaDump(catalog: CatalogDescription): readonly SchemaDumpFile[] {
-  const files = collect(catalog)
+export function renderSchemaDump(
+  replayed: CatalogDescription,
+  options: RenderSchemaDumpOptions = {},
+): readonly SchemaDumpFile[] {
+  const calendar = options.calendar ?? NO_CALENDAR;
+  const catalog = withoutCalendar(replayed, calendar);
+  const files = collect(catalog, calendar)
     .entries()
     .flatMap(([path, statements]) =>
       split(path, `${SCHEMA_DUMP_HEADER}\n\n${statements.join('\n\n')}\n`),
