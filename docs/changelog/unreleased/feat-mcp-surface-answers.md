@@ -16,9 +16,11 @@
 ### Fixed
 
 - `@ultimat3/mcp`: `docs({ uri })` reads the heading an `#anchor` names, as an error's `docs` link gives it. It answered "No doc at that URI". A `q` that is an error code answers that code's heading.
+- `@ultimat3/auth`: ChatGPT's client metadata document is accepted. It prefers `private_key_jwt` and also lists `none`; only the preference was read. A document with `none` in `token_endpoint_auth_methods_supported` is a public client, with PKCE. One without is refused, and the refusal names the method ([Auth](https://github.com/developerz-ai/ultimate/wiki/Auth)).
 - `@ultimat3/mcp`: `read_resource` spends the `read` allowance (120 a minute), not the `write` one (20).
 - `@ultimat3/mcp`: under `errorAudience: 'caller'`, a 429 tells the agent to wait and repeat the call, and a 413 to send less. Both told it to change the server's configuration.
 
 ### Security
 
+- `@ultimat3/auth`: a token request with a `client_assertion` is `invalid_client`. Nothing here verifies one, and it was passed over: a client whose document lists only `private_key_jwt` was served as a public one, its assertion unread.
 - `@ultimat3/mcp`: a hostile remote MCP server could make a client hold an endless tool list, a page at a time, or spend seconds of CPU on one unfinished event of its stream. Both stop at a cap now, and the stream is read in linear time.

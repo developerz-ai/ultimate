@@ -67,26 +67,68 @@ const isMetadataClientId = (clientId: string): boolean => {
 const strings = (value: unknown): readonly string[] | null =>
   Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : null;
 
+/** A client, or none, with the reason where it is one to tell: what its own public document says. */
+export type FoundClient =
+  { readonly client: AuthServerClient } | { readonly client: null; readonly why?: string };
+
+const UNKNOWN: FoundClient = Object.freeze({ client: null });
+
+/** The shape of a registered method. Anything else in a document is a stranger's text. */
+const METHOD_NAME = /^[a-z0-9_]{1,40}$/;
+const MAX_METHODS_NAMED = 3;
+
+/**
+ * The methods a document says its client has, `null` where it contradicts itself. The list decides
+ * (the client ID metadata document draft, OpenID RP Metadata Choices): `token_endpoint_auth_method`
+ * beside it is the one the client would rather use, and alone it is the only one. Neither is `none`.
+ */
+function offeredMethods(body: Readonly<Record<string, unknown>>): readonly string[] | null {
+  const preferred = body['token_endpoint_auth_method'];
+  const supported = body['token_endpoint_auth_methods_supported'];
+  if (preferred !== undefined && typeof preferred !== 'string') return null;
+  // A shared secret for a public document is no secret, whatever else the client has.
+  if (preferred?.startsWith('client_secret_')) return [preferred];
+  if (supported === undefined) return [preferred ?? 'none'];
+  const listed = strings(supported);
+  return listed === null || (preferred !== undefined && !listed.includes(preferred))
+    ? null
+    : listed;
+}
+
+/** Shown on the consent page and sent as an `error_description`: only method names are repeated. */
+function methodsRefused(offered: readonly string[]): FoundClient {
+  const named = offered.filter((method) => METHOD_NAME.test(method)).slice(0, MAX_METHODS_NAMED);
+  const methods = named.length === 0 ? 'a method this server does not know' : named.join(', ');
+  return {
+    client: null,
+    why: `the client's metadata document asks to authenticate by ${methods}, which this server does not take from such a client. The method it takes is none, with PKCE, in token_endpoint_auth_methods_supported`,
+  };
+}
+
 /** The document, read as a public client or not at all. A secret in it would be published. */
-function clientFromDocument(clientId: string, body: unknown, at: Date): AuthServerClient | null {
-  if (!isJsonObject(body) || body['client_id'] !== clientId) return null;
+function clientFromDocument(clientId: string, body: unknown, at: Date): FoundClient {
+  if (!isJsonObject(body) || body['client_id'] !== clientId) return UNKNOWN;
   const redirects = strings(body['redirect_uris']);
-  if (redirects === null || redirects.length === 0 || !redirects.every(isRedirectUri)) return null;
-  const method = body['token_endpoint_auth_method'];
-  if (method !== undefined && method !== 'none') return null;
+  if (redirects === null || redirects.length === 0 || !redirects.every(isRedirectUri))
+    return UNKNOWN;
+  const offered = offeredMethods(body);
+  if (offered === null) return UNKNOWN;
+  if (!offered.includes('none')) return methodsRefused(offered);
   const name = body['client_name'];
   const host = new URL(clientId).host;
   return {
-    clientId,
-    name: typeof name === 'string' && name !== '' ? name : host,
-    secretHash: null,
-    authMethod: 'none',
-    redirectUris: redirects,
-    grantTypes: ['authorization_code', 'refresh_token'],
-    scopes: [],
-    resources: [],
-    createdAt: at,
-    host,
+    client: {
+      clientId,
+      name: typeof name === 'string' && name !== '' ? name : host,
+      secretHash: null,
+      authMethod: 'none',
+      redirectUris: redirects,
+      grantTypes: ['authorization_code', 'refresh_token'],
+      scopes: [],
+      resources: [],
+      createdAt: at,
+      host,
+    },
   };
 }
 
@@ -97,11 +139,11 @@ export interface ClientDirectory {
    * caller's address) names the bucket, keyed by its network (`ipKey`); absent, every unkeyed
    * fetch shares ONE bucket. Rejects with `X_ACCOUNT_LOCKED` once the bucket is over the limit.
    */
-  find(clientId: string, callerKey?: string): Promise<AuthServerClient | null>;
+  find(clientId: string, callerKey?: string): Promise<FoundClient>;
 }
 
 interface HeldClient {
-  readonly client: AuthServerClient | null;
+  readonly found: FoundClient;
   /** When the document it came from was read. A read that failed since does not move it. */
   readonly readAtMs: number;
   /** No fetch before this. */
@@ -111,15 +153,12 @@ interface HeldClient {
 export function clientDirectory(config: ResolvedAuthServerConfig): ClientDirectory {
   const cache = new Map<string, HeldClient>();
   /** Misses in flight, by client id: concurrent reads of one uncached document share one GET. */
-  const inflight = new Map<string, Promise<AuthServerClient | null>>();
+  const inflight = new Map<string, Promise<FoundClient>>();
   const now = (): number => config.clock.now().getTime();
 
-  function fetchShared(
-    clientId: string,
-    callerKey: string | undefined,
-  ): Promise<AuthServerClient | null> {
+  function fetchShared(clientId: string, callerKey: string | undefined): Promise<FoundClient> {
     const hit = cache.get(clientId);
-    if (hit !== undefined && hit.untilMs > now()) return Promise.resolve(hit.client);
+    if (hit !== undefined && hit.untilMs > now()) return Promise.resolve(hit.found);
     const joined = inflight.get(clientId);
     // A shared read rejects for its own caller alone, its spent bucket or its hang-up before the
     // fetch began, so whoever joined it asks again on their own account. The slot is free by then.
@@ -132,14 +171,14 @@ export function clientDirectory(config: ResolvedAuthServerConfig): ClientDirecto
   async function fetchMetered(
     clientId: string,
     callerKey: string | undefined,
-  ): Promise<AuthServerClient | null> {
+  ): Promise<FoundClient> {
     // The caller's network, never its address: a /64 is one subscriber's (as `login` keys).
     const bucket = callerKey === undefined ? UNKEYED_CALLER : ipKey(callerKey);
     await config.limiter.reserve(`oauth-client-metadata:${bucket}`);
-    const client = await readDocument(clientId);
+    const found = await readDocument(clientId);
     const nowMs = now();
-    if (client !== undefined) {
-      return hold(clientId, { client, readAtMs: nowMs, untilMs: nowMs + CLIENT_METADATA_TTL_MS });
+    if (found !== undefined) {
+      return hold(clientId, { found, readAtMs: nowMs, untilMs: nowMs + CLIENT_METADATA_TTL_MS });
     }
     const held = cache.get(clientId);
     const untilMs = nowMs + CLIENT_METADATA_COOLDOWN_MS;
@@ -149,16 +188,16 @@ export function clientDirectory(config: ResolvedAuthServerConfig): ClientDirecto
       clientId,
       held !== undefined && nowMs < keptUntilMs
         ? { ...held, untilMs }
-        : { client: null, readAtMs: nowMs, untilMs },
+        : { found: UNKNOWN, readAtMs: nowMs, untilMs },
     );
   }
 
   /**
-   * The client its document names, `null` where the host answered with none, `undefined` where the
+   * The client its document names, or none where the host answered with none, `undefined` where the
    * host could not be read, which says nothing about the client. To its end whatever the first caller
    * does (`deadlineMs` bounds it): one person closing the consent page must not end everybody's read.
    */
-  async function readDocument(clientId: string): Promise<AuthServerClient | null | undefined> {
+  async function readDocument(clientId: string): Promise<FoundClient | undefined> {
     try {
       const answer = await runToCompletion(() =>
         outbound(
@@ -177,31 +216,31 @@ export function clientDirectory(config: ResolvedAuthServerConfig): ClientDirecto
       );
       return answer.status === 200
         ? clientFromDocument(clientId, JSON.parse(answer.text()), config.clock.now())
-        : null;
+        : UNKNOWN;
     } catch (error) {
       // An unreachable, oversized or private-address document is an unknown client: the consent
       // page shows the refusal and nothing redirects. The code, never the message — it names a host.
       const code = stringField(error, 'code');
       logger.warn('auth.server.client_metadata_unreadable', code === undefined ? {} : { code });
       const retry = classifyThrown(error);
-      return retry === 'retryable' || retry === 'retry-after' ? undefined : null;
+      return retry === 'retryable' || retry === 'retry-after' ? undefined : UNKNOWN;
     }
   }
 
-  function hold(clientId: string, held: HeldClient): AuthServerClient | null {
+  function hold(clientId: string, held: HeldClient): FoundClient {
     // Oldest first: a Map iterates in insertion order, so re-inserting keeps the order honest.
     cache.delete(clientId);
     const oldest = cache.keys().next();
     if (cache.size >= CLIENT_METADATA_CACHE_MAX && oldest.done !== true) cache.delete(oldest.value);
     cache.set(clientId, held);
-    return held.client;
+    return held.found;
   }
 
   return {
-    find: (clientId, callerKey) =>
+    find: async (clientId, callerKey) =>
       isMetadataClientId(clientId)
         ? fetchShared(clientId, callerKey)
-        : config.store.getClient(clientId),
+        : { client: await config.store.getClient(clientId) },
   };
 }
 

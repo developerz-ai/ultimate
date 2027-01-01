@@ -81,15 +81,21 @@ function clientRoute(
     try {
       outcome = await (async (): Promise<TokenOutcome> => {
         if (!(form instanceof Map)) return refused('invalid_request', form.refused);
+        // RFC 7521 §4.2: an assertion IS client authentication, and no method here verifies one.
+        // Passed over, its client would go on as if what it sent had been checked.
+        if (form.has('client_assertion') || form.has('client_assertion_type')) {
+          return refused('invalid_client', 'client_assertion is not checked by this server', 401);
+        }
         const credentials = readClientCredentials(request, form);
         if ('refused' in credentials) return refused('invalid_request', credentials.refused);
         // Before the client is authenticated, so the address is the only key there is.
-        const client = await directory.find(credentials.clientId, ctx.ip ?? 'unknown');
-        if (client === null || !clientAuthenticates(client, credentials)) {
-          return refused('invalid_client', 'client authentication failed', 401);
+        const found = await directory.find(credentials.clientId, ctx.ip ?? 'unknown');
+        if (found.client === null || !clientAuthenticates(found.client, credentials)) {
+          const why = found.client === null ? found.why : undefined;
+          return refused('invalid_client', why ?? 'client authentication failed', 401);
         }
         const step = pick(form);
-        return typeof step === 'function' ? step(config, form, client) : step;
+        return typeof step === 'function' ? step(config, form, found.client) : step;
       })();
     } catch (error) {
       const answer = throttledAnswer(error, 'too many client metadata fetches');

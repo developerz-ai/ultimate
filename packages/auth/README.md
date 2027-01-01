@@ -946,7 +946,10 @@ one caller), registrations and metadata fetches alike. The client it writes has 
 (`registerClient`'s are `c_`), and `purge` deletes a `d_` client created before the refresh idle
 window that no grant, code or device code names; a `c_` client is never purged. A metadata-document client carries
 `host`, its `client_id`'s host — the one thing on the consent page its author does not choose:
-show it beside `name`. Full table and the rule each test holds:
+show it beside `name`. It is public when `none` is in its document's
+`token_endpoint_auth_methods_supported`, whichever method it prefers; one that offers only others is
+`invalid_client`, naming them. A `client_assertion`, which nothing here verifies, is refused on every
+route. Full table and the rule each test holds:
 [wiki Auth](https://github.com/developerz-ai/ultimate/wiki/Auth#authorization-server).
 
 | File | Job |
