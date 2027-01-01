@@ -14,6 +14,7 @@ Not released yet: one file per change in [`docs/changelog/unreleased/`](docs/cha
 
 | Version | Date | Summary |
 |---|---|---|
+| [33.5.1](docs/changelog/33.5.1.md) | 2027-01-01 | **`x dev`, `x build` and `x verify` are quiet again.** Since 1 January 2027 an app whose lockfile holds last summer's browser data was told `Browserslist: browsers data (caniuse-lite) is 6 months old`. There is nothing to change in your app, and no need to run the command that message names. |
 | [33.5.0](docs/changelog/33.5.0.md) | 2026-12-31 | **An agent can wait days for an answer.** Give it a tool with `defer: true` and no `execute`: the run ends when the model calls it. You store the handle, and `.continue(input, { transcript, toolResults })` answers the call when the person or the webhook does. Nothing runs in between, and no other call of that turn runs twice. [A tool answered later](https://github.com/developerz-ai/ultimate/wiki/Agents#a-tool-answered-later-defer) |
 | [33.4.2](docs/changelog/33.4.2.md) | 2026-12-30 | **The refusal of a tool call nested more than 256 levels deep is audited like any other invalid argument**, with the tenant's actor and the name called. |
 | [33.4.1](docs/changelog/33.4.1.md) | 2026-12-29 | **There is nothing to change in your app.** This release is four fixes, and `x new` starts with a newer Biome. |
