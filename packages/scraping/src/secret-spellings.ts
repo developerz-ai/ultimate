@@ -3,7 +3,7 @@
 //
 // Itself · `+` for a space · a byte, `%C3` or `\xC3`, of UTF-8 or of the one-byte pages before it ·
 // `%u00E9` · `\u00e9`, `\u{e9}`, `\n`, `\"`, `\'` · `&amp;`, `&eacute`, `&#233;`, `&#xe9;`, and each of
-// these written so again, three deep.
+// these written so again, whole or in part: what three readers one behind the other make of it.
 
 import { namedReference } from './html-references';
 
@@ -31,7 +31,14 @@ const is = (char: string): Kind => {
   return (code) => code === wanted;
 };
 const [PERCENT, AMPERSAND, BACKSLASH, PLUS] = [37, 38, 92, 43];
-const opens: Kind = (code) =>
+/** Who reads escapes, each by its own signs and blind to the others': an address, HTML, a script. */
+const READERS: readonly Kind[] = [
+  (code) => code === PERCENT || code === PLUS,
+  (code) => code === AMPERSAND,
+  (code) => code === BACKSLASH,
+];
+/** Whether an escape may begin with it. */
+export const opens: Kind = (code) =>
   code === PERCENT || code === AMPERSAND || code === BACKSLASH || code === PLUS;
 const isDigit: Kind = (code) => code >= 48 && code <= 57;
 const isHex: Kind = (code) => isDigit(code) || ((code | 32) >= 97 && (code | 32) <= 102);
@@ -205,7 +212,8 @@ const asItIs = (text: string): Layer => ({
 const read = (said: Said, [meaning]: readonly Said[]): Said =>
   meaning === undefined ? said : meaning.text === '' ? { ...said, cut: true } : meaning;
 
-const readOver = (layer: Layer): Layer => {
+/** `layer` with each escape read whose sign is one of `signs`. */
+const readOver = (layer: Layer, signs: Kind): Layer => {
   // The same place is asked for a `#`, then for a letter, then for a `;`.
   let asked = -1;
   let answer: Said = { text: '', to: 0 };
@@ -214,40 +222,60 @@ const readOver = (layer: Layer): Layer => {
     at(place) {
       if (place === asked) return answer;
       const said = layer.at(place);
-      answer = opens(said.text.charCodeAt(0)) ? read(said, meaningsOf(layer, said)) : said;
+      answer = signs(said.text.charCodeAt(0)) ? read(said, meaningsOf(layer, said)) : said;
       asked = place;
       return answer;
     },
   };
 };
 
-/** Whether an escape may begin there. A `%` begins one only before what an address puts behind it. */
-export function opensAt(text: string, at: number): boolean {
-  const code = text.charCodeAt(at);
-  if (code !== PERCENT) return opens(code);
-  const next = text.charCodeAt(at + 1);
-  return at + 1 === text.length || isHex(next) || isU(next);
-}
+/** What an escape is written with, however often: behind any other character none goes on. */
+const isOfEscape: Kind = (code) =>
+  isWord(code) ||
+  opens(code) ||
+  isHash(code) ||
+  isSemicolon(code) ||
+  isOpenBrace(code) ||
+  isCloseBrace(code);
 
 /**
  * Every character that what begins at a place of `text` may stand for, but the one it is as it
- * stands. Read up to three times: an address in an address or JSON in HTML is escaped twice, and one
- * escape may be the value's own.
+ * stands: what each reader makes of it, alone, behind another, and behind two. Each has its turn on
+ * its own: HTML takes `&#3` for a whole number where the address around it still wrote `&#3%39;`.
  */
 export function spellingsIn(text: string): (at: number) => readonly Said[] {
   const plain = asItIs(text);
-  const once = readOver(plain);
-  const layers = [plain, once, readOver(once)];
+  const firsts = READERS.map((signs) => {
+    const once = readOver(plain, signs);
+    return [once, ...READERS.map((next) => readOver(once, next))];
+  });
+  // A reader that finds none of its signs around a place changes nothing there, and is left out.
+  const around = new Map<string, readonly Layer[]>();
+  let from = 0;
+  let to = 0;
+  let layers: readonly Layer[] = [];
+  const lookAround = (at: number): void => {
+    from = at;
+    to = at;
+    const met = READERS.map(() => false);
+    for (let code = text.charCodeAt(to); isOfEscape(code); code = text.charCodeAt(to)) {
+      if (opens(code)) met[READERS.findIndex((signs) => signs(code))] = true;
+      to += 1;
+    }
+    const key = met.join();
+    layers = around.get(key) ?? [plain, ...firsts.flatMap((first, i) => (met[i] ? first : []))];
+    around.set(key, layers);
+  };
   return (at) => {
+    if (at < from || at >= to) lookAround(at);
     const found: Said[] = [];
-    let said = plain.at(at);
     for (const layer of layers) {
-      if (!opens(said.text.charCodeAt(0))) break;
-      const meanings = meaningsOf(layer, said);
-      found.push(...meanings);
-      // No escape, and nothing behind it that another reading would turn into the rest of one.
-      if (meanings.length === 0 && !opens(text.charCodeAt(said.to))) break;
-      said = read(said, meanings);
+      for (const said of meaningsOf(layer, layer.at(at))) {
+        const isKnown = found.some(
+          (each) => each.text === said.text && each.to === said.to && each.cut === said.cut,
+        );
+        if (!isKnown) found.push(said);
+      }
     }
     return found;
   };
@@ -255,7 +283,7 @@ export function spellingsIn(text: string): (at: number) => readonly Said[] {
 
 /** `text` with each of its escapes read once. A `+` stays one: alone it is no sign of an address. */
 export function readOnce(text: string): string {
-  const layer = readOver(asItIs(text));
+  const layer = readOver(asItIs(text), opens);
   let all = '';
   for (let at = 0; at < text.length; ) {
     const said = text.charCodeAt(at) === PLUS ? { text: '+', to: at + 1 } : layer.at(at);

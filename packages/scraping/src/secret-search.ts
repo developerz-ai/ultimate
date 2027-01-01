@@ -6,7 +6,7 @@
 // hashed, in hex, or with markup or a line break inside it, it is not.
 
 import type { Said } from './secret-spellings';
-import { opensAt, readOnce, spellingsIn } from './secret-spellings';
+import { opens, readOnce, spellingsIn } from './secret-spellings';
 
 /** One text to look for, and the characters beside it that carry some of its bits. */
 export interface Needle {
@@ -24,8 +24,6 @@ const ADDRESS_ESCAPE = /%[\da-f]{2}/gi;
 /** Escapes in escapes, as `secret-spellings.ts` reads a text. */
 const MOST_READINGS = 3;
 const IN_BASE64 = /^[\w+/-]$/;
-/** No character of base64 is written longer: `%2526%2343%253B`, and three more. */
-const LONGEST_ESCAPE = 18;
 
 /**
  * `value`, and what it stands for when it is itself written for an address, HTML or JSON. The digits
@@ -106,36 +104,48 @@ const partsOf = (needle: Needle): readonly Part[] => {
   return all;
 };
 
-/** The escapes of `text` that may be one of `wanted`, by where they stand, in that order. */
-function escapesIn(
-  text: string,
-  wanted: { has(char: string): boolean },
-  cut: boolean,
-): ReadonlyMap<number, readonly Said[]> {
+interface Escapes {
+  readonly at: (place: number) => readonly Said[];
+  /** Those that may be a wanted character, by where they stand, in that order. */
+  readonly wanted: ReadonlyMap<number, readonly Said[]>;
+  /** Where one of a character of base64 begins, by where it ends: it may be of any length. */
+  readonly base64: ReadonlyMap<number, number>;
+}
+
+const isOfBase64 = (said: Said): boolean => IN_BASE64.test(said.text);
+
+function escapesIn(text: string, chars: { has(char: string): boolean }, cut: boolean): Escapes {
   const spellingsAt = spellingsIn(text);
-  const escapes = new Map<number, readonly Said[]>();
+  const wanted = new Map<number, readonly Said[]>();
+  const base64 = new Map<number, number>();
   for (let at = 0; at < text.length; at += 1) {
-    if (!opensAt(text, at)) continue;
-    const said = spellingsAt(at).filter(
-      (each) => wanted.has(each.text.charAt(0)) || (cut && each.cut === true),
+    if (!opens(text.charCodeAt(at))) continue;
+    const spellings = spellingsAt(at);
+    const said = spellings.filter(
+      (each) => chars.has(each.text.charAt(0)) || (cut && each.cut === true),
     );
-    if (said.length > 0) escapes.set(at, said);
+    if (said.length > 0) wanted.set(at, said);
+    for (const each of spellings) {
+      if (isOfBase64(each) && !base64.has(each.to)) base64.set(each.to, at);
+    }
   }
-  return escapes;
+  return { at: spellingsAt, wanted, base64 };
 }
 
 /** `from` and `to`, with the characters of base64 beside them where those carry bits of the needle. */
-function around(text: string, from: number, to: number, { before, after }: Needle): Stretch {
-  if (before === 0 && after === 0) return { from, to };
-  const spellingsAt = spellingsIn(text);
-  const isOne = (said: Said): boolean => IN_BASE64.test(said.text);
-  let start = before > 0 && IN_BASE64.test(text.charAt(from - 1)) ? from - 1 : from;
-  for (let at = Math.max(0, from - LONGEST_ESCAPE); before > 0 && at < start; at += 1) {
-    if (spellingsAt(at).some((said) => said.to === from && isOne(said))) start = at;
-  }
-  const ends = after === 0 ? [] : spellingsAt(to).flatMap((said) => (isOne(said) ? said.to : []));
-  const plain = after > 0 && IN_BASE64.test(text.charAt(to)) ? to + 1 : to;
-  return { from: start, to: Math.max(plain, ...ends) };
+function around(
+  text: string,
+  escapes: Escapes,
+  from: number,
+  to: number,
+  { before, after }: Needle,
+): Stretch {
+  const isPlain = (at: number): boolean => IN_BASE64.test(text.charAt(at));
+  const start =
+    before === 0 ? from : (escapes.base64.get(from) ?? (isPlain(from - 1) ? from - 1 : from));
+  if (after === 0) return { from: start, to };
+  const ends = escapes.at(to).flatMap((said) => (isOfBase64(said) ? said.to : []));
+  return { from: start, to: Math.max(isPlain(to) ? to + 1 : to, ...ends) };
 }
 
 /**
@@ -157,8 +167,10 @@ export function finderOf(
 
   return (text, cut) => {
     const found: Stretch[] = [];
+    const escapes = escapesIn(text, awaiting, cut);
+    const { wanted } = escapes;
     const add = (from: number, to: number, needle: Needle): void => {
-      found.push(around(text, from, to, needle));
+      found.push(around(text, escapes, from, to, needle));
     };
     for (const needle of needles) {
       const { text: value } = needle;
@@ -170,7 +182,6 @@ export function finderOf(
       if (begun > 0) add(text.length - begun, text.length, needle);
     }
 
-    const escapes = escapesIn(text, awaiting, cut);
     /** At an escape still ahead: the parts that stand before it, each from its earliest place. */
     const waiting = new Map<number, { readonly part: Part; from: number }[]>();
     const wait = (at: number, part: Part, from: number): void => {
@@ -185,17 +196,17 @@ export function finderOf(
       const value = needle.text;
       let count = done + length;
       let at = to;
-      while (count < value.length && text[at] === value[count] && !escapes.has(at)) {
+      while (count < value.length && text[at] === value[count] && !wanted.has(at)) {
         at += 1;
         count += 1;
       }
       const next = all[count];
       if (next === undefined || (cut && at >= text.length)) add(from, at, needle);
-      else if (escapes.has(at)) wait(at, next, from);
+      else if (wanted.has(at)) wait(at, next, from);
     };
     /** Behind the last escape. */
     let free = 0;
-    for (const [at, said] of escapes) {
+    for (const [at, said] of wanted) {
       // A needle may also begin here, or in the letters between the last escape and this one.
       const begin = (part: Part): void => {
         const { needle, done } = part;

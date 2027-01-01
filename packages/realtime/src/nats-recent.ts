@@ -25,6 +25,9 @@ export class RecentAnswer<T> {
     if (held !== undefined && this.#clock.monotonic() - held.at < STREAM_ANSWER_MS) {
       const said = await held.said;
       if (serves(said)) return said;
+      // Whoever turned it down first has asked anew, since this call came: that answer is as fresh as its own.
+      const next = this.#held.get(client);
+      if (next !== undefined && next !== held) return await next.said;
     }
     return await this.#fresh(client);
   }

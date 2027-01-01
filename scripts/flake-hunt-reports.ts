@@ -23,6 +23,8 @@ export interface RoundReports {
 
 /** The first line, as the console's `(fail)` line has it: an issue's title is one line. */
 const nameOf = ({ name }: JUnitCase): string => (name.split('\n')[0] ?? '').trimEnd();
+/** Whether that line is all of it. A pass under a title that says less may be another test's. */
+const isWhole = (one: JUnitCase): boolean => nameOf(one) === one.name.trimEnd();
 const keyOf = (file: string, test: string): string => `${file}\n${test}`;
 
 /** Every report in `dir`. One that cannot be read says nothing: its tests neither failed nor passed. */
@@ -39,12 +41,15 @@ export async function readReports(dir: string): Promise<RoundReports> {
     const [file, test] = [shown(one.file), shown(nameOf(one))];
     if (one.outcome === 'failed') failures.push(issueFailure(file, test, one.text));
     const key = keyOf(file, test);
-    const passed = one.outcome === 'passed' && ended.get(key)?.passed !== false;
+    const passed = one.outcome === 'passed' && isWhole(one) && ended.get(key)?.passed !== false;
     ended.set(key, { file, test, passed });
   }
   const byFile = new Map<string, string[]>();
   for (const { file, test, passed } of ended.values()) {
-    if (passed) byFile.set(file, [...(byFile.get(file) ?? []), test]);
+    if (!passed) continue;
+    const tests = byFile.get(file);
+    if (tests === undefined) byFile.set(file, [test]);
+    else tests.push(test);
   }
   return {
     failures,

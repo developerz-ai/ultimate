@@ -127,6 +127,36 @@ describe('unit · flake-hunt · one round', () => {
     expect(doc.findings.map((one) => one.code)).toEqual(['X_FLAKE_HUNT_UNREADABLE']);
   });
 
+  test('one killed before its process wrote a report still names who the console had failed', async () => {
+    const printed =
+      'packages/a.test.ts:\nExpected: 1\n(fail) a > adds [2.00ms]\n(fail) told [1.00ms]';
+    const runner = async (command: readonly string[]): Promise<RunResult> => {
+      await Bun.write(
+        join(command[3] ?? '', '1.xml'),
+        '<testsuites><testsuite name="f"><testcase name="told" file="packages/a.test.ts"><failure message="E"/></testcase></testsuite></testsuites>',
+      );
+      return { ...result(printed), code: null, timedOut: true };
+    };
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.failures).toEqual([
+      { file: 'packages/a.test.ts', test: 'told', excerpt: 'E' },
+      { file: 'packages/a.test.ts', test: 'a > adds', excerpt: 'Expected: 1' },
+    ]);
+  });
+
+  // An issue's title has the first line alone, so a pass under it may be another test's.
+  test('a test whose name goes on past its first line passed for no issue', async () => {
+    const runner = async (command: readonly string[]): Promise<RunResult> => {
+      await Bun.write(
+        join(command[3] ?? '', '1.xml'),
+        '<testsuites><testsuite name="f"><testcase name="reads&#10;two" file="a.test.ts"/><testcase name="b" file="a.test.ts"/></testsuite></testsuites>',
+      );
+      return result('{"ok":true}', 0);
+    };
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.passed).toEqual([{ file: 'a.test.ts', tests: ['b'] }]);
+  });
+
   test('output that holds no document is unreadable, never a green round', async () => {
     const doc = await huntRound({
       root: '.',

@@ -5,7 +5,7 @@
 import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
-import { noteOpened, standsAfter, tellEnded, tellRotated } from './after-commit';
+import { insistedOn, noteOpened, standsAfter, tellOf, watched } from './after-commit';
 import type { Auth, LoginResult } from './auth';
 import { type AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
@@ -27,7 +27,6 @@ import {
   sessionCookie,
   sessionExpiry,
 } from './session';
-import { refuseOldCookie } from './session-grace';
 import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
 
 /**
@@ -83,7 +82,6 @@ export async function confirmTotpEnrolment(
 ): Promise<ConfirmedTotpEnrolment | null> {
   const adapter: AuthAdapter = auth.adapter;
   assertOneStep(adapter);
-  refuseOldCookie(actor);
   const { user, session } = await ownSession(auth, actor);
   const shown = given(currentCode);
   const password = given(currentPassword);
@@ -123,8 +121,8 @@ export async function confirmTotpEnrolment(
   // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
   // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
   const goesOn = { from: session.id, to: issued.session, spends };
-  const stored = await unlessBrokenOff(() =>
-    adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn),
+  const { answer: stored, held } = await watched(() =>
+    unlessBrokenOff(() => adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn)),
   );
   if (stored === null) {
     const refusal = await notStored(auth, user, spends);
@@ -137,8 +135,9 @@ export async function confirmTotpEnrolment(
   // Said once it is so, and of nobody whose write was refused or taken back. That every other one is over comes first: a
   // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
   // and what that one opened is not over. So it is said of the id everything here still hangs on.
-  await tellEnded(adapter, user.id, session.id);
-  await tellRotated(adapter, { userId: user.id, from: session.id, to: issued.session.id });
+  const [userId, from] = [user.id, session.id];
+  await insistedOn({ kind: 'ended-for-user', userId, keepSessionId: from }, held);
+  await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
   return {
     actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
     session: issued.session,

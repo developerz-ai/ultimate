@@ -301,14 +301,16 @@ A chunk its schema refuses, or `stream:` beside a handle that is not a generator
 
 ### A page that is left ends its streams
 
-A browser keeps a page somebody left whole, for the back button (the back/forward cache), and its open streams with it: the handler goes on for nobody, and over HTTP/1.1 six such streams leave the next page no connection to load by. So the typed client's `.stream()` ends when its page goes into that cache. `As of 2027-01`, Chrome 159.
+A browser keeps a page somebody left whole, for the back button (the back/forward cache), and its open streams with it: the handler goes on for nobody, and over HTTP/1.1 six such streams leave the next page no connection to load by. So the typed client ends a stream when the browser puts its page into that cache. `As of 2027-01`, Chrome 159.
 
 | | |
 |---|---|
 | on the server | `ctx.signal` aborts, and with it an `llm()`'s or an `agent()`'s call to the model |
-| in the page | the read throws `X_ABORTED` before the page is put away, so the `catch` has run when it comes back. Your own `signal` keeps its own reason |
+| a reader waiting for a chunk | its read throws `X_ABORTED` before the page is put away, so the `catch` has run when somebody comes back |
+| a reader paused between two reads | its next read throws `X_ABORTED`, on the page that came back |
+| your own `signal`, aborted first | its reason is what the read throws, whatever the page does after it |
 | back on the page | what the `catch` left there. Nothing is asked again by itself: that is a second call, billed like the first |
-| with an `idempotencyKey`, on an `idempotent: true` action | the run goes on to its end on the server. The same call under the same key is then answered at once: no chunks, the output alone. Made while the run still goes, it is `X_IDEMPOTENCY_CONFLICT` |
+| with an `idempotencyKey`, on an action declared `idempotent: true` | the reader is told the same, and the run goes on to its end on the server. The same call under the same key is then answered at once: no chunks, the output alone. Made while the run still goes, it is `X_IDEMPOTENCY_CONFLICT`. On any other action the key changes nothing here; an `llm()` and an `agent()` are such actions |
 | a page the browser does not keep | as ever: it closes its connections itself |
 
 ```ts

@@ -913,9 +913,14 @@ got no connection until a stream ended. `page-stream.ts` ends a typed client's s
   (measured: the server hears it within the navigation), and aborting there too would send an
   `X_ABORTED` through every app's error handler on each ordinary exit.
 - **`X_ABORTED`, never a silent end.** A generator that returned would read as a finished answer. The
-  rejection reaches the reader before the page is frozen, so the page comes back with its `catch` run.
-- **Nothing resumes by itself.** The call is a write, and for a model a second bill. A keyed call is the
-  resumable one: its run is owed its end, and the replay is a lone `done`.
+  rejection reaches a reader waiting for a chunk before the page is frozen, so the page comes back with
+  its `catch` run; one paused between two reads gets it at its next read, on the page that came back.
+- **Nothing resumes by itself.** The call is a write, and for a model a second bill. A keyed call of an
+  action declared `idempotent: true` is the resumable one: its run is owed its end, and the replay is a
+  lone `done`. On any other action, an `llm()` or an `agent()` among them, the key changes nothing here.
+- **The listener goes with the signal** (`{ signal }`), not in the generator's `finally` alone: a reader
+  that drops its iterator never runs that one. The caller's abort takes it off too, so the page cannot
+  put its own reason over the caller's.
 - **Not `beforeunload`.** Six streams on the page in view hold its next navigation up, and `pagehide`
   comes after that navigation has answered. `beforeunload` comes before it, but also for a download or a
   visit the person calls off, and would end a stream somebody is still reading.

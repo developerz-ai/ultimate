@@ -345,18 +345,21 @@ export const readAggregates = <Row, S extends SealedKeySet>(
 
   aggregate: async <M extends Readonly<Record<string, MeasureInput<Row, S>>>>(measures: M) => {
     if (repo.aggregates === undefined) throw measuresUnsupported(entity.$name);
-    const asked = Object.entries(measuresFrom(entity.$name, measures));
+    const asked = measuresFrom(entity.$name, measures);
     // Both came in one release: a repository without `aggregateBy` knows a `MeasureFn` and no more.
-    const isNew = ([, { fn }]: (typeof asked)[number]): boolean =>
-      repo.aggregateBy === undefined && fn === 'countDistinct';
-    const known = Object.fromEntries(asked.filter((one) => !isNew(one))) as MeasureMap;
-    const later = asked.filter(isNew);
+    const isNew = ([, measure]: [string, AskedMeasures[string] | null]): boolean =>
+      repo.aggregateBy === undefined && measure?.fn === 'countDistinct';
+    const each = Object.entries(asked ?? {});
+    const later = each.filter(isNew);
+    // Whole, where nothing is taken out of it: a map or a measure that is none is its planner's to refuse.
+    if (later.length === 0) {
+      return (await repo.aggregates(asked as MeasureMap, args())) as MeasureValues<Row, M>;
+    }
     // Of the whole call: what is left for `aggregates` is a part of it, or nothing it would judge.
-    if (later.length > 0) assertMeasureCount(entity, asked.length);
+    assertMeasureCount(entity, each.length);
+    const known = Object.fromEntries(each.filter((one) => !isNew(one))) as MeasureMap;
     const answers =
-      later.length > 0 && later.length === asked.length
-        ? []
-        : Object.entries(await repo.aggregates(known, args()));
+      later.length === each.length ? [] : Object.entries(await repo.aggregates(known, args()));
     for (const [name, measure] of later) {
       answers.push([name, await distinctByGroups(repo, measure, args())]);
     }

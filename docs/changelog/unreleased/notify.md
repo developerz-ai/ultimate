@@ -21,10 +21,12 @@
   first and its provider down, no in-app row was written until push recovered, and none at all once the
   attempts ran out. Every channel that is due goes out first, then the attempt fails and the retry sends
   the failed one alone. A channel whose `wait` is not over yet still waits for the retry, and is not sent
-  if there is none.
+  if there is none. One whose `wait` ended before the retry goes out in that attempt; the run was parked
+  first, and the failing provider asked once more.
 - `@ultimat3/notify`: an address refused for good (a number that is not E.164, an expired push key) no
   longer ends a digest for everybody behind it in the window, nor an audience over 500 at the 500 it was in.
-  The run still fails with that error, after the others were told.
+  The run still fails with that error, after the others were told. Nor does an `if` or `unless` that throws
+  about one event of a digest: only the address that event is for waits for the retry.
 - `@ultimat3/notify`: a digest event is sent in the language of the run that added it. One person known to
   two orgs by two numbers got both texts in the first org's language; quiet hours that go by `tz` were
   asked with the first org's zone. Events that were in a window before the upgrade keep the old behaviour.

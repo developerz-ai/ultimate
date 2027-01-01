@@ -49,19 +49,51 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+/** What an error carried before a run wrote its total there: a provider may throw one object again. */
+const thrownWith = new WeakMap<object, unknown>();
+
+function metaBill(error: unknown): unknown {
+  if (!isUltimateError(error)) return undefined;
+  try {
+    return error.meta?.[BILLED_META];
+  } catch {
+    return undefined;
+  }
+}
+
+const thrownMetaBill = (error: unknown): unknown =>
+  isUltimateError(error) && thrownWith.has(error) ? thrownWith.get(error) : metaBill(error);
+
 /**
  * What `error` says was billed, or `undefined` when it carries no bill — it was thrown before any
  * provider answered, or it is not one of this package's failures. Total: the value came out of a
  * `catch`, and `meta` is data an app stores and reads back, so every field is checked.
  */
 export function billedOf(error: unknown): Billed | undefined {
-  if (!isUltimateError(error)) return undefined;
-  let raw: unknown;
+  return billIn(metaBill(error));
+}
+
+/**
+ * `billedOf(error)` as the error was THROWN, without the total a run wrote on it since: what one
+ * provider call was billed. For whoever goes on adding, where a total would count a run twice.
+ */
+export const thrownBillOf = (error: unknown): Billed | undefined => billIn(thrownMetaBill(error));
+
+/**
+ * Write a run's `total` where `billedOf` reads it. In place rather than on a wrapper: that would be
+ * a second error with a different stack, and every reader upstream matches on the ORIGINAL's code.
+ */
+export function writeTotal(error: unknown, total: Billed): void {
+  if (!isUltimateError(error)) return;
+  if (!thrownWith.has(error)) thrownWith.set(error, metaBill(error));
   try {
-    raw = error.meta?.[BILLED_META];
+    Reflect.set(error, 'meta', { ...error.meta, [BILLED_META]: total });
   } catch {
-    return undefined;
+    // A frozen error keeps the meta it was thrown with.
   }
+}
+
+function billIn(raw: unknown): Billed | undefined {
   const record = asRecord(raw);
   const usage = readTokens(record?.['usage']);
   const cost = moneyIn(record?.['cost']);
@@ -82,14 +114,13 @@ function moneyIn(raw: unknown): Money | undefined {
 }
 
 /**
- * `billedOf(error)` with its cost before it was rounded up, for whoever goes on adding: a ledger, a
- * run's meter. Never handed to an app, which reads the unit `billedOf` answers.
+ * `thrownBillOf(error)` with its cost before it was rounded up, for a ledger and a run's meter. Never
+ * handed to an app, which reads the unit `billedOf` answers.
  */
 export function exactBillOf(error: unknown): Billed | undefined {
-  const bill = billedOf(error);
-  if (bill === undefined || !isUltimateError(error)) return bill;
-  const exact = moneyIn(asRecord(error.meta?.[BILLED_META])?.['costExact']);
-  return exact === undefined ? bill : { ...bill, cost: exact };
+  const bill = thrownBillOf(error);
+  const exact = moneyIn(asRecord(thrownMetaBill(error))?.['costExact']);
+  return bill === undefined || exact === undefined ? bill : { ...bill, cost: exact };
 }
 
 /** One answered call, as a bill. A refusal's keeps `costExact` beside it, for `exactBillOf`. */

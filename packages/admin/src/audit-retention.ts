@@ -4,7 +4,7 @@ import type { AppConfig, PgExecutor } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import type { PurgeTarget } from '@ultimat3/jobs';
 import { countedBatch, purgeBatching, purgeInBatches } from '@ultimat3/jobs/adapter';
-import { ADMIN_AUDIT_RETENTION_INDEX } from './audit-retention-index';
+import { auditTrailReady } from './audit-retention-index';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 
 /** Called before the boot installs an opted-in retention target, never on a plain upgrade. */
@@ -16,20 +16,15 @@ export const SQL_ADMIN_AUDIT_RETENTION_INDEX =
 
 // Each class can seek in the retention index. A batch takes the oldest eligible rows across
 // classes, locking at most one batch per class so concurrent passes can skip contested rows.
-// While the index is being built it is INVALID and read by nothing: a batch then would read the whole
-// trail, fifty times a pass, so it takes none.
 const SQL_PURGE = `
-with ready as materialized (
-  select not exists (select 1 from pg_index
-                      where indexrelid = to_regclass('${ADMIN_AUDIT_RETENTION_INDEX}') and not indisvalid) as yes
-), human as materialized (
-  select id, at from x_admin_audit where (select yes from ready) and actor_class = 'human' and at < $1::timestamptz
+with human as materialized (
+  select id, at from x_admin_audit where actor_class = 'human' and at < $1::timestamptz
   order by at, id limit $4 for update skip locked
 ), machine as materialized (
-  select id, at from x_admin_audit where (select yes from ready) and actor_class = 'machine' and at < $2::timestamptz
+  select id, at from x_admin_audit where actor_class = 'machine' and at < $2::timestamptz
   order by at, id limit $4 for update skip locked
 ), unclassified as materialized (
-  select id, at from x_admin_audit where (select yes from ready) and actor_class is null and at < $3::timestamptz
+  select id, at from x_admin_audit where actor_class is null and at < $3::timestamptz
   order by at, id limit $4 for update skip locked
 ), candidates as (
   select id, at from human union all select id, at from machine union all select id, at from unclassified
@@ -74,7 +69,7 @@ export function adminAuditPurgeTarget(
     name: ADMIN_AUDIT_TABLE,
     async purgeExpired(nowMs) {
       const cutoffs = [cutoff(nowMs, human), cutoff(nowMs, machine), cutoff(nowMs, shared)];
-      if (cutoffs.every((at) => at === null)) return 0;
+      if (cutoffs.every((at) => at === null) || !(await auditTrailReady(executor))) return 0;
       return purgeInBatches(countedBatch(executor, SQL_PURGE, cutoffs), bounds);
     },
   };

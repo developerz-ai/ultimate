@@ -96,8 +96,9 @@ runs one suite against both stores).
 instants the steps recorded, so a replay walks the same agenda. The flush used to run inside its
 channel's own turn, so every channel after a digest waited the window out. Step names are the replay
 key and did not change (`wait:<channel>`, `digest-wait:<channel>`): `fanout-agenda.test.ts` finishes
-runs 33.2.0 parked, from the steps it stored. The sleep is asked for even when its instant is past,
-or a finished run shows a step still asleep. A failure is held until every turn that is DUE was tried
+runs 33.2.0 parked, from the steps it stored. A turn that is due is never slept for (`step.sleep` parks
+however short it is): its step is recorded with `step.run`, which also ends a sleep the run woke from, or
+a finished run shows a step still asleep. A failure is held until every turn that is DUE was tried
 (push first and its key expired, no inbox row was ever written), and thrown before the run would sleep:
 the first one a retry may mend, else the first. An owned window holds other runs' events, so one that
 would end the run (`endsRun`) is held on until the owed flushes are done. `eachChunk` is the same rule over

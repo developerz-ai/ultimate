@@ -200,7 +200,10 @@ are absent. Enabling retention builds its class-and-age index; an upgrade withou
 Under 8 MB, some 50,000 rows, the boot builds it in a moment. A larger trail's is built after the boot and beside its
 writes (`create index concurrently`, `As of 2027-01`): nothing waits for it, no row is deleted until it is there, and a
 build that was cut off is dropped and made again at the next boot. The log says `admin audit retention index building`
-and `built`.
+and `built`. While a trail over 8 MB has no valid index, every hourly pass warns `admin audit retention deleted nothing`:
+whether the index is being built or nobody is building it, and the `psql` command for either.
+Behind a [transaction pooler](Deployment#through-a-connection-pooler) the boot does not build a large trail's index: it
+logs `X_DB_POOLER_SESSION_REQUIRED` and goes on. One role that connects directly builds it, or you do by that command.
 Custom logs writing to that same table are swept too. `x_audit`, other databases, memory logs,
 custom stores that do not write to `x_admin_audit` on the boot database, and sink copies are untouched.
 

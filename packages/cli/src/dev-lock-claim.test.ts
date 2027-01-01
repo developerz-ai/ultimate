@@ -148,6 +148,50 @@ describe('claim · a folder another process had for a moment', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // The wait ended with the folder in hand and no round left to claim the lock in.
+  test.each(['no lock', 'the lock of a killed one'])(
+    'given back in the last wait, with %s behind, it is claimed all the same',
+    async (left) => {
+      const dir = fs.mkdtempSync(join(tmpdir(), 'ultimate-dev-lock-last-'));
+      const binding = await flockBinding();
+      if (!binding.ok) expect.unreachable(binding.reason);
+      const input = { stateDir: dir, port: 3000, hostname: 'localhost', portBound: () => false };
+      const hold = (): number => {
+        const fd = fs.openSync(join(dir, PRESENCE_FILE), 'a');
+        expect(binding.tryLock(fd)).toBe(true);
+        return fd;
+      };
+      let waits = 0;
+      let onWait = (): void => {};
+      const pause = spyOn(Bun, 'sleep').mockImplementation(async () => {
+        waits += 1;
+        onWait();
+        await turn();
+      });
+      try {
+        // Held throughout: how many waits there are before a claim gives up.
+        const throughout = hold();
+        await expect(preflight(input)).rejects.toBeUltimateError('X_DEV_ALREADY_RUNNING');
+        fs.closeSync(throughout);
+        const last = waits;
+        waits = 0;
+        const fd = hold();
+        onWait = () => {
+          if (waits !== last) return;
+          if (left !== 'no lock') fs.writeFileSync(lockPath(dir), '{"pid":');
+          fs.closeSync(fd);
+        };
+        const { lock, release } = await preflight(input);
+        expect(lock.pid).toBe(process.pid);
+        expect(parseLock(fs.readFileSync(lockPath(dir), 'utf8'))?.pid).toBe(process.pid);
+        release();
+      } finally {
+        pause.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('claim · racing claimers', () => {

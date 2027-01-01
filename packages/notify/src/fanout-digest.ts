@@ -165,7 +165,7 @@ async function flushDigest<Params>(
           events: rehydrate(batch, plan.parseParams),
         })),
       );
-      const sends: Addressed<Params>[] = [];
+      const sends: (Addressed<Params> | Unanswered)[] = [];
       let skipped = 0;
       for (const { recipient, endsAt } of drained) {
         const window = allowed.get(recipient);
@@ -179,8 +179,10 @@ async function flushDigest<Params>(
         if (addressed.length === 0) skipped += 1;
         sends.push(...addressed);
       }
-      const sent = await sendEach(sends, signal, ({ recipient, key, newest, batch }, stop) =>
-        attemptDelivery(
+      const sent = await sendEach(sends, signal, async (one, stop) => {
+        if ('failed' in one) throw one.failed;
+        const { recipient, key, newest, batch } = one;
+        return attemptDelivery(
           {
             ledger: notifyStores().ledger,
             claim: {
@@ -203,8 +205,8 @@ async function flushDigest<Params>(
               }),
           },
           stop,
-        ),
-      );
+        );
+      });
       return { ...sent, skipped, suppressed: drained.length - allowed.size };
     });
     countStep(tally, counts);
@@ -221,6 +223,11 @@ interface Addressed<Params> {
   readonly batch: readonly NotifyEvent<Params>[];
 }
 
+/** An address with an event nobody could say of whether it is wanted: a failed send, and no other's. */
+interface Unanswered {
+  readonly failed: unknown;
+}
+
 /**
  * One delivery an ADDRESS, of the events still wanted: another org's run may reach this person at one of
  * its own, and what that org tells them is not for the first one's. In the language and zone the newest
@@ -232,22 +239,33 @@ async function byAddress<Params>(
   window: readonly HeldEvent<Params>[],
   wants: EventGate<Params>,
   closed: string,
-): Promise<readonly Addressed<Params>[]> {
+): Promise<readonly (Addressed<Params> | Unanswered)[]> {
+  const unanswered = new Map<string | undefined, Unanswered>();
   const addressed = new Map<
     string | undefined,
     { recipient: Recipient; newest: NotifyEvent<Params>; readonly batch: NotifyEvent<Params>[] }
   >();
   for (const held of window) {
     const { event, recipient } = unheld(held, own);
-    if (!(await wants(event))) continue;
+    try {
+      if (!(await wants(event))) continue;
+    } catch (failed) {
+      // The address waits for the answer: told without this event, its window is `sent`, and the event lost.
+      if (!unanswered.has(recipient.to)) unanswered.set(recipient.to, { failed });
+      continue;
+    }
     const batch = addressed.get(recipient.to)?.batch ?? [];
     batch.push(event);
     addressed.set(recipient.to, { recipient, newest: event, batch });
   }
-  return [...addressed].map(([to, one]) => ({
-    ...one,
-    key: to === own.to ? closed : `${closed}:${fingerprint(to ?? null)}`,
-  }));
+  const answered = [...addressed].filter(([to]) => !unanswered.has(to));
+  return [
+    ...unanswered.values(),
+    ...answered.map(([to, one]) => ({
+      ...one,
+      key: to === own.to ? closed : `${closed}:${fingerprint(to ?? null)}`,
+    })),
+  ];
 }
 
 /**

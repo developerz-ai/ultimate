@@ -72,6 +72,46 @@ describe('unit · s3 driver · streamRange() is one request', () => {
     }
   });
 
+  /** A disk whose GET answers `bytes 2-3/*`, and whose HEAD answers `size`, or that it may not say. */
+  const sizeUnsaid = (size: number | undefined) => {
+    const sent: string[] = [];
+    let cancelled = false;
+    const disk = over(async (_url, init) => {
+      sent.push(init.method);
+      if (init.method === 'HEAD') {
+        return size === undefined
+          ? new Response(null, { status: 403 })
+          : new Response(null, { headers: { 'content-length': String(size) } });
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controller.enqueue(bytesOf('23'));
+          controller.close();
+        },
+        cancel: () => {
+          cancelled = true;
+        },
+      });
+      return new Response(body, { status: 206, headers: { 'content-range': 'bytes 2-3/*' } });
+    });
+    return { disk, sent, cancelled: () => cancelled };
+  };
+
+  test('a shorter window that leaves the size unsaid is checked by a HEAD', async () => {
+    const { disk, sent } = sizeUnsaid(4);
+    expect(await drain(await disk.streamRange(KEY, [2, 9]))).toBe('23');
+    expect(sent).toEqual(['GET', 'HEAD']);
+  });
+
+  test('a refused HEAD is the read’s own refusal, and the GET’s body is not left open', async () => {
+    const { disk, sent, cancelled } = sizeUnsaid(undefined);
+    const caught = await catchError(() => disk.streamRange(KEY, [2, 9]));
+    expect(codeOf(caught)).toBe('X_STORAGE_READ_FAILED');
+    expect(causeOf(caught)).toContain('403');
+    expect(sent).toEqual(['GET', 'HEAD']);
+    expect(cancelled()).toBe(true);
+  });
+
   test('an absent key is not found, and another revision is the changed code', async () => {
     const { disk } = recorded();
     expect(codeOf(await catchError(() => disk.streamRange(KEY, [0, 1])))).toBe(

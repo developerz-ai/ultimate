@@ -58,7 +58,10 @@ export const config = defineRoute({
   // for good. Raised 303.5kb → 303.8kb.
   // measured: 311,104 B (2026-12-31, the same way) — why: the client router +124 B: the scripts of a
   // page that was left no longer run in the next one. Raised 303.8kb → 303.9kb.
-  budget: { js: '303.9kb' },
+  // measured: 312,635 B (2027-01-01, the same way; main: 311,092) — why: Solid 2.0.6 +880 B; a run's
+  // stream ends with the page that reads it, +591 B; the client router gives up a visit still on its way
+  // then, +72 B. Raised 303.9kb → 305.4kb.
+  budget: { js: '305.4kb' },
   // The URL rides along: the "created between" filter is read off it, in the member's zone.
   load: async ({ url }) => ({
     connections: await runConnections({ orgId: useActor().orgId }),

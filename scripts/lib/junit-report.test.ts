@@ -33,6 +33,12 @@ describe('unit · a JUnit report read test by test', () => {
     expect(junitCases(xml)?.every(({ file }) => file === 'a.test.ts')).toBe(true);
   });
 
+  test('a failure whose body is only space keeps what its message said', () => {
+    const failure = '<failure type="TimeoutError" message="test timed out">\n    </failure>';
+    const [one] = junitCases(suite(`<testcase name="a">${failure}</testcase>`)) ?? [];
+    expect(one?.text).toBe('TimeoutError: test timed out');
+  });
+
   test('a report of no test is one, and holds none', () => {
     expect(junitCases('<testsuites></testsuites>')).toEqual([]);
   });

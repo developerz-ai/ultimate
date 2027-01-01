@@ -4,12 +4,12 @@
 // The ledger is not the place to read this from: a ledger is shared (a job's scope, an org's
 // window), and the question a failed job asks is about THIS run.
 
-import { asyncContext, isUltimateError } from '@ultimat3/core';
+import { asyncContext } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
 import type { AgentRunUsage } from './agent-usage';
 import { addUsage } from './agent-usage';
 import type { Billed } from './billed';
-import { addBilled, BILLED_META, billedCall, billedOf, exactBillOf, withBill } from './billed';
+import { addBilled, billedCall, exactBillOf, thrownBillOf, withBill, writeTotal } from './billed';
 import { roundUpCost } from './cost';
 import type { ModelFallback } from './model-fallback';
 import { withAttemptSink } from './model-fallback';
@@ -94,15 +94,14 @@ export function runMeter(): RunMeter {
     parent?.report(bill);
   };
 
-  /** `again`: a call of this meter's own threw it, and every call is a bill, whatever object it throws. */
-  const absorb = (error: unknown, again = false): void => {
-    const billed = billedOf(error);
-    if (billed === undefined || typeof error !== 'object' || error === null) return;
-    if ((!again && counted.has(error)) || reported.has(error)) return;
-    counted.add(error);
-    carried = withBill(carried, exactBillOf(error) ?? billed);
-    readAs(billed.cost);
+  /** A bill that arrived on `error`. One object thrown by two calls of this run is two of them. */
+  const carry = (error: unknown, bill: Billed): void => {
+    if (typeof error === 'object' && error !== null) counted.add(error);
+    carried = withBill(carried, bill);
+    readAs((thrownBillOf(error) ?? bill).cost);
   };
+  const isCounted = (error: unknown): boolean =>
+    typeof error === 'object' && error !== null && (counted.has(error) || reported.has(error));
 
   /** The run's own answers first: where currencies differ, a bill can only state the first one's. */
   const billed = (): Billed | undefined => {
@@ -135,9 +134,9 @@ export function runMeter(): RunMeter {
         const bill = exactBillOf(error);
         if (bill !== undefined) {
           unsettled -= 1;
-          absorb(error, true);
+          carry(error, bill);
           // A missed schema is an answer the run asks for again, so a parent reads it as one.
-          parent?.report(bill, isSchemaMiss(error) ? bill.cost : billedOf(error)?.cost);
+          parent?.report(bill, isSchemaMiss(error) ? bill.cost : thrownBillOf(error)?.cost);
         } else {
           // Never answered: its bill cannot be known, so it travels up as a count. Without this a
           // caught failure, or one beside a sibling that settled, vanished from the parent's total.
@@ -151,19 +150,12 @@ export function runMeter(): RunMeter {
     below: () => [...carried, ...nested],
     within: (fn) => meters.run({ report }, fn),
     fail(error) {
-      absorb(error);
+      const thrown = exactBillOf(error);
+      if (thrown !== undefined && !isCounted(error)) carry(error, thrown);
       // Everything this run was billed already reached the parent call by call.
       if (parent !== undefined && typeof error === 'object' && error !== null) reported.add(error);
       const bill = billed();
-      if (bill === undefined || !isUltimateError(error)) return error;
-      // An error is thrown once, by the run it failed, and `meta` is a plain own property the
-      // constructor assigned. Written in place rather than wrapped: a wrapper would be a second
-      // error with a different stack, and every reader upstream matches on the ORIGINAL's code.
-      try {
-        Reflect.set(error, 'meta', { ...error.meta, [BILLED_META]: bill });
-      } catch {
-        // A frozen error keeps the meta it was thrown with.
-      }
+      if (bill !== undefined) writeTotal(error, bill);
       return error;
     },
   };

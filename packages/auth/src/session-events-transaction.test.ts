@@ -4,22 +4,24 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type DbClient, pgliteClient, raw, setDbClient, withTransaction } from '@ultimat3/db';
-import type { AuthAdapter } from './adapter';
+import type { AuthAdapter, AuthSession, UserInOrg, UserPatch } from './adapter';
 import { type Auth, defineAuth } from './auth';
-import { postgresAuthAdapter } from './builtin-adapter';
-import { refusal, rollBack, until } from './live-database-fixture';
+import { adapterWith } from './auth-fixture';
+import { PostgresAuthAdapter, postgresAuthAdapter } from './builtin-adapter';
+import { gate, refusal, rollBack, until } from './live-database-fixture';
 import { enrolTotp, totpCode, totpStep } from './mfa';
 import { saveTotpSecret } from './mfa-secret';
 import { resolveActor } from './policy-bridge';
 import { updatePrivileges } from './privileges';
-import { disableUser } from './revocation';
-import { createSession, rotateSession } from './session';
+import { disableUser, revokeUserSessions } from './revocation';
+import { createSession, revokeOtherSessions, rotateSession } from './session';
 import { onSessionEvent, type SessionEvent } from './session-events';
 import { AUTH_TABLES } from './tables';
 import { confirmTotpEnrolment } from './totp-enrolment';
 
 const PGLITE_BOOT_MS = 60_000;
 const ADA = '00000000-0000-7000-8000-000000000e01';
+const BOB = '00000000-0000-7000-8000-000000000e02';
 const SECRET = 'JBSWY3DPEHPK3PXP';
 const client = pgliteClient();
 const other = pgliteClient();
@@ -129,6 +131,165 @@ describe.each<[string, (tx: DbClient) => AuthAdapter]>([
       expect(kinds()).toEqual([...told]);
     },
   );
+});
+
+/** Each watches one member and calls on to ours, so what it writes is the transaction's all the same. */
+class WatchesSessions extends PostgresAuthAdapter {
+  override async createSession(session: AuthSession): Promise<AuthSession> {
+    return await super.createSession(session);
+  }
+}
+class WatchesUsers extends PostgresAuthAdapter {
+  override async updateUser(id: string, patch: UserPatch, from?: UserInOrg) {
+    return await super.updateUser(id, patch, from);
+  }
+}
+
+describe.each<[string, (tx: DbClient) => AuthAdapter]>([
+  ['createSession', (tx) => new WatchesSessions(tx)],
+  ['createSession, on the ambient client', () => new WatchesSessions()],
+  ['updateUser', (tx) => new WatchesUsers(tx)],
+  ['what it likes, as a wrapper does', (tx) => adapterWith(postgresAuthAdapter(tx), {})],
+])('inside one, by a subclass of ours that replaces %s', (_name, adapterFor) => {
+  test.each(WRITES)('%s rolled back is told to nobody', async (_write, write) => {
+    const mine = await opened();
+    const undone = withTransaction(
+      async (tx) => {
+        await write(over(adapterFor(tx)), mine);
+        throw rollBack();
+      },
+      { client },
+    );
+    expect(await refusal(undone)).toBe('X_AUTH_WRITE_FAILED');
+    // real-clock: nothing may come, so there is nothing to wait for but a moment
+    await Bun.sleep(20);
+    expect(heard).toEqual([]);
+    expect((await postgresAuthAdapter(client).getSession(mine.id))?.id).toBe(mine.id);
+  });
+
+  test('a password change is told once it is committed, and never ends what the new session has', async () => {
+    const mine = await opened();
+    const changed = await withTransaction(
+      async (tx) => {
+        const auth = over(adapterFor(tx));
+        const done = await updatePrivileges(auth, ADA, { passwordHash: 'new' }, mine);
+        expect(heard).toEqual([]);
+        return done.session?.session.id ?? '';
+      },
+      { client },
+    );
+    // Member by member it sweeps a second time, for a sign-in between the first sweep and the rotation.
+    expect(await until(async () => heard.length >= 3)).toBe(true);
+    expect(heard).toEqual([
+      { kind: 'ended-for-user', userId: ADA, keepSessionId: mine.id },
+      { kind: 'rotated', userId: ADA, from: mine.id, to: changed },
+      { kind: 'ended-for-user', userId: ADA, keepSessionId: changed },
+    ]);
+  });
+});
+
+describe('the events of one person, one after the other', () => {
+  /** A push device as its listener keeps it: on the session it hangs on, or gone. */
+  const deviceOn = (sessionId: string, slow: () => Promise<void>) => {
+    let on: string | null = sessionId;
+    let first = true;
+    const done = onSessionEvent(async (event) => {
+      if (first) {
+        first = false;
+        await slow();
+      }
+      if (event.kind === 'rotated' && on === event.from) on = event.to;
+      if (event.kind === 'ended-for-user' && on !== event.keepSessionId) on = null;
+      if (event.kind === 'ended' && on === event.sessionId) on = null;
+    });
+    return { now: () => on, done };
+  };
+  const inOne = <T>(write: (auth: Auth) => Promise<T>): Promise<T> =>
+    withTransaction(async (tx) => await write(over(postgresAuthAdapter(tx))), { client });
+
+  const NEXT: readonly (readonly [string, (next: Session) => Promise<string>])[] = [
+    [
+      'a second transaction renews it',
+      async (next) => (await inOne((auth) => rotateSession(auth.sessions, next))).session.id,
+    ],
+    [
+      'it is renewed again in none',
+      async (next) =>
+        (await rotateSession(over(postgresAuthAdapter(client)).sessions, next)).session.id,
+    ],
+    [
+      'every other session is signed out from it',
+      async (next) => {
+        const { sessions } = over(postgresAuthAdapter(client));
+        await revokeOtherSessions(sessions, ADA, next.id);
+        return next.id;
+      },
+    ],
+  ];
+  test.each(NEXT)(
+    'a device still on its way to a renewed session gets there when %s',
+    async (_name, then) => {
+      const mine = await opened();
+      const slow = gate();
+      const device = deviceOn(mine.id, () => slow.opened);
+      try {
+        const { session } = await inOne((auth) => rotateSession(auth.sessions, mine));
+        const last = then(session);
+        // real-clock: as long as the second would need to overtake the first
+        await Bun.sleep(20);
+        slow.open();
+        const now = await last;
+        expect(await until(async () => device.now() === now)).toBe(true);
+      } finally {
+        device.done();
+      }
+    },
+  );
+
+  test('a listener may end a session itself: it waits for nobody', async () => {
+    const mine = await opened();
+    const auth = over(postgresAuthAdapter(client));
+    const done = onSessionEvent(async ({ kind }) => {
+      if (kind === 'rotated') await revokeUserSessions(auth, ADA, 'one session a person');
+    });
+    try {
+      await inOne((own) => rotateSession(own.sessions, mine));
+      expect(await until(async () => heard.length >= 2)).toBe(true);
+      expect(kinds()).toEqual(['rotated', 'ended-for-user']);
+    } finally {
+      done();
+    }
+  });
+
+  // One connection, as the database `x dev` embeds has: the transaction that waited would hold what the listener needs.
+  test('a sign-out inside a transaction waits for none told before it', async () => {
+    const mine = await opened();
+    const done = onSessionEvent(async ({ kind }) => {
+      if (kind !== 'rotated') return;
+      for (let statement = 0; statement < 3; statement += 1) await client.execute(raw('select 1'));
+    });
+    try {
+      const { session } = await inOne((auth) => rotateSession(auth.sessions, mine));
+      await inOne((auth) => revokeOtherSessions(auth.sessions, ADA, session.id));
+      expect(await until(async () => heard.length >= 2)).toBe(true);
+    } finally {
+      done();
+    }
+  });
+
+  test('somebody else’s are not held up by it', async () => {
+    const mine = await opened();
+    const slow = gate();
+    const device = deviceOn(mine.id, () => slow.opened);
+    try {
+      await inOne((auth) => rotateSession(auth.sessions, mine));
+      await revokeUserSessions(over(postgresAuthAdapter(client)), BOB, 'left');
+      expect(heard.at(-1)).toMatchObject({ userId: BOB });
+    } finally {
+      slow.open();
+      device.done();
+    }
+  });
 });
 
 describe('told after the commit', () => {

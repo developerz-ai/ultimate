@@ -418,7 +418,8 @@ down, the in-app row is written on the first attempt; then the attempt fails, an
 alone. A failed attempt waits for nothing: an entry whose `wait` is not over yet is the retry's, or never
 comes when that was the last one. The same inside one channel: an audience over 500 goes out in chunks,
 and an address refused for good in the first no longer ends the run before the next. While a retry is
-coming, the next chunk waits for it.
+coming, the next chunk waits for it. And inside a digest: when `if` or `unless` throws about one event, the
+address that event is for waits for the retry, and every other one is sent its digest.
 
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a
 channel that fails for good (its last attempt, or a terminal refusal) while a window is still open

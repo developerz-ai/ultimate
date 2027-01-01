@@ -7,12 +7,16 @@
 
 import { finiteCount, isJsonObject, isUltimateError, logger, tryUseContext } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
-import { outboundResponse } from '@ultimat3/core/outbound';
+import { OUTBOUND_MAX_BYTES, outboundResponse } from '@ultimat3/core/outbound';
 import { contentRefusal, eraRefusal, headersRefused, statedErrorCode } from './remote-era';
 import type { McpRemoteFailure } from './remote-errors';
-import { McpRemoteAuthRequiredError, McpRemoteRefusedError } from './remote-errors';
+import {
+  McpRemoteAuthRequiredError,
+  McpRemoteListTooLargeError,
+  McpRemoteRefusedError,
+} from './remote-errors';
 import { paramHeaderValues } from './remote-headers';
-import type { RemoteToolList } from './remote-list';
+import type { ListBudget, RemoteToolList } from './remote-list';
 import { listRemoteTools } from './remote-list';
 import type { Listener } from './remote-listen';
 import { openListener } from './remote-listen';
@@ -43,6 +47,12 @@ export interface McpClientOptions {
    * (`meta.failure: 'transport'`, source `X_OUTBOUND_TOO_LARGE`). Default 16 MiB, `outbound()`'s.
    */
   readonly maxBytes?: number;
+  /**
+   * The most bytes one `listTools()` reads over ALL its pages; past it the read stops and the list is
+   * refused, `McpRemoteListTooLargeError`. Default 16 MiB, or `maxBytes` where that is more: what one
+   * page alone may be, so a list that fits one answer fits here.
+   */
+  readonly listMaxBytes?: number;
   /**
    * The transport: a test double, or a production one. Default `fetch`. It sits under `outbound()`,
    * so the dial screen, deadline, `maxBytes` and redirect refusal stay this client's whatever it
@@ -99,6 +109,15 @@ export function mcpClient(options: McpClientOptions): McpClient {
     options.maxBytes === undefined
       ? undefined
       : finiteCount('mcpClient', 'maxBytes', options.maxBytes, 1);
+  const pageMaxBytes = maxBytes ?? OUTBOUND_MAX_BYTES;
+  // Parsed, a list takes several times its size in memory: fifty pages of `maxBytes` each were a
+  // process's. Never less than one answer may be by default: a smaller `maxBytes` is for the calls.
+  const listMaxBytes = finiteCount(
+    'mcpClient',
+    'listMaxBytes',
+    options.listMaxBytes ?? Math.max(OUTBOUND_MAX_BYTES, pageMaxBytes),
+    1,
+  );
   /** The open `GET` stream; `'unsupported'` once the server answered it 405, `'closed'` after close(). */
   let listener: Listener | 'unsupported' | 'closed' | undefined;
   /**
@@ -142,12 +161,15 @@ export function mcpClient(options: McpClientOptions): McpClient {
     body: Record<string, unknown>,
     headers: Record<string, string>,
     signal: AbortSignal | undefined,
+    budget?: ListBudget,
   ): Promise<{
     readonly headers: Headers;
     readonly text: string;
     readonly type: string | null;
   }> => {
     const auth = (await options.auth?.()) ?? {};
+    // A page of a list may be no longer than what the list has left.
+    const cap = Math.min(pageMaxBytes, budget?.left ?? pageMaxBytes);
     let answer: Response;
     try {
       answer = await outboundResponse(
@@ -164,7 +186,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
             ...headers,
           },
           body: JSON.stringify(body),
-          ...(maxBytes === undefined ? {} : { maxBytes }),
+          maxBytes: cap,
           ...(signal === undefined ? {} : { signal }),
         },
         options.fetch === undefined ? {} : { fetch: options.fetch },
@@ -173,6 +195,21 @@ export function mcpClient(options: McpClientOptions): McpClient {
       if (!isUltimateError(error)) throw error;
       // An abort is the caller's decision, never the server's fault: it passes through.
       if (error.code === 'X_ABORTED') throw error;
+      if (budget !== undefined && error.code === 'X_OUTBOUND_TOO_LARGE') {
+        // The tighter cap refuses. Where the two are one number it is the list's refusal if the app
+        // set one for the list, and that of one answer if it did not.
+        const both = budget.left === pageMaxBytes && options.listMaxBytes !== undefined;
+        if (both || budget.left < pageMaxBytes) {
+          throw new McpRemoteListTooLargeError({
+            server: options.name,
+            url: options.url,
+            maxBytes: listMaxBytes,
+            pages: budget.pages,
+            liftsPage: both,
+            sourceError: error,
+          });
+        }
+      }
       const reason =
         error.code === 'X_OUTBOUND_TOO_LARGE'
           ? `answered past the client's byte cap (${error.code})`
@@ -195,9 +232,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
       const said = `answered HTTP ${String(status)} with JSON-RPC error ${String(code)}`;
       throw rpcRefusal(said, code, status);
     }
+    const read = await answer.arrayBuffer();
+    if (budget !== undefined) budget.left -= read.byteLength;
     return {
       headers: answer.headers,
-      text: await answer.text(),
+      text: new TextDecoder().decode(read),
       type: answer.headers.get('content-type'),
     };
   };
@@ -207,6 +246,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
     sent?: { id?: number },
+    budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     const id = state.next++;
     if (sent !== undefined) sent.id = id;
@@ -222,7 +262,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
       const values = paramHeaderValues(marks ?? [], isJsonObject(args) ? args : {});
       ({ body, headers } = modernRequest(MODERN, id, method, params, values));
     }
-    const answer = await post(body, headers, signal);
+    const answer = await post(body, headers, signal, budget);
     heard(answer.type, answer.text);
     const message = readRpcAnswer(answer.type, answer.text, id);
     if (message === undefined) {
@@ -350,11 +390,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
     sent?: { id?: number },
+    budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     listen();
     if (state.era === undefined && negotiating === undefined) {
       try {
-        const result = await rpc(method, params, signal, sent);
+        const result = await rpc(method, params, signal, sent, budget);
         state.era = 'modern';
         return result;
       } catch (error) {
@@ -375,7 +416,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
       listen();
     }
     try {
-      return await rpc(method, params, signal, sent);
+      return await rpc(method, params, signal, sent, budget);
     } catch (error) {
       // A legacy session the server forgot (404) is re-opened ONCE, as the transport spec says.
       if (!(error instanceof McpRemoteRefusedError) || error.meta?.['status'] !== 404) throw error;
@@ -387,7 +428,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
       }
       await negotiate(signal);
       listen();
-      return rpc(method, params, signal, sent);
+      return rpc(method, params, signal, sent, budget);
     }
   };
 
@@ -399,7 +440,9 @@ export function mcpClient(options: McpClientOptions): McpClient {
       const asked = listsAsked;
       const listed = await listRemoteTools({
         server: options.name,
-        page: (cursor) => call('tools/list', cursor === undefined ? {} : { cursor }, signal),
+        maxBytes: listMaxBytes,
+        page: (cursor, budget) =>
+          call('tools/list', cursor === undefined ? {} : { cursor }, signal, undefined, budget),
         modern: () => state.era === 'modern',
         refused,
       });

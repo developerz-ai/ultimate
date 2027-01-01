@@ -8,6 +8,7 @@ import {
   prepareAdminAuditRetention,
   SQL_ADMIN_AUDIT_RETENTION_INDEX,
 } from './audit-retention';
+import { PLAIN_BUILD } from './audit-retention-index';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 
 const client = pgliteClient();
@@ -47,6 +48,7 @@ test('one SQL batch deletes only the oldest 1000 eligible rows across all classe
   let calls = 0;
   const oneBatch: PgExecutor = {
     query: (text, values) => {
+      if (!text.includes('delete from')) return executor.query(text, values);
       calls += 1;
       return calls === 1 ? executor.query(text, values) : Promise.resolve([]);
     },
@@ -75,6 +77,11 @@ test('shared windows cover machine rows too; overrides replace shared in either 
   ).toBe(501);
   await seed();
   expect(await targetFor({ auditRetentionMs: HOUR }).purgeExpired(AT)).toBe(1503);
+});
+
+// Until the next major an app may still run the exported text: it has to build what the boot looks for.
+test('the deprecated statement is the one the boot builds the index by', () => {
+  expect(SQL_ADMIN_AUDIT_RETENTION_INDEX).toBe(PLAIN_BUILD);
 });
 
 test('absent policy is disabled and invalid windows are refused', () => {

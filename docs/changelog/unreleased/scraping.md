@@ -36,6 +36,8 @@
 - `@ultimat3/scraping`: a secret is found in more of the ways a page writes it, and never missed for what stands
   before it: every name of HTML (`caf&eacute;`), `\'` and `\x27` in a script, `%E9` of a page from before UTF-8,
   `escape()`, and `100%41caf%C3%A9` for `41café`. A `+` in a secret is a plus, so `abcd ef` stays readable
-  beside the secret `abcd+ef`, and a text that was redacted once is not redacted again. Not found: a value with
-  markup or a line break inside it, in hex, or hashed.
+  beside the secret `abcd+ef`, and a text that was redacted once is not redacted again. An escape that had only
+  a part of itself escaped again is read too, `ab%%34%31xyz` for `abAxyz`, up to three readers deep. In base64 the
+  character in front of the value that holds some of its bits goes however long it is written. Not found: a value
+  with markup or a line break inside it, in hex, hashed, or escaped deeper than that.
   [Secrets](https://github.com/developerz-ai/ultimate/wiki/Scraping#secrets)

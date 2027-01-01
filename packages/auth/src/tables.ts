@@ -69,9 +69,6 @@ const X_USERS_UPGRADE = [
 // `id` is the public half of the cookie; `token_hash` is sha256 of the secret half. `user_epoch` is the
 // account's `session_epoch` as the statement that stored the session saw it: behind it, the session is over,
 // whoever looks and whether anybody swept. Null, as a release before the column stores it, counts as 0.
-// `renewed_*` is the session this one took the place of, whose cookie opens it until `renewed_until`
-// (`session-grace.ts`): its id, the hash of its secret half, and the account's epoch then. Null for nearly all;
-// `renewed_until` is `-infinity` for a session a password change kept, whose own cookie is never given any.
 const X_SESSIONS_TABLE = `create table if not exists x_sessions (
   id                    text primary key,
   user_id               uuid not null references x_users (id) on delete cascade,
@@ -82,26 +79,14 @@ const X_SESSIONS_TABLE = `create table if not exists x_sessions (
   ip                    text,
   user_agent            text,
   mfa_satisfied         boolean not null default false,
-  user_epoch            integer,
-  renewed_from          text,
-  renewed_hash          text,
-  renewed_epoch         integer,
-  renewed_until         timestamptz
+  user_epoch            integer
 );
 create index if not exists x_sessions_user_id_idx on x_sessions (user_id);
 create index if not exists x_sessions_absolute_expires_at_idx on x_sessions (absolute_expires_at);
 create index if not exists x_sessions_created_at_idx on x_sessions (created_at)`;
 
-/** On `X_USERS_UPGRADE`'s rule: additive and nullable. The index after the column it is on. */
-const X_SESSIONS_UPGRADE = [
-  'alter table x_sessions add column if not exists user_epoch integer',
-  'alter table x_sessions add column if not exists renewed_from text',
-  'alter table x_sessions add column if not exists renewed_hash text',
-  'alter table x_sessions add column if not exists renewed_epoch integer',
-  'alter table x_sessions add column if not exists renewed_until timestamptz',
-  `create index if not exists x_sessions_renewed_from_idx on x_sessions (renewed_from)
-  where renewed_from is not null`,
-].join(';\n');
+/** On `X_USERS_UPGRADE`'s rule: additive and nullable. */
+const X_SESSIONS_UPGRADE = 'alter table x_sessions add column if not exists user_epoch integer';
 
 // `user_id` is indexed for `assertNotHeld`, which reads an account's links at every door that proves
 // an address. An index here also reaches a table made before it: the apply runs each statement whose

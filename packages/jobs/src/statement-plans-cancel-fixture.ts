@@ -4,7 +4,11 @@
 // And the retry that brings a cancelled run back, a batch's send, and its question about its jobs.
 
 import { SQL_ENQUEUE_MANY_RECORDED } from './driver-pg-enqueue-many';
-import { SQL_ENQUEUE_AFTER_CANCEL } from './driver-pg-enqueue-sql';
+import {
+  SQL_ENQUEUE_AFTER_CANCEL,
+  SQL_ENQUEUE_AFTER_CANCEL_HELD,
+  SQL_ENQUEUE_HELD,
+} from './driver-pg-enqueue-sql';
 import { SQL_JOB_REQUEUE } from './driver-pg-jobs-sql';
 import { SQL_CANCEL_AGAIN, SQL_CANCEL_HOLD, SQL_CANCEL_UNDO } from './driver-pg-sql';
 import { SQL_START_STRANDED, SQL_STRANDED_CANCELLED } from './driver-pg-stranded';
@@ -40,6 +44,12 @@ const AFTER_CANCEL = [
   null,
 ];
 
+/** The claim of a batch's sender: the running row's. */
+const SENDER = [SEEDED.running, SEEDED.worker, 1];
+
+/** `SQL_ENQUEUE`'s twelve, the sixth the run id, over a key nobody holds. */
+const SENT_AGAIN = AFTER_CANCEL.with(4, 'batch:again').with(5, crypto.randomUUID());
+
 /** A batch of 200, its sender the running row: the requests, then the step put with them and its claim. */
 const BATCH_SEND = [
   JSON.stringify(
@@ -49,7 +59,7 @@ const BATCH_SEND = [
       tenantId: 'org-3',
     })),
   ),
-  ...[SEEDED.runningRun, 'fetch', '{}', SEEDED.running, SEEDED.worker, 1],
+  ...[SEEDED.runningRun, 'fetch', '{}', ...SENDER],
 ];
 
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
@@ -71,6 +81,11 @@ export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
   SQL_CANCEL_UNDO: { sql: SQL_CANCEL_UNDO, cases: one([SEEDED.delayed, 'stopped']) },
   SQL_CANCEL_AGAIN: { sql: SQL_CANCEL_AGAIN, cases: one([SEEDED.running]) },
   SQL_ENQUEUE_AFTER_CANCEL: { sql: SQL_ENQUEUE_AFTER_CANCEL, cases: one(AFTER_CANCEL) },
+  SQL_ENQUEUE_AFTER_CANCEL_HELD: {
+    sql: SQL_ENQUEUE_AFTER_CANCEL_HELD,
+    cases: one([...AFTER_CANCEL, ...SENDER]),
+  },
+  SQL_ENQUEUE_HELD: { sql: SQL_ENQUEUE_HELD, cases: one([...SENT_AGAIN, ...SENDER]) },
   SQL_START_STRANDED: { sql: SQL_START_STRANDED, cases: one([['mail.send'], 50]) },
   SQL_STRANDED_CANCELLED: { sql: SQL_STRANDED_CANCELLED, cases: one([['mail.send'], 1_000]) },
   SQL_JOB_CANCEL_AGAIN_FOR: { sql: SQL_JOB_CANCEL_AGAIN_FOR, cases: one(FENCE) },

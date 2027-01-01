@@ -4,8 +4,13 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { generateMigration, pgliteClient, raw, setDbClient, statementsOf } from '@ultimat3/db';
-import { memoryDriver } from './database';
-import { agreementCase, agreementEntities, disagreements } from './driver-agreement-fixture';
+import { database, memoryDriver } from './database';
+import {
+  agreementCase,
+  agreementEntities,
+  answered,
+  disagreements,
+} from './driver-agreement-fixture';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
 
@@ -55,6 +60,20 @@ describe('memory and Postgres answer alike', () => {
   test('a seed is the whole case: the same one asks the same questions of the same rows', () => {
     expect(agreementCase(7, QUESTIONS)).toEqual(agreementCase(7, QUESTIONS));
     expect(agreementCase(7, QUESTIONS)).not.toEqual(agreementCase(8, QUESTIONS));
+  });
+
+  test('a call neither driver has is no agreement of theirs', async () => {
+    const { heads } = database(entities, { driver: memoryDriver() });
+    const table = { ...heads } as unknown as Parameters<typeof answered>[0];
+    const { aggregate: _, ...without } = table;
+    const question = {
+      of: 'heads',
+      call: 'aggregate',
+      where: [],
+      measures: { n: { fn: 'count' } },
+    };
+    expect(await answered(table, { ...question, of: 'heads' })).toContain('n: 0');
+    await expect(answered(without, { ...question, of: 'heads' })).rejects.toThrow('aggregate()');
   });
 
   test('every call, every node and every operator is among them', () => {

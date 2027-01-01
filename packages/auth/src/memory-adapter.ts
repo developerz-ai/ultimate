@@ -22,13 +22,12 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
-import { pageOrgApiKeys } from './api-key-listing';
+import { endsInOneWrite } from './after-commit';
+import { endedApiKeyIds, pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
-import { isOurs } from './our-adapters';
 import { memoryPasskeyStore } from './passkey-memory';
 import { holdsCode, sameFactor } from './second-factor';
-import { type MemoryRenewals, memoryRenewals } from './session-grace-memory';
 import { distinctUserIds } from './users-by-ids';
 
 const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
@@ -59,7 +58,6 @@ export class MemoryAuthAdapter implements AuthAdapter {
   readonly #clock: Clock;
   readonly #users = new Map<string, AuthUser>();
   readonly #sessions = new Map<string, AuthSession>();
-  readonly #renewals: MemoryRenewals = memoryRenewals(this.#sessions);
   readonly #accounts = new Map<string, AuthAccount>();
   readonly #verifications = new Map<string, AuthVerification>();
   readonly #apiKeys = new Map<string, AuthApiKeyRecord>();
@@ -89,15 +87,11 @@ export class MemoryAuthAdapter implements AuthAdapter {
   constructor(clock: Clock = liveClock) {
     this.#clock = clock;
     // No `await` between the write and the deletes: the two are one step, as the statement is.
-    isOurs(this, {
-      own: MemoryAuthAdapter.prototype,
-      endSessions: async (id, patch, keep) => {
-        const user = this.#patch(id, patch);
-        if (user !== null && keep !== null) this.#renewals.outdate(keep);
-        return user && { user, sessionsRevoked: this.#deleteAllBut(id, keep) };
-      },
-      renew: this.#renewals.renew,
-      heirOf: this.#renewals.heirOf,
+    endsInOneWrite(this, MemoryAuthAdapter.prototype, async (id, patch, keep) => {
+      const user = this.#patch(id, patch);
+      if (user === null) return null;
+      const ends = (one: AuthSession): boolean => one.userId === id && one.id !== keep;
+      return { user, sessionsRevoked: this.#deleteSessionsWhere(ends) };
     });
   }
 
@@ -333,12 +327,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    return this.#deleteAllBut(userId, keepSessionId);
-  }
-
-  #deleteAllBut(of: string, keep: string | null): number {
-    if (keep !== null) this.#renewals.forget(keep);
-    return this.#deleteSessionsWhere(({ id, userId }) => userId === of && id !== keep);
+    return this.#deleteSessionsWhere(({ id, userId: of }) => of === userId && id !== keepSessionId);
   }
 
   async deleteSessionsForUser(userId: string): Promise<number> {
@@ -492,9 +481,18 @@ export class MemoryAuthAdapter implements AuthAdapter {
     this.#apiKeys.set(id, { ...key, revokedAt: at });
     return true;
   }
+
+  async deleteEndedApiKeys(before: Date, limit: number): Promise<number> {
+    const ended = endedApiKeyIds(this.#apiKeys.values(), before, limit);
+    for (const id of ended) this.#apiKeys.delete(id);
+    return ended.length;
+  }
 }
 
-/** The one way to build it, `postgresAuthAdapter()`'s twin: the barrel has the class as a type alone. */
+/**
+ * The one way to build the in-memory adapter — the twin of `postgresAuthAdapter()`. The class is a
+ * type in the barrel only (`X_FACTORY_NAME_SPELLING`), so `new` is never a second spelling.
+ */
 export function memoryAuthAdapter(clock: Clock = liveClock): MemoryAuthAdapter {
   return new MemoryAuthAdapter(clock);
 }

@@ -134,6 +134,26 @@ test('what cannot be read is named in its place, and what is beside it is kept',
   });
 });
 
+test('an item of a list that cannot be read is that item, and the rest of the list is kept', () => {
+  const items = Object.defineProperty([0, { id: 7, password: 'hunter2' }, 9], 0, {
+    enumerable: true,
+    // Not JSON, so the read throws.
+    get: (): unknown => JSON.parse('closed'),
+  });
+  expect(captureValue({ items })).toEqual({
+    value: { items: ['a value that cannot be read', { id: 7, password: REDACTED }, 9] },
+    masked: ['items[].password'],
+  });
+});
+
+// The copy is masked, and `JSON.stringify` asks a `toJSON` it finds there for what to write instead.
+test('a `toJSON` of a record’s own does not put back what was masked', () => {
+  const raw = { name: 'ada', password: 'hunter2' };
+  const { value, masked } = captureValue({ user: { ...raw, toJSON: () => raw } });
+  expect(JSON.parse(JSON.stringify(value))).toEqual({ user: { name: 'ada', password: REDACTED } });
+  expect(masked).toEqual(['user.password']);
+});
+
 function revokedProxy(): object {
   const { proxy, revoke } = Proxy.revocable({}, {});
   revoke();

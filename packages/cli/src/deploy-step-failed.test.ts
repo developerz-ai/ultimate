@@ -65,6 +65,16 @@ describe('unit · a failed deploy step', () => {
     ['repo/app', 'No such image: repo/app:latest', true],
     ['localhost:5000/app:1', 'No such image: localhost:5000/app:1', true],
     ['localhost:5000/app:1', 'No such image: localhost:5000/app:2', false],
+    // The same name further down another registry's or another owner's path is another image.
+    ['repo/app:1', 'No such image: ghcr.io/team/repo/app:1', false],
+    ['repo/app:1', 'No such image: ghcr.io/repo/app:1', false],
+    ['repo/app:1', 'No such image: docker.io/team/repo/app:1', false],
+    ['app:1', 'No such image: docker.io/acme/app:1', false],
+    ['app:1', 'No such image: acme/app:1', false],
+    // Docker Hub is the registry of a name without one, and Docker may spell it out.
+    ['repo/app:1', 'No such image: docker.io/repo/app:1', true],
+    ['app:1', 'No such image: docker.io/library/app:1', true],
+    ['ghcr.io/team/app:1', 'No such image: ghcr.io/team/app:1', true],
   ])('%s is the image of "%s": %p', (image, output, ours) => {
     expect(failed(output, image).fix.includes(`x build --target docker --tag ${image}`)).toBe(ours);
   });

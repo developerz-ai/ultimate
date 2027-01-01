@@ -15,10 +15,10 @@ import { join } from 'node:path';
 const FIXTURE_DIR = join(import.meta.dir, '..', '.tmp', `client-bundle-${process.pid}`);
 
 /**
- * measured: 22,836 B (2027-01-01, Bun 1.5.0). A raise states its measured bytes and what they buy; the
+ * measured: 22,818 B (2027-01-01, Bun 1.5.0). A raise states its measured bytes and what they buy; the
  * earlier ones are in this file's `git log`.
  */
-// why: 559 B (22,300 → 22,850) end a streamed call with the page that reads it (`page-stream.ts`), which
+// why: 541 B (22,300 → 22,850) end a streamed call with the page that reads it (`page-stream.ts`), which
 // left a model generating for nobody.
 const RPC_MINIFIED_BYTES_MAX = 22_850;
 

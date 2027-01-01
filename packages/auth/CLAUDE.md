@@ -141,7 +141,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - Every `AuthAdapter` member is REQUIRED (a missing one is a compile error at `defineAuth`), except
   `getSessionWithUser`, `findUsersByIds`, `findVerification`, `replacePasswordHash`
   and `removeFromOrg`, with fallbacks; `listSessionsCreatedBefore` (without it no `ended` is announced);
-  `replaceSecondFactor`, `listApiKeysByOrg`, `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
+  `replaceSecondFactor`, `listApiKeysByOrg`, `deleteEndedApiKeys`, `renamePasskey`, whose callers refuse (`adapter-gaps.ts`).
 - **An org's keys are listed by `listOrgApiKeys`**: a page, ended keys marked, the hash never
   selected. A key's `name` is no part of token, hash or actor (`display-name.ts`).
 - **An api key is its owner's credential**: `verifyApiKey` re-reads the owner after the secret
@@ -150,7 +150,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **A new password, a disable and an authenticator end the sessions IN their write** (`endingSessions`): it raises
   `x_users.session_epoch`, and a session behind it (no stamp: 0) is none to any reader. No lock, no sweep. An app's
   adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
-- **Session events of a transaction wait for its COMMIT, in order** (`tellOnceCommitted`); a revocation tells first.
+- **Session events of a transaction wait for its COMMIT** (`tellOf`; `watched` asks the write, never the adapter); a
+  revocation tells first. One person's are told one at a time (`inTurn`), and `rotated` after the claim, by its winner.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †
@@ -165,8 +166,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   scope, then `accept(raw)`. Every refusal — a throwing key source too — is `null` plus one
   `auth.jwt_bearer.refused` line naming the check, never a claim. `keys` is a thunk.
 - Rotate the session id on any privilege change (`rotateSession`); **a new id, never a new
-  lifetime**. A `passwordHash` change ends every other session. † **The old cookie's grace (`rotationGraceMs`) lets in and
-  gives nothing**: no cookie, renewal or credential, never after a credential change (`docs/history/auth.md`).
+  lifetime**. A `passwordHash` change ends every other session. †
 - **Every argon2 call goes through `kdfGate()`** (width 8, queue 64, `X_OVERLOADED`);
   `installKdfGate()` on `./adapter` is the ONE install point. †
 - **MFA's second leg is `completeMfa(auth, challenge, code)`**; `X_MFA_REQUIRED`'s challenge is a
@@ -196,8 +196,6 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `auth.ts` | `defineAuth`, entity schemas, `login`/`register`/`authenticate`/`logout` |
 | `policy-bridge.ts` | the one funnel: identity → `Actor`, all four `ActorKind`s |
 | `session.ts` | two expiries, rotation, revocation, the cookie |
-| `session-grace*.ts` / `session-renewal.ts` | the old cookie's grace: who it lets in, its store; the one-step renewal |
-| `our-adapters.ts` | what our two adapters do in one step, while no member of theirs is replaced |
 | `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, rows in `builtin-adapter-rows.ts`, keys in `api-key-postgres.ts`) + `memory-adapter.ts` |
 | `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: bounded, no duplicates, first-appearance order |
 | `session-user.ts` | token → admitted session + its user: one join when the adapter has `getSessionWithUser`, else two reads |

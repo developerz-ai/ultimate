@@ -9,15 +9,14 @@ import type { EnqueueRequest, EnqueueResult } from './driver';
 import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
 import type { StepAlong } from './driver-enqueue';
 import { NEXT_RUN_STEP } from './driver-enqueue';
+import { senderHolds } from './driver-pg-enqueue-sql';
 import { stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 import { LeaseLostError } from './errors';
+import type { StepFence } from './steps-store';
 
-/** `SQL_STEP_PUT`'s fence, and its lock. `$5` the job's id, `$6` the worker, `$7` the claim. */
-const HELD = `, held as (
-  select 1 from x_jobs
-   where id = $5::uuid and state = 'running' and claimed_by = $6 and claims = $7::int
-     for share
+/** `$5` the sender's id, `$6` its worker, `$7` its claim. */
+const HELD = `, held as (${senderHolds(5)}
 )`;
 
 /** `$2` the run, `$3` the step, `$4` its output: an update, for the step was put before anything was sent. */
@@ -196,13 +195,14 @@ async function insertRecorded(
 
 /**
  * `enqueueMany` over `exec`. `enqueueOne` is the driver's own `enqueue`, for the one request
- * whose answer moved between the two statements. Answers in request order.
+ * whose answer moved between the two statements: under the sender's claim where the batch is, for that
+ * may have gone in between as well. Answers in request order.
  */
 export async function pgEnqueueMany(
   exec: () => PgExecutor,
   clock: Clock,
   requests: readonly EnqueueRequest[],
-  enqueueOne: (request: EnqueueRequest) => Promise<EnqueueResult>,
+  enqueueOne: (request: EnqueueRequest, by?: StepFence) => Promise<EnqueueResult>,
   along?: StepAlong,
 ): Promise<readonly EnqueueResult[]> {
   assertEnqueueMany('pg', requests);
@@ -237,7 +237,7 @@ export async function pgEnqueueMany(
   for (const [ord, result] of results.entries()) {
     const request = stated[ord];
     if (result !== undefined) answered.push(result);
-    else if (request !== undefined) answered.push(await enqueueOne(request));
+    else if (request !== undefined) answered.push(await enqueueOne(request, along?.by));
   }
   return answered;
 }

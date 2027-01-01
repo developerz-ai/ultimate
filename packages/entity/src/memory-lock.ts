@@ -9,7 +9,13 @@ import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
-import { memoryJournal, memoryRoot, openMemoryTx, refuseIfMemoryTxClosed } from './memory-journal';
+import {
+  memoryJournal,
+  memoryRoot,
+  openMemoryTx,
+  refuseIfMemoryRootClosed,
+  refuseIfMemoryTxClosed,
+} from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
 import type { Repo, Tx } from './repo';
 
@@ -214,7 +220,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       // rollback then overwrote what the next holder had committed.
       const asked = given ?? chain?.tx ?? memoryJournal();
       // Before the wait, as a statement on a finished transaction is refused before it is sent.
-      refuseIfMemoryTxClosed(asked);
+      refuseIfMemoryRootClosed(asked);
       // Never a savepoint that ended: it would tell the key neither of a commit nor of a rollback.
       const outer = asked && openMemoryTx(asked);
       // No transaction at all: open one and take the key in it, so the key is filed under the

@@ -4,6 +4,4 @@ CREATE INDEX x_sessions_absolute_expires_at_idx ON public.x_sessions USING btree
 
 CREATE INDEX x_sessions_created_at_idx ON public.x_sessions USING btree (created_at);
 
-CREATE INDEX x_sessions_renewed_from_idx ON public.x_sessions USING btree (renewed_from) WHERE (renewed_from IS NOT NULL);
-
 CREATE INDEX x_sessions_user_id_idx ON public.x_sessions USING btree (user_id);

@@ -20,7 +20,7 @@ import { type CopyInClient, copyOn } from './copy-in';
 // module evaluation, and both sides are `function` declarations, so hoisting covers the TDZ.
 import { defaultClient } from './default-client';
 import { DbError, dbUnavailable, drainTimeout, driverError } from './errors';
-import type { DbSubscription, ListeningClient } from './listen';
+import type { ListeningClient } from './listen';
 import { failoverWatch, isExpectedStandby, isReadOnlyRefusal } from './pool-failover';
 import { freeSlot, type GatedPool, poolGate, takeSlot } from './pool-gate';
 import { trackPool } from './pool-gauge';
@@ -169,6 +169,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     track,
     mayMove: (live) => driver === live && !isExpectedStandby(client),
     moveOff,
+    schedule: options.schedule,
   });
 
   function connect(): LivePool {
@@ -418,9 +419,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
         simpleBatches: true,
       };
     },
-    listen(channel, onNotify, onListening): Promise<DbSubscription> {
-      return listeners.listen(channel, onNotify, onListening);
-    },
+    listen: (channel, onNotify, onListening) => listeners.listen(channel, onNotify, onListening),
     async ping(): Promise<void> {
       await client.query(sql`select 1`);
     },

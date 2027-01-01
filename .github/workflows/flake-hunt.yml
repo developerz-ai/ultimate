@@ -97,8 +97,9 @@ jobs:
           retention-days: 14
 
   # Does an open issue's test pass under the seeds it once failed under? Its own job, so what it runs
-  # is never beside a token that writes, and a hung file here holds up no filing. With no issue open it
-  # ends at its first step. `main` alone: a branch's fix is no answer to an issue about `main`.
+  # is never beside a token that writes. `file` waits until it ended or ran out of time, so a hung file
+  # here delays the filing of the red rounds, and stops none of it. With no issue open it ends at its
+  # first step. `main` alone: a branch's fix is no answer to an issue about `main`.
   replay:
     needs: round
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}

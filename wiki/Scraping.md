@@ -374,8 +374,11 @@ characters stands there in one of these forms, mixed or not:
 | what JavaScript's `escape()` writes | `%u00E9` |
 
 Up to three of these in one another are found: an address in the query of another, JSON in an attribute.
-So is the value inside base64, as in a `Basic` header or a token's claims. **No other encoding is**, nor a
-value with markup or a line break put inside it, nor one whose letters changed case.
+Each character is read as an address, HTML and a script read it, one behind the other in any order, so an
+escape with only a part of it escaped again is found as well: `%%34%31` is `%41`, and that is `A`.
+So is the value inside base64, as in a `Basic` header or a token's claims, with the characters beside it
+that hold some of its bits. **No other encoding is**, nor a value with markup or a line break put inside
+it, nor one whose letters changed case.
 
 The value is the one you declared: a `+` in it is a plus, and `abcd ef` stays readable beside the secret
 `abcd+ef`. One you declared as an address writes it, `p%40ss`, is looked for as `p@ss` too.
@@ -404,12 +407,14 @@ letters-and-digits run; or the id after `/devtools/browser/` or `/devtools/page/
 A `Secret` the run makes itself, `secret(code)`, is redacted from the moment it is typed or accepted
 into a prompt, whether or not `secrets:` names it.
 
-**What is not found:**
+**What is not found.** Redaction looks for the value you declared in the ways software writes one. It keeps a
+secret out of a log that quotes a page by accident; it does not hold against a site that means to hide the
+value from it, which has all of these:
 
 | | |
 |---|---|
 | a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
-| any other name of a character in HTML | `&copy;`, `&eacute;` |
+| an escape in an escape, four deep or more | `%25252541` for `A` |
 | what an address rewrites | a tab or a line break inside the value, which `new URL()` drops, and a `\` that it turns into `/` in a path |
 | a value typed in pieces, a code over six inputs | in a page that shows the pieces |
 | a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |

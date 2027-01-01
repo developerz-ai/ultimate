@@ -61,7 +61,7 @@ interface Diagnostic {
 }
 
 interface TypecheckRun {
-  /** Observed with this compiler: 0 = clean, 1 = diagnostics. Anything else is a harness fault. */
+  /** `CLEAN` or one of `DIAGNOSTICS_REPORTED`. Anything else is a harness fault. */
   readonly exitCode: number;
   readonly diagnostics: readonly Diagnostic[];
   readonly output: string;
@@ -70,7 +70,8 @@ interface TypecheckRun {
 const AT_FILE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
 const PROJECT_WIDE = /^error (TS\d+): (.*)$/;
 const CLEAN = 0;
-const DIAGNOSTICS_REPORTED = 1;
+/** Observed with `--noEmit` over the same broken file: 1 from TypeScript 7.0.2, 2 from 7.1.2. */
+const DIAGNOSTICS_REPORTED: readonly number[] = [1, 2];
 
 /**
  * Inside this app — `apps/…`, `packages/…`, never `../../packages/cli/…`. A rename in this app's
@@ -141,15 +142,16 @@ async function typecheckApp(): Promise<TypecheckRun> {
  */
 function harnessFault(run: TypecheckRun): string {
   const reason = ((): string => {
-    if (run.exitCode !== CLEAN && run.exitCode !== DIAGNOSTICS_REPORTED) {
-      return `tsc exited ${run.exitCode}; only ${CLEAN} (clean) and ${DIAGNOSTICS_REPORTED} (diagnostics) mean it compiled`;
+    const isReported = DIAGNOSTICS_REPORTED.includes(run.exitCode);
+    if (run.exitCode !== CLEAN && !isReported) {
+      return `tsc exited ${run.exitCode}; only ${CLEAN} (clean) and ${DIAGNOSTICS_REPORTED.join(' or ')} (diagnostics) mean it compiled`;
     }
     const wide = run.diagnostics.filter((d) => d.file === '');
     if (wide.length > 0) {
       const named = wide.map((d) => `${d.code} ${d.message}`).join('; ');
       return `tsc raised a project-wide error, so no source file was ever checked: ${named}`;
     }
-    if (run.exitCode === DIAGNOSTICS_REPORTED && run.diagnostics.length === 0) {
+    if (isReported && run.diagnostics.length === 0) {
       return 'tsc exited non-zero and printed nothing this harness could parse';
     }
     if (run.exitCode === CLEAN && run.diagnostics.length > 0) {
@@ -221,7 +223,7 @@ describe('type chain · what the diff is computed over', () => {
 
   test('and fails the run outright, which is the line of defence in front of that one', () => {
     const run: TypecheckRun = {
-      exitCode: DIAGNOSTICS_REPORTED,
+      exitCode: 2,
       diagnostics: [at('', 'TS6046')],
       output: 'error TS6046: x',
     };

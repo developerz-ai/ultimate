@@ -1625,3 +1625,15 @@ and a `defineDriver` store, and four memory answers and one kit answer were not 
   an order by a text column of the database's own collation, and a hop between two kinds under a `via`.
 - It found `aggregateBy` answering `[]` in memory where a measure's filter held an operand Postgres refuses,
   and `bytes()` compared by identity.
+
+## One journal for a memory transaction (2027-01-01)
+
+- **The undos of a root and of every scope in it are one list, in the order written** (`memory-journal.ts`),
+  each with the scope that wrote it. A rollback takes its own and those of the scopes inside it, the ones
+  still running and a lock's callback included, as `ROLLBACK TO` does. Each scope used to hold its own
+  list and hand it up when it ended: one still running was not in it, its rows survived the rollback, and
+  its effects did not.
+- **A commit hands nothing up**, so an order two lists had lost is kept: a row written by a scope, by one
+  inside it and by the first again goes back to what it was.
+- Which scope may still write, and where one opened late stands, are `@ultimat3/db`'s rules:
+  `docs/history/db.md`, "A task that outlives its savepoint".

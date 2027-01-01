@@ -1,12 +1,5 @@
 ### Added
 
-- `@ultimat3/auth`: `defineAuth({ session: { rotationGraceMs: 10_000 } })`. A change of roles, permissions, scopes or
-  org gives the session a new cookie and refuses the old one at once, so a second tab or an island whose request had
-  just left read as signed out. With this set, the old cookie opens the session for that long, a minute at most, and is
-  given nothing: no new cookie, no renewal, no passkey, API key, consent or authenticator. Never after a new password,
-  an authenticator or a disable, and a sign-out or a revocation ends it. Off unless you set it. It does not help a double
-  click on a form before the page's script runs: that person is signed out when the seconds are over.
-  [Auth](https://github.com/developerz-ai/ultimate/wiki/Auth)
 - `@ultimat3/auth`: a `TotpReplayGuard` may have `isUsed(subject, step)`, a look that spends nothing. Both shipped
   guards have it.
 
@@ -15,11 +8,16 @@
 - `@ultimat3/auth`: inside a transaction of yours, what a password change, a disable, an enrolment or a renewed session
   tells an `onSessionEvent` listener is said after the COMMIT, in the order it was written, and not at all after a
   rollback. It was said as the write was sent, so a rollback left the sessions alive and their push devices gone. A
-  listener that throws there is told again and no longer fails the call. Outside a transaction nothing changed, and a
-  revocation still tells before it deletes.
+  listener that throws there is told again and no longer fails the call. An adapter that does not write through
+  `postgresAuthAdapter()` is told of at once, as before, and a revocation still tells before it deletes.
+- `@ultimat3/auth`: `rotated` is told once the old session is deleted. It was told before that.
+- `@ultimat3/auth`: one person's session events are told one after the other, within one process. A listener that has
+  not answered after five seconds is waited for no longer, with a warning in the log.
 
 ### Fixed
 
+- `@ultimat3/auth`: a session renewed twice at once, by a form posted twice, no longer costs the person their push
+  device. Both renewals were announced, and the device could follow the one that was then refused.
 - `@ultimat3/auth`: a password change that keeps the session it is made in no longer deadlocks with a sign-out
   everywhere of the same person. Postgres broke one of the two off.
 - `@ultimat3/auth`: a password change counts only sessions that were alive as ended (`sessionsRevoked`).
@@ -36,5 +34,7 @@
   refused by the read with `X_ENTITY_PREDICATE_NODE_INVALID`. It was a `TypeError`.
 - `@ultimat3/admin`: switching audit retention on over a large `x_admin_audit` no longer stops every write to it while
   the index is built. It is built beside them after the boot, and a build that was cut off is made again at the next
-  one. No audit row is deleted until it is there.
+  one. No audit row is deleted until it is there, and every hourly pass says so in the log, with the command that
+  shows the build or makes the index. Under `DATABASE_POOLER=transaction` the boot does not build it for a trail over
+  8 MB and logs `X_DB_POOLER_SESSION_REQUIRED`: connect one role directly, or run that command.
 - `@ultimat3/admin`: the jobs panel of `/_x` no longer offers a retry from an undo step, which the queue refuses.

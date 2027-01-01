@@ -17,6 +17,8 @@ import { run } from './lib/run';
 
 export const HUNT_SUITES = ['unit', 'live'] as const;
 export type HuntSuite = (typeof HUNT_SUITES)[number];
+export const isSuite = (value: unknown): value is HuntSuite =>
+  HUNT_SUITES.some((suite) => suite === value);
 
 /** A whole round of the slowest suite on one free runner, measured ~15 min; this is a hang. */
 const ROUND_TIMEOUT_MS = 50 * 60_000;
@@ -145,7 +147,7 @@ function docOf(
       cause: `x test ${suite} exited ${spawned.code ?? 'at its deadline'} and printed no --json document`,
       fix: rerun,
     };
-    const failures = failuresOf(reports, []);
+    const failures = failuresOf(reports, [spawned.output]);
     return { ...asked, ok: false, failures, passed, findings: [unreadable], rerun, tail };
   }
   const steps = list(doc['steps']).map(rec);

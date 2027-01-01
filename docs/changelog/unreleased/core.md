@@ -11,9 +11,16 @@
 
 ### Changed
 
-- `@ultimat3/storage`: `streamRange()` on S3 is one request. It was a HEAD and then a GET, for every seek of a
-  player. A disk given a `client` of its own still asks for the size first, unless the read is pinned to an
-  `etag`.
+- `@ultimat3/storage`: `streamRange()` on S3 is one signed GET with no HEAD before it. It was a HEAD and then a
+  GET, for every seek of a player. A HEAD follows only where that answer leaves the size unsaid: a `416`, or a
+  `206` shorter than asked whose `Content-Range` ends in `/*`. A disk given a `client` of its own still asks for
+  the size first, unless the read is pinned to an `etag`.
+
+### Security
+
+- `@ultimat3/core`: a record with a `toJSON` of its own no longer writes a masked field in clear, in a log line, a
+  failure bundle or an error report. The copy was masked and kept the function, and JSON asked that for the
+  record as it was. A class that has `toJSON` on its prototype was never concerned.
 
 ### Fixed
 
@@ -34,6 +41,7 @@
   one to look for.
 - `@ultimat3/core`: failure capture no longer throws on a value that cannot be read: a getter that throws, or a
   `DataView` whose buffer was transferred. With capture on, the request being recorded failed for it. The
-  bundle says `a value that cannot be read` in its place.
+  bundle says `a value that cannot be read` in its place. An item of a list that cannot be read costs that item
+  and not the list, in a log line as well.
 - `@ultimat3/core`: `pwa.startUrl`, `pwa.scope`, icon sources and offline fallbacks refuse every path that names
   a host. `//x.invalid/…` passed, because that is the host the check itself resolves against.

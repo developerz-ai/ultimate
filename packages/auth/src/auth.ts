@@ -41,13 +41,11 @@ import {
 import {
   DEFAULT_SESSION_POLICY,
   parseSessionToken,
-  revokeSession,
   type SessionPolicy,
   type SessionRuntime,
   sessionCookie,
 } from './session';
 import { endSession } from './session-events';
-import { assertGracePossible, heirOf } from './session-grace';
 import { verifySessionWithUser } from './session-user';
 import { openSignIn } from './sign-in-session';
 import { sha256Hex } from './tokens';
@@ -218,7 +216,6 @@ export function defineAuth(config: AuthConfigInput): Auth {
   // defaults the author never restated, so the resolved object is the only one that can be judged
   // — the same reason `defineHttpConfig` judges the merged `cors` rather than the input.
   assertSessionPolicy(session);
-  assertGracePossible(config.adapter, session);
   assertPasswordPolicy(password);
   assertRateLimitPolicy(rateLimit);
   // Three answers in precedence order, and the middle one is why the seam exists: what this call
@@ -435,11 +432,7 @@ export async function logout(auth: Auth, token: string): Promise<boolean> {
   const parsed = parseSessionToken(token);
   if (parsed === null) return false;
   const session = await auth.adapter.getSession(parsed.id);
-  if (session === null) {
-    // Pressed in a tab whose session was renewed a moment ago: it is that one the person signs out of.
-    const heir = await heirOf(auth.sessions, parsed);
-    return heir === null ? false : await revokeSession(auth.sessions, heir);
-  }
+  if (session === null) return false;
   if (!timingSafeEqual(sha256Hex(parsed.secret), session.tokenHash)) return false;
   return await endSession(auth.adapter, session);
 }

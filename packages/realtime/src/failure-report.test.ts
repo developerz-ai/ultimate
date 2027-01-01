@@ -243,6 +243,7 @@ describe('what a node reports, it logs', () => {
     const host = new DeviceHost({
       path: '/link',
       heartbeatMs: 10_000,
+      finishExpiredMs: 0,
       onFrame: () => Promise.reject(down()),
       bus: { register: refuse, refresh: refuse, unregister: refuse, reply: refuse } as never,
       principals: new PrincipalSockets(4),

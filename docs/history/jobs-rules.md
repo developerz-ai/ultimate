@@ -19,8 +19,14 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
   `SQL_ENQUEUE_MANY_RECORDED`, `REDIS_ENQUEUE_MANY_RECORDED`), under the sender's claim: gone, nothing is
   enqueued. What `jobBatch` sends by. In two writes a worker died in between, and a child that had ended and
   been deleted by the retry was sent again. Put only where EVERY request added a row: whose row another met is
-  known from the read behind, so `recorded` is not called and the batch puts the step itself. An argument and
+  known from the read behind, so `recorded` is not called and the batch puts the step itself. On Postgres that
+  read may find nobody, or a run a cancel is undoing: the request goes again by itself, its two writes under
+  the sender's claim as well (`SQL_ENQUEUE_HELD`, `SQL_ENQUEUE_AFTER_CANCEL_HELD`). In memory the batch is one
+  turn of the loop: awaited one by one, a claim that went in between left jobs without their step. An argument and
   not a method: a wrapper that forwards one argument still works, and nothing goes round it.
+- **A send that got no answer is asked after, and where the store does not say, its step's record is left
+  alone** (`steps-draft.ts`): the failure's own would put the list from before the send over the one that is
+  there, and children whose rows are gone were sent again. The step stays `started`.
 - **A child another caller holds is `held` on the list and never sent.** Sent under that id, it ran again
   where the holder's row was gone by the send. `job-batch-kill.live.test.ts` kills the worker at ten points.
 

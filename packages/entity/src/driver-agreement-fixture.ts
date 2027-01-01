@@ -310,9 +310,16 @@ export function agreementCase(seed: number, questions: number) {
 /** The chain as this file drives it: its names come out of a generator, so its types say nothing. */
 type Chain = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>;
 
+/** A name no driver answers to is a question nobody was asked, and two silences are no agreement. */
+class NoSuchCall extends TypeError {}
+
+const call = (on: Chain, name: string, ...args: readonly unknown[]): unknown => {
+  const method = on[name];
+  if (typeof method !== 'function') throw new NoSuchCall(`a table has no ${name}()`);
+  return method.apply(on, [...args]);
+};
+
 const asked = async (chain: Chain, question: Question): Promise<unknown> => {
-  const call = (on: Chain, name: string, ...args: readonly unknown[]): unknown =>
-    on[name]?.(...args);
   let on = chain;
   for (const each of question['where'] as readonly unknown[]) {
     on = call(on, 'andWhereNode', each) as Chain;
@@ -363,10 +370,11 @@ const asked = async (chain: Chain, question: Question): Promise<unknown> => {
 };
 
 /** An answer as text, or the code of the refusal: what two drivers have to agree on. */
-const answered = async (chain: Chain, question: Question): Promise<string> => {
+export const answered = async (chain: Chain, question: Question): Promise<string> => {
   try {
     return Bun.inspect(await asked(chain, question), { depth: 12, sorted: true });
   } catch (error) {
+    if (error instanceof NoSuchCall) throw error;
     return isUltimateError(error) ? error.code : `threw ${String(error)}`;
   }
 };
@@ -391,7 +399,7 @@ export async function disagreements(
   if (memory === undefined || postgres === undefined) return [];
   for (const db of [memory, postgres]) {
     for (const name of ['heads', 'lines'] as const) {
-      await db[name]['insertAll']?.(asking.rows[name]);
+      await call(db[name], 'insertAll', asking.rows[name]);
     }
   }
   const apart: Disagreement[] = [];

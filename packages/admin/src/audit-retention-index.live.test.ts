@@ -4,7 +4,12 @@
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type PgExecutor, probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
+import {
+  installLogSink,
+  type PgExecutor,
+  probeDatabaseName,
+  sweepProbeDatabases,
+} from '@ultimat3/core';
 import {
   dbExecutor,
   type PostgresClient,
@@ -32,10 +37,12 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
   let app: PostgresClient;
   let other: PostgresClient;
 
-  const connect = (applicationName: string): PostgresClient => {
+  const connect = (applicationName: string, env = {}): PostgresClient => {
     const own = new URL(url);
     own.pathname = `/${NAME}`;
-    return postgresClient({ url: own.href, role: 'web', applicationName, profile: { max: 4 } });
+    return postgresClient({
+      ...{ url: own.href, role: 'web', applicationName, profile: { max: 4 }, env },
+    });
   };
   const valid = async (): Promise<boolean | null> =>
     (
@@ -62,6 +69,17 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
     );
     return await target.purgeExpired(Math.round(row?.ms ?? 0));
   };
+  /** What `run` answers, and what it said of the index: the `cause` and the `fix` of each warning. */
+  const warned = async <T>(run: () => Promise<T>) => {
+    const lines: { readonly level: string; readonly cause: string; readonly fix: string }[] = [];
+    const release = installLogSink((line) => lines.push(JSON.parse(line)));
+    try {
+      const answer = await run();
+      return { answer, warnings: lines.filter(({ level }) => level === 'warn') };
+    } finally {
+      release();
+    }
+  };
   /** A transaction older than the build, which waits for it: as long as this is open, so is that. */
   const older = async () => {
     const [begun, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
@@ -74,10 +92,12 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
       { client: other, isolation: 'repeatable read' },
     );
     await begun.promise;
-    return async () => {
+    const end = async () => {
       go.resolve();
       await open;
     };
+    // A test that fails before it ends this is not to leave it to the teardown, which fails on it again.
+    return { end, [Symbol.asyncDispose]: end };
   };
 
   beforeAll(async () => {
@@ -109,7 +129,7 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
     'a large trail is written to all the while, and swept once the index is there',
     async () => {
       await other.execute(raw(seed(60_000)));
-      const end = await older();
+      await using held = await older();
       await prepareAdminAuditRetention(app);
       expect(await becomes(false)).toBe(true);
       // What every audited request does. Behind a plain build it waits until that is done.
@@ -121,8 +141,10 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
         { client: other },
       );
       // Nothing to read by yet, and a pass over the whole trail is not made instead.
-      expect(await sweep()).toBe(0);
-      await end();
+      const { answer, warnings } = await warned(sweep);
+      expect(answer).toBe(0);
+      expect(warnings.map(({ cause }) => cause)).toEqual([expect.stringContaining('being built')]);
+      await held.end();
       expect(await becomes(true)).toBe(true);
       expect(await sweep()).toBe(50_000);
     },
@@ -133,7 +155,7 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
     'a build that was cut off is dropped and made again by the next boot',
     async () => {
       await other.execute(raw(seed(60_000)));
-      const end = await older();
+      await using held = await older();
       await prepareAdminAuditRetention(app);
       expect(await becomes(false)).toBe(true);
       // The pod is killed.
@@ -141,7 +163,7 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
         raw(`select pg_terminate_backend(pid) from pg_stat_activity
               where application_name = 'retention-app' and query like 'create index concurrently%'`),
       );
-      await end();
+      await held.end();
       expect(await valid()).toBe(false);
       await prepareAdminAuditRetention(app);
       expect(await becomes(true)).toBe(true);
@@ -162,10 +184,10 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
     async () => {
       await other.execute(raw(seed(10)));
       // A backup is running, and reads the trail for as long as it likes.
-      const end = await older();
+      await using held = await older();
       await prepareAdminAuditRetention(app);
       expect(await valid()).toBe(true);
-      await end();
+      await held.end();
       await other.execute(raw(`drop index ${ADMIN_AUDIT_RETENTION_INDEX}`));
       await other.execute(
         raw(
@@ -179,6 +201,63 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
       expect(await valid()).toBe(false);
       await prepareAdminAuditRetention(app);
       expect(await valid()).toBe(true);
+    },
+    SETUP_MS,
+  );
+
+  // Between the drop of a build that was cut off and the next one, and for good where nobody builds it.
+  test(
+    'a large trail with no index at all is not swept, and each pass says so with what builds it',
+    async () => {
+      await other.execute(raw(seed(60_000)));
+      for (const _pass of [1, 2]) {
+        const { answer, warnings } = await warned(sweep);
+        expect(answer).toBe(0);
+        expect(warnings.map(({ cause }) => cause)).toEqual([
+          expect.stringContaining('nobody is building it'),
+        ]);
+      }
+      const { warnings } = await warned(sweep);
+      // Each `-c` of psql is a statement of its own, in no transaction.
+      const built = [...(warnings[0]?.fix ?? '').matchAll(/-c "([^"]+)"/g)];
+      expect(built.length).toBeGreaterThan(0);
+      for (const [, statement] of built) await other.execute(raw(statement ?? ''));
+      expect(await warned(sweep)).toEqual({ answer: 50_000, warnings: [] });
+    },
+    SETUP_MS,
+  );
+
+  test(
+    'a small trail is swept with no index, or a broken one: reading all of it costs nothing',
+    async () => {
+      await other.execute(raw(seed(2_000)));
+      expect(await warned(sweep)).toEqual({ answer: 561, warnings: [] });
+    },
+    SETUP_MS,
+  );
+
+  // A concurrent build needs a session, and a plain one would hold every audited request for as long as it runs.
+  test(
+    'behind a transaction pooler a large trail’s index is not built, and the refusal names the setting',
+    async () => {
+      const pooled = connect('retention-pooled', { DATABASE_POOLER: 'transaction' });
+      try {
+        await other.execute(raw(seed(60_000)));
+        const { warnings } = await warned(() => prepareAdminAuditRetention(pooled));
+        expect(await valid()).toBeNull();
+        expect(warnings).toEqual([
+          expect.objectContaining({
+            code: 'X_DB_POOLER_SESSION_REQUIRED',
+            fix: expect.stringContaining('DATABASE_POOLER'),
+          }),
+        ]);
+        await other.execute(raw('truncate x_admin_audit'));
+        await other.execute(raw(seed(10)));
+        await prepareAdminAuditRetention(pooled);
+        expect(await valid()).toBe(true);
+      } finally {
+        await pooled.close();
+      }
     },
     SETUP_MS,
   );

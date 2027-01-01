@@ -9,13 +9,13 @@
 //   bun run scripts/flake-hunt.ts replay <round.json…> [--json]
 //   bun run scripts/flake-hunt.ts file <round.json…> [<replay.json>] [--json]
 
-import { renderFixShellArg } from '../packages/core/src/error-render';
 import { answersTo } from './flake-hunt-close';
+import { readDocuments } from './flake-hunt-documents';
 import type { Gh } from './flake-hunt-file';
 import { fileIssues, issuesFor } from './flake-hunt-file';
 import { type FileRunner, type Replay, replayOpen } from './flake-hunt-replay';
-import type { HuntSuite, RoundDoc, Runner } from './flake-hunt-round';
-import { HUNT_SUITES, huntRound, isSeed, randomSeed } from './flake-hunt-round';
+import type { RoundDoc, Runner } from './flake-hunt-round';
+import { HUNT_SUITES, huntRound, isSeed, isSuite, randomSeed } from './flake-hunt-round';
 import { flagString, parseScriptArgs } from './lib/args';
 import type { Finding, ScriptResult } from './lib/log';
 import { report } from './lib/log';
@@ -28,9 +28,6 @@ const USAGE = 'bun run scripts/flake-hunt.ts run --suite unit --round 1 --json';
 
 const badArgs = (cause: string): ScriptError =>
   new ScriptError({ code: 'X_CLI_BAD_FLAG', cause, fix: USAGE });
-
-const isSuite = (value: string | undefined): value is HuntSuite =>
-  HUNT_SUITES.some((suite) => suite === value);
 
 const roundResult = (doc: RoundDoc): ScriptResult => ({
   ok: doc.ok,
@@ -48,42 +45,11 @@ const roundResult = (doc: RoundDoc): ScriptResult => ({
   data: doc,
 });
 
-const isRound = (data: Partial<RoundDoc>): data is RoundDoc =>
-  isSuite(data.suite) &&
-  typeof data.seed === 'number' &&
-  Array.isArray(data.failures) &&
-  Array.isArray(data.passed);
-
-interface Documents {
-  readonly rounds: readonly RoundDoc[];
-  readonly replays: readonly Replay[];
-  readonly unreadable: readonly Finding[];
-}
-
-/** The `--json` documents `run` and `replay` wrote, read back: each one's `data` says whose it is. */
-async function readDocuments(paths: readonly string[]): Promise<Documents> {
-  const rounds: RoundDoc[] = [];
-  const replays: Replay[] = [];
-  const unreadable: Finding[] = [];
-  for (const path of paths) {
-    let data: (Partial<RoundDoc> & { readonly replays?: unknown }) | undefined;
-    try {
-      data = (JSON.parse(await Bun.file(path).text()) as { data?: typeof data } | null)?.data;
-    } catch {
-      // Left undefined: reported below with every other document that is neither.
-    }
-    if (data !== undefined && isRound(data)) rounds.push(data);
-    else if (Array.isArray(data?.replays)) replays.push(...(data.replays as Replay[]));
-    else {
-      unreadable.push({
-        code: 'X_FLAKE_HUNT_UNREADABLE',
-        cause: `${path} is not a flake-hunt round document`,
-        fix: `bun run scripts/flake-hunt.ts run --suite unit --json > ${renderFixShellArg(path, '<round.json>')}`,
-      });
-    }
-  }
-  return { rounds, replays, unreadable };
-}
+/** The number of this run of the workflow, one more each time: by it two hunts in a row are told. */
+const huntNumber = (): number | undefined => {
+  const number = Number(Bun.env['GITHUB_RUN_NUMBER'] ?? '');
+  return number > 0 ? number : undefined;
+};
 
 async function fileCommand(
   paths: readonly string[],
@@ -97,7 +63,7 @@ async function fileCommand(
   const id = Bun.env['GITHUB_RUN_ID'];
   const url = server && repo && id ? `${server}/${repo}/actions/runs/${id}` : undefined;
   const plans = issuesFor(rounds, url);
-  const { resolved, noted } = answersTo(replays, url);
+  const { resolved, noted } = answersTo(replays, url, huntNumber());
   const { filed, findings } = await fileIssues(plans, root, gh, resolved, noted);
   return {
     ok: unreadable.length === 0 && findings.length === 0,
@@ -130,6 +96,7 @@ async function replayCommand(
     root,
     rounds,
     gh: deps.gh ?? ghRun,
+    hunt: huntNumber(),
     ...(deps.replayer === undefined ? {} : { runner: deps.replayer }),
   });
   return {

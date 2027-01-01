@@ -2,20 +2,22 @@
 // once however deep the calls nest, still readable from the error when the work fails.
 
 import { describe, expect, test } from 'bun:test';
-import { ctxOf, isUltimateError, userActor } from '@ultimat3/core';
+import { ctxOf, isUltimateError, UltimateError, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
 import { AiProviderUnexpectedError } from './answer-errors';
-import { billedCall, billedOf } from './billed';
+import { billedCall, billedOf, writeTotal } from './billed';
 import { exactCostOf } from './cost';
+import { AiProviderUnavailableError } from './errors';
 import { providerGateway } from './gateway';
 import { declare, POST_ID, promptFor } from './llm-fixture';
+import { generateOverModels } from './model-fallback';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
-import type { TokenUsage } from './provider';
+import type { Provider, TokenUsage } from './provider';
 import { meteredRun } from './run-meter';
-import { installAiGateway, resetAiRuntime } from './runtime';
+import { installAiGateway, installedGateway, resetAiRuntime } from './runtime';
 import type { ScriptedTurn } from './scripted-provider';
 import { scriptedProvider } from './scripted-provider';
 import { SCHEMA_MISS } from './wire';
@@ -29,6 +31,7 @@ const USAGE: TokenUsage = {
   cacheWriteTokens: 0,
 };
 const ANSWER = { summary: 'a post about caching', tags: ['cache'] };
+const WRONG: ScriptedTurn = { answer: { wrong: 1 } };
 
 function install(...turns: readonly ScriptedTurn[]) {
   resetAiRuntime();
@@ -36,6 +39,36 @@ function install(...turns: readonly ScriptedTurn[]) {
   installAiGateway(providerGateway({ defaultModel: FIXTURE_MODEL, providers: [provider] }));
   return provider;
 }
+
+/** A provider that throws the one `error` it was made with, or does what `generate` says. */
+function throwing(
+  error: unknown,
+  generate: Provider['generate'] = () => Promise.reject(error),
+): void {
+  resetAiRuntime();
+  const stream = () => expect.unreachable('nothing here streams');
+  installAiGateway(
+    providerGateway({
+      defaultModel: FIXTURE_MODEL,
+      providers: [{ name: 'p', models: [FIXTURE_MODEL], generate, stream }],
+    }),
+  );
+}
+
+/** One answer that missed its strict schema, billed. */
+const missedSchema = () =>
+  new AiProviderUnexpectedError({
+    provider: 'p',
+    model: FIXTURE_MODEL,
+    reason: SCHEMA_MISS,
+    billed: billedCall(USAGE, exactCostOf(FIXTURE_MODEL, USAGE)),
+  });
+
+const failure = (run: Promise<unknown>): Promise<unknown> =>
+  run.then(
+    () => expect.unreachable('the run answered'),
+    (thrown: unknown) => thrown,
+  );
 
 const ctx = () => ctxOf({ actor: userActor({ id: 'u-1' }) });
 
@@ -152,28 +185,85 @@ describe('meteredRun', () => {
 
   // A test double throws one error it made once. Each call was billed all the same.
   test('one error object thrown by two billed calls is two calls', async () => {
-    const missed = new AiProviderUnexpectedError({
-      provider: 'p',
-      model: FIXTURE_MODEL,
-      reason: SCHEMA_MISS,
-      billed: billedCall(USAGE, exactCostOf(FIXTURE_MODEL, USAGE)),
-    });
-    const generate = () => Promise.reject(missed);
-    resetAiRuntime();
-    installAiGateway(
-      providerGateway({
-        defaultModel: FIXTURE_MODEL,
-        providers: [
-          { name: 'p', models: [FIXTURE_MODEL], generate, stream: () => expect.unreachable() },
-        ],
-      }),
-    );
-    const error: unknown = await declare(promptFor())({ postId: POST_ID }, { ctx: ctx() }).then(
-      () => expect.unreachable('both sends missed the schema'),
-      (thrown: unknown) => thrown,
-    );
+    throwing(missedSchema());
+    const error = await failure(declare(promptFor())({ postId: POST_ID }, { ctx: ctx() }));
     expect(billedOf(error)).toMatchObject({ calls: 2, unsettled: 0 });
     expect(billedOf(error)?.usage.inputTokens).toBe(2 * USAGE.inputTokens);
+  });
+
+  // A failed run writes its total on the error it throws. The next run read it as the bill of one call.
+  test('and thrown again in the next run, it carries that run alone', async () => {
+    throwing(missedSchema());
+    const summarize = declare(promptFor());
+    const once = { calls: 2, unsettled: 0, usage: { inputTokens: 2 * USAGE.inputTokens } };
+    for (const _run of [1, 2, 3]) {
+      const error = await failure(summarize({ postId: POST_ID }, { ctx: ctx() }));
+      expect(billedOf(error)).toMatchObject(once);
+    }
+    // Beneath a metered run as well: each total is its own, and theirs is the sum.
+    const { billed } = await meteredRun(async () => {
+      for (const _run of [1, 2]) {
+        const error = await failure(summarize({ postId: POST_ID }, { ctx: ctx() }));
+        expect(billedOf(error)).toMatchObject(once);
+      }
+    });
+    expect(billed).toMatchObject({ calls: 4, unsettled: 0 });
+    expect(billed?.cost).toEqual(
+      exactCostOf(FIXTURE_MODEL, { ...USAGE, inputTokens: 4_000, outputTokens: 800 }),
+    );
+  });
+
+  test('the budget of the next run is charged for its own calls alone', async () => {
+    throwing(missedSchema());
+    const gateway = installedGateway() ?? expect.unreachable('no gateway was installed');
+    const summarize = declare(promptFor());
+    const spent = () =>
+      gateway.scope({}, async () => {
+        await failure(summarize({ postId: POST_ID }, { ctx: ctx() }));
+        return gateway.spent();
+      });
+    expect(await spent()).toEqual(await spent());
+  });
+
+  // One abort reason ends every call that hears it, so two runs throw the same object.
+  test('an error with no bill of its own does not bring the first run into the second', async () => {
+    const stopped = new UltimateError({
+      code: 'X_ABORTED',
+      cause: 'the process is stopping',
+      fix: 'x jobs list --json',
+    });
+    const wrong = scriptedProvider({ turns: [WRONG, WRONG], usage: USAGE });
+    let sent = 0;
+    throwing(stopped, (request) => {
+      sent += 1;
+      return sent % 2 === 1 ? wrong.generate(request) : Promise.reject(stopped);
+    });
+    const summarize = declare(promptFor());
+    for (const _run of [1, 2]) {
+      const error = await failure(summarize({ postId: POST_ID }, { ctx: ctx() }));
+      expect(error).toBe(stopped);
+      expect(billedOf(error)).toMatchObject({ calls: 1, unsettled: 1 });
+      expect(billedOf(error)?.usage.inputTokens).toBe(USAGE.inputTokens);
+    }
+  });
+
+  test('nor into what the next run says of a model it fell over from', async () => {
+    const down = new AiProviderUnavailableError({
+      model: FIXTURE_MODEL,
+      attempts: ['p: 503'],
+      fallback: 'unavailable',
+    });
+    writeTotal(down, { ...billedCall(USAGE, exactCostOf(FIXTURE_MODEL, USAGE)), unsettled: 1 });
+    expect(billedOf(down)).toMatchObject({ calls: 1, unsettled: 1 });
+    const provider = scriptedProvider({ turns: [{ answer: ANSWER }], usage: USAGE });
+    const { fallbacks } = await generateOverModels([FIXTURE_MODEL, 'another'], (_model, index) =>
+      index === 0
+        ? Promise.reject(down)
+        : provider.generate({ model: FIXTURE_MODEL, messages: [], maxTokens: 100 }),
+    );
+    expect(fallbacks).toEqual([
+      { model: FIXTURE_MODEL, reason: 'unavailable', cause: expect.any(String) },
+    ]);
   });
 
   test('work that starts no model call is billed nothing, not zero', async () => {

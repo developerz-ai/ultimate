@@ -254,9 +254,9 @@ describe('an adapter of the app’s own that replaces a member', () => {
         return [];
       }
     }
-    expect((await change(new Own(client)))?.swept).toBe(false);
-    expect((await change(pinned))?.swept).toBe(false);
-    expect((await change(adapterWith(pinned, {})))?.swept).toBe(true);
+    expect((await change(new Own(client)))?.again).toBeUndefined();
+    expect((await change(pinned))?.again).toBeUndefined();
+    expect((await change(adapterWith(pinned, {})))?.again).toBeDefined();
   });
 });
 

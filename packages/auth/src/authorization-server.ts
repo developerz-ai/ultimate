@@ -132,8 +132,8 @@ export function authorizationServer(options: AuthorizationServerOptions): Author
     callerKey: string | undefined,
   ): Promise<ReadRequestResult> => {
     const clientId = params.get('client_id');
-    const client = clientId === null ? null : await directory.find(clientId, callerKey);
-    return screenAuthorization(config, client, params);
+    const found = clientId === null ? { client: null } : await directory.find(clientId, callerKey);
+    return screenAuthorization(config, found, params);
   };
   /** The request handed back is re-screened against the store: a forged object proves nothing. */
   const rescreen = async (

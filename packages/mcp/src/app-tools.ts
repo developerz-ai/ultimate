@@ -41,7 +41,7 @@ import type { McpScopes } from './scopes';
 import { withScopes } from './scopes';
 import type { McpServerInput } from './server';
 import { type McpServer, mcpServer } from './server';
-import type { McpInstructions } from './server-voice';
+import type { McpInstructions, McpNotFound } from './server-voice';
 import type { McpTenant } from './tenant';
 import type { McpRateLimits, McpRouteDescriptor, ResolvedToken } from './transport-http';
 import { mcpHttpRoute } from './transport-http';
@@ -194,6 +194,22 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    * `x policy explain …`, which stays in the log line. `'developer'` restores the author's fix.
    */
   readonly errorAudience?: ErrorAudience;
+  /**
+   * How a call of a door or a tool is answered when the tenant, resource or action in its arguments
+   * is absent or hidden. `'error'` (the default): JSON-RPC `-32601`, which a client may keep from
+   * its model. `'result'`: an `isError` result every client shows, `X_MCP_TOOL_UNKNOWN`, naming the
+   * call that lists what this token reaches and the nearest visible names. One answer for absent
+   * and hidden either way. A door of your own that forwards to this server and reads `-32601` as
+   * "not found" reads this code as well.
+   */
+  readonly notFound?: McpNotFound;
+  /**
+   * How long a client may keep `tools/list`, in milliseconds. Default 0: it asks each time. On a
+   * meta surface the list is the doors, which change with a deploy: `300_000` is true there, and
+   * saves the agent the list on every turn. Not for a list that follows something live, a flag in
+   * `visibleTo` or ungrouped `catalog` tools: for so long a client may miss the change.
+   */
+  readonly toolsListTtlMs?: number;
   /**
    * Bearer-token resolution, handed how the request arrived (`McpRequestFacts`) as a second
    * argument it may ignore. Omit to expose no HTTP route (stdio/embedded only).
@@ -351,6 +367,8 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
     ...(input.catalogDetail === undefined ? {} : { catalogDetail: input.catalogDetail }),
     ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
     errorAudience: input.errorAudience ?? 'caller',
+    ...(input.notFound === undefined ? {} : { notFound: input.notFound }),
+    ...(input.toolsListTtlMs === undefined ? {} : { toolsListTtlMs: input.toolsListTtlMs }),
     ...(input.onAudit === undefined ? {} : { onAudit: input.onAudit }),
     ...(input.catalog === undefined
       ? {}

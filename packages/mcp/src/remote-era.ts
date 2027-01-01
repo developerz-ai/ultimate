@@ -4,6 +4,7 @@
 
 import { isJsonObject } from '@ultimat3/core';
 import type { McpRemoteRefusedError } from './remote-errors';
+import { McpRemoteListTooLargeError } from './remote-errors';
 import { HEADER_MISMATCH, INVALID_PARAMS } from './wire';
 
 /**
@@ -16,6 +17,8 @@ const ERA_RPC_CODES: ReadonlySet<number> = new Set([-32022, -32601, -32600, -326
 const ERA_STATUSES: ReadonlySet<number> = new Set([400, 404, 405]);
 
 export function eraRefusal(error: McpRemoteRefusedError): boolean {
+  // Answered, and more than asked for: a second handshake would only read it again.
+  if (error instanceof McpRemoteListTooLargeError) return false;
   const failure = error.meta?.['failure'];
   const status = error.meta?.['status'];
   const code = error.meta?.['rpcCode'];

@@ -109,7 +109,8 @@ describe.skipIf(!hasPostgres)('live · postgres · the inbox under a concurrent 
   });
 
   // One less than a full batch read as "that was all": a backlog of months then lost the rest of the
-  // hour's pass to the first person who opened a message.
+  // hour's pass to the first person who opened a message. Two are opened, of one more than a batch: it may
+  // take the rows in any order, and can leave one of them out but not both.
   test('a message opened in the middle of a full batch does not end the pass', async () => {
     const before = new Date('2026-11-01T00:00:00Z');
     await writer.unsafe(
@@ -118,19 +119,20 @@ describe.skipIf(!hasPostgres)('live · postgres · the inbox under a concurrent 
        from generate_series(0, $1::int) n`,
       [PURGE_BATCH],
     );
-    const [opened] = (await writer.unsafe(
-      "select id from x_notify_inbox where recipient = 'zoe' and key = '0'",
+    const opened = (await writer.unsafe(
+      "select id from x_notify_inbox where recipient = 'zoe' and key in ('0', '1')",
     )) as { id: string }[];
+    const ids = `{${opened.map(({ id }) => id).join()}}`;
     const tx = await writer.reserve();
     await tx.unsafe('begin');
-    await tx.unsafe(SQL_NOTIFY_INBOX_MARK_READ, ['zoe', `{${opened?.id ?? ''}}`, before]);
+    await tx.unsafe(SQL_NOTIFY_INBOX_MARK_READ, ['zoe', ids, before]);
     const store = postgresInboxStore({ executor: executorOf(racer) });
     const purged = store.purgeBefore({ unread: before });
     await racerWaits();
     await tx.unsafe('commit');
     tx.release();
-    expect(await purged).toBe(PURGE_BATCH);
+    expect(await purged).toBe(PURGE_BATCH - 1);
     const left = await store.list({ recipient: 'zoe' });
-    expect(left.map((row) => row.key)).toEqual(['0']);
+    expect(left.map((row) => row.key).sort()).toEqual(['0', '1']);
   });
 });

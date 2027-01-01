@@ -3,7 +3,13 @@
 // from the steps it really wrote, ends with every channel reached once.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { LeaseLostError, memoryStepStore, resetJobs } from '@ultimat3/jobs';
+import {
+  executeJob,
+  LeaseLostError,
+  memoryJobDriver,
+  memoryStepStore,
+  resetJobs,
+} from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { installNotifyStores, resetNotifyStores } from './adapter';
 import type { NotifyChannel } from './channel';
@@ -252,14 +258,36 @@ describe('unit · one channel’s failure holds back no other that is due', () =
     const failed = { code: 'X_NOTIFY_DELIVERY_FAILED' };
     await expect(run.once(handle, ANA)).rejects.toMatchObject(failed);
     expect(sent).toEqual(['inApp>anax1@0m']);
-    // By the next attempt the wait of a later channel is over as well. (`finish`: a sleep parks the run
-    // once, however short it is.)
+    // By the next attempt the wait of a later channel is over as well.
     run.clock.advance(10 * MINUTE);
-    await expect(run.finish(handle, ANA)).rejects.toMatchObject(failed);
+    await expect(run.once(handle, ANA)).rejects.toMatchObject(failed);
     expect(sent).toEqual(['inApp>anax1@0m', 'email>anax1@10m']);
     broken.clear();
     expect(await run.finish(handle, ANA)).toMatchObject({ delivered: 3, replayed: 0 });
     expect(sent).toEqual(['inApp>anax1@0m', 'email>anax1@10m', 'push>anax1@10m']);
+  });
+
+  // Through the queue, as a worker runs it: a park hands the run back uncounted, so the provider that is
+  // down was asked once more in the same attempt, and what was due waited for another claim.
+  test('on a retry, what came due meanwhile goes out in that attempt: the run is not parked for it', async () => {
+    const { run, sent, handle } = beside('due.queued', new Set(['push']));
+    const { clock, ctx } = run;
+    const queue = memoryJobDriver({ clock });
+    await queue.enqueue({
+      ...{ name: handle.name, queue: 'default', input: ANA, idempotencyKey: 'k', maxAttempts: 3 },
+    });
+    const attempt = async () => {
+      const [claimed] = await queue.claim({
+        ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: MINUTE, workerId: 'w' },
+      });
+      if (claimed === undefined) return expect.unreachable('the run was due');
+      return (await executeJob({ driver: queue, claimed, handle, ctx, clock })).outcome;
+    };
+    expect(await attempt()).toBe('retried');
+    expect(sent).toEqual(['inApp>anax1@0m']);
+    clock.advance(10 * MINUTE);
+    expect(await attempt()).toBe('retried');
+    expect(sent).toEqual(['inApp>anax1@0m', 'email>anax1@10m']);
   });
 
   test('a failure a retry may mend goes to the retry, whatever was refused before it', async () => {

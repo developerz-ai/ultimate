@@ -234,9 +234,8 @@ describe('PostgresAuthAdapter — sessions', () => {
     setup();
     client.on('delete from x_sessions', { affected: 3 });
     const killed = await adapter.deleteOtherSessions(ID, 'keep-me');
-    expect(lastText()).toContain('delete from x_sessions where user_id = $3 and id <> $4');
-    // The first two: the grace of the cookie before the kept session's goes with the others.
-    expect(lastValues()).toEqual(['keep-me', ID, ID, 'keep-me']);
+    expect(lastText()).toContain('user_id = $1 and id <> $2');
+    expect(lastValues()).toEqual([ID, 'keep-me']);
     expect(killed).toBe(3);
   });
 

@@ -2,7 +2,7 @@
 // button kept its stream, so the handler went on for nobody and the connection stayed taken. Real
 // Chrome, its cache and its connections: `packages/cli/e2e/stream-page-leave.e2e.test.ts`.
 
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { isUltimateError, userActor } from '@ultimat3/core';
 import { defineHttpConfig, httpServer } from '@ultimat3/http';
 import { allow } from '@ultimat3/policy';
@@ -16,6 +16,17 @@ import { memoryIdempotencyStore } from './idempotency-memory';
 /** What `pagehide` and `pageshow` say: whether the page goes into the browser's cache, or out of it. */
 const fire = (type: 'pagehide' | 'pageshow', persisted: boolean): void => {
   dispatchEvent(Object.assign(new Event(type), { persisted }));
+};
+
+/** How many listen for the page: each reads `persisted` once, and a page that is not kept ends none. */
+const listening = (): number => {
+  let asked = 0;
+  const persisted = () => {
+    asked += 1;
+    return false;
+  };
+  dispatchEvent(Object.defineProperty(new Event('pagehide'), 'persisted', { get: persisted }));
+  return asked;
 };
 
 /** Undone after each test: a handler still held, a store put in. */
@@ -166,24 +177,43 @@ describe('and nothing else ends it', () => {
     expect(await waiting).toBe(reason);
   });
 
-  test('one that answered, failed or was given up listens for the page no more', async () => {
-    const added = spyOn(globalThis, 'addEventListener');
-    const removed = spyOn(globalThis, 'removeEventListener');
-    try {
-      const { api, release } = words();
-      const left = api.sayWords.stream({ n: 2 });
-      await left.next();
-      await left.return({ total: 0 });
-      release();
-      for await (const chunk of api.sayWords.stream({ n: 2 })) expect(chunk.text).toBeString();
-      await codeOf(api.sayWords.stream({ n: 'two' as never }).next());
-      const hides = (calls: readonly (readonly unknown[])[]) =>
-        calls.filter(([type]) => type === 'pagehide').map(([, listener]) => listener);
-      expect(hides(added.mock.calls)).toHaveLength(3);
-      expect(hides(removed.mock.calls)).toEqual(hides(added.mock.calls));
-    } finally {
-      added.mockRestore();
-      removed.mockRestore();
-    }
+  // The page is put away before the reader asks again: what ended the stream first is what it hears.
+  test("the caller's own reason stands when the page goes after it", async () => {
+    const { api } = words();
+    const mine = new AbortController();
+    const stream = api.sayWords.stream({ n: 2 }, { signal: mine.signal });
+    await stream.next();
+    const reason = new DOMException('closed the panel', 'AbortError');
+    mine.abort(reason);
+    fire('pagehide', true);
+    expect(await codeOf(stream.next())).toBe(reason);
   });
+
+  test('one that answered, failed or was given up listens for the page no more', async () => {
+    const before = listening();
+    const { api, release } = words();
+    const left = api.sayWords.stream({ n: 2 });
+    await left.next();
+    expect(listening()).toBe(before + 1);
+    await left.return({ total: 0 });
+    release();
+    for await (const chunk of api.sayWords.stream({ n: 2 })) expect(chunk.text).toBeString();
+    await codeOf(api.sayWords.stream({ n: 'two' as never }).next());
+    expect(listening()).toBe(before);
+  });
+
+  // A `break` calls `return()`; a reader that only forgets its iterator never does.
+  test.each(['page', 'caller'] as const)(
+    'nor does one its reader forgot, once the %s ended it',
+    async (by) => {
+      const before = listening();
+      const mine = new AbortController();
+      const stream = words().api.sayWords.stream({ n: 2 }, { signal: mine.signal });
+      await stream.next();
+      expect(listening()).toBe(before + 1);
+      if (by === 'page') fire('pagehide', true);
+      else mine.abort();
+      expect(listening()).toBe(before);
+    },
+  );
 });

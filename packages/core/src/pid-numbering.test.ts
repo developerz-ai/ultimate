@@ -67,6 +67,13 @@ describe('unit · where a pid means something', () => {
     expect(pidNumbering(join(root, 'none'), unknown)).toBeUndefined();
   });
 
+  test.skipIf(process.platform === 'win32')('a sysctl that failed has named nothing', () => {
+    for (const end of ['exit 1', 'kill -9 $$']) {
+      const failed = sysctlOf(`failed-${end.charAt(0)}`, `echo ${BOOT}; ${end}`);
+      expect(pidNumbering(join(root, 'none'), failed)).toBeUndefined();
+    }
+  });
+
   test.skipIf(process.platform !== 'linux')('this process is where its own /proc says', () => {
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
     const here = pidNumbering();

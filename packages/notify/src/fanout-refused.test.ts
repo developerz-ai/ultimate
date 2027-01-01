@@ -31,7 +31,11 @@ afterEach(() => {
 });
 
 /** A channel that writes down whom it reached, by address, and throws what `failing` says. */
-const weekly = (failing: ReadonlyMap<string, unknown>, window?: '15m') => {
+const weekly = (
+  failing: ReadonlyMap<string, unknown>,
+  window?: '15m',
+  wanted: (orgId: string) => boolean = () => true,
+) => {
   const told: string[] = [];
   const seen = { now: 0, most: 0 };
   const channel = deliveryChannel<Week>('sms', async ({ recipient, batch }) => {
@@ -49,7 +53,12 @@ const weekly = (failing: ReadonlyMap<string, unknown>, window?: '15m') => {
     tenant: ({ orgId }) => orgId,
     key: ({ week }) => `week:${week}`,
     maxRecipients: 2 * NOTIFY_CHUNK_SIZE,
-    deliver: [{ channel, ...(window === undefined ? {} : { digest: { window } }) }],
+    deliver: [
+      {
+        ...{ channel, if: ({ event }) => wanted(event.params.orgId) },
+        ...(window === undefined ? {} : { digest: { window } }),
+      },
+    ],
   } as Parameters<typeof notifier<Week>>[0]);
   return { told, seen, handle };
 };
@@ -82,6 +91,36 @@ describe('unit · one address refused for good keeps nobody else from being told
     await expect(first.run.once(handle, first.payload)).rejects.toMatchObject(TERMINAL);
     expect(told).toEqual(['+492: org-b']);
   });
+
+  // `if` is asked per event, and a window holds other runs' events: one of them that cannot be answered
+  // is about whoever it was for, at the address it was for.
+  for (const [what, theirs, expected] of [
+    ['goes to everybody else', { id: 'ben', to: '+492' }, ['+491: org-a']],
+    ['goes to their other address', { id: 'ben', to: '+493' }, ['+491: org-a', '+492: org-a']],
+  ] as const) {
+    test(`a digest ${what} when the condition of one person's event fails`, async () => {
+      let asking = false;
+      const { told, handle } = weekly(new Map(), '15m', (orgId) => {
+        if (asking && orgId === 'org-b') throw REFUSED;
+        return true;
+      });
+      const first = driver<Week>({ runId: 'org-a' });
+      const payload = of('org-a', [
+        { id: 'ana', to: '+491' },
+        { id: 'ben', to: '+492' },
+      ]);
+      await first.once(handle, payload);
+      await driver<Week>({ runId: 'org-b' }).once(handle, of('org-b', [theirs]));
+      asking = true;
+      await expect(first.once(handle, payload)).rejects.toBe(REFUSED);
+      expect(told).toEqual([...expected]);
+      // What could not be answered was not sent, and is asked for again.
+      asking = false;
+      await first.once(handle, payload);
+      expect(told.join()).toContain('org-b');
+      expect(new Set(told).size).toBe(told.length);
+    });
+  }
 
   test('a digest some retry could still deliver is retried, whoever was refused first', async () => {
     const failing = new Map<string, unknown>([

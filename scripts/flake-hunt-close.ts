@@ -1,8 +1,10 @@
 // When an open flake issue has had its answer. A hunt's four orders are few: over 24 hunts a test that
 // had failed stayed quiet for up to 8 orders and failed again, and a close after 8 was too early for
 // one of 67 (docs/history/ci-split.md). So one green hunt is said on the issue, and the orders add up
-// over hunts until there are 8 since the last failure; each time the seeds recorded on the issue have
-// to pass as well. What is said there is what the next hunt counts, so its writer and reader are here.
+// over hunts in a row until there are 8; each time the seeds recorded on the issue have to pass as
+// well. A hunt that cannot say so, for a lost round or a seed nobody could replay, says nothing, and
+// the next one starts from none. What is said there is what the next hunt counts, so its writer and
+// reader are here.
 
 import type { Replay } from './flake-hunt-replay';
 import { fileAloneCommand, type HuntSuite, isSeed } from './flake-hunt-round';
@@ -35,35 +37,51 @@ export const orderTable = (orders: readonly Order[]): string =>
   ].join('\n');
 
 const ROW = /^\| (?:unit|live) \| (?:\d+|replay) \| (\d+) \|\r?$/gm;
+/** The table stands before the first code block. In one, a row is something a test printed. */
 const seedsIn = (text: string): readonly number[] =>
-  [...text.matchAll(ROW)].map(([, seed]) => Number(seed)).filter(isSeed);
+  [...(text.split(/^```/m, 1)[0] ?? '').matchAll(ROW)]
+    .map(([, seed]) => Number(seed))
+    .filter(isSeed);
+
+/** The hunt a pass is of, as its first line says it. */
+const HUNT = /^.* \(hunt (\d+)\)\./;
+/** Whether hunt `next` came right after `last`, or is that hunt run again. */
+const inARow = (last: number | undefined, next: number | undefined): boolean =>
+  last !== undefined && (next === last || next === last + 1);
 
 export interface IssueHistory {
   /** Every seed the test failed under. */
   readonly recorded: readonly number[];
-  /** The seeds of the orders it passed in since it last failed, or was last closed. */
+  /** The seeds of the orders it passed in, in each hunt up to this one since it failed or was closed. */
   readonly passedSince: readonly number[];
 }
 
 /**
  * What an issue says of its test, oldest first. A failure counts whoever wrote it, for it can only
  * keep the issue open. A close starts the count again: who reopened it knows something the count does not.
+ * So does a hunt that is missing between two passes, or between the last of them and `hunt`, this one.
  */
 export function historyOf(
   body: string,
   comments: readonly { readonly author: string; readonly body: string }[],
+  hunt?: number,
 ): IssueHistory {
   const recorded = new Set<number>(seedsIn(body));
   let passedSince: readonly number[] = [];
+  let last: number | undefined;
   for (const said of comments) {
     if (said.body.startsWith(SAW_FAIL)) {
       for (const seed of seedsIn(said.body)) recorded.add(seed);
       passedSince = [];
     } else if (said.author === BOT && said.body.startsWith(CLOSES)) passedSince = [];
-    else if (said.author === BOT && said.body.startsWith(SAW_PASS))
-      passedSince = [...passedSince, ...seedsIn(said.body)];
+    else if (said.author === BOT && said.body.startsWith(SAW_PASS)) {
+      const at = HUNT.exec(said.body)?.[1];
+      const of = at === undefined ? undefined : Number(at);
+      passedSince = [...(inARow(last, of) ? passedSince : []), ...seedsIn(said.body)];
+      last = of;
+    }
   }
-  return { recorded: [...recorded], passedSince };
+  return { recorded: [...recorded], passedSince: inARow(last, hunt) ? passedSince : [] };
 }
 
 const inRun = (runUrl: string | undefined): string => (runUrl === undefined ? '' : ` in ${runUrl}`);
@@ -86,6 +104,7 @@ const stillRed = (replay: Replay, runUrl: string | undefined): string => {
 export function answersTo(
   replays: readonly Replay[],
   runUrl: string | undefined,
+  hunt?: number,
 ): { readonly resolved: readonly IssuePlan[]; readonly noted: readonly IssuePlan[] } {
   const resolved: IssuePlan[] = [];
   const noted: IssuePlan[] = [];
@@ -98,13 +117,13 @@ export function answersTo(
     const shown = `It ran and passed in each of the ${orders.length} shuffled orders of \`${suite}\`, and its file alone passed it under each seed recorded here (${recorded.join(', ')}).`;
     const close = count >= ORDERS_TO_CLOSE;
     const body = [
-      `${close ? CLOSES : SAW_PASS}${inRun(runUrl)}. ${shown}`,
+      `${close ? CLOSES : SAW_PASS}${inRun(runUrl)}${hunt === undefined ? '' : ` (hunt ${hunt})`}. ${shown}`,
       '',
       orderTable(orders),
       '',
       close
         ? `That makes ${count} orders since it last failed, and ${ORDERS_TO_CLOSE} close an issue. It is evidence and no proof: a later failure of this test reopens this issue.`
-        : `That makes ${count} of the ${ORDERS_TO_CLOSE} orders since it last failed that close this issue. A failure starts the count again.`,
+        : `That makes ${count} of the ${ORDERS_TO_CLOSE} orders since it last failed that close this issue. A failure starts the count again, and so does a hunt that cannot say this.`,
     ].join('\n');
     (close ? resolved : noted).push({ title, body });
   }

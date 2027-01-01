@@ -9,16 +9,18 @@
 // preview or a confirmation prompt answers in the tool's place, unless its `previewing` hook does.
 
 import { isJsonObject } from '@ultimat3/core';
-import {
-  McpUserConfirmationRequiredError,
-  McpWrongToolError,
-  META_UNKNOWN_FIX,
-} from './meta-errors';
+import { McpUserConfirmationRequiredError, McpWrongToolError } from './meta-errors';
 import type { MetaHost } from './meta-host';
-import { resolveAddressed } from './meta-host';
+import { notLocated, resolveAddressed } from './meta-host';
 import { DELETE_RESOURCE, effectOf, toolForEffect } from './meta-split';
 import type { McpSplitCall } from './meta-split-options';
-import { demandsStricter, fieldsOf, missRefusal, previewRefusal } from './meta-split-options';
+import {
+  commitParamsOf,
+  demandsStricter,
+  fieldsOf,
+  missRefusal,
+  previewRefusal,
+} from './meta-split-options';
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
@@ -72,7 +74,7 @@ export async function splitCall(
     const asked = { caller, tool: name, resource, action, params };
     const missed = await missRefusal(meta.split, asked, signal);
     return missed === undefined
-      ? host.notFound(id, action, caller, META_UNKNOWN_FIX)
+      ? notLocated(host, meta, id, { resource, action }, caller)
       : host.refuse(id, action, missed.thrown, caller);
   }
   // `assertEffects` refused an undeclared write at boot, so `effectOf` answers for a served tool.
@@ -149,6 +151,16 @@ export async function splitCall(
     const never = await previewRefusal(meta.split, asking(resolved.args), signal);
     if (never !== undefined) return host.refuse(id, action, never.thrown, caller);
   }
+  // An action that declares `live` authors its own preview: it is handed `live: false` and runs.
+  if (!unconfirmed && (lifted.live || lifted.ownsPreview)) {
+    return host.dispatch(id, action, resolved, caller);
+  }
+  let needs: Readonly<Record<string, string>>;
+  try {
+    needs = await commitParamsOf(meta.split, asking(resolved.args), signal);
+  } catch (thrown) {
+    return host.refuse(id, action, thrown, caller);
+  }
   if (unconfirmed) {
     return host.refuse(
       id,
@@ -157,6 +169,7 @@ export async function splitCall(
         resource,
         action,
         params: lifted.params,
+        needs,
         // Every other top-level argument the caller sent: the dispatcher's declared envelope fields,
         // and the tenant, which `tenantStep` stripped before this door saw the call (#1727).
         extra: withTenant(args, host.tools.tenantArg, caller.tenant),
@@ -166,15 +179,22 @@ export async function splitCall(
       caller,
     );
   }
-  // An action that declares `live` authors its own preview: it is handed `live: false` and runs.
-  if (lifted.live || lifted.ownsPreview) return host.dispatch(id, action, resolved, caller);
+  // A nested approval is read before the top-level one, so a `false` the caller sent there would
+  // refuse the very call this tells it to send: then, and where the app adds a param, the params are
+  // said too, whole, so that `commit_with` can be laid over the call as it is given.
+  const nested = [LIVE, CONFIRMED].some((flag) => Object.hasOwn(params, flag));
+  const approval = Object.hasOwn(resolved.args, CONFIRMED) ? { [CONFIRMED]: true } : {};
+  const committed =
+    nested || Object.keys(needs).length > 0
+      ? { params: { ...resolved.args, ...needs, ...approval } }
+      : {};
   const preview = previewResult({
     preview: true,
     ran: false,
     resource,
     action,
     params: resolved.args,
-    commit_with: { live: true, [CONFIRMED]: true },
+    commit_with: { live: true, [CONFIRMED]: true, ...committed },
   });
   host.audit.toolCall({
     tool: action,

@@ -1,13 +1,14 @@
 // The open flake issues a hunt may have an answer for: each whose test ran and passed in every round
 // of its suite. Each one's file is run alone under every seed the issue records, which is the one order
 // of an older tree that can still be asked for. A test that was renamed, deleted or skipped passed
-// nowhere, so its issue is left as it is.
+// nowhere, so its issue is left as it is; and so is one whose title was cut short, for it does not say
+// which test it is about.
 
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and no recursive remove.
 import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
 import { join } from 'node:path'; // why: Bun ships no path-join primitive.
 import { historyOf, type IssueHistory, type Order } from './flake-hunt-close';
-import { LABEL, testTitle } from './flake-hunt-file';
+import { LABEL, testNamedBy, testTitle } from './flake-hunt-file';
 import { type RoundReports, readReports } from './flake-hunt-reports';
 import { HUNT_SUITES, type HuntSuite, type RoundDoc } from './flake-hunt-round';
 import { jsonDocument } from './lib/health-narrow';
@@ -51,15 +52,14 @@ interface OpenIssue {
   readonly title: string;
 }
 
-/** The one test of `round` with this title that passed; a title cut short may stand for two. */
+/** The test of `round` that `title` names in full, when it passed. */
 function passedAs(round: RoundDoc, title: string): { file: string; test: string } | undefined {
   if (round.failures.some(({ file, test }) => testTitle(file, test) === title)) return undefined;
-  const found = round.passed.flatMap(({ file, tests }) =>
-    title.startsWith(`flake: ${file}`.slice(0, title.length - 1))
-      ? tests.filter((test) => testTitle(file, test) === title).map((test) => ({ file, test }))
-      : [],
-  );
-  return found.length === 1 ? found[0] : undefined;
+  for (const { file, tests } of round.passed) {
+    const test = testNamedBy(title, file);
+    if (test !== undefined && tests.includes(test)) return { file, test };
+  }
+  return undefined;
 }
 
 /** The open issues whose test ran and passed in each of this hunt's orders of its suite. */
@@ -104,7 +104,12 @@ async function openIssues(root: string, gh: Gh): Promise<readonly OpenIssue[]> {
 }
 
 /** Read issue by issue: a list gives no more than the first hundred comments of each. */
-async function readHistory(number: number, root: string, gh: Gh): Promise<IssueHistory> {
+async function readHistory(
+  number: number,
+  root: string,
+  gh: Gh,
+  hunt: number | undefined,
+): Promise<IssueHistory> {
   const viewed = await gh(['issue', 'view', String(number), '--json', 'body,comments'], root);
   const doc = rec(viewed.ok ? jsonDocument(viewed.output) : undefined);
   const comments = doc['comments'];
@@ -114,6 +119,7 @@ async function readHistory(number: number, root: string, gh: Gh): Promise<IssueH
     (comments as unknown[])
       .map(rec)
       .map((one) => ({ author: text(rec(one['author'])['login']), body: text(one['body']) })),
+    hunt,
   );
 }
 
@@ -160,6 +166,8 @@ export async function replayOpen(input: {
   readonly root: string;
   readonly rounds: readonly RoundDoc[];
   readonly gh: Gh;
+  /** The number of this hunt; without one, no pass of a hunt before it counts. */
+  readonly hunt?: number | undefined;
   readonly runner?: FileRunner;
   readonly now?: () => number;
 }): Promise<readonly Replay[]> {
@@ -169,7 +177,7 @@ export async function replayOpen(input: {
   const replays: Replay[] = [];
   for (const candidate of candidatesIn(rounds, await openIssues(root, gh))) {
     const { file, test } = candidate;
-    const history = await readHistory(candidate.number, root, gh);
+    const history = await readHistory(candidate.number, root, gh, input.hunt);
     const red: { seed: number; excerpt: string }[] = [];
     const unread: number[] = [];
     for (const seed of history.recorded) {

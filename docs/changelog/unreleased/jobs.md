@@ -15,7 +15,9 @@
   has been deleted by the retry. The jobs of one statement, and the record that they were sent, are now one
   write on Postgres, Redis and in memory. Nor is an input sent that another caller had queued, when that job's
   row is gone by the send. One case is left, and the wiki names it: another caller queues one of the inputs
-  just as the batch is sent, and the worker dies before it reads the answer.
+  just as the batch is sent, and the worker dies, or the store fails, before the answer is read. A send whose
+  answer is lost, with a store that cannot say either whether the jobs are there, leaves its step `started`,
+  and the error on the job alone.
 - `@ultimat3/jobs`: `x jobs retry --from-step` drops every step that came after the one it names, also one
   that began in the same millisecond, or on a worker whose clock is behind. Before, such a step kept its old
   result: a batch sent anew answered with the tally of the jobs before, and a label was kept that named a

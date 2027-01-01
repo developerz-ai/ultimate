@@ -107,7 +107,7 @@ export function junitCases(xml: string): readonly JUnitCase[] | undefined {
     const parent = stack.at(-1);
     if (close !== undefined) {
       if (stack.pop() !== close) return undefined;
-      if (ENDINGS.has(close) && body !== '') current?.said.splice(-1, 1, body.trimEnd());
+      if (ENDINGS.has(close) && body.trim() !== '') current?.said.splice(-1, 1, body.trimEnd());
       if (close === 'testcase' && current !== undefined) {
         cases.push(caseOf(current));
         current = undefined;

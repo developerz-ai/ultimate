@@ -29,6 +29,12 @@ const titleOf = (name: string): string => ledgerTitle(`flake: ${name}`);
 /** The title a test's issue is filed and found again under. */
 export const testTitle = (file: string, test: string): string => titleOf(`${file} > ${test}`);
 
+/** The test of `file` that `title` names. Of a title cut short that is no test's whole name. */
+export const testNamedBy = (title: string, file: string): string | undefined => {
+  const before = `flake: ${file} > `;
+  return title.startsWith(before) ? title.slice(before.length) : undefined;
+};
+
 const bodyOf = (
   hits: readonly { readonly round: RoundDoc; readonly file?: string; readonly excerpt: string }[],
   runUrl: string | undefined,

@@ -254,6 +254,8 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
     return kept === digits ? renderCauseValue(value) : kept;
   }
   if (typeof value === 'string' || typeof value === 'number') return redactedScalar(value, path);
+  // JSON has no function, and a `toJSON` kept on the copy would be asked for the record before it was masked.
+  if (typeof value === 'function') return undefined;
   if (value === null || typeof value !== 'object') return value;
   // Before every other branch: a `Secret` is redacted by VALUE, so it stays redacted under a key
   // nobody listed — `{ dsn: secret(url) }` is the leak key-name redaction cannot see.
@@ -277,8 +279,9 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
   if (ArrayBuffer.isView(value)) return redactedValue(describeBytes(value), path);
   if (depth >= 6) return '[depth-limit]';
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      serialiseValue(item, depth + 1, appendRedactionPath(path, index)),
+    // By index and not `map`, which reads the item itself, before `entryValue` could catch.
+    return Array.from({ length: value.length }, (_, index) =>
+      entryValue(value, index, depth, path),
     );
   }
   return serialiseRecord(value as Record<string, unknown>, depth, path);
@@ -296,15 +299,16 @@ function serialiseRecord(
   return out;
 }
 
-/** One field. The `try` covers the property READ — `serialiseValue` above is already total. */
+/** One field or item. The `try` covers the property READ — `serialiseValue` above is already total. */
 function entryValue(
-  source: Record<string, unknown>,
-  key: string,
+  source: object,
+  key: string | number,
   depth: number,
   path: RedactionPath,
 ): unknown {
   try {
-    return serialiseValue(source[key], depth + 1, appendRedactionPath(path, key));
+    const value = (source as Record<string | number, unknown>)[key];
+    return serialiseValue(value, depth + 1, appendRedactionPath(path, key));
   } catch {
     return UNREADABLE;
   }

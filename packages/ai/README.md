@@ -482,7 +482,9 @@ provider sends it, then `done` with the value that satisfied `output`. Same poli
 and span; the streamed turn is the one-attempt turn server-side `.stream()` takes. `thinking` never
 crosses the wire. Every other caller (JSON, MCP, `.job()`) gets the non-streamed call, repair turn
 included. `agent()` declares `stream: AgentChunk` the same way: per turn, `text`, `tool_call`,
-`tool_result` and `turn` facts, then `done`. A page that is left ends either one, model call included
+`tool_result` and `turn` facts, then `done`. A page put into the back/forward cache ends either one,
+model call included, with an `idempotencyKey` or without: neither factory takes `idempotent: true`. An
+action of your own that does, and asks a model in its `handle`, goes on to its end under a key
 ([`@ultimat3/action`](../action/README.md#streaming--stream)).
 
 ## `agent()` — the tool loop, also an action

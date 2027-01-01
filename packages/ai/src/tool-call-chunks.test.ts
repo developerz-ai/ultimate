@@ -14,14 +14,14 @@ import { anthropicProvider } from './provider';
 useFixtureModels();
 
 /**
- * The frames of either wire, then `end` (a string is sent as it is, `[DONE]` being no JSON). Without
- * one the connection is lost there, after the stop reason: the read fails, as a cut socket's does.
+ * How a turn's connection ends: after its end marker; `lost` before it, so the read fails as a cut
+ * socket's does; or `closed` before it as if all were said, which a proxy does to a server that died.
  */
-const sse = (
-  frames: readonly Record<string, unknown>[],
-  end: string | Record<string, unknown> | undefined,
-): Response => {
-  const text = [...frames, ...(end === undefined ? [] : [end])]
+type Ending = 'whole' | 'lost' | 'closed';
+
+/** The frames of either wire, a string sent as it is: `[DONE]` is no JSON. */
+const sse = (frames: readonly (string | Record<string, unknown>)[], ending: Ending): Response => {
+  const text = frames
     .map((one) =>
       typeof one === 'string'
         ? `data: ${one}\n\n`
@@ -33,17 +33,17 @@ const sse = (
     pull(controller) {
       const next = sent.shift();
       if (next !== undefined) controller.enqueue(next);
-      else if (end === undefined) controller.error(new TypeError('the socket was closed'));
+      else if (ending === 'lost') controller.error(new TypeError('the socket was closed'));
       else controller.close();
     },
   });
   return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
 };
 
-/** One turn that wrote text and one whole call, ended by `stop`, its end marker sent or lost. */
-type Turn = (stop: string, whole: boolean) => { provider: Provider; model: string };
+/** One turn that wrote text and one whole call, ended by `stop`. */
+type Turn = (stop: string, ending: Ending) => { provider: Provider; model: string };
 
-const anthropic: Turn = (stop, whole) => ({
+const anthropic: Turn = (stop, ending) => ({
   model: FIXTURE_MODEL,
   provider: anthropicProvider({
     models: [FIXTURE_MODEL],
@@ -63,15 +63,16 @@ const anthropic: Turn = (stop, whole) => ({
             },
             { type: 'content_block_stop', index: 1 },
             { type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 4 } },
+            ...(ending === 'whole' ? [{ type: 'message_stop' }] : []),
           ],
-          whole ? { type: 'message_stop' } : undefined,
+          ending,
         ),
       ),
   }),
 });
 
 const call = { index: 0, id: 't1', function: { name: 'send', arguments: '{}' } };
-const openai: Turn = (stop, whole) => ({
+const openai: Turn = (stop, ending) => ({
   model: FIXTURE_MODEL,
   provider: openAiProvider({
     name: 'chat',
@@ -84,9 +85,11 @@ const openai: Turn = (stop, whole) => ({
           [
             { choices: [{ delta: { content: 'Hm.' } }] },
             { choices: [{ delta: { tool_calls: [call] } }] },
-            { choices: [{ delta: {}, finish_reason: stop }] },
+            // On this wire the reason is an end marker too: servers close right after it.
+            ...(ending === 'closed' ? [] : [{ choices: [{ delta: {}, finish_reason: stop }] }]),
+            ...(ending === 'whole' ? ['[DONE]'] : []),
           ],
-          whole ? '[DONE]' : undefined,
+          ending,
         ),
       ),
   }),
@@ -122,7 +125,7 @@ describe.each([
   ],
 ] as const)('%s', (_name, turn, stop) => {
   test('a turn that stands hands its call over, just before the result', async () => {
-    expect(await read(turn(stop.finished, true))).toEqual({
+    expect(await read(turn(stop.finished, 'whole'))).toEqual({
       seen: ['text', 'tool-call', 'done'],
       calls: ['send'],
       code: undefined,
@@ -130,7 +133,7 @@ describe.each([
   });
 
   test('a schema the call broke is refused, streamed and not, with no call handed over', async () => {
-    const missed = turn('schema_enforcement_failed', true);
+    const missed = turn('schema_enforcement_failed', 'whole');
     const refused = { code: 'X_AI_PROVIDER_UNEXPECTED', reason: 'schema_enforcement_failed' };
     expect(await read(missed)).toEqual({ seen: ['text'], calls: undefined, code: refused.code });
     const request = { messages: [{ role: 'user' as const, content: 'x' }], maxTokens: 100_000 };
@@ -141,17 +144,25 @@ describe.each([
   });
 
   test('a stream lost before its end marker hands over none', async () => {
-    expect(await read(turn(stop.finished, false))).toEqual({
+    expect(await read(turn(stop.finished, 'lost'))).toEqual({
       seen: ['text'],
       calls: undefined,
       code: 'TypeError',
     });
   });
 
+  test('nor does one closed there without an error, which is refused as cut', async () => {
+    expect(await read(turn(stop.finished, 'closed'))).toEqual({
+      seen: ['text'],
+      calls: undefined,
+      code: 'X_AI_PROVIDER_UNAVAILABLE',
+    });
+  });
+
   test.each([stop.cut, stop.refused])(
     'nor one ended by %s; the result still lists it',
     async (end) => {
-      expect(await read(turn(end, true))).toEqual({
+      expect(await read(turn(end, 'whole'))).toEqual({
         seen: ['text', 'done'],
         calls: ['send'],
         code: undefined,

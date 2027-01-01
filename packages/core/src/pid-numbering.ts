@@ -35,7 +35,7 @@ function macOS(sysctl: string): PidNumbering | undefined {
   try {
     const asked = Bun.spawnSync([sysctl, '-n', 'kern.bootsessionuuid'], { timeout: SYSCTL_MS });
     const boot = asked.stdout.toString().trim();
-    return BOOT_SESSION.test(boot) ? { boot, word: boot } : undefined;
+    return asked.success && BOOT_SESSION.test(boot) ? { boot, word: boot } : undefined;
   } catch {
     // No such program: Windows.
     return undefined;

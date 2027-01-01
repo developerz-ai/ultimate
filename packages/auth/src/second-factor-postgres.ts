@@ -98,9 +98,6 @@ export interface Ending {
  * over no id the planner makes nothing to read. Which of them stand is asked of the rows once taken: a write
  * that waited for another would judge the session that one kept by the stamp it had before. Only those count
  * as ended: the row of one that was over already goes too, and was signed in nowhere.
- *
- * What is kept loses the grace of the cookie before it, and `-infinity` says its own is from before the change:
- * renewed for a grant in the same moment, that one gets none either (`renewSession`).
  */
 export function endingSessions(userId: string, { patch, keep, factor }: Ending): SqlFragment {
   const { from, to, spends } = factor?.goesOn ?? {};
@@ -122,8 +119,7 @@ export function endingSessions(userId: string, { patch, keep, factor }: Ending):
            and (select count(*) filter (where id = ${from ?? null}::text) from held) >= ${from === undefined ? 0 : 1}
         returning *
       ), kept as (
-        update x_sessions set user_epoch = written.session_epoch, renewed_from = null,
-               renewed_until = '-infinity' from written, held
+        update x_sessions set user_epoch = written.session_epoch from written, held
          where x_sessions.id = held.id and held.id = ${keep ?? null}::text
       ), ended as (
         delete from x_sessions using written

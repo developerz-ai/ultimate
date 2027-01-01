@@ -157,6 +157,16 @@ describe('unit · flake-hunt · whose issue is asked about', () => {
     );
   });
 
+  // The test it was filed for may be the one that was renamed, past the place the title is cut.
+  test('a title cut short is a person’s to close, though one test alone begins like it', async () => {
+    const long = `${'x'.repeat(300)} renamed`;
+    const title = `${`flake: ${FILE} > ${long}`.slice(0, 239)}…`;
+    await none(
+      roundsOf(() => ({ passed: [{ file: FILE, tests: [long] }] })),
+      ghOf([{ number: 7, title, body: body(90) }]),
+    );
+  });
+
   test('a list gh refuses is an error with its code, never an empty answer', async () => {
     const refusing = async (): Promise<RunResult> => answer('HTTP 502', false);
     const refusal = await replayOpen({ root: '.', rounds: roundsOf(), gh: refusing }).catch(

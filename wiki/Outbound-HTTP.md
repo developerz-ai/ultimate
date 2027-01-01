@@ -127,8 +127,8 @@ export const config = defineConfig({
   bearer token or a SigV4 signature included. Routing stays as declared; the first use per host logs
   one `ultimate outbound proxy cleartext` warn line (host and port, never the path or the proxy URL)
   whose fix is `defineConfig({ outbound: { direct: ['<host>'] } })`. An in-cluster gateway or MinIO belongs in `direct`.
-- Installed by the container boot (`configureOutboundProxy`, `@ultimat3/core/outbound`), released at
-  stop; an app never calls it. The boot logs `ultimate outbound proxy` with the URL's userinfo as
+- Installed by the container boot and, `As of 2027-01`, by `x dev` (`configureOutboundProxy`,
+  `@ultimat3/core/outbound`), released at stop; an app never calls it. The boot logs `ultimate outbound proxy` with the URL's userinfo as
   `***`.
 
 Transports that are not `outbound()` ask the same answer through `ambientProxyFor(url)`

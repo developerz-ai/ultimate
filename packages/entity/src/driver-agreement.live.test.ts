@@ -1,7 +1,9 @@
 // `driver-agreement.test.ts` on a real server, through `Bun.SQL`'s own binds and decoding, over seeds
-// that file does not ask. Skips unless `TEST_DATABASE_URL` is set.
+// that file does not ask. In a database of its own: two runs at once would empty each other's tables
+// between the rows and the questions. Skips unless `TEST_DATABASE_URL` is set.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import {
   generateMigration,
   type PostgresClient,
@@ -21,34 +23,49 @@ const hasPostgres = typeof adminUrl === 'string' && adminUrl.length > 0;
 const FIRST_SEED = 1_001;
 const SEEDS = 60;
 const QUESTIONS = 40;
+/** Past Bun's five seconds: `create database` waits for a busy disk. */
+const SETUP_MS = 60_000;
 
 describe.skipIf(!hasPostgres)('live · postgres · memory answers alike', () => {
   const entities = agreementEntities();
-  let client: PostgresClient;
-  const drop = () =>
-    client.execute(raw('drop table if exists agreement_heads, agreement_lines cascade'));
+  const name = probeDatabaseName('x_entity_agreement');
+  let admin: PostgresClient | undefined;
+  let client: PostgresClient | undefined;
 
   beforeAll(async () => {
-    client = postgresClient({ url: adminUrl ?? '', profile: { max: 1 } });
+    const server = postgresClient({ url: adminUrl ?? '', profile: { max: 1 } });
+    admin = server;
+    // What a run that was cut off left on the server: its `afterAll` never came.
+    await sweepProbeDatabases(
+      { query: (text, values) => server.query({ text, values: [...values] }) },
+      name,
+    );
+    await server.execute(raw(`create database ${name}`));
+    const own = new URL(adminUrl ?? '');
+    own.pathname = `/${name}`;
+    client = postgresClient({ url: own.href, profile: { max: 1 } });
     setDbClient(client);
-    await drop();
     const { up } = generateMigration({
       entities: [entities.heads.$describe(), entities.lines.$describe()],
       name: 'agreement live',
     });
     for (const statement of statementsOf(up)) await client.execute(raw(statement));
-  });
+  }, SETUP_MS);
 
   afterAll(async () => {
-    await drop();
     setDbClient(undefined);
-    await client.close();
-  });
+    try {
+      await client?.close();
+      await admin?.execute(raw(`drop database if exists ${name} with (force)`));
+    } finally {
+      await admin?.close();
+    }
+  }, SETUP_MS);
 
   test(`${SEEDS * QUESTIONS} questions of ${SEEDS} tables`, async () => {
     const apart: unknown[] = [];
     for (let seed = FIRST_SEED; seed < FIRST_SEED + SEEDS; seed += 1) {
-      await client.execute(raw('truncate agreement_heads, agreement_lines'));
+      await client?.execute(raw('truncate agreement_heads, agreement_lines'));
       apart.push(
         ...(await disagreements(
           entities,

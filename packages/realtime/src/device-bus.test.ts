@@ -60,6 +60,7 @@ async function fleet() {
       ? new DeviceHost({
           path: PATH,
           heartbeatMs: 10_000,
+          finishExpiredMs: 0,
           onFrame: () => undefined,
           bus,
           principals: new PrincipalSockets(4),

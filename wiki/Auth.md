@@ -76,32 +76,6 @@ one opened on a server whose own clock runs ahead. Take the instant from the dat
 them. A `passwordHash` change through `updatePrivileges` ends every other session of that user — all of
 them when no session of theirs is passed, as in a reset.
 
-### A request on its way with the cookie a grant just replaced
-
-A change of roles, permissions, scopes or org through `updatePrivileges` renews the caller's session: a new cookie,
-and the old one refused at once. A second tab or an island whose request left a moment earlier still carries the old
-one, and reads as signed out. `As of 2027-01`:
-
-```ts
-import { defineAuth, postgresAuthAdapter } from '@ultimat3/auth';
-
-defineAuth({ adapter: postgresAuthAdapter(), session: { rotationGraceMs: 10_000 } });
-```
-
-For those milliseconds, 60,000 at most, the old cookie opens the session that goes on. Left out or `0`, nothing changes.
-
-| | |
-|---|---|
-| what it can do | read and write as the person, with the new grants |
-| what it cannot | get a new cookie, renew the session again, keep it alive, or make a passkey, an API key, an OAuth consent or an authenticator: `X_FORBIDDEN`, and the browser's next request, with the new cookie, goes through |
-| never given | after a new password, an authenticator, recovery codes or a disable, also in the same patch; nor by a `rotateSession` you call yourself |
-| over at once | with any of those, and with every sign-out and revocation of the session, whichever server they reach |
-| needs | `postgresAuthAdapter()` or `memoryAuthAdapter()` as it comes; any other adapter is refused at `defineAuth` (`X_CONFIG_INVALID`) |
-
-The cost: whoever copied the old cookie has those seconds as well. What it does not fix: a double click on a form
-before the page's script runs. The browser throws away the first answer and the new cookie with it, so the person is
-signed out when the seconds are over. [Why it is built this way](https://github.com/developerz-ai/ultimate/blob/main/docs/history/auth.md#the-cookie-before-a-renewed-session-good-for-seconds-2027-01-rotationgracems).
-
 ### What a password reset ends, and what it leaves
 
 **A reset ends what the password opened** (`As of 2026-12`). Everything else is a credential of its own:
@@ -205,12 +179,15 @@ disable and an added authenticator end the sessions in their own write and say s
 first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
 that very moment is announced after the commit, as `ended`. In a transaction of yours all of these, and a
 rotation, are said once it has committed (`As of 2027-01`), in the order they were written, and a rollback says
-nothing: a listener that throws there cannot fail the call, and is told again instead. `revokeSession` and the other
+nothing: a listener that throws there cannot fail the call, and is told again instead. That holds for a wrapper of
+`postgresAuthAdapter()` too; an adapter that writes by itself is told of at once. `revokeSession` and the other
 revocations still tell before they delete, inside a transaction as well.
-Elsewhere a rotation announces after minting the new session and before
-deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
-without session ids or credentials, and the rotation still succeeds, returning the replacement and
-deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
+A rotation announces once the new session stands and the old id is deleted (`As of 2027-01`; through 33.5 it was
+ahead of the delete), and of two at once only the one that stands does. One person's events are told one after the
+other within one process, each waiting at most five seconds for the one before it. Across servers, and for a
+revocation made inside a transaction, nothing orders them. A throwing `rotated` cleanup listener is reported through
+the core log sink without session ids or credentials, and the rotation still succeeds, returning the replacement.
+Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,
@@ -579,7 +556,7 @@ const approved = await verifyPasskeyEvidence(evidence, { rpId: 'example.com', or
 | who must have an authenticator (`As of 2026-12`) | `defineAuth({ mfa: { requiredFor: (user) => … } })`: your rule, such as an org's own switch or `() => true`. Somebody it names who has none is signed in with **no role, permission or scope** until they enrol, and can add no passkey, API key or OAuth grant meanwhile (`X_FORBIDDEN`). `owesMfaEnrolment(actor)` is `true` for them, so your signed-in pages can send them to the enrolment page, whose action takes [`signedIn()`](Policies-And-Authz#signedin). What it does and does not protect: [Requiring an authenticator](#requiring-an-authenticator-what-it-protects-and-what-it-does-not) |
 | email verification, password reset, any other mailed credential | `defineVerificationPurpose({ name, template, ttlMs, identifier? })` → `{ issue, consume }` (`As of 2026-11`); `emailVerification` and `passwordReset` are its two built-in instances, and `issueVerification` / `consumeVerification` take any declared name. A token is consumed only when its hash matches, so a wrong guess cannot burn the victim's live link, and one purpose's token never consumes another's. A name declared twice or with no template is `X_VERIFICATION_PURPOSE_INVALID` at boot; an undeclared one at the call is `X_VERIFICATION_PURPOSE_UNKNOWN` (400). `VerificationPurpose` is `string`: a `switch` over it needs a default arm. The mail is sent through an injected `MailSender` ([Mail](Mail)). `defineVerificationPurpose({ recipient: 'explicit' })` (`As of 2026-11`) is for a purpose whose identifier is a store key, not an address (the member invite): its `issue` requires a `to`, mailed as given, never normalised. On any other purpose, `passwordReset` and every sign-in purpose included, a `to` is `X_CONFIG_INVALID` before any row is written |
 | sign-in by mailed link | `signInWithLink(auth, { purpose, identifier, token, signUp? })` (`As of 2026-11`): consumes a link issued under a purpose declared `signIn: true` (`defineVerificationPurpose`) and answers what `login()` answers. TOTP enrolled: `X_MFA_REQUIRED` with the sealed challenge and no session, finished by `completeMfa`. The link is spent first, so it is good for one attempt; a wrong token leaves it live. No account: refused, or created verified and passwordless when the call declares `signUp`. A disabled account, and one that never verified its address, are refused. Recovery requires an app-owned flow that proves the inbox, clears all credentials while disabled and atomically checks ownership before reopening, coordinated with every administrative disable. `updateUser` and `enableUser` do not supply that check. `'email-verify'`, `'password-reset'` and any declared purpose not marked `signIn: true` are not sign-in purposes (`X_CONFIG_INVALID`). A purpose keyed by more than the address (`identifier` writes the link's id beside the address, so a second link never ends a live one) declares `addressOf(key)`, the address inside the key: the inbox the link is mailed to and the account it signs in, one function for both, so a link proves the inbox it reached. Not with `recipient: 'explicit'` (`X_VERIFICATION_PURPOSE_INVALID`); an `addressOf` that answers no address is `X_CONFIG_INVALID`. A purpose with its own `identifier` and no `addressOf` stays refused; an undeclared name is `X_VERIFICATION_PURPOSE_UNKNOWN` |
-| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, and so does an owner who is in another org than the key (`As of 2026-12`, [below](#an-api-key-ends-with-its-owners-membership)), a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
+| API keys — how an agent authenticates | `issueApiKey` → `ult_<env>_<id>_<secret>`, shown once; `verifyApiKey` + `apiKeyActor` give a `kind: 'agent'` actor whose scopes are the key's and never the owner's roles (`X_API_KEY_INVALID`). A key is its owner's credential: a missing or disabled owner refuses it on the next use, and so does an owner who is in another org than the key (`As of 2026-12`, [below](#an-api-key-ends-with-its-owners-membership)), a wildcard scope (`*`, `<resource>:*`) is refused at issue, and an owned key keeps only the scopes its owner's grants cover — pass `grantsOf` to expand roles ([`packages/auth/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md)); a key with no `userId` is unchanged. `name` on issue (`As of 2026-12`) labels a key, 1 to 100 characters, and is no part of the token or the actor; `listOrgApiKeys(auth, orgId, { after?, limit? })` pages an org's keys newest first, each `active`, `revoked` or `expired`, never a hash: check your own policy first. An ended key stays until you run `deleteEndedApiKeys(auth, { before, limit? })` (`As of 2027-01`), one batch a call; nothing else deletes one. `apiKeyResolver(() => store)` is both as the `resolveToken` a bearer mount and `defineAppMcp()` take: `{ actor, scopes }` for a live key, one `null` for every wrong one, and a store fault left a throw. In a test the store is `memoryAuthAdapter()` |
 | service-to-service | `verifyWorkloadToken` reads a Kubernetes service-account token, a SPIFFE JWT-SVID or a cloud IMDS token (they are all one JWT); `actorFromService` gives a `kind: 'service'` actor. The returned `WorkloadToken` carries `raw`, the whole decoded payload, read only after every check held. mTLS is the mesh's job |
 | an external issuer's bearer (`As of 2026-11`) | `jwtBearerResolver({ keys, issuers, audience, requiredScope?, accept?, actorOf })` — `apiKeyResolver`'s twin for JWTs, the `resolveToken` a bearer mount and `defineAppMcp()` take. `keys` is a thunk read when a token arrives (no discovery at import); `accept(raw)` is the app's own claim check after the signature; `actorOf(token)` builds the actor. Every refusal — signature, issuer, audience, expiry, scope, `accept`, and a key set that cannot be read — is `null` plus one `auth.jwt_bearer.refused` log line naming the check, never a claim's value. The mount answers that `null` as `401 X_UNAUTHENTICATED` |
 
@@ -788,6 +765,8 @@ const resolveToken = oauthBearerResolver(oauth, { actor: (grant) => actorFor(gra
 | tokens are opaque and stored hashed, never a JWT, so `revoke` holds on the next lookup | `token-endpoints.test.ts` |
 | `revokeGrant({ subject, grantId })` ends one grant and leaves its sibling on the same client refreshing; a rotation keeps the id; another subject's id revokes nothing | `authorization-server-grants.test.ts`, `authorization-server-postgres.test.ts` |
 | an `https://` `client_id` is a metadata document, fetched through `outbound({ dial: 'public' })`, 5 KiB, cached 5 minutes, public clients only. One read serves everybody waiting for it, whoever closed their page meanwhile. A host that cannot be read (no answer, 5xx, 429) is asked again after 30 seconds, and the document last read still names the client for an hour past those 5 minutes; a 404, or a document that names no such client, is an unknown client at once (`As of 2026-12`) | `authorization-server-clients.test.ts`, `authorization-server-client-reads.test.ts` |
+| a document's `token_endpoint_auth_methods_supported` decides how its client authenticates (`As of 2027-01`): with `none` in it the client is public and PKCE is its proof, whichever method of that list `token_endpoint_auth_method` prefers, as ChatGPT's prefers `private_key_jwt`. Without `none`, or with a `client_secret_*` method preferred though `none` is listed, it is `invalid_client`, and the description names the method. A preferred method the list lacks is a contradiction: an unknown client. No list: `token_endpoint_auth_method` alone; neither: `none` | `authorization-server-client-methods.test.ts` |
+| no method here verifies a client assertion, so a well-formed form with `client_assertion` or `client_assertion_type` is `invalid_client` on `/oauth/token`, `/oauth/revoke`, `/oauth/introspect` and `/oauth/device`, whoever sends it (`As of 2027-01`) | same |
 | every metadata-document fetch is metered (`X_ACCOUNT_LOCKED` past 10 a minute): per `callerKey`'s network (`ipKey`: IPv4 whole, IPv6 per /64), or — when the consent page names none — on ONE shared bucket, so an unkeyed page is throttled as one caller | `authorization-server-clients.test.ts` |
 | `client_credentials`: confidential only, no refresh token, subject is the client | `grant-client-credentials.test.ts` |
 | dynamic registration never hands out `client_credentials` and is counted per network (`ipKey`, as login is) | `authorization-server-clients.test.ts` |

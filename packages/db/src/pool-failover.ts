@@ -2,8 +2,10 @@
 // node returns as a standby: it answers every read, `/readyz`'s included, and refuses every write
 // (`25006`), and nothing else makes a pool let such a connection go.
 
+import type { Scheduler } from '@ultimat3/core';
 import type { BunSqlDriver } from './bun-sql';
 import { closeRetiredPool } from './pool-retire';
+import { unrefSchedule } from './pool-timer';
 import { SQLSTATE, sqlState } from './sqlstate';
 
 /** A pool moves at most this often: until the address leads to the new primary, moving finds the old. */
@@ -11,6 +13,12 @@ export const MOVE_OFF_EVERY_MS = 5_000;
 
 /** How often a pool that reads a standby dials once to see where its address leads by now. */
 export const ASK_ADDRESS_EVERY_MS = 30_000;
+
+/**
+ * How long that connection has to open and answer. Its own bound, and well inside the pace of asking: an
+ * address that takes a connection and says nothing would hold one more of them each time it is asked.
+ */
+export const ASK_ADDRESS_WITHIN_MS = 5_000;
 
 /** On the connection that refused, once its transaction is over. */
 const PINNED = 'select pg_is_in_recovery() as standby';
@@ -41,6 +49,8 @@ export interface FailoverWatchOptions<Owner> {
   readonly moveOff: (owner: Owner) => void;
   /** Injection seam: milliseconds that only go forward. Production passes none. */
   readonly now?: (() => number) | undefined;
+  /** Injection seam for the one deadline kept here. Production passes none. */
+  readonly schedule?: Scheduler | undefined;
 }
 
 export interface FailoverWatch<Owner> {
@@ -76,6 +86,7 @@ function isStandby(answer: unknown): unknown {
 
 export function failoverWatch<Owner>(options: FailoverWatchOptions<Owner>): FailoverWatch<Owner> {
   const now = options.now ?? (() => performance.now());
+  const schedule = options.schedule ?? unrefSchedule;
   const mayDial = paced(now, ASK_ADDRESS_EVERY_MS);
   let movedAt = Number.NEGATIVE_INFINITY;
   let asking = false;
@@ -109,9 +120,20 @@ export function failoverWatch<Owner>(options: FailoverWatchOptions<Owner>): Fail
     async askAddress(owner, dial) {
       if (!options.mayMove(owner) || !mayDial()) return;
       const asked = dial();
-      // Not tracked as a statement of `owner`: one that never answers is no fault of its connections.
-      const answer = await asked.unsafe(PINNED, []).catch(() => undefined);
-      void closeRetiredPool(asked);
+      let disarm: (() => void) | undefined;
+      const silence = new Promise<undefined>((resolve) => {
+        disarm = schedule(() => resolve(undefined), ASK_ADDRESS_WITHIN_MS);
+      });
+      let answer: unknown;
+      try {
+        // Not tracked as a statement of `owner`: one that never answers is no fault of its connections.
+        answer = await Promise.race([asked.unsafe(PINNED, []), silence]);
+      } catch {
+        // No answer is no proof.
+      } finally {
+        disarm?.();
+        void closeRetiredPool(asked);
+      }
       if (isStandby(answer) !== false || !options.mayMove(owner)) return;
       movedAt = now();
       options.moveOff(owner);

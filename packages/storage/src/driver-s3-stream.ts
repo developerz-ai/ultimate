@@ -220,7 +220,13 @@ export async function streamS3Body(
     return checkedBody(body, broke);
   }
   const asked = `asked bytes ${range[0]}-${range[1]}`;
-  const served = await servedWindow(response, range, () => deps.sizeOf(key));
+  // A lookup that fails is the read's own failure, and the answer it was for is still on the socket.
+  const served = await servedWindow(response, range, () => deps.sizeOf(key)).catch(
+    async (failed: unknown) => {
+      await discardBody(response);
+      throw failed;
+    },
+  );
   if (served === undefined) {
     await discardBody(response);
     const whole = wholeLength(response);

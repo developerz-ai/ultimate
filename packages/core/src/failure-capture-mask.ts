@@ -42,10 +42,10 @@ function walk(
   }
 }
 
-/** A field as it is read: a getter's throw is that field's, never the record's. */
-function fieldOf(source: Record<string, unknown>, key: string): unknown {
+/** A field as it is read: a getter's throw is that field's, never the record's or the list's. */
+function fieldOf(source: object, key: string | number): unknown {
   try {
-    return source[key];
+    return (source as Record<string | number, unknown>)[key];
   } catch {
     return UNREADABLE;
   }
@@ -69,6 +69,8 @@ function walked(
   }
   // JSON-safe is the promise: a bundle holding a bigint could not be stored at all.
   if (typeof value === 'bigint') return noted(redactedValue(String(value), path, 'number'));
+  // JSON has no function, and a `toJSON` kept on the copy would be asked for the record before it was masked.
+  if (typeof value === 'function') return undefined;
   if (value === null || typeof value !== 'object') return value;
   if (value instanceof Date) {
     const text = Number.isNaN(value.getTime()) ? INVALID_DATE : value.toISOString();
@@ -77,8 +79,9 @@ function walked(
   if (ArrayBuffer.isView(value)) return walk(describeBytes(value), at, path, depth, masked);
   if (depth >= MAX_DEPTH) return '[depth-limit]';
   if (Array.isArray(value)) {
-    return value.map((entry, index) =>
-      walk(entry, `${at}[]`, appendRedactionPath(path, index), depth + 1, masked),
+    // By index and not `map`, which reads the entry itself, before anything here could catch.
+    return Array.from({ length: value.length }, (_, index) =>
+      walk(fieldOf(value, index), `${at}[]`, appendRedactionPath(path, index), depth + 1, masked),
     );
   }
   const source = value as Record<string, unknown>;

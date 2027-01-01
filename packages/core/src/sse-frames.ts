@@ -40,3 +40,65 @@ export function takeFrames(buffer: string): {
   }
   return { frames, rest };
 }
+
+const BOUNDARY = /\r?\n\r?\n/g;
+/** The longest boundary, less one: what of a piece may be the start of a boundary the next one ends. */
+const STRADDLE = 3;
+/** The start of a boundary at the end of what is held: no part of the event, if the rest follows. */
+const BEGUN = /(?:\r?\n)?\r?$/;
+
+export interface SseFrameReader {
+  /** The frames `text` completes, up to an event past the cap. Nothing once `over`. */
+  push(text: string): readonly SseFrame[];
+  /** An event passed the cap: whoever reads stops here, and says so in its own error. */
+  readonly over: boolean;
+}
+
+/**
+ * `takeFrames` for a stream: each piece is looked at once, and the open event is joined when it
+ * ends. Calling `takeFrames` on the growing buffer splits an event that never ends again for every
+ * piece of it. `maxChars` is the longest event, its blank line not counted: whether one passes it is
+ * the same however the stream is cut into pieces.
+ */
+export function sseFrameReader(maxChars: number): SseFrameReader {
+  let open: string[] = [];
+  let length = 0;
+  let edge = '';
+  let over = false;
+  const stop = (): void => {
+    over = true;
+    open = [];
+  };
+  const hold = (text: string): void => {
+    open.push(text);
+    length += text.length;
+    edge = `${edge}${text}`.slice(-STRADDLE);
+    if (length - (BEGUN.exec(edge)?.[0].length ?? 0) > maxChars) stop();
+  };
+  return {
+    get over() {
+      return over;
+    },
+    push(text) {
+      if (over) return [];
+      if (`${edge}${text}`.search(BOUNDARY) === -1) {
+        hold(text);
+        return [];
+      }
+      const held = `${open.join('')}${text}`;
+      let from = 0;
+      for (const { 0: blank, index } of held.matchAll(BOUNDARY)) {
+        if (index - from > maxChars) {
+          stop();
+          return takeFrames(held.slice(0, from)).frames;
+        }
+        from = index + blank.length;
+      }
+      open = [];
+      length = 0;
+      edge = '';
+      hold(held.slice(from));
+      return takeFrames(held.slice(0, from)).frames;
+    },
+  };
+}

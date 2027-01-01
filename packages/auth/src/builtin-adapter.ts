@@ -25,7 +25,7 @@ import type {
   UserPatch,
   UserQuery,
 } from './adapter';
-import { clientNow, onceCommitted } from './after-commit';
+import { clientNow, endsInOneWrite, noteWrite, onceCommitted } from './after-commit';
 import { postgresApiKeyStore } from './api-key-postgres';
 import {
   type Row,
@@ -40,7 +40,6 @@ import {
 } from './builtin-adapter-rows';
 import { usersUniqueViolation } from './builtin-adapter-violation';
 import { authWriteFailed } from './errors';
-import { isOurs } from './our-adapters';
 import { postgresPasskeyStore } from './passkey-postgres';
 import { onPrimary } from './primary-client';
 import {
@@ -54,23 +53,18 @@ import {
   takeRecoveryCode,
 } from './second-factor-postgres';
 import { endSession } from './session-events';
-import { bornAt, deleteOthers, heirOfSession, renewSession } from './session-grace-postgres';
+import { defaultAuthTimeFrom } from './store-clock';
 import { distinctUserIds, inIdOrder } from './users-by-ids';
 import { canonicalUuid } from './uuid-spelling';
 
-/**
- * A patch column is written as `case when <set> then <value> else <column> end` rather than
- * assembled into dynamic SQL: `null` stays a meaningful value ("clear this field") and the
- * statement text remains constant, so the query plan is cached and nothing is interpolated.
- */
+/** A patch column is written as `patched`'s are (`second-factor-postgres.ts`): the statement text stays constant. */
 export class PostgresAuthAdapter implements AuthAdapter {
   readonly name = 'builtin-postgres';
   readonly #client: DbClient | undefined;
   readonly #clock: Clock;
   /**
-   * Every read here decides who somebody is or what they may do, and a replica may not have replayed
-   * the reset or the revocation that changed the answer. So all of them ask the primary, but the one
-   * that does not decide: `findUsersByIds`, the names a page shows.
+   * A read here decides who somebody is or what they may do, and a replica may lag the revocation
+   * that changed the answer: all ask the primary, but `findUsersByIds`, the names a page shows.
    */
   readonly #db: DbClient = onPrimary(() => this.#routed);
   readonly #passkeys: Required<PasskeyStore> = postgresPasskeyStore(() => this.#db);
@@ -96,21 +90,14 @@ export class PostgresAuthAdapter implements AuthAdapter {
    * `client` omitted, every call resolves the ambient `db()` when it runs, never once here: a
    * memoized `appAuth` is built by the process's first caller, and a client captured then
    * ignored every later `setDbClient` and every open `withTransaction`. Passed, it is pinned.
-   * `clock` is the one `MemoryAuthAdapter` takes, for the same stamp: hand over the clock
-   * `defineAuth` was given, so a redemption is dated by the clock that judged its expiry.
+   * `clock`: the one `defineAuth` was given, so a redemption is dated by the clock that judged it.
    */
   constructor(client?: DbClient, clock: Clock = systemClock) {
     this.#client = client;
     this.#clock = clock;
-    isOurs(this, {
-      own: PostgresAuthAdapter.prototype,
-      endSessions: async (id, patch, keep) => {
-        const row = await this.#endSessions('updateUser', id, { patch, keep });
-        return row && { user: toUser(row), sessionsRevoked: Number(row['sessions_ended']) };
-      },
-      sendsOn: () => this.#routed,
-      renew: (from, to, graceMs, at) => renewSession(this.#db, from, to, graceMs, at),
-      heirOf: (id, at) => heirOfSession(this.#db, id, at),
+    endsInOneWrite(this, PostgresAuthAdapter.prototype, async (id, patch, keep) => {
+      const row = await this.#endSessions('updateUser', id, { patch, keep });
+      return row && { user: toUser(row), sessionsRevoked: Number(row['sessions_ended']) };
     });
   }
 
@@ -118,10 +105,16 @@ export class PostgresAuthAdapter implements AuthAdapter {
     return this.#client === undefined ? db() : clientNow(this.#client);
   }
 
+  /** `#db`, for a write a session event tells of: whether a transaction holds it is the client's to say. */
+  get #told(): DbClient {
+    noteWrite(this.#routed);
+    return this.#db;
+  }
+
   /** A write to `x_users`, with the table's own unique violations answered as this package's. */
   async #writeUser(operation: string, statement: Parameters<DbClient['one']>[0]) {
     try {
-      return await this.#db.one<Row>(statement);
+      return await this.#told.one<Row>(statement);
     } catch (error) {
       throw usersUniqueViolation(operation, error) ?? error;
     }
@@ -302,10 +295,15 @@ export class PostgresAuthAdapter implements AuthAdapter {
    * from a replica an hour ahead outlived the sweep an incident is answered with.
    */
   async createSession(session: AuthSession): Promise<AuthSession> {
+    const { createdAt } = session;
+    const born =
+      defaultAuthTimeFrom() === 'store'
+        ? sql`least(${createdAt}::timestamptz, statement_timestamp())`
+        : sql`${createdAt}`;
     const row = await this.#db.one<Row>(sql`
       insert into x_sessions (id, user_id, token_hash, created_at, absolute_expires_at,
                               last_seen_at, ip, user_agent, mfa_satisfied, user_epoch)
-      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${bornAt(session.createdAt)},
+      values (${session.id}, ${session.userId}, ${session.tokenHash}, ${born},
               ${session.absoluteExpiresAt}, ${session.lastSeenAt}, ${session.ip},
               ${session.userAgent}, ${session.mfaSatisfied},
               (select session_epoch from x_users where id = ${session.userId}))
@@ -330,18 +328,20 @@ export class PostgresAuthAdapter implements AuthAdapter {
 
   /** `false` for one that was over already: a rotation claims its session here, and must not renew that. */
   async deleteSession(id: string): Promise<boolean> {
-    const row = await this.#db.one<Row>(
+    const row = await this.#told.one<Row>(
       sql`delete from x_sessions s where s.id = ${id} returning ${STANDS} as stood`,
     );
     return row?.['stood'] === true;
   }
 
   async deleteOtherSessions(userId: string, keepSessionId: string): Promise<number> {
-    return await this.#db.execute(deleteOthers(userId, keepSessionId));
+    return await this.#told.execute(
+      sql`delete from x_sessions where user_id = ${userId} and id <> ${keepSessionId}`,
+    );
   }
 
   async deleteSessionsForUser(userId: string): Promise<number> {
-    return await this.#db.execute(sql`delete from x_sessions where user_id = ${userId}`);
+    return await this.#told.execute(sql`delete from x_sessions where user_id = ${userId}`);
   }
 
   /**
@@ -481,6 +481,9 @@ export class PostgresAuthAdapter implements AuthAdapter {
   }
   revokeApiKey(id: string, at: Date): Promise<boolean> {
     return this.#apiKeys.revokeApiKey(id, at);
+  }
+  deleteEndedApiKeys(before: Date, limit: number): Promise<number> {
+    return this.#apiKeys.deleteEndedApiKeys(before, limit);
   }
 }
 

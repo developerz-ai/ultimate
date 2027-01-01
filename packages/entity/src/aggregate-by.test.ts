@@ -386,12 +386,23 @@ describe('every seam between the chain and the driver', () => {
     ];
     for (const [by, measures, says] of calls) {
       for (const core of [plain, vault]) {
-        const table = tableFor(core as typeof plain, memoryRepo(core as typeof plain, []));
+        const repo = memoryRepo(core as typeof plain, []);
+        const table = tableFor(core as typeof plain, repo);
         const error = await caught(() => table.aggregateBy(by as never, measures as never));
         expect([error.code, error.cause]).toEqual([
           'X_AGGREGATE_UNSUPPORTED',
           expect.stringMatching(says),
         ]);
+        if (measures === count) continue;
+        // The same of `aggregate`, and of a repository written before `aggregateBy`.
+        const { aggregateBy: _, ...earlier } = repo;
+        for (const over of [table, tableFor(core as typeof plain, earlier)]) {
+          const refused = await caught(() => over.aggregate(measures as never));
+          expect([refused.code, refused.cause]).toEqual([
+            'X_AGGREGATE_UNSUPPORTED',
+            expect.stringMatching(says),
+          ]);
+        }
       }
     }
   });

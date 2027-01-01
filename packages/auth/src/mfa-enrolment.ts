@@ -8,7 +8,6 @@ import type { AuthSession, AuthUser } from './adapter';
 import type { AuthMfaPolicy } from './auth';
 import { AuthError } from './errors';
 import { type PolicyActor, resolveActor } from './policy-bridge';
-import { markedAs, refuseOldCookie } from './session-grace';
 
 /**
  * Whether this person must have an authenticator: everybody, whoever holds a role, whoever's org has
@@ -45,7 +44,7 @@ interface OwingActor extends Actor {
  * to send them to its enrolment page.
  */
 export function actorOf(user: AuthUser, session: AuthSession, owes: boolean): PolicyActor {
-  const actor = markedAs(resolveActor({ kind: 'user', user, session }), session);
+  const actor = resolveActor({ kind: 'user', user, session });
   if (!owes) return actor;
   const held: PolicyActor & OwingActor = {
     ...actor,
@@ -75,10 +74,9 @@ export const mfaEnrolmentOwed = (): AuthError =>
 
 /**
  * What every call of this package that mints a credential asks first: is the caller of this request held
- * back, or let in by a cookie that is over in seconds? By the request's own actor, so an operator who issues a
- * key for somebody is not refused, and a script outside any request has no caller to ask about.
+ * back? By the request's own actor, so an operator who issues a key for somebody is not refused, and
+ * a script outside any request has no caller to ask about.
  */
 export function refuseHeldActor(): void {
-  refuseOldCookie();
   if (owesMfaEnrolment(tryUseContext()?.actor)) throw mfaEnrolmentOwed();
 }

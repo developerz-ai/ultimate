@@ -735,83 +735,36 @@ against, which the criterion forbids. What it hardens beyond this — attestatio
   `installTotpReplay`'s factory → memory. `postgresTotpReplayGuard`: `x_totp_steps`, one
   `on conflict do nothing`; `purgeExpired(nowMs)` keeps slack past the drift.
 
-## The cookie before a renewed session, good for seconds (2027-01, `rotationGraceMs`)
+## A grace for the cookie before a renewed session: built, and not shipped (2027-01)
 
-A grant renews the caller's session under a new id and ends the old one. A request already on its way carries
-the old cookie: the other tab, an island's fetch, the second press of a button. It was refused as a stranger's.
+`session: { rotationGraceMs }`, a few seconds in which the cookie a grant had just replaced still opened the session,
+was built for 33.6.0, and the review found ways past each of its limits: a changed second factor left it open, a
+password change racing the lookup still let the old cookie in, and after a password changed on a server of the release
+before, a later grant gave the cookie from before it a grace again.
+It was taken out before the release, because nobody had asked for it, it was off by default, and it put four columns
+on every app's `x_sessions`. So a double click on a form that renews the session, before the page's script runs, still
+signs the person out (`wiki/Known-Gaps.md`).
 
-**What others do.**
-
-| Where | What it says |
-|---|---|
-| [PHP, `session_regenerate_id`](https://www.php.net/manual/en/function.session-regenerate-id.php) | do not destroy the old session at once: stamp it, let it answer for a while (300 s in the example), and switch such a request to the new id, cookie included |
-| [OWASP, Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), renewal timeout | the previous id "would still be valid for some time, accommodating a safety interval"; whoever is first with the old id gets the new one, an attacker too |
-| the same page, privilege change | "any previous session IDs must be ignored" on sensitive pages, and the old one destroyed |
-| [Auth0](https://auth0.com/docs/secure/tokens/refresh-tokens/configure-refresh-token-rotation), [Okta](https://developer.okta.com/docs/guides/refresh-tokens/main/), [Supabase](https://supabase.com/docs/guides/auth/sessions) | a rotated refresh token is taken again for a few seconds (off unless set, 30 and 10), and answers a new one |
-| [Rails](https://guides.rubyonrails.org/security.html#session-fixation) | `reset_session` at sign-in, the old one gone at once |
-
-Two camps: a grace that hands the next credential to whoever asks with the last, or none. Rotation here answers
-a *grant*, which is OWASP's second row, so neither fits: a grace that hands out the new cookie gives a copied old
-one the grant for thirty days, which is what the renewal is there to stop.
-
-**What is built: the old cookie is let in and given nothing.**
-
-| Rule | Held by |
-|---|---|
-| It opens the session that goes on, with both halves checked, for `rotationGraceMs`, at most a minute | `heirOf`, `MAX_ROTATION_GRACE_MS` |
-| It gets no new cookie and renews nothing, so no chain of graces: `rotateSession` refuses it, `updatePrivileges` stores the patch and answers no `session` | `byOldCookie` |
-| It makes nothing that outlasts it: no passkey, api key, consent or authenticator (`X_FORBIDDEN`, "try again") | `refuseHeldActor`, `confirmTotpEnrolment` |
-| Both hold for the whole request, not for the object that was marked: an app that reads the session again by `actor.sessionId`, or answers an actor of its own, got a new cookie out of the first draft | `letIn`, by the context the request began in |
-| It moves neither clock of the session, nor the address and browser its device list shows | `admitHeir` |
-| Only a change of roles, permissions, scopes or org gives one. A password, an authenticator, recovery codes or a disable in the patch gives none, and neither does `rotateSession` called by an app, which does not say why | `CREDENTIAL_FIELDS` |
-| A password change, a disable, an authenticator or a revocation afterwards ends it in the same write | below |
-| A cookie from before a password change never gets one, also where a grant renews its session in the very moment of that change | `renewed_until = '-infinity'` |
-
-Somebody with a copy of the old cookie had the account until the renewal. With the grace they have it for those
-seconds more, the grant included, and then not at all. That is the whole cost, it is why the option is off unless
-set, and it is not paid where the renewal answers a suspicion.
-
-**Why columns of the new row and no row of the old.** A server of 33.5 reads `x_sessions` by id. A row under the
-old id, or a column on it saying "until", is a session to that server: good for thirty days, renewable, in the
-device list. Four nullable columns on the session that goes on are nothing to it. And the grace then needs no
-sweep and no code to end it: whatever deletes that session deletes it, and whatever raises the account's
-`session_epoch` leaves it behind (`STANDS`). `renewed_epoch` is the same question asked once more, for one case: a
-server of 33.5 that changes the password keeps the session it was changed in, stamps it anew and knows of no grace.
-
-**Why one statement.** Delete, then mark: between the two the old cookie is a stranger's, and that gap is where the
-second tab lands. Store the new row, then mark both: two rows of one person locked in an order a sign-out
-everywhere does not follow, which is a deadlock. The `DELETE … RETURNING` is the claim, as it is in `rotateSession`,
-and the `INSERT` of the new row reads it.
-
-**Two servers.** The database's clock dates the grace and ends it, never a server's. The live suite runs two with
-clocks two hours apart, the statements of 33.5 beside this release, and a grant against an open password change and
-against a sign-out everywhere (`session-grace.live.test.ts`).
-
-**What it does not do.**
-
-- *A double click with no script still signs the person out*, now when the grace ends and not at once. Measured in
-  Chrome (2027-01): the second press ends the first request, and with the answer goes its `Set-Cookie`, unless it
-  had arrived. The browser never has the new cookie. Sending it again would mean sending it to whoever holds the old
-  one. What could tell the two apart is the form: its second copy carries the same single-use key, which the form
-  gate of `@ultimat3/action` compares already.
-- A server of 33.5 that answers "sign out everywhere else" within the grace does not end it: it keeps the row that
-  carries it. It ends with its seconds.
-- A live socket opened with the old cookie is asked again every 30 s (`DEFAULT_REAUTH_INTERVAL_MS`), and ends there.
-- Outside a request (a server of an app's own that opens no context) the mark is on the session and the actor alone:
-  hand `updatePrivileges` the session `verifySession` answered, never one read again by its id.
-- A session an app mints by itself, `createSession` for the actor of the request, is the app's: nothing here sees it.
-- An adapter of an app's own, or a wrapper that replaces a member of ours, has no such step: `defineAuth` refuses
-  the option rather than let it do nothing.
-
-Why it is not the default: a cookie that was refused would be let in, and an app may have a test, or an auditor, that
-says otherwise. The next major may turn it on.
-
-## Session events wait for the COMMIT (2027-01)
+## Session events wait for the COMMIT, and for each other (2027-01)
 
 Inside an app's transaction a listener was told as the write was sent. Rolled back, the sessions stood and the push
 devices were gone, or hung on a session that never was: the listener keeps its rows on the boot's own client, outside
 that transaction. So what a password change, a disable, an enrolment or a renewal says there waits for the COMMIT
-(`tellOnceCommitted`), in the order it was written: told `rotated` before `ended-for-user`, a listener moved the
-device to the new id and then took it off for not having the old. The price: a listener that throws there cannot
-fail the call any more, and is told again instead, as an enrolment's always was. A revocation still says it first and
-deletes after: too many told is the safe side there, and the retry needs the session still to be there.
+(`tellOf`), in the order it was written: told `rotated` before `ended-for-user`, a listener moved the device to the
+new id and then took it off for not having the old. The price: a listener that throws there cannot fail the call any
+more, and is told again instead, as an enrolment's always was. A revocation still says it first and deletes after: too
+many told is the safe side there, and the retry needs the session still to be there.
+
+- **Whether a transaction holds a write is asked of the write** (`watched`, `noteWrite`), not of the adapter. Asked of
+  the adapter, one with a single member replaced was none of ours, and a rollback cost the device again. An adapter
+  that sends nothing through ours is told of at once: nothing here knows where it writes.
+- **One person's events are told one at a time** (`inTurn`). Nobody awaits what is told after a COMMIT, so the next
+  request could renew the session again while a listener was still moving the device to it: the second move found
+  nothing, and the first then left the device on a session that was gone. Three limits. A caller inside a transaction
+  does not wait: on one connection it would hold what the listener needs. Nobody waits longer than five seconds: a
+  listener that never answers would keep a person from signing out. And it is one process's order: across two servers
+  the same overlap is there still, as it is between a subscribe and a sign-out (`push-session.ts`).
+- **`rotated` is told by the renewal that claimed the old session, after the claim.** Told before, the device could
+  follow the one of two that was then refused, and go with it. The one that lost takes its session back and tells
+  nobody, whose token nobody has: an `ended` of it would have a listener look for orphans while the winner's move is
+  still under way.

@@ -155,6 +155,15 @@ escapes. CPU for 1 MB with three secrets, before and after: a page 14 and 32 ms,
 escapes 0.3 and 1 s. The worst is a secret with two backslashes side by side on a page of nothing but
 backslashes, 6 s a megabyte; it grows with the length, not with its square.
 
+Before the release a review found two places that looked only so far. A `%` with no hex digit behind it was
+passed over, so `ab%%34%31xyz` kept `abAxyz`; and the base64 character in front of the value was looked for 18
+characters back, so one written with more zeros than that stayed. Both lengths are gone. The readings are
+now each reader's own, an address, HTML and a script in every order up to three, because a shared one took `&#6`
+out of `&#6%35;` before the address had its turn; and where an escape ends is kept from the one sweep.
+`secret-readers.test.ts` draws texts and decodes them with other decoders: what those make the value of is found. It
+costs up to twice the CPU above on a page or a text of escapes, and 2.6 s for a megabyte of bare `%`, which was
+skipped before. Measured on a busy machine.
+
 ## The traffic of an idle Chrome: 2027-01 (33.6)
 
 Chrome 159, a fresh profile, 35 s on `about:blank` behind a counting proxy: 41.6 MB with the flags of 33.5,

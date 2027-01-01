@@ -4,6 +4,7 @@
 // one node needs no server.
 
 import { isLocal, logger, renderCauseValue } from '@ultimat3/core';
+import { POSITION_KEY_PREFIX } from './channel-position';
 import { longestTtlMs } from './shared-ttl';
 
 /** nats-server's default `max_payload`. An operator may raise it; nothing here can read that. */
@@ -17,8 +18,14 @@ const PAYLOAD_FIX =
 const SUBJECT_FIX =
   "encodeToken(value) from '@ultimat3/realtime/server' around each subject token your data fills";
 
-const ttlFix = (asked: number, longest: number): string =>
-  `ask for ${String(longest)} ms at most and write the key again before they end, or make the bucket for more: presenceTtlMs: ${String(asked)} where the bus is built, and a max_age no lower on a bucket that is there already`;
+/** What raises the limit of `key`'s bucket: a position's is its own, whatever the presence TTL says. */
+const roomFor = (key: string, asked: number): string =>
+  key.startsWith(POSITION_KEY_PREFIX)
+    ? `a max_age of ${String(asked)} ms or more on the bucket NATS_RETAINED_KV_BUCKET names`
+    : `presenceTtlMs: ${String(asked)} where the bus is built, and a max_age no lower on a bucket that is there already`;
+
+const ttlFix = (key: string, asked: number, longest: number): string =>
+  `ask for ${String(longest)} ms at most and write the key again before they end, or make the bucket for more: ${roomFor(key, asked)}`;
 
 /** UTF-8 bytes past the limit, measured only when the text is long enough to reach it. */
 function oversize(payload: string): number | undefined {
@@ -40,9 +47,9 @@ export class PortableBus {
   checkTtl(key: string, ttlMs: number): void {
     const longest = longestTtlMs(key, this.#presenceTtlMs);
     if (ttlMs <= longest) return;
-    this.#say('fake.realtime.ttl', ttlFix(ttlMs, longest), () => {
+    this.#say('fake.realtime.ttl', ttlFix(key, ttlMs, longest), () => {
       const under = renderCauseValue(key);
-      return `the in-process bus keeps ${under} for the ${String(ttlMs)} ms asked: a NATS presence bucket made by this boot keeps a key for ${String(longest)} ms at most, and refuses the write with X_TRANSPORT_PROTOCOL`;
+      return `the in-process bus keeps ${under} for the ${String(ttlMs)} ms asked: the NATS bucket this boot makes keeps the key for ${String(longest)} ms at most, and refuses the write with X_TRANSPORT_PROTOCOL`;
     });
   }
 

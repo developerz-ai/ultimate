@@ -4,6 +4,7 @@
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { type DbClient, db, setDbClient } from './client';
+import { recordingClient } from './fake';
 import { pgliteClient } from './pglite';
 import { sql } from './sql';
 import { withTransaction } from './transaction';
@@ -134,6 +135,36 @@ describe('a transaction opened by a task that outlived its savepoint', () => {
     });
   }
 
+  // The same and more on both drivers: `packages/entity/src/outlived-savepoint.test.ts`.
+  test('a scope rolled back around one that still runs: what that one opens is the root’s, with its effect', async () => {
+    const effects: string[] = [];
+    const begun = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    let late: Promise<unknown> = Promise.resolve();
+    await withTransaction(async () => {
+      await withTransaction(async () => {
+        late = withTransaction(async (tx) => {
+          tx.onCommit(() => effects.push('its own'));
+          begun.resolve();
+          await go.promise;
+          await write('late', effects).finally(opened.resolve);
+          await end.promise;
+        }).catch((error: unknown) => error);
+        await begun.promise;
+        throw SCOPE_FAILED;
+      }).catch(() => undefined);
+      go.resolve();
+      await opened.promise;
+    });
+    // The root has committed, and the one around the write has yet to settle.
+    expect([await notes(), effects]).toEqual([['late'], ['late']]);
+    end.resolve();
+    expect(await late).toMatchObject({ code: 'X_DB_TRANSACTION_CLOSED' });
+    expect(effects).toEqual(['late']);
+  });
+
   test('its handle is the root’s own: the client and the connection are the ones in use', async () => {
     let origin: DbClient | undefined;
     await withTransaction(async () => {
@@ -147,4 +178,38 @@ describe('a transaction opened by a task that outlived its savepoint', () => {
     });
     expect(origin).toBe(client);
   });
+});
+
+test('a savepoint rolled back while the COMMIT was sent behind it has no effect to run', async () => {
+  const committing = Promise.withResolvers<void>();
+  const recording = recordingClient();
+  const server: DbClient = {
+    ...recording,
+    execute: async (fragment) => {
+      const done = await recording.execute(fragment);
+      if (fragment.text === 'COMMIT') committing.resolve();
+      // Answered, as a busy server does, only once the next statement is on the wire too.
+      if (fragment.text.startsWith('ROLLBACK TO')) await committing.promise;
+      return done;
+    },
+  };
+  const said: string[] = [];
+  let late: Promise<unknown> = Promise.resolve();
+  await withTransaction(
+    async () => {
+      const failing = Promise.withResolvers<void>();
+      late = withTransaction(async (tx) => {
+        tx.onCommit(() => said.push('told'));
+        tx.onRollback(() => said.push('undone'));
+        failing.resolve();
+        throw SCOPE_FAILED;
+      }).catch((error: unknown) => error);
+      await failing.promise;
+      while (!recording.texts.some((text) => text.startsWith('ROLLBACK TO'))) await Bun.sleep(0);
+    },
+    { client: server },
+  );
+  expect(await late).toBe(SCOPE_FAILED);
+  expect(recording.texts.slice(-2)).toEqual(['ROLLBACK TO SAVEPOINT x_sp_1', 'COMMIT']);
+  expect(said).toEqual(['undone']);
 });

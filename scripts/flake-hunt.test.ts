@@ -106,47 +106,101 @@ describe('unit · flake-hunt · file', () => {
     }
   });
 
-  // The whole way of a green hunt: four rounds that pass, the issue's seed run alone, the comment.
-  test('an open issue whose test passed everywhere is replayed, and told', async () => {
+  // `isRound` read the fields of `null`, and the throw came before the first issue was filed.
+  test('one malformed artifact is a finding, and the failures of the others are filed', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
     try {
-      const passes =
-        '<testsuites><testsuite name="a"><testcase name="a &gt; b" file="packages/a.test.ts"/></testsuite></testsuites>';
-      const runner = async (command: readonly string[]): Promise<RunResult> => {
-        await Bun.write(join(command[3] ?? '', '1.xml'), passes);
-        return result('{"ok":true,"data":{}}', 0);
-      };
-      const paths: string[] = [];
-      for (const seed of ['1', '2', '3', '4']) {
-        const argv = ['run', '--suite', 'unit', '--round', seed, '--seed', seed];
-        paths.push(join(dir, `unit-${seed}.json`));
-        await Bun.write(paths.at(-1) ?? '', JSON.stringify(await flakeHunt(argv, '.', { runner })));
-      }
-      const title = 'flake: packages/a.test.ts > a > b';
-      const body = '`flake-hunt` saw this fail.\n\n| unit | 1 | 42 |';
-      const told: string[] = [];
+      const runner = async (): Promise<RunResult> => result(RED, 1);
+      const red = await flakeHunt(['run', '--suite', 'unit', '--seed', '42'], '.', { runner });
+      const paths = ['null.json', 'replay.json', 'unit-1.json'].map((name) => join(dir, name));
+      await Bun.write(paths[0] ?? '', '{"data":null}');
+      await Bun.write(paths[1] ?? '', '{"data":{"replays":[null]}}');
+      await Bun.write(paths[2] ?? '', JSON.stringify(red));
+      const created: string[] = [];
       const gh = async (args: readonly string[]): Promise<RunResult> => {
-        if (args[1] === 'list')
-          return result(JSON.stringify([{ number: 7, title, state: 'OPEN' }]), 0);
-        if (args[1] === 'view') return result(JSON.stringify({ body, comments: [] }), 0);
-        told.push(args.slice(0, 3).join(' '), args[4] ?? '');
-        return result('', 0);
+        if (args[1] === 'create' && args[0] === 'issue') created.push(args[5] ?? '');
+        return result(args[1] === 'list' ? '[]' : '', 0);
       };
-      const replayer = async (command: readonly string[]): Promise<RunResult> => {
-        const out = command.find((arg) => arg.startsWith('--reporter-outfile=')) ?? '';
-        await Bun.write(out.slice('--reporter-outfile='.length), passes);
-        return result('', 0);
-      };
-      const replay = await flakeHunt(['replay', ...paths], '.', { gh, replayer });
-      expect(replay.lines).toEqual(['  #7: green under 1 of 1 recorded seed(s)']);
-      const replayed = join(dir, 'replay.json');
-      await Bun.write(replayed, JSON.stringify(replay));
-      const filed = await flakeHunt(['file', ...paths, replayed], '.', { gh });
-      expect(filed.ok).toBe(true);
-      expect(told[0]).toBe('issue comment 7');
-      expect(told[1]).toContain('`flake-hunt` saw this pass');
+      const answer = await flakeHunt(['file', ...paths], '.', { gh });
+      expect(created).toEqual(['flake: packages/a.test.ts > a > b']);
+      expect(answer.ok).toBe(false);
+      expect(answer.findings?.map(({ code, cause }) => [code, cause.split(' ')[0]])).toEqual([
+        ['X_FLAKE_HUNT_UNREADABLE', paths[0]],
+        ['X_FLAKE_HUNT_UNREADABLE', paths[1]],
+      ]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  // The whole way of a green hunt: four rounds that pass, the issue's seed run alone, the comment.
+  const PASSES =
+    '<testsuites><testsuite name="a"><testcase name="a &gt; b" file="packages/a.test.ts"/></testsuite></testsuites>';
+  const runner = async (command: readonly string[]): Promise<RunResult> => {
+    await Bun.write(join(command[3] ?? '', '1.xml'), PASSES);
+    return result('{"ok":true,"data":{}}', 0);
+  };
+  const replayer = async (command: readonly string[]): Promise<RunResult> => {
+    const out = command.find((arg) => arg.startsWith('--reporter-outfile=')) ?? '';
+    await Bun.write(out.slice('--reporter-outfile='.length), PASSES);
+    return result('', 0);
+  };
+
+  /** An open issue that keeps what it is told, as GitHub does. */
+  const openIssue = () => {
+    const title = 'flake: packages/a.test.ts > a > b';
+    const body = '`flake-hunt` saw this fail.\n\n| unit | 1 | 42 |';
+    const comments: { author: { login: string }; body: string }[] = [];
+    const told: string[] = [];
+    const gh = async (args: readonly string[]): Promise<RunResult> => {
+      if (args[1] === 'list')
+        return result(JSON.stringify([{ number: 7, title, state: 'OPEN' }]), 0);
+      if (args[1] === 'view') return result(JSON.stringify({ body, comments }), 0);
+      told.push(args.slice(0, 3).join(' '));
+      comments.push({ author: { login: 'github-actions' }, body: args[4] ?? '' });
+      return result('', 0);
+    };
+    return { gh, told, comments };
+  };
+
+  /** Hunt `number`: four rounds that pass, the issue's seed run alone, and what is said of it. */
+  async function hunt(number: number, { gh }: ReturnType<typeof openIssue>) {
+    const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
+    const before = Bun.env['GITHUB_RUN_NUMBER'];
+    Bun.env['GITHUB_RUN_NUMBER'] = String(number);
+    try {
+      const paths: string[] = [];
+      for (const round of ['1', '2', '3', '4']) {
+        const argv = ['run', '--suite', 'unit', '--round', round, '--seed', `${number}${round}`];
+        paths.push(join(dir, `unit-${round}.json`));
+        await Bun.write(paths.at(-1) ?? '', JSON.stringify(await flakeHunt(argv, '.', { runner })));
+      }
+      const replay = await flakeHunt(['replay', ...paths], '.', { gh, replayer });
+      const replayed = join(dir, 'replay.json');
+      await Bun.write(replayed, JSON.stringify(replay));
+      return { replay, filed: await flakeHunt(['file', ...paths, replayed], '.', { gh }) };
+    } finally {
+      if (before === undefined) delete Bun.env['GITHUB_RUN_NUMBER'];
+      else Bun.env['GITHUB_RUN_NUMBER'] = before;
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('an open issue whose test passed everywhere is replayed, and told', async () => {
+    const issue = openIssue();
+    const { replay, filed } = await hunt(57, issue);
+    expect(replay.lines).toEqual(['  #7: green under 1 of 1 recorded seed(s)']);
+    expect(filed.ok).toBe(true);
+    expect(issue.told).toEqual(['issue comment 7']);
+    expect(issue.comments[0]?.body).toContain('`flake-hunt` saw this pass');
+  });
+
+  test('the next hunt closes it, and one after a hunt that said nothing does not', async () => {
+    const issue = openIssue();
+    await hunt(57, issue);
+    await hunt(59, issue);
+    expect(issue.told).toEqual(['issue comment 7', 'issue comment 7']);
+    await hunt(60, issue);
+    expect(issue.told.at(-1)).toBe('issue close 7');
   });
 });

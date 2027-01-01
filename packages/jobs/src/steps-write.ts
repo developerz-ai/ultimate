@@ -52,6 +52,8 @@ interface ExecuteHow<T> {
   readonly ran?: ((output: StepOutput<T>) => void) | undefined;
   /** What its failure keeps on the record for the next attempt (`steps-draft.ts`). */
   readonly keeps?: (() => unknown) | undefined;
+  /** Whether what the record should keep is not known: a failure then leaves it as the store has it. */
+  readonly unknown?: (() => boolean) | undefined;
   /** Its output is stored however large: its own caller bounds it. */
   readonly uncapped?: boolean | undefined;
 }
@@ -280,7 +282,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       order.ended(startedAt);
       // The failure is this run's own history, so it is recorded on the way out — unless the
       // attempt was cancelled, in which case the history is no longer ours to write.
-      if (!outer.aborted && open(by)) {
+      if (!outer.aborted && open(by) && how.unknown?.() !== true) {
         // Deliberately NOT through `put`: the caller has to see the original error, never one
         // raised by the bookkeeping. The hydrated view is updated by hand for the same reason.
         const output = how.keeps?.();

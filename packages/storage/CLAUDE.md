@@ -133,7 +133,8 @@ Gotchas:
   `signAwsRequest`; Bun's `write` takes no header); a plain `put()` stays on Bun.
 - **s3 reads are the signed wire's, never `Bun.S3Client`'s** (`driver-s3-stream.ts`): one HEAD for
   `stat()` (metadata and cache-control on it), one GET per body, a range's too, with `decompress: false`: where the
-  object ends is that answer's word, never an earlier HEAD's (`servedWindow`). Bun inflates
+  object ends is that answer's word, never an earlier HEAD's (`servedWindow`); a HEAD follows only a `416`, or a
+  short `206` of unknown size. Bun inflates
   a stored `Content-Encoding`, the uploader's word: 193 bytes read as 128 MiB. An injected `client`
   answers for itself. `driver-s3-coded-body.test.ts`, `driver-s3-stat.test.ts`.
 - **Object Lock: local/memory REFUSE delete/overwrite/copy-onto** (`X_STORAGE_OBJECT_LOCKED`);

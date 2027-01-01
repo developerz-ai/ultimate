@@ -9,7 +9,7 @@ import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
 import type { AnyMcpTool } from './registry';
 import type { McpPrompt, McpResource, McpResourceSource } from './resources';
 import type { McpCatalogSource } from './server-catalog';
-import type { McpInstructions } from './server-voice';
+import type { McpInstructions, McpNotFound } from './server-voice';
 import type { McpTenant } from './tenant';
 import type { ServerInfo } from './wire';
 
@@ -43,6 +43,24 @@ export interface McpServerInput {
    * serves `'caller'`.
    */
   readonly errorAudience?: ErrorAudience | undefined;
+  /**
+   * How a call is answered whose tool exists and whose arguments name a tenant, resource or action
+   * this caller does not reach. `'error'` (the default): the JSON-RPC error `-32601` an unknown tool
+   * gets, which a client need not show its model (MCP 2026-07-28: results it SHOULD show, protocol
+   * errors it MAY). `'result'`: an `isError` result, `X_MCP_TOOL_UNKNOWN`, with what to call next
+   * and the nearest names `list_resources` shows this caller. Hidden and absent are one answer
+   * either way. A tool name `tools/list` does not show stays the protocol error the specification
+   * asks for.
+   */
+  readonly notFound?: McpNotFound | undefined;
+  /**
+   * How long a client may keep the answer to `tools/list`, in milliseconds (MCP 2026-07-28, a hint).
+   * Default 0: stale at once, which is true of every server. Say more where the list changes with a
+   * deploy or a person's role and nothing else, as it does on a meta surface whose `catalog` tools
+   * are all in `groups`: for so long a client may not see a change. What a call may do is decided
+   * on the call either way.
+   */
+  readonly toolsListTtlMs?: number | undefined;
   /** Every gate decision as data, after its log line — see `audit-hook.ts`. The route reads it too. */
   readonly onAudit?: McpAuditHook | undefined;
   /** Stamps each `onAudit` event's `at`. */

@@ -2029,14 +2029,25 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
 
 ## A task that outlives its savepoint (2027-01-01)
 
-- **What it OPENS stands in the scope around the one that ended** (`openScope`, `transaction.ts`): its
-  turn, its savepoint, its effects. Under the ended one it took its turn in a queue nobody else was in,
-  so two savepoints interleaved and the transaction was lost (`3B001`, then `25P02`), and after a rollback
-  its `onCommit` effects were dropped while its rows committed. `over` is set before the `RELEASE` or
-  `ROLLBACK TO` is sent: a sibling still waiting for its turn moves out as well.
+- **What it OPENS stands in the innermost scope with nothing ended around it** (`openScope`,
+  `transaction-guard.ts`): its turn, its savepoint, its effects. Under an ended one it took its turn in a
+  queue nobody else was in, so two savepoints interleaved and the transaction was lost (`3B001`, then
+  `25P02`), and after a rollback its `onCommit` effects were dropped while its rows committed. The whole
+  chain is asked: a scope still running inside one that ended has no savepoint either. `over` is set before
+  the `RELEASE` or `ROLLBACK TO` is sent: a sibling still waiting for its turn moves out as well.
 - **Not refused**, as a finished root refuses: those rows commit today, and refusing them is a break.
+- **A scope still running when one around it ROLLED BACK is cut off** (`isCutOff`): statements and its own
+  end are `X_DB_TRANSACTION_CLOSED`. Its first rows were undone, so the rest of them would be half a unit of
+  work, committed where the root ended first. Refusing that is no break: where the root was still open, the
+  scope's `RELEASE` was `3B001` and the whole transaction was lost.
+- **Still running when one around it was RELEASED, it sends nothing at its end**, for the same `3B001`.
+  Failing then, it spoils the scope its rows are in (`ScopeEnd.spoiled`): that one may not commit. The
+  doomed `ROLLBACK TO` used to say it, and the `ROLLBACK TO` of any savepoint taken since cleared that
+  abort again: the rows of a scope that had failed were committed, their effects dropped.
 - **A nested scope still running at the root's COMMIT hands both its lists up**: that COMMIT kept its rows.
-- The memory driver has the same rules (`openMemoryTx`): a key a straggler took was filed under the ended
+  Not one whose `ROLLBACK TO` was sent before the COMMIT: `over` says so, the root's state does not.
+- The memory driver has the same rules (`memory-journal.ts`), and one script runs on both
+  (`packages/entity/src/outlived-savepoint.test.ts`). A key a straggler took was filed under the ended
   scope, which told it of no commit, and was held for good.
 
 ## Keys a swap did not touch (2027-01-01)

@@ -8,7 +8,10 @@ import type { DevPanel } from './panel';
 export interface RetryTarget {
   readonly runId: string;
   readonly job: string;
-  /** The first failed step that did work: retrying from here replays nothing that already succeeded. */
+  /**
+   * The first step of the run's own that failed, never an undo. The steps before it replay, but for one
+   * the run has undone since: that one runs again, and whatever started after it.
+   */
   readonly fromStep: string;
   readonly attempt: number;
   readonly error: string;

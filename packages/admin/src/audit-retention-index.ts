@@ -3,11 +3,13 @@
 // request writes one row. So a large table's is built beside its writes, after the boot and not in its way, and
 // one that was cut off is dropped and built again: nothing reads an INVALID index, and every insert pays for it.
 
-import { logger, renderThrowable } from '@ultimat3/core';
+import type { PgExecutor } from '@ultimat3/core';
+import { failureFields, logger, renderThrowable } from '@ultimat3/core';
 import {
   type DbClient,
   MIGRATION_LOCK_WAIT_MS,
   type PostgresClient,
+  poolerSessionRequired,
   raw,
   withMigrationLock,
   withTransaction,
@@ -23,6 +25,50 @@ export const PLAIN_BUILD = `create index if not exists ${INDEX}`;
 
 /** As the migrate step draws the line (`LARGE_TABLE_BYTES`): some 50,000 rows, a moment's build. */
 const LARGE_TABLE_BYTES = 8 * 1024 * 1024;
+const IS_LARGE = `pg_relation_size(to_regclass('${ADMIN_AUDIT_TABLE}')) >= ${LARGE_TABLE_BYTES}`;
+
+const FIELDS = { index: ADMIN_AUDIT_RETENTION_INDEX, table: ADMIN_AUDIT_TABLE } as const;
+
+/** Each `-c` is a statement of its own, in no transaction. What serves an app that calls no boot of ours too. */
+const BUILD_BY_HAND = `psql "$DATABASE_URL" -c "set statement_timeout = 0" -c "drop index concurrently if exists ${ADMIN_AUDIT_RETENTION_INDEX}" -c "create index concurrently ${INDEX}"   # at the server port, not through a transaction pooler; or restart any one server that is connected so: its boot does the same`;
+
+const SEE_THE_BUILD =
+  'psql "$DATABASE_URL" -c "select phase, current_locker_pid, blocks_done, blocks_total from pg_stat_progress_create_index"   # how far it is; a pid there is the transaction it waits for';
+
+const howTo = (building: boolean): string => (building ? SEE_THE_BUILD : BUILD_BY_HAND);
+
+interface Standing {
+  readonly ready: boolean;
+  readonly building: boolean;
+}
+
+/** One catalog read a pass. The size only where the index is not there: it waits for whoever locked the table. */
+const SQL_READY = `
+select case when exists (select 1 from pg_index
+                          where indexrelid = to_regclass('${ADMIN_AUDIT_RETENTION_INDEX}') and indisvalid)
+            then true else (${IS_LARGE}) is not true end as ready,
+       exists (select 1 from pg_stat_progress_create_index
+                where relid = to_regclass('${ADMIN_AUDIT_TABLE}')) as building`;
+
+/**
+ * Whether a sweep may read the trail: by its VALID index, or all of a small one. Any other pass would read a
+ * large trail end to end fifty times an hour, so it takes no row and says so, each time: a retention that
+ * deletes nothing must not look like one with nothing to delete. No index at all reads as not ready too, which
+ * it is between the drop of a build that was cut off and the next, and where nobody ever built one.
+ */
+export async function auditTrailReady(executor: PgExecutor): Promise<boolean> {
+  const [row] = await executor.query<Standing>(SQL_READY, []);
+  if (row?.ready === true) return true;
+  const building = row?.building === true;
+  logger.warn('admin audit retention deleted nothing', {
+    ...FIELDS,
+    cause: building
+      ? 'the index it reads by is still being built: the pass after that deletes what is due'
+      : 'the index it reads by is missing or INVALID on a large table, and nobody is building it: no audit row is deleted until it is there',
+    fix: howTo(building),
+  });
+  return false;
+}
 
 /**
  * `null`: there is none. `false`: a build was cut off, or is running now. Of the catalog alone: with the index
@@ -39,26 +85,30 @@ async function isValid(client: DbClient): Promise<boolean | null> {
 
 async function isLarge(client: DbClient): Promise<boolean> {
   const row = await client.one<{ readonly large: boolean | null }>(
-    raw(
-      `select pg_relation_size(to_regclass('${ADMIN_AUDIT_TABLE}')) >= ${LARGE_TABLE_BYTES} as large`,
-    ),
+    raw(`select ${IS_LARGE} as large`),
   );
   return row?.large === true;
 }
 
 /**
  * The index there before the first sweep, where the table is small. A large one's is begun and not waited for: a
- * boot that waits for minutes is a boot its platform ends, and the build with it. Until it is done a sweep finds
- * no row (`SQL_PURGE`), and the trail grows as it did before. Never throws for the large one: what becomes of it
- * is a log line, and the next boot looks again.
+ * boot that waits for minutes is a boot its platform ends, and the build with it. Until it is done a sweep takes
+ * no row (`auditTrailReady`), and the trail grows as it did before. Never throws for the large one: what becomes
+ * of it is a log line, and the next boot looks again.
+ *
+ * Nor through a transaction pooler: no session is ours there, so no lock holds two builds apart and a timeout of
+ * the role's ends one, and a plain build would hold every audited request. It is refused, and not the boot: a
+ * server of another role, connected directly, may be building it.
  */
 export async function prepareAdminAuditRetention(client: DbClient): Promise<void> {
   const found = await isValid(client);
   if (found === true) return;
-  // Through a transaction pooler no session is ours, and nothing can be built outside a transaction.
-  const sessionless = (client as Partial<PostgresClient>).pooler === 'transaction';
-  if (!sessionless && (await isLarge(client))) void buildBeside(client);
-  else await buildNow(client, found === false ? 'access exclusive' : 'share row exclusive');
+  if (!(await isLarge(client))) {
+    await buildNow(client, found === false ? 'access exclusive' : 'share row exclusive');
+  } else if ((client as Partial<PostgresClient>).pooler === 'transaction') {
+    const refused = poolerSessionRequired(`the build of ${ADMIN_AUDIT_RETENTION_INDEX}`);
+    logger.warn('admin audit retention index not built', { ...FIELDS, ...failureFields(refused) });
+  } else void buildBeside(client);
 }
 
 /**
@@ -88,13 +138,12 @@ async function buildNow(
  */
 async function buildBeside(client: DbClient): Promise<void> {
   const drop = raw(`drop index concurrently if exists ${ADMIN_AUDIT_RETENTION_INDEX}`);
-  const fields = { index: ADMIN_AUDIT_RETENTION_INDEX, table: ADMIN_AUDIT_TABLE };
   try {
     await withMigrationLock(client, MIGRATION_LOCK_WAIT_MS, async (session) => {
       const valid = await isValid(session);
       if (valid === true) return;
       if (valid === false) await session.execute(drop);
-      logger.info('admin audit retention index building', fields);
+      logger.info('admin audit retention index building', FIELDS);
       try {
         await session.execute(raw(`create index concurrently if not exists ${INDEX}`));
       } catch (error) {
@@ -102,15 +151,16 @@ async function buildBeside(client: DbClient): Promise<void> {
         await session.execute(drop).catch(() => undefined);
         throw error;
       }
-      logger.info('admin audit retention index built', fields);
+      logger.info('admin audit retention index built', FIELDS);
     });
   } catch (error) {
-    // Another server had the lock for longer than this one waited: most likely it built it.
-    if ((await isValid(client).catch(() => null)) === true) return;
+    // Another server had the lock for longer than this one waited: most likely it built it, or is about to.
+    const now = await client.one<Standing>(raw(SQL_READY)).catch(() => null);
+    if (now?.ready === true) return;
     logger.warn('admin audit retention index not built', {
-      ...fields,
-      cause: `${renderThrowable(error)}; no audit row is deleted while it is INVALID`,
-      fix: 'docker compose restart web   # or any one server, however yours are run: its boot drops what is left of the index and builds it again',
+      ...FIELDS,
+      cause: `${renderThrowable(error)}; no audit row is deleted until it is there`,
+      fix: howTo(now?.building === true),
     });
   }
 }

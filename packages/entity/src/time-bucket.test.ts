@@ -246,6 +246,22 @@ describe('series: refusals', () => {
     PGLITE_BOOT_MS,
   );
 
+  test(
+    'and whichever currencies are in them',
+    async () => {
+      const rows = Array.from({ length: MAX_GROUPS + 1 }, (_, index) => ({
+        ...row(new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString()),
+        amount: { minor: 1, currency: index % 2 === 0 ? 'EUR' : 'JPY' },
+      }));
+      const ask = { on: 'at', unit: 'minute', timeZone: 'UTC', value: { sum: 'amount' } } as const;
+      for (const driver of [memoryDriver(), postgresDriver()]) {
+        const table = await seeded(driver, rows);
+        await expect(table.series(ask)).rejects.toBeUltimateError('X_ENTITY_SERIES_INVALID');
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
+
   const bad: readonly (readonly [string, Record<string, unknown>])[] = [
     ['an unknown unit', { unit: 'fortnight' }],
     ['a column that is not a timestamp', { on: 'kind' }],

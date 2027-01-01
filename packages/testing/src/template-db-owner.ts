@@ -42,7 +42,7 @@ export interface Claim {
   readonly ago?: number;
 }
 
-/** `host/namespace:pid:seconds`, the last by the server's clock: two machines need not agree on the time. */
+/** `host/boot/namespace:pid:seconds`, the last by the server's clock: two machines need not agree on the time. */
 export const ownSql = (
   name: string,
   { pid = process.pid, host = numberedHere(), ago = 0 }: Claim = {},

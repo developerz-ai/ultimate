@@ -331,7 +331,7 @@ async function claimOrClearStale(
   let { busy } = presence;
   let clearedStale = false;
   let held: DevLock | null = null;
-  for (let round = 0; round < CLAIM_ROUNDS; round += 1) {
+  for (let rounds = CLAIM_ROUNDS; rounds > 0; rounds -= 1) {
     if (!busy && claimExclusive(input.stateDir, path, mine, input.files)) return { clearedStale };
     const raw = await readRaw(path);
     const now = raw === null ? null : parseLock(raw);
@@ -353,6 +353,8 @@ async function claimOrClearStale(
       // Taken an instant ago: its lock is on its way.
       await Bun.sleep(STEAL_BUSY_MS);
       busy = await presence.ask();
+      // This one's from here on, and never asked for again: the wait took none of the claim's rounds.
+      if (!busy) rounds = CLAIM_ROUNDS;
       continue;
     }
     // Stale: a hard kill, a copied project's, or a file nothing here wrote. No bytes read (a

@@ -72,6 +72,23 @@ describe('the stream age behind a write', () => {
     expect(await set.entries(key)).toHaveLength(1);
   });
 
+  // Each of them turned the old answer down, and each asked for itself.
+  test('turned down by many writes at once, is asked for once more, and not once by each', async () => {
+    const { set, update, asks } = await aged();
+    await set.put(key, 'ada', 'here', 90_000);
+    const many = (ttlMs: number) =>
+      Promise.allSettled(
+        Array.from({ length: 50 }, (_, index) => set.put(key, `m${String(index)}`, 'here', ttlMs)),
+      );
+    const outcomes = async (ttlMs: number) =>
+      new Set((await many(ttlMs)).map(({ status }) => status));
+    expect(await outcomes(120_000)).toEqual(new Set(['rejected']));
+    expect(asks()).toBe(2);
+    await update(120_000);
+    expect(await outcomes(120_000)).toEqual(new Set(['fulfilled']));
+    expect(asks()).toBe(3);
+  });
+
   test('that did not come is asked for again by the next write', async () => {
     const { set, broker, asks } = await aged();
     broker.fail('$JS.API.STREAM.INFO', 1);

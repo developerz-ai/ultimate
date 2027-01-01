@@ -2683,7 +2683,7 @@
     {
       "code": "X_FLAKE_HUNT_UNREADABLE",
       "owner": "scripts",
-      "at": "scripts/flake-hunt-round.ts"
+      "at": "scripts/flake-hunt-documents.ts"
     },
     {
       "code": "X_FLIGHT_GATE_OVERLOADED",

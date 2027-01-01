@@ -93,6 +93,9 @@ describe('unit · base64', () => {
         (text: string) => encodeURIComponent(encodeURIComponent(text)),
         (text: string) => text.replaceAll('/', '\\/').replaceAll('+', '\\u002b'),
         (text: string) => text.replaceAll('/', '&#x2F;').replaceAll('+', '&#43;'),
+        // Of any length: HTML sets no limit to the zeros.
+        (text: string) =>
+          Array.from(text, (char) => `&#${String(char.charCodeAt(0)).padStart(60, '0')};`).join(''),
       ]) {
         const safe = redactSecrets(write(whole), secrets);
         const [head = '', tail = ''] = safe.split('[redacted]');
@@ -116,6 +119,8 @@ describe('unit · a long text is read once', () => {
     ['backslashes', '\\'],
     ['signs that are escaped', '%25'],
     ['bare signs', '%'],
+    ['a sign behind a sign', '%%34%31'],
+    ['numbers that an address goes on with', '&#48%30'],
     ['references to a sign', '&amp;'],
     ['bare ampersands', '&'],
     ['numbers that never begin', '&#'],

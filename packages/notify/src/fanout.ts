@@ -87,8 +87,10 @@ export async function runFanout<Params>(
           error: renderThrowable(failure.thrown),
         });
       }
-      // Asked for even when it is past: that is what marks a sleep this run woke from as over.
-      await step.sleep(turn.sleep, wait);
+      // Due, it is no sleep any more: a new one parks the run however short it is, and what is due waited
+      // for another claim. Recorded all the same, which is what marks one this run woke from as over.
+      if (wait > 0) await step.sleep(turn.sleep, wait);
+      else await step.run(turn.sleep, () => null);
       reached = turn.at;
     }
     try {

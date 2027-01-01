@@ -3,6 +3,7 @@
 // handed. An unknown client or an unregistered redirect is SHOWN and never redirected to
 // (RFC 6749 §4.1.2.1); every later refusal goes back to the registered redirect with `iss`.
 
+import type { FoundClient } from './authorization-server-clients';
 import type { ResolvedAuthServerConfig } from './authorization-server-config';
 import type { AuthorizationRequest, AuthServerClient } from './authorization-server-types';
 
@@ -102,7 +103,7 @@ export function screenResource(
 
 export function screenAuthorization(
   config: ResolvedAuthServerConfig,
-  client: AuthServerClient | null,
+  found: FoundClient,
   params: URLSearchParams,
 ): ReadRequestResult {
   const single = singleParams(params);
@@ -115,7 +116,10 @@ export function screenAuthorization(
   if (typeof single === 'string') {
     return shown('invalid_request', `the ${single} parameter is repeated`);
   }
-  if (client === null) return shown('invalid_client', 'the client is not known to this server');
+  if (found.client === null) {
+    return shown('invalid_client', found.why ?? 'the client is not known to this server');
+  }
+  const { client } = found;
   const redirectUri = single.get('redirect_uri');
   // Byte for byte: no normalisation, no prefix, no trailing-slash leniency. Only the port of an
   // `http` loopback redirect is free: a loopback IP literal by RFC 8252 §7.3, `localhost` because

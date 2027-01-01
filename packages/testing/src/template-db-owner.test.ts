@@ -33,11 +33,14 @@ describe(testName('unit', 'whose a worker database is'), () => {
 
   // The number of the first PID namespace is the same on every kernel.
   test('a machine of the same name is another machine: its boot says so', async () => {
-    const [host, boot, namespace] = numberedHere().split('/');
+    const [host, , namespace] = numberedHere().split('/');
     if (process.platform === 'linux') {
-      expect(boot).toBe((await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim());
-      // Spelled as every release since 33.5 has: a claim of another one is read by this.
-      expect(await readlink('/proc/self/ns/pid')).toBe(`pid:[${String(namespace)}]`);
+      const ownBoot = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+      const link = await readlink('/proc/self/ns/pid');
+      // As every release since 33.5 writes it, so that one reads another's claim: the number alone,
+      // out of the `pid:[4026531836]` the link says.
+      const number = /^pid:\[(\d+)\]$/.exec(link)?.[1];
+      expect(numberedHere()).toBe(`${hostname()}/${ownBoot}/${String(number)}`);
     }
     const twin = [host, '7a0e6f1c-0000-4000-8000-000000000000', namespace].join('/');
     for (const pid of [process.pid, 2 ** 22 + 1]) {

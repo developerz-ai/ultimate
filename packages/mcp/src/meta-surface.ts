@@ -68,7 +68,14 @@ export const META_TOOL_ENTRIES: readonly ToolListEntry[] = [
       "Full input schemas for the actions of one or more resources (batched). Call it before manage_resource when list_resources' one-line params are not enough. Read-only.",
     inputSchema: {
       type: 'object',
-      properties: { resources: { type: 'array', items: { type: 'string' } } },
+      properties: {
+        resources: { type: 'array', items: { type: 'string' } },
+        actions: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Only these actions of them, by name.',
+        },
+      },
       required: ['resources'],
       additionalProperties: false,
     },
@@ -332,30 +339,38 @@ export class MetaSurface {
   }
 
   /**
-   * `describe_resource`: the full schemas, or the FIRST name this caller cannot see. Absent and
-   * hidden are one answer, exactly as they are for a tool.
+   * `describe_resource`: the full schemas, of every action or of `only` these, or the FIRST name
+   * this caller cannot see there. Absent and hidden are one answer, exactly as they are for a tool.
    */
   describe(
     names: readonly string[],
     caller: McpCaller,
+    only: readonly string[] = [],
   ):
     | { readonly ok: true; readonly resources: readonly unknown[] }
-    | { readonly ok: false; readonly name: string } {
+    | { readonly ok: false; readonly kind: 'resource' | 'action'; readonly name: string } {
     const resources: unknown[] = [];
+    const wanted = new Set(only);
     for (const name of new Set(names)) {
       // A `Map`, so a name like `__proto__` or `constructor` is just a missing key.
       const group = this.#groups.get(name);
       const actions = group === undefined ? [] : this.#visibleActions(group, caller);
-      if (group === undefined || actions.length === 0) return { ok: false, name };
+      if (group === undefined || actions.length === 0) return { ok: false, kind: 'resource', name };
+      const shown =
+        only.length === 0 ? actions : actions.filter((tool) => wanted.delete(tool.name));
+      if (shown.length === 0) continue;
       resources.push({
         name,
         description: group.description,
-        actions: actions.map(
+        actions: shown.map(
           (tool): DescribedAction => ({ ...headOf(tool), inputSchema: schemaOf(tool) }),
         ),
       });
     }
-    return { ok: true, resources };
+    const [missing] = wanted;
+    return missing === undefined
+      ? { ok: true, resources }
+      : { ok: false, kind: 'action', name: missing };
   }
 
   /**

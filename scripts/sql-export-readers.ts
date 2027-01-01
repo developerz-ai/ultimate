@@ -53,10 +53,16 @@ const TABLE_NAME = /_TABLE$/;
 /** `x.test.ts`, `x.live.test.ts`, `x.contract.test.tsx` — every suite suffix the gate runs. */
 const TEST_FILE = /\.test\.tsx?$/;
 
-/** Whether the doc comment right above `index` says `@deprecated`. */
-const isDeprecated = (source: string, index: number): boolean => {
-  const above = source.slice(0, index).trimEnd();
-  return above.endsWith('*/') && above.slice(above.lastIndexOf('/**')).includes('@deprecated');
+const COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+/** The tag as a doc comment carries it, first on its line. In a sentence it is a word. */
+const DEPRECATED = /^(?:\/\*\*|[ \t]*\*)?[ \t]*@deprecated\b/m;
+
+/** Whether the comment right above `index` is a doc comment tagged `@deprecated`. */
+const isDeprecated = ({ source, stripped }: CorpusFile, index: number): boolean => {
+  const codeEnds = stripped.slice(0, index).trimEnd().length;
+  const above = source.slice(codeEnds, index).match(COMMENT)?.at(-1) ?? '';
+  return above.startsWith('/**') && DEPRECATED.test(above);
 };
 
 /** Source no reader lives in: dependencies and build output. */
@@ -81,7 +87,7 @@ export function sqlExportsOf(entry: EntryFile): readonly SqlExport[] {
   const found: SqlExport[] = [];
   const add = (name: string, index: number): void => {
     if (!SQL_NAME.test(name)) return;
-    if (isDeprecated(entry.file.source, index)) return;
+    if (isDeprecated(entry.file, index)) return;
     found.push({ pkg: entry.pkg, name, at: `${entry.file.path}:${String(lineOf(text, index))}` });
   };
   for (const match of text.matchAll(EXPORT_LIST)) {

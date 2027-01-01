@@ -22,14 +22,16 @@ function registryOf(image: string): string | undefined {
 const REFERENCE = /^(.+?)(?::([\w.-]+))?(?:@(.+))?$/;
 
 /**
- * Whether Docker's words are about `image`: it puts a registry in front, and leaves the tag out or
- * names it. Another tag of the repository is another image, which this build does not make.
+ * Whether Docker's words are about `image`: it leaves the tag out or names it, and may spell out the
+ * registry a name without one is pulled from. Any other path in front is another image, as is another
+ * tag of the repository: this build makes neither.
  */
 function names(output: string, image: string): boolean {
   const [, repository = image, tag, content] = REFERENCE.exec(image) ?? [];
+  const hub = repository.includes('/') ? 'docker\\.io/' : 'docker\\.io/library/';
   const mentions = output.matchAll(
     new RegExp(
-      `(?<![\\w.-])${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
+      `(?<![\\w./-])(?:${hub})?${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
       'g',
     ),
   );

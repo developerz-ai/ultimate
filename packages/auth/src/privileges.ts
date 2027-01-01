@@ -13,9 +13,6 @@ import {
   rotateSession,
   sessionCookie,
 } from './session';
-import { endUserSessions } from './session-events';
-import { byOldCookie } from './session-grace';
-import { renewWithGrace } from './session-renewal';
 
 /**
  * The fields whose change invalidates whatever the current cookie was issued under. `roles`,
@@ -29,8 +26,7 @@ export interface UpdatePrivilegesResult {
   /**
    * The replacement session, present only when a current session was passed AND a privilege field
    * actually changed. Set `cookie` on the response — the old id is already deleted, so a caller
-   * that drops this signs the user out rather than leaving a stale-privilege cookie live. Absent also where
-   * `session` was let in by the cookie before it (`rotationGraceMs`): that request gets no new one.
+   * that drops this signs the user out rather than leaving a stale-privilege cookie live.
    */
   readonly session?: IssuedSession | undefined;
   readonly cookie?: string | undefined;
@@ -42,17 +38,6 @@ export interface UpdatePrivilegesResult {
    */
   readonly sessionsRevoked: number;
 }
-
-/**
- * What may say that a cookie was copied. A patch that touches none of it gives the old cookie the policy's
- * `rotationGraceMs`; with any of it the cookie is over at once, whatever else the patch holds.
- */
-const CREDENTIAL_FIELDS = [
-  'passwordHash',
-  'mfaSecret',
-  'recoveryCodeHashes',
-  'disabledAt',
-] as const;
 
 const changedFields = (patch: UserPatch): readonly string[] =>
   PRIVILEGE_FIELDS.filter((field) => patch[field] !== undefined);
@@ -126,18 +111,14 @@ export async function changePrivileges(
   if (user === null) return null;
   if (changed.length === 0) return { user, changed, sessionsRevoked: 0 };
   let sessionsRevoked = ended?.sessionsRevoked ?? 0;
-  const renew = CREDENTIAL_FIELDS.some((field) => patch[field] !== undefined)
-    ? rotateSession
-    : renewWithGrace;
-  // Let in by the cookie before, the caller gets no new one: their browser has it, or this is somebody else.
   const issued =
-    own !== undefined && auth.sessions.policy.rotateOnPrivilegeChange && !byOldCookie(own)
-      ? await renew(auth.sessions, own)
+    own !== undefined && auth.sessions.policy.rotateOnPrivilegeChange
+      ? await rotateSession(auth.sessions, own)
       : undefined;
   // Swept once more AFTER it: a login that landed between the first sweep and the rotation was minted
   // under the old password too. This one keeps only the replacement.
-  if (ended?.swept === true && own !== undefined) {
-    sessionsRevoked += await endUserSessions(auth.adapter, userId, issued?.session.id ?? own.id);
+  if (ended?.again !== undefined && own !== undefined) {
+    sessionsRevoked += await ended.again(issued?.session.id ?? own.id);
   }
   if (issued === undefined) return { user, changed, sessionsRevoked };
   return {

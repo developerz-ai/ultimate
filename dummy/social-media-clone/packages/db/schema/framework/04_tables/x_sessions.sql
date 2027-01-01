@@ -11,9 +11,5 @@ create table "x_sessions" (
   "user_agent" text,
   "mfa_satisfied" boolean default false not null,
   "user_epoch" integer,
-  "renewed_from" text,
-  "renewed_hash" text,
-  "renewed_epoch" integer,
-  "renewed_until" timestamp with time zone,
   constraint "x_sessions_pkey" PRIMARY KEY (id)
 );

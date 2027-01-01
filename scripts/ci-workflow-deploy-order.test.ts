@@ -92,7 +92,8 @@ describe.each(FILES)('unit · %s · only the newest commit that ci passed is pub
   });
 
   // B's push run was red and its dispatched one green, which published it. Asked of the pushes alone,
-  // A was still the newest, and the re-run of its deploy put A back over B.
+  // A was still the newest, and the re-run of its deploy put A back over B. A run of ci that is run again
+  // keeps its `created_at`, by which GitHub lists them, and so its place: A's stays below B's.
   test('a commit that a dispatched run passed is the newest as well', async () => {
     const passed: readonly Passed[] = [
       [C, 'pull_request'],

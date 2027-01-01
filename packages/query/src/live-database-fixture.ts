@@ -19,19 +19,28 @@ export interface LiveDatabase {
 export async function liveDatabase(tag: string): Promise<LiveDatabase> {
   const name = probeDatabaseName(`x_query_${tag}`);
   const admin = postgresClient({ url: LIVE_URL, applicationName: 'query-live-admin' });
-  // What a run that was cut off left on the server: its `afterAll` never came.
-  await sweepProbeDatabases(
-    { query: (text, values) => admin.query({ text, values: [...values] }) },
-    name,
-  );
-  await admin.execute(raw(`create database ${name}`));
+  try {
+    // What a run that was cut off left on the server: its `afterAll` never came.
+    await sweepProbeDatabases(
+      { query: (text, values) => admin.query({ text, values: [...values] }) },
+      name,
+    );
+    await admin.execute(raw(`create database ${name}`));
+  } catch (error) {
+    // The suite gets no handle to close it by.
+    await admin.close();
+    throw error;
+  }
   const own = new URL(LIVE_URL);
   own.pathname = `/${name}`;
   return {
     url: own.href,
     async drop() {
-      await admin.execute(raw(`drop database if exists ${name} with (force)`));
-      await admin.close();
+      try {
+        await admin.execute(raw(`drop database if exists ${name} with (force)`));
+      } finally {
+        await admin.close();
+      }
     },
   };
 }

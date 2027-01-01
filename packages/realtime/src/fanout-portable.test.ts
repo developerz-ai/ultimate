@@ -122,6 +122,17 @@ describe('what a NATS server would not carry', () => {
   });
 
   test.each([
+    ['presence.room', 'presenceTtlMs: 86400001 where the bus is built'],
+    ['channel-position:chat', 'NATS_RETAINED_KV_BUCKET'],
+  ])('the fix for %s names what decides that key’s limit', async (key, knob) => {
+    const { lines } = await said(keep(key, 86_400_001));
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.['fix'])).toContain(knob);
+    // The limit of a position is its bucket's own: the presence TTL raises nothing there.
+    expect(String(lines[0]?.['fix']).includes('presenceTtlMs')).toBe(key === 'presence.room');
+  });
+
+  test.each([
     ['a presence key at the limit', 'presence.room', 60_000],
     ['a channel position, in a bucket of its own', 'channel-position:chat', 86_400_000],
     ['what a device holds, which no stream age is asked about', 'device.open."/d"', 600_000],

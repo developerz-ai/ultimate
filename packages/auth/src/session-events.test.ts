@@ -3,7 +3,7 @@
 // throws fails the call and leaves the session; a `rotated` listener that throws only reports,
 // because a cleanup failure must never undo a privilege change.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
 import { type Auth, authenticate, defineAuth, logout } from './auth';
 import { AuthError, authWriteFailed } from './errors';
@@ -264,16 +264,94 @@ describe('session events', () => {
     expect(await auth.adapter.getSession(own.session.id)).not.toBeNull();
   });
 
-  test('of two rotations of one session, the loser ends its replacement and announces it', async () => {
+  test('of two rotations of one session, the loser ends its replacement, and nobody ever hears of it', async () => {
     const { auth, adapter } = await setup();
     const own = await createSession(auth.sessions, { userId: 'alice' });
     const events = heard();
     const first = await rotateSession(auth.sessions, own.session);
     await expect(rotateSession(auth.sessions, own.session)).rejects.toBeInstanceOf(AuthError);
     expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([first.session.id]);
-    const loser = events[1];
-    if (loser?.kind !== 'rotated') return expect.unreachable('no second rotation announced');
-    expect(events[2]).toEqual({ kind: 'ended', userId: 'alice', sessionId: loser.to });
+    expect(events).toEqual([
+      { kind: 'rotated', userId: 'alice', from: own.session.id, to: first.session.id },
+    ]);
+  });
+
+  // Two posts of one form. Told before it was known who had won, the device went with the loser's session.
+  test('what hangs off a session renewed twice at once is moved to the one that stands', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    let device: string | null = own.session.id;
+    let moves = 0;
+    releases.push(
+      onSessionEvent(async (event) => {
+        if (event.kind === 'ended' && device === event.sessionId) device = null;
+        if (event.kind !== 'rotated' || device !== event.from) return;
+        device = event.to;
+        moves += 1;
+        // real-clock: the other one finishes while this listener is still at work
+        await Bun.sleep(20);
+      }),
+    );
+    const both = await Promise.allSettled([
+      rotateSession(auth.sessions, own.session),
+      rotateSession(auth.sessions, own.session),
+    ]);
+    expect(both.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
+    const standing = (await adapter.listSessions('alice')).map((row) => row.id);
+    expect(standing).toHaveLength(1);
+    expect([device, moves]).toEqual([standing[0] ?? '', 1]);
+  });
+
+  // The cleanup of a sign-out drops a device whose session it cannot find, as the push listener's does.
+  test('another session signed out in the middle of a renewal ends its own devices alone', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    const tablet = await createSession(auth.sessions, { userId: 'alice' });
+    let device: string | null = own.session.id;
+    releases.push(
+      onSessionEvent(async (event, listSessionIds) => {
+        if (event.kind === 'rotated' && device === event.from) device = event.to;
+        if (event.kind !== 'ended') return;
+        // real-clock: the renewal goes on meanwhile, as far as it is let
+        await Bun.sleep(20);
+        const live = (await listSessionIds?.()) ?? [];
+        if (device !== null && !live.includes(device)) device = null;
+      }),
+    );
+    const [, renewed] = await Promise.all([
+      revokeSession(auth.sessions, tablet.session.id),
+      rotateSession(auth.sessions, own.session),
+    ]);
+    expect(device).toBe(renewed.session.id);
+    expect((await adapter.listSessions('alice')).map((row) => row.id)).toEqual([device ?? '']);
+  });
+
+  test('a listener that never answers holds up the next event for seconds, and nobody stays signed in', async () => {
+    const { auth, adapter } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    let asked = 0;
+    releases.push(
+      onSessionEvent(async () => {
+        asked += 1;
+        if (asked === 1) await new Promise<never>(() => undefined);
+      }),
+    );
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => lines.push(line));
+    jest.useFakeTimers();
+    try {
+      void revokeOtherSessions(auth.sessions, 'alice', own.session.id);
+      const out = logout(auth, own.token);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      expect(asked).toBe(1);
+      jest.advanceTimersByTime(5_000);
+      expect(await out).toBe(true);
+    } finally {
+      jest.useRealTimers();
+      releaseLogSink();
+    }
+    expect(await adapter.listSessions('alice')).toEqual([]);
+    expect(lines.filter((line) => line.includes('auth.session.listener_slow'))).toHaveLength(1);
   });
 
   test('a rotation announces the old id and the new one; a password change ends the others first', async () => {

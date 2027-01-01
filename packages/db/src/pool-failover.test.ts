@@ -2,9 +2,11 @@
 // how often, and that no answer is no proof. On two real servers: `client-failover.live.test.ts`.
 
 import { describe, expect, test } from 'bun:test';
+import { bunSqlFactory } from './bun-sql';
 import { pgliteClient } from './pglite';
 import {
   ASK_ADDRESS_EVERY_MS,
+  ASK_ADDRESS_WITHIN_MS,
   failoverWatch,
   isReadOnlyRefusal,
   MOVE_OFF_EVERY_MS,
@@ -16,11 +18,17 @@ const rig = () => {
   const moved: string[] = [];
   const inForce = { pool: 'pool' };
   const clock = { ms: 0 };
+  /** What is armed now. Nothing fires by itself. */
+  const deadlines = new Map<() => void, number>();
   const watch = failoverWatch<string>({
     track: (_owner, _text, sending) => sending,
     mayMove: (owner) => owner === inForce.pool,
     moveOff: (owner) => moved.push(owner),
     now: () => clock.ms,
+    schedule: (fn, ms) => {
+      deadlines.set(fn, ms);
+      return () => deadlines.delete(fn);
+    },
   });
   const answering = (answer: () => Promise<unknown>) => ({
     unsafe: (text: string): Promise<unknown> => {
@@ -28,7 +36,7 @@ const rig = () => {
       return answer();
     },
   });
-  return { sent, moved, watch, answering, inForce, clock };
+  return { sent, moved, watch, answering, inForce, clock, deadlines };
 };
 
 describe('a refused write', () => {
@@ -182,6 +190,38 @@ describe('a refused write', () => {
     clock.ms = 3 * ASK_ADDRESS_EVERY_MS;
     await watch.askAddress('pool', primary);
     expect(dialled).toBe(3);
+  });
+
+  test('an address that takes the connection and says nothing is let go of, its connection closed', async () => {
+    const { moved, watch, clock, deadlines } = rig();
+    const opened = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const silent = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: { open: () => opened.resolve(), close: () => closed.resolve(), data() {} },
+    });
+    try {
+      const asked = watch.askAddress(
+        'pool',
+        () => new (bunSqlFactory())(`postgres://nobody@127.0.0.1:${silent.port}/none`, { max: 1 }),
+      );
+      await opened.promise;
+      expect([...deadlines.values()]).toEqual([ASK_ADDRESS_WITHIN_MS]);
+      for (const passed of deadlines.keys()) passed();
+      await asked;
+      await closed.promise;
+      expect(moved).toEqual([]);
+      // An answer leaves no deadline behind, and the next question is asked as ever.
+      clock.ms = ASK_ADDRESS_EVERY_MS;
+      await watch.askAddress('pool', () => ({
+        unsafe: async () => [{ standby: false }],
+        close: async () => undefined,
+      }));
+      expect([moved, deadlines.size]).toEqual([['pool'], 0]);
+    } finally {
+      silent.stop(true);
+    }
   });
 
   // A pooled write was refused, and the question may be answered on another connection of the pool.

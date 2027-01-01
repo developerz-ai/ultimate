@@ -50,6 +50,15 @@ const inUnits = (text: string): string =>
     .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
     .join('');
 
+/** Every byte of it `%41`, and that as another address writes it. */
+const inBytes = (text: string, write: (hex: string) => string): string =>
+  Array.from(new TextEncoder().encode(text), (byte) =>
+    write(byte.toString(16).toUpperCase().padStart(2, '0')),
+  ).join('');
+/** `%41` with its digits escaped once more, its sign not: `%%34%31`. A lenient reader takes it. */
+const signLeft = (written: string): string =>
+  written.charAt(0) + inBytes(written.slice(1), (hex) => `%${hex}`);
+
 const WRITERS: Readonly<Record<string, (value: string) => string>> = {
   'as it is': (value) => `say ${value} twice`,
   'the query of an address': (value) => new URL(`https://shop.test/?key=${value}&z=1`).href,
@@ -82,6 +91,10 @@ const WRITERS: Readonly<Record<string, (value: string) => string>> = {
     `<p>${numbered(value, (code, at) => (at % 2 === 0 ? `&#X${code.toString(16).toUpperCase()};` : escapeHtml(String.fromCodePoint(code))))}</p>`,
   'HTML that numbers with zeros in front': (value) =>
     `<p>${numbered(value, (code, at) => `&#${String(code).padStart(4 + (at % 9), '0')};`)}</p>`,
+  'HTML that numbers with forty zeros in front': (value) =>
+    `<p>${numbered(value, (code) => `&#${String(code).padStart(43, '0')};`)}</p>`,
+  'bytes with their digits escaped again, and not their signs': (value) =>
+    `k=${value === 'MARK' ? value : inBytes(value, (hex) => signLeft(`%${hex}`))}&`,
   'JSON that numbers every character': (value) =>
     `"${numbered(value, (code) => inUnits(String.fromCodePoint(code)))}"`,
   'a template with &#039;': (value) => `<p>${escapeHtml(value).replaceAll('&#39;', '&#039;')}</p>`,
@@ -135,6 +148,7 @@ const SPELLINGS: readonly (readonly [written: string, char: string])[] = [
   ['&#39;', "'"],
   ['&#39', "'"],
   ['&#0000039;', "'"],
+  [`&#${'0'.repeat(40)}39;`, "'"],
   ['&#x27;', "'"],
   ['&#X0027;', "'"],
   ['&#128;', '€'],
@@ -164,6 +178,7 @@ const AGAIN: Readonly<Record<string, (written: string) => string>> = {
   'as it is': (written) => written,
   'an address': encodeURIComponent,
   'an address in an address': (written) => encodeURIComponent(encodeURIComponent(written)),
+  'an address that leaves the first sign': signLeft,
   HTML: escapeHtml,
   JSON: (written) => JSON.stringify(written).slice(1, -1),
   'JSON in HTML': (written) => escapeHtml(JSON.stringify(written).slice(1, -1)),
