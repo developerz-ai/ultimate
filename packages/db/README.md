@@ -810,7 +810,8 @@ await subscription.unlisten();
 | a transaction-pooling proxy | `listen()` resolves and nothing is ever delivered. Only a notification that arrives proves the path |
 | `canListen(client)` | `true` for both shipped clients. `false` for a replicated pair — listen on the primary it was built from, as the boot does |
 
-`@ultimat3/jobs`' `startQueueWake` is the framework's one caller.
+The framework has two callers: `@ultimat3/jobs`' `startQueueWake` on a worker, and with row security on
+`watchRowSecurityReach` in every serving role. So each process of such an app holds one session beside its pool.
 
 ## Migrations
 

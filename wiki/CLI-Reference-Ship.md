@@ -271,7 +271,7 @@ bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout 3600s --json
 
 | Outcome | Exit | `data` |
 |---|---|---|
-| gone within the bound | 0 | `retired: true`, `waitedMs`, `sent` (signals delivered) |
+| gone within the bound | 0 | `retired: true`, `waitedMs`, `sent` (signals delivered). Run as a container's `preStop` on its PID 1 it seldom gets to say so: the container ends with PID 1, the hook is killed, and Kubernetes writes `FailedPreStopHook`, exit 137 ([Deployment](Deployment)) |
 | already gone | 0 | `signalled: false` |
 | signalled, no `--wait` | 0 | `retired: false`: nobody looked |
 | still running at the bound | 1 | `X_RETIRE_TIMEOUT`: the SIGTERM that follows cuts the held jobs at the drain budget |
