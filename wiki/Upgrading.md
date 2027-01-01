@@ -120,6 +120,7 @@ Every package (1).
 | What | You see | Do |
 |---|---|---|
 | a committed schema dump, in an app with an entity that declares `partitionBy` (**33.6.0**) | `X_SCHEMA_DUMP_DRIFT` until the first `x db gen`, which `x upgrade` runs for you. It writes no migration for this. `04_tables/<table>.sql` loses its `<table>_p<date>` lines, `10_policies/<table>_p<date>.sql` goes, and `11_partitions/<table>.sql` comes, with the call that makes them. A partition one of your migrations names stays. After that the first of a month changes nothing | commit `packages/db/schema/`. Two branches that both regenerated it: merge, then `x db gen` |
+| `x db reset` and `migratedDatabase()` in such an app (**33.6.0**) | the migrated template is built again on the first use of a day, a few seconds. One made months ago was laid down with its old partitions, and refused every row of today | nothing |
 
 ### 33.5.0: not breaking, but you will see it
 

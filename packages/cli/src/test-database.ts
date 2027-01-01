@@ -3,10 +3,11 @@
 // and `x dev` apply, so a test exercises the schema production runs and never a hand copy of it.
 //
 // Booted from a cached TEMPLATE: the migrated data directory, dumped once per (PGlite, framework
-// schema, migrations) and kept under the APP ROOT's `.x/test-db` (`test-db-template.ts`). A fresh
-// in-memory PGlite runs initdb (~4 s) and then every migration in every test file; restoring the
-// dump is ~0.5 s. A changed migration is a different key, so a stale template is never loaded, and
-// writing the new one evicts the old ones (#738). An app's hand-rolled copy of this kept them all.
+// schema, migrations, and the day where a table is partitioned) and kept under the APP ROOT's
+// `.x/test-db` (`test-db-template.ts`). A fresh in-memory PGlite runs initdb (~4 s) and then every
+// migration in every test file; restoring the dump is ~0.5 s. A changed migration is a different
+// key, so a stale template is never loaded, and writing the new one evicts the old ones (#738). An
+// app's hand-rolled copy of this kept them all.
 //
 // Per-test data hygiene is `reusableDatabase` (`@ultimat3/testing`): one database per test worker,
 // its data put back to this template's before every file. The wiki's Testing page is the recipe.
@@ -15,6 +16,7 @@ import { mkdir } from 'node:fs/promises'; // why: Bun has no recursive mkdir.
 import { dirname } from 'node:path'; // why: Bun has no path API; the parent of a data directory.
 import { appDirOf, assert } from '@ultimat3/core';
 import {
+  type Migration,
   migrate,
   PGLITE_PACKAGE,
   type PgliteClient,
@@ -88,17 +90,28 @@ async function buildTemplate(
   }
 }
 
+/**
+ * The day, for an app with a partitioned table and for no other: its partitions are made around the
+ * day the migrations RUN, so a template kept longer refuses the rows of today. UTC, as they are.
+ */
+const partitionDay = (migrations: readonly Migration[]): readonly string[] =>
+  migrations.some((each) => each.snapshot?.tables.some((table) => table.partitioned === true))
+    ? [new Date().toISOString().slice(0, 10)]
+    : [];
+
 /** The migrated template for the app `root` is in: from memory, from `.x/test-db`, or built now. */
 export async function migratedTemplate(options: MigratedDatabaseOptions): Promise<Blob> {
   const PGlite = await importPglite();
   // The migrations are read from the app ROOT whichever folder the caller named.
   const root = appDirOf(options.root) ?? options.root;
+  const migrations = await readMigrations(root);
   const key = templateKey([
     (await pgliteVersion()) ?? 'unknown',
     JSON.stringify(FRAMEWORK_SCHEMA),
-    JSON.stringify(await readMigrations(root)),
+    JSON.stringify(migrations),
     JSON.stringify(options.extensions ?? []),
     TEMPLATE_RECIPE,
+    ...partitionDay(migrations),
   ]);
   const memo = held.get(key);
   if (memo !== undefined) return memo;

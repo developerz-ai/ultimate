@@ -12,7 +12,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setDbClient, sql } from '@ultimat3/db';
 import { database, entity, integer, testDriver } from '@ultimat3/entity';
+import { withFrozenClock } from '@ultimat3/testing';
 import { MIGRATIONS_DIR } from './migrations';
+import { visitsPartitions, writeVisits } from './partitioned-visits-fixture';
 import { migratedDatabase } from './test-database';
 import { TEST_DB_DIR } from './test-db-template';
 
@@ -99,6 +101,38 @@ describe('migratedDatabase', () => {
         setDbClient(undefined);
         await client.close();
       }
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  // Cached without its day, the template made on 31 December was laid down in May by `x db reset`
+  // and by every test file: a migrated database that refuses every row of the day.
+  test(
+    "a partitioned table has the partitions of the day it is opened on, never of the template's",
+    async () => {
+      await writeVisits(root, root);
+      const on = (day: string) =>
+        withFrozenClock(day, async () => {
+          const client = await migratedDatabase({ root });
+          try {
+            return await visitsPartitions(client);
+          } finally {
+            await client.close();
+          }
+        });
+      const december = ['visits_p20261201', 'visits_p20270101'];
+      expect(await on('2026-12-31T23:59:59.000Z')).toEqual(december);
+      expect(await on('2027-05-09T12:00:00.000Z')).toEqual([
+        'visits_p20270501',
+        'visits_p20270601',
+      ]);
+      expect(templates()).toHaveLength(2);
+      // The same day is the same template.
+      expect(await on('2027-05-09T18:00:00.000Z')).toEqual([
+        'visits_p20270501',
+        'visits_p20270601',
+      ]);
+      expect(templates()).toHaveLength(2);
     },
     PGLITE_BOOT_MS,
   );
