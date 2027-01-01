@@ -93,7 +93,7 @@ None of them is exposed in `ROLE=web`. `db.query` accepts one statement, whose l
 
 | | Default | Spent by |
 |---|---|---|
-| `read` | 120 / minute | every method that is not `tools/call`, plus any tool that does not declare `destructive: true` |
+| `read` | 120 / minute | every method that is not `tools/call`, plus any tool that does not declare `destructive: true`, and `read_resource` (`As of 2027-01`), which runs nothing but a read |
 | `write` | 20 / minute | a `tools/call` naming a `destructive: true` tool, and **any call this server cannot resolve** — fail-closed, so a probing client never gets the cheap bucket |
 | `unauthenticated` | 20 / minute, per **address** — an IPv6 /64 is one address (`addressNetwork`, `As of 31.15.0`) | a missing token, or one `resolveToken` answers `null`. Past it the address is refused `429` **before** `resolveToken` runs — a valid guess included, so the answer says nothing about the token (`As of 2026-10`). Keyed on `handle(request, { address })` — the host's resolved client address; a host that passes none is not metered here |
 
@@ -101,7 +101,7 @@ None of them is exposed in `ROLE=web`. `db.query` accepts one statement, whose l
 |---|---|
 | Metered after the parse, before the tool | the class comes out of the body, so it cannot move above the JSON parse. An unauthenticated caller is answered `401` four lines earlier and can never spend an actor's allowance |
 | The key is the ACTOR | `mcp:<class>\|actor:<id>`, and it never reaches the caller: a 429 is provokable by anyone holding a valid token, so an actor or org id in one is a leak wearing a throttle's clothes |
-| Refusal | `X_MCP_RATE_LIMITED`, 429, with `Retry-After`. Its **own** code and not `X_RATE_LIMITED`, because that one's `fix:` names the HTTP pipeline's buckets, which do not govern this route — a fix line that runs and changes nothing is worse than none |
+| Refusal | `X_MCP_RATE_LIMITED`, 429, with `Retry-After`. Under `errorAudience: 'caller'` its `fix:` tells the agent to wait and repeat the call, not which knob to turn. Its **own** code and not `X_RATE_LIMITED`, because that one's `fix:` names the HTTP pipeline's buckets, which do not govern this route — a fix line that runs and changes nothing is worse than none |
 | The knob | `mcpHttpRoute({ rateLimits: { read, write, unauthenticated } })`, or `defineAppMcp({ rateLimits })` |
 | Behind N replicas | pass `rateLimitStore: postgresRateLimitStore({ executor })` as well. The default is a per-process memory store — honest for `x mcp serve`, and a lie for N replicas behind one URL, each enforcing the full allowance on its own |
 
@@ -112,7 +112,7 @@ None of them is exposed in `ROLE=web`. `db.query` accepts one statement, whose l
 
 | Request | Era | Answered |
 |---|---|---|
-| `params._meta["io.modelcontextprotocol/protocolVersion"]` in `MCP_MODERN_VERSIONS` (`2026-07-28`) | modern, stateless | `server/discover` and the seven shared methods. Every result carries `resultType: 'complete'` — or `'input_required'` for a `tools/call` answered with the URL prompt below, so branch on `resultType` before reading `content` — and `_meta["io.modelcontextprotocol/serverInfo"]`; the lists, `resources/read` and `server/discover` add `ttlMs: 0`, `cacheScope: 'private'`. No `initialize`, no `ping` |
+| `params._meta["io.modelcontextprotocol/protocolVersion"]` in `MCP_MODERN_VERSIONS` (`2026-07-28`) | modern, stateless | `server/discover` and the seven shared methods. Every result carries `resultType: 'complete'` — or `'input_required'` for a `tools/call` answered with the URL prompt below, so branch on `resultType` before reading `content` — and `_meta["io.modelcontextprotocol/serverInfo"]`; the lists, `resources/read` and `server/discover` add `ttlMs: 0`, `cacheScope: 'private'`; `defineAppMcp({ toolsListTtlMs })` (`As of 2027-01`) is how long your own `tools/list` stands. No `initialize`, no `ping` |
 | no `_meta` version, or one in `MCP_LEGACY_VERSIONS` (`2025-11-25`, `2025-06-18`, `2025-03-26`) | legacy | `initialize` echoes an offered legacy revision, else answers `2025-11-25`; `ping`; the seven shared methods |
 | any other `_meta` version | — | `-32022` `X_MCP_PROTOCOL_UNSUPPORTED`, `data: { supported, requested }` |
 
@@ -233,7 +233,7 @@ that is not named like one (a `note`) is echoed back to the caller who sent it, 
 `params` already are. A tool that declares `live` or `confirmed_by_user` in its own input has that
 nested field set to `true` in the echo, because the dispatcher reads the nested one first.
 `delete_resource` is the stricter door (`As of 2026-11`): a `write` action sent to it is previewed
-and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, previewing, miss }`
+and confirmed the same way, and `write_resource` is never widened. `split: { fields, stricter, previewing, miss, commitParams }`
 adds the app's own string fields to the dispatcher envelopes (a `reason`: validated there, handed
 to a tool as `door.fields`, never in the action input) and a hook that sends one call to
 `delete_resource` by its arguments — `X_MCP_WRONG_TOOL` naming it on the other two, and the one
@@ -248,7 +248,8 @@ prompt first. `split.miss` (`As of 2026-12`) is asked when `{ resource, action }
 nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ caller, tool, resource,
 action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
 rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
-public data, or the answer becomes an oracle across tenants. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
+public data, or the answer becomes an oracle across tenants. `split.commitParams` (`As of 2027-01`) answers the params a commit still
+needs (`{ _reason: '<why>' }`), so the preview's `commit_with` and the refusal's `retry_with` hold the whole call. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
 [`packages/mcp/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/mcp/README.md).
 
 **What the model reads is compact.** A tool's text block is one-line JSON (the 2-space form until
@@ -283,7 +284,7 @@ posts (query scope app:use; action scope posts:write) — Blog posts
 ```
 
 The same catalog as data, for a test: `mcp.server.catalog(caller)` — every action keeps its own
-`scope` there. `describe_resource` stays compact JSON with the full schema — a schema is JSON.
+`scope` there. `describe_resource` stays compact JSON with the full schema — a schema is JSON. `describe_resource({ resources: ['github'], actions: ['github.get_issue'] })` (`As of 2027-01`) answers those schemas alone.
 
 **Hold the standing surface to a number.** `tools/list` rides every step and `list_resources` sits
 in the transcript all session:
@@ -617,7 +618,7 @@ The reference app's `draftReview` (`examples/dummy/apps/web/mcp-tools.ts`) queue
 | `index: 'json'` (default) | `docs({})` answers `{ recipes: [{ name, title, description, uri, source }] }` |
 | `miss: 'closest'` | a `docs({ uri })` / `docs({ name })` miss answers the closest URIs this caller can read and `Full list: docs({})` (on a `tenant:` server with the tenant the call named) instead of `X_MCP_TOOL_UNKNOWN` (default `'error'`) |
 
-**Searching.** `docs({})` lists what this caller can follow. `docs({ name })` and `docs({ uri })` read one recipe; `name` is the bare name in `recipes` and `<section>/<name>` in any other section. `docs({ q })` inlines the best match (`q` at most 1,000 characters, else `X_INPUT_INVALID`; a miss compares its first 16 words, 64 characters each, for the nearest — `As of 2026-11-19`), scoring 3 for each word in the name, title or aliases, 2 in the description and 1 in the body. On a miss it names the nearest recipes, so a caller with any visible recipe never gets an empty answer. A `docs({ uri })` or `docs({ name })` miss is `X_MCP_TOOL_UNKNOWN` pointing at `docs({})`; with `docsTool: { miss: 'closest' }` it is an answer instead: `No doc at that URI.` (`No doc named "<name>".` for a name), then `Closest:` and up to three URIs this caller can read when any is visible, then `Full list: docs({})`. On a `tenant:` server each of these calls names the tenant the caller's own call named.
+**Searching.** `docs({})` lists what this caller can follow. `docs({ name })` and `docs({ uri })` read one recipe; `name` is the bare name in `recipes` and `<section>/<name>` in any other section. `docs({ q })` inlines the best match (`q` at most 1,000 characters, else `X_INPUT_INVALID`; a miss compares its first 16 words, 64 characters each, for the nearest — `As of 2026-11-19`), scoring 3 for each word in the name, title or aliases, 2 in the description and 1 in the body, less where the body holds over 400 different words. A best match of over 16,000 characters is answered by the headings that match and the calls that read the rest (`As of 2027-01`), and a `q` that is an error code by that code's heading. `docs({ uri: 'docs://ref/errors#x_resource_busy' })` reads one heading. A caller's own recipe is always answered whole. On a miss it names the nearest recipes, so a caller with any visible recipe never gets an empty answer. A `docs({ uri })` or `docs({ name })` miss is `X_MCP_TOOL_UNKNOWN` pointing at `docs({})`; with `docsTool: { miss: 'closest' }` it is an answer instead: `No doc at that URI.` (`No doc named "<name>".` for a name), then `Closest:` and up to three URIs this caller can read when any is visible, then `Full list: docs({})`. On a `tenant:` server each of these calls names the tenant the caller's own call named.
 
 **Per caller.** `extraRecipes: (caller) => recipes` adds the caller's own recipes, such as a tenant's runbooks. They are listed as `source: 'caller'` on `docs`, marked ` (yours)` or, when the recipe sets `label` (a runbook another member wrote), ` (<label>)`, and `label` on the JSON row; and on `resources/list` and `resources/read` to that caller only. They may use a section no app recipe uses; another caller reads it as not found, byte for byte. They are not checked at boot. A recipe that names a tool the caller cannot call is not shown.
 
@@ -684,6 +685,7 @@ Role, scope and policy refuse in three distinguishable ways. The difference is t
 | Situation | Response | Wire |
 |---|---|---|
 | The actor's role can never invoke the tool | absent from `tools/list`; a direct call answers ToolNotFound | JSON-RPC `-32601`, message `tool not found: <name> — call tools/list to read the catalog this caller may use`, no `data` at all. The hint is the same sentence on both branches — absent and hidden — so it instructs without saying which |
+| A tenant, resource or action in the arguments reaches nothing for this caller | the same not-found; with `defineAppMcp({ notFound: 'result' })` (`As of 2027-01`) a result the model sees, `X_MCP_TOOL_UNKNOWN`, naming the nearest of what `list_resources` shows this caller. Hidden and absent read the same | JSON-RPC `-32601`, or a `result` with `isError: true` |
 | The role could invoke it, but the connection's scope does not include it | explicit refusal naming the missing scope | JSON-RPC `-32600`, `data: { code: 'X_MCP_SCOPE_DENIED', scope, fix }` |
 | The tool was invoked and the policy denied this input | `X_FORBIDDEN` with the denial reason | a normal `result` with `isError: true` — identical to the HTTP answer for the same call |
 | The caller may see and call it, and the arguments fail its published schema | `X_INPUT_INVALID`, each issue addressed by path | a normal `result` with `isError: true` (`As of 22.10`; a `-32602` until then, which clients hide from the model). `-32602` remains for a call that is not one — no `params`, a non-string `name` |

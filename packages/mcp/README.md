@@ -91,6 +91,15 @@ for a caller holding every scope in the system. A scope refusal is the opposite 
 caller was already shown the tool and can legitimately fix this, so hiding it would only
 strand a well-behaved client.
 
+**A mistyped argument, where the model sees it** (`As of 2027-01`). A tenant, resource or action that
+reaches nothing is `-32601` too, and a client may keep a protocol error from the model.
+`defineAppMcp({ notFound: 'result' })` answers those with an `isError` result instead,
+`X_MCP_TOOL_UNKNOWN`, naming up to three of the nearest addresses. They are picked from what
+`list_resources` shows this caller, and the words are the same for hidden and absent
+(`not-found-result.test.ts` compares the bytes of two servers, one without the hidden tool). A tool
+NAME nobody lists stays `-32601`. Default `'error'`. A host that reads `-32601` off a dispatcher to
+answer its own 404 reads this code too before it opts in.
+
 | Rule | Detail |
 |---|---|
 | A role list is fail-closed | a `visibleTo` role list admits only the roles it names, so a caller carrying no role matches none of them |
@@ -262,7 +271,7 @@ defineAppMcp({
 | Tool | Answers |
 |---|---|
 | `list_resources` | PLAIN TEXT (`As of 22.10`; JSON until then): one line per resource, and under it one line per action — `  previewPayoutBatch (action; confirms) {batchId: string, note?: string} — <description>`. Compact by rule, never by a character cut (`As of 2026-10`, #590): a scope every action of a resource shares — or every action of one kind, `query scope payouts:read; action scope payouts:write` — is said once on the resource line, and stays on each action otherwise; only `(action)` is tagged, untagged is a read-only query (from `destructive`, never the name); `oneLineParams` names every required field, then optional ones up to 4 fields / 100 characters, then `…`, and cuts an enum after 8 literals with `\|…`. The same catalog as data: `server.catalog(caller)` (`MetaResource[]`, per-action `scope` intact, `undefined` for a flat caller); the renderer is `renderCatalog` (`meta-catalog-render.ts`). `defineAppMcp({ catalogDetail: 'compact' })` — the app's one choice — keeps the resource lines and puts each resource's actions on ONE line of names grouped by kind tag (`listPosts; action: publishPost (confirms)`), descriptions and hints left to `describe_resource`; refused on a flat-only server (`X_MCP_SURFACE_INVALID`) |
-| `describe_resource` | `{ resources: string[] }` (batched) → each action's full `inputSchema` |
+| `describe_resource` | `{ resources: string[], actions?: string[] }` (batched) → each action's full `inputSchema`; with `actions` (`As of 2027-01`) those alone, and a resource with none of them is left out. A name that is no visible action of a named resource is the not-found a resource gets |
 | `manage_resource` | `{ resource, action, params }` → the flat tool's answer, byte for byte |
 
 `manage_resource` is the flat `tools/call` through another door: visibility (a hidden or misaddressed
@@ -326,7 +335,8 @@ defineAppMcp({
   `fix` spells the call with the caller's other top-level arguments, the tenant included.
 - **`delete_resource`**: `live` absent or `false` answers the framework's preview, which runs nothing —
   `{ preview: true, ran: false, resource, action, params, commit_with: { live: true,
-  confirmed_by_user: true } }`, audited `previewed`. An action whose own input declares `live`
+  confirmed_by_user: true } }`, audited `previewed`; with `split.commitParams`, the whole `params`
+  that commit it are in `commit_with` too. An action whose own input declares `live`
   authors its preview instead: it is handed `live: false` and runs. `live: true` runs only with
   `confirmed_by_user: true` (the user approved the change, directly or by authorizing the task);
   anything else is `X_MCP_USER_CONFIRMATION_REQUIRED`, audited `unconfirmed`, whose `fix` text and
@@ -346,9 +356,9 @@ defineAppMcp({
   dispatcher: the audit line carries `door: '<dispatcher>'`, `onAudit` reads `event.caller.door`,
   and a hand-written tool or a `runtimeTool` is handed `door` beside `input` and `ctx`.
 
-#### `split:` — envelope fields and the `stricter`, `previewing` and `miss` hooks
+#### `split:` — envelope fields and the `stricter`, `previewing`, `miss` and `commitParams` hooks
 
-`As of 2026-12`. Four things an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
+`As of 2026-12`. What an app adds to the dispatchers, checked at boot (`X_MCP_SPLIT_INVALID`:
 a surface that is never `'meta-split'`, a field name the envelope owns, a hook that is not a
 function):
 
@@ -358,6 +368,7 @@ function):
 | `stricter: (call) => boolean` | whether THIS call must come through `delete_resource`, decided from `{ caller, tool, resource, action, effect, params, fields }` — `params` already validated, the caller already in scope and admitted | demanded on `read_resource` / `write_resource`: `X_MCP_WRONG_TOOL` naming `delete_resource`, nothing ran. On `delete_resource` it is what lets a read run there, behind preview and `confirmed_by_user` |
 | `previewing: (call) => void` | asked before `delete_resource` answers in the tool's place (the framework preview, or the confirmation prompt of a `live: true` call without `confirmed_by_user: true`), with what `stricter` gets and isolated copies of `params` and `fields` | a throw is the hook's refusal, rendered and audited once as the same throw from the tool. Returning leaves the framework to write the preview or prompt. If the framework cannot serialize the preview, it returns `isError: true` saying the preview could not be written. Neither failure runs the tool; a confirmed call bypasses the hook and keeps the execution-specific error if its output cannot be serialized |
 | `miss: (call) => void` | asked when `{ resource, action }` locates no tool this caller can see, on any of the three, with `McpSplitMiss` `{ caller, tool, resource, action, params }` — after the tenant step (`caller` is the tenant actor), `params` the envelope's object as sent, unvalidated (`{}` when absent) | returning (any value): the hidden not-found, byte for byte. A throw is the answer, rendered and audited once as a thrown refusal: a coded error's status, `meta` and docs, and its `callerFix` under `errorAudience: 'caller'` (`fix` under the default developer audience), as on any door that forwards the `tools/call` |
+| `commitParams: (call) => Record<string, string> \| undefined` (`As of 2027-01`) | the params a commit of THIS call still needs and it did not send, each with what to write there: `{ _reason: '<why, 10 to 500 characters>' }`. Asked where a call is previewed or refused for `confirmed_by_user`, with what `previewing` gets; they join the caller's own params in the preview's `commit_with` and the refusal's `retry_with` | a throw is the answer, as from `previewing`. `live` and `confirmed_by_user` are the door's and are left out |
 
 `stricter` fails closed: anything but the literal `false` demands the stricter door, and a throw
 fails the call. It is not asked for a `delete` action, nor for a `write` already on
@@ -465,7 +476,7 @@ defineAppMcp({
 | visibility | the resolver already answers per caller: no `visibleTo`. Another caller's tool is an absent tool |
 | meta surface | `groups` beside `tools` adds resources to `list_resources`; a boot group's name is a duplicate |
 | the resolver throws | the request fails: `tools/list` `-32603` + `{ code, fix }`, `tools/call` an `isError` result — every name alike, so no name is an oracle. Never a smaller catalog |
-| rate limit | a runtime name is unknown to the pre-dispatch classifier, so it bills the `write` bucket (fail closed) |
+| rate limit | a runtime name is unknown to the pre-dispatch classifier, so it bills the `write` bucket (fail closed). `read_resource` bills `read` whatever it names (`As of 2027-01`): the door runs nothing but a read |
 | the same tool answered again | keep the tools you build. A `runtimeTool()` is copied and frozen when it is built, so this server checks its scope and words its line in `list_resources` once, not on every request. The caller, the names of the whole request and a confirmation gate are asked every time. A tool built anew per request works the same and is checked anew |
 
 ### One token across tenants: `tenant:`
@@ -669,7 +680,9 @@ did not.
 is served statelessly: `server/discover`, no `initialize` or `ping`, every result stamped
 `resultType: 'complete'` + `_meta` `serverInfo` — except a `tools/call` answered
 `resultType: 'input_required'` (the URL prompt below), so a client branches on `resultType` before
-reading `content` — lists and reads `ttlMs: 0`, `cacheScope: 'private'`.
+reading `content` — lists and reads `ttlMs: 0`, `cacheScope: 'private'`. `toolsListTtlMs` (`As of 2027-01`, default 0)
+is the `ttlMs` of `tools/list` alone: how long an app's own list stands, such as 300_000 where it
+changes with a deploy.
 No `_meta` version, or one in `MCP_LEGACY_VERSIONS` (`2025-11-25`, `2025-06-18`, `2025-03-26`), is
 today's legacy dispatch; `initialize` echoes an offered legacy revision, else `2025-11-25`. Any
 other version is `-32022` `X_MCP_PROTOCOL_UNSUPPORTED` with `data: { supported, requested }`.
@@ -1021,8 +1034,13 @@ a miss is `X_MCP_TOOL_UNKNOWN`; with `docsTool: { miss: 'closest' }` it is an an
 (or `No doc named "<name>".`), then `Closest:` and up to three URIs this caller can read when any is
 visible, then `Full list: docs({})`. On a `tenant:` server every `docs` call an answer prints names the
 tenant the caller's own call named, so it runs as printed.
+`docs({ uri: 'docs://ref/errors#x_resource_busy' })` (`As of 2027-01`) reads that heading and what is
+under it, in any case; an anchor no heading has is a miss naming the closest. A `q` that is an error
+code answers its heading.
 `docs({ q })` inlines the best match (3 points a word in name, title or aliases, 2 in description,
-1 in the body) and names the nearest names on a miss — never an empty answer while a recipe is visible. `q`
+1 in the body, less where the body holds over 400 different words). One of over 16,000 characters
+(`As of 2027-01`) is answered by its matching headings, 6,000 characters at most, and the calls that
+read the rest. A caller's own recipe is never cut: its text may be fenced as a whole. It names the nearest names on a miss — never an empty answer while a recipe is visible. `q`
 is at most 1000 characters (`X_INPUT_INVALID` beyond); a miss compares its first 16 words. A
 recipe is visible only when the caller can follow every step: the tool, or the door on the surface
 served to that caller, visible with its scope on the token, and a door's literal action likewise;
@@ -1052,7 +1070,7 @@ lists resources per caller — what `extraRecipes` is built on.
 
 | Code | Meaning |
 |---|---|
-| `X_MCP_TOOL_UNKNOWN` | no visible tool by that name — absent and role-hidden are one answer |
+| `X_MCP_TOOL_UNKNOWN` | no visible tool by that name — absent and role-hidden are one answer; no doc or heading at that URI; under `notFound: 'result'`, no tenant, resource or action of that name |
 | `X_MCP_SCOPE_DENIED` | visible, but the connection's token lacks the scope |
 | `X_MCP_SCOPE_UNKNOWN` | `defineAppMcp`'s `scopes:` names a tool this server does not project |
 | `X_MCP_SCOPE_CONFLICT` | two scopes in `defineAppMcp`'s `scopes:` claim one tool |
