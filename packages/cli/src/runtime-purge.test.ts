@@ -26,8 +26,9 @@ import {
 import type { InboxPurgeBefore, PostgresInboxStore } from '@ultimat3/notify';
 import { memoryInboxStore } from '@ultimat3/notify';
 import { installNotifyStores, resetNotifyStores } from '@ultimat3/notify/adapter';
+import { PURGE_JOB_NAME, PURGE_TASK_NAME } from './purge-names';
 import type { RetentionStores } from './runtime-purge';
-import { installRetentionSweep, PURGE_JOB_NAME, PURGE_TASK_NAME } from './runtime-purge';
+import { installRetentionSweep } from './runtime-purge';
 
 /** Counts sweeps and records the clock each was measured against; it stores nothing. */
 function stubStores(): RetentionStores & { readonly at: number[] } {

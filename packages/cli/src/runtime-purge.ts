@@ -34,13 +34,10 @@ import {
   task,
 } from '@ultimat3/jobs';
 import { purgeNotifyDeliveries, purgeNotifyDigests, purgeNotifyInbox } from '@ultimat3/notify';
+import { PURGE_JOB_NAME, PURGE_TASK_NAME } from './purge-names';
 import type { InboxRetention } from './runtime-notify-retention';
 import { NO_INBOX_RETENTION } from './runtime-notify-retention';
 
-/** The durable queue key. Pinned, like every framework-owned job name — rows carry it. */
-export const PURGE_JOB_NAME = 'x.purge';
-/** The scheduler's key for the same sweep: `lastFiredAt` and the occurrence lock read it. */
-export const PURGE_TASK_NAME = 'x.purge.hourly';
 /** Held by whoever swept last, for as long as that pass stands: `runtime-purge-fallback.ts`. */
 export const SWEEP_LEASE_KEY = 'x.purge.sweep';
 /**
