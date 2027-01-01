@@ -16,6 +16,7 @@ import type {
 } from '@ultimat3/db/schema-dump';
 import {
   calendarPartitions,
+  databaseClock,
   introspectCatalog,
   loadSchemaDump,
   reloadDifferences,
@@ -62,18 +63,20 @@ export async function replaySchema(
   const engine = await chooseReplayEngine(migrations, options.env ?? Bun.env);
   return withScratchDatabase(engine, options.stateDir, async (client) => {
     await applyFrameworkSchema((statement) => client.execute(raw(statement)));
-    await migrate({ migrations, client });
-    const read = async () => {
+    const read = async (started: Date) => {
       const catalog = await introspectCatalog({ client });
-      const calendar = await calendarPartitions({ client, catalog, migrations });
+      const calendar = await calendarPartitions({ client, catalog, migrations, started });
       return { catalog, files: renderSchemaDump(catalog, { calendar }) };
     };
-    const { catalog, files } = await read();
+    const migrating = await databaseClock(client);
+    await migrate({ migrations, client });
+    const { catalog, files } = await read(migrating);
     if (options.reload !== true || catalog.unrendered.length > 0) {
       return { catalog, files, reload: [] };
     }
     await client.execute(raw('drop schema public cascade'));
     await client.execute(raw('create schema public'));
+    const loading = await databaseClock(client);
     try {
       await loadSchemaDump({ client, files });
     } catch (error) {
@@ -83,7 +86,7 @@ export async function replaySchema(
       if (refused === undefined) throw error;
       return { catalog, files, reload: [refused] };
     }
-    const reloaded = await read();
+    const reloaded = await read(loading);
     return { catalog, files, reload: reloadDifferences(files, reloaded.files) };
   });
 }

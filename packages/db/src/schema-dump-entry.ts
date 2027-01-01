@@ -4,7 +4,7 @@
 // were evaluated by every web, worker and scheduler pod to serve nothing. The fork check too.
 
 export type { CalendarPartitionsOptions } from './calendar-partitions';
-export { calendarPartitions } from './calendar-partitions';
+export { calendarPartitions, databaseClock } from './calendar-partitions';
 export type {
   CatalogColumn,
   CatalogConstraint,

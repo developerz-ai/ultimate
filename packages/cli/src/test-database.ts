@@ -93,15 +93,17 @@ async function buildTemplate(
   }
 }
 
-const PARTITIONED = /\bpartition\s+by\s+(?:range|list|hash)\b/i;
-
 /**
- * The day, for an app with a partitioned table and for no other: its partitions are made around the
- * day the migrations RUN, so a template kept longer refuses the rows of today. UTC, as they are. Read
- * off the migrations' SQL, where one written by hand stands too.
+ * The day, for an app with a partitioned table: its partitions are made around the day the migrations
+ * RUN, so a template kept longer refuses the rows of today. UTC, as they are. The word alone is the
+ * sign, wherever it stands in the SQL: a table made by hand has it, inside a `do` block and with a
+ * comment before its `by` too. Where nothing is partitioned it costs one template a day.
  */
 const partitionDay = (migrations: readonly Migration[]): readonly string[] =>
-  migrations.some((each) => PARTITIONED.test(each.up))
+  migrations.some(
+    ({ up, snapshot }) =>
+      /\bpartition/i.test(up) || snapshot?.tables.some((table) => table.partitioned === true),
+  )
     ? [new Date().toISOString().slice(0, 10)]
     : [];
 

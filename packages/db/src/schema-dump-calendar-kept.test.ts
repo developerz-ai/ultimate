@@ -8,11 +8,17 @@ import { calendarPartitions } from './calendar-partitions';
 import { generateMigration } from './generate';
 import { partitionedEvents, partitionsOf } from './generate-partition-fixture';
 import { introspectCatalog } from './introspect-catalog';
-import { partitionSetupSql } from './partition-function';
+import {
+  PARTITION_FUNCTION,
+  partitionCallSql,
+  partitionSetupSql,
+  registeredPartitions,
+} from './partition-function';
 import { applyScript, securedEvents } from './partition-security-fixture';
 import { pgliteClient } from './pglite';
 import { renderSchemaDump, type SchemaDumpFile } from './schema-dump';
 import { loadSchemaDump } from './schema-load';
+import { raw } from './sql';
 
 // A WASM compile plus an initdb, then two replays a case: a hang detector, not a budget.
 setDefaultTimeout(60_000);
@@ -56,11 +62,14 @@ describe('the schema dump · which partitions the calendar made', () => {
 
   const reset = (): Promise<void> =>
     applyScript(client, 'drop schema public cascade; create schema public;');
-  const dump = async (ups: readonly string[]): Promise<readonly SchemaDumpFile[]> => {
+  const dump = async (
+    ups: readonly string[],
+    started = new Date(),
+  ): Promise<readonly SchemaDumpFile[]> => {
     const catalog = await introspectCatalog({ client });
     const migrations = ups.map((up) => ({ up }));
     return renderSchemaDump(catalog, {
-      calendar: await calendarPartitions({ client, catalog, migrations }),
+      calendar: await calendarPartitions({ client, catalog, migrations, started }),
     });
   };
   const replay = async (ups: readonly string[]): Promise<readonly SchemaDumpFile[]> => {
@@ -245,13 +254,75 @@ describe('the schema dump · which partitions the calendar made', () => {
     expect((await loadedInMay(files, ups, 'events')).partitions).toEqual([...kept(files)]);
   });
 
-  test('a month ahead of the call stays until the call makes it', async () => {
+  test('a month ahead of the call is there by name, in a later month too', async () => {
     const ups = [plain, made('20270601', '2027-06-01', '2027-07-01')];
     const files = await on(NEW_YEARS_EVE, () => replay(ups));
     expect(kept(files)).toEqual(['events_p20270601']);
-    const loaded = await loadedInMay(files, ups, 'events');
-    expect(loaded.partitions).toContain('events_p20270601');
-    expect(kept(loaded.files)).toEqual([]);
+    for (const day of [MAY, '2027-08-02T00:00:00.000Z']) {
+      await on(day, async () => {
+        await reset();
+        await loadSchemaDump({ client, files });
+      });
+      expect(await partitionsOf(client, 'events')).toContain('events_p20270601');
+    }
+  });
+
+  // The dump is what the migrations leave, a mistake in them included: with no dump about, the same
+  // database refuses the same call, and the migrations do not run on that day either.
+  test('a partition in the way of a later month is in the way without a dump too', async () => {
+    const ups = [plain, made('20270315', '2027-03-15', '2027-04-15')];
+    const files = await on(NEW_YEARS_EVE, () => replay(ups));
+    const overlaps = /events_p202703(?:01|15)" would overlap partition "events_p202703(?:01|15)/;
+    await on('2027-03-01T00:00:00.000Z', async () => {
+      const call = partitionCallSql({
+        table: 'events',
+        kind: 'timestamptz',
+        unit: 'month',
+        ahead: 2,
+      });
+      await expect(client.query(raw(call))).rejects.toThrow(overlaps);
+      await expect(replay(ups)).rejects.toThrow(overlaps);
+      await reset();
+      await expect(loadSchemaDump({ client, files })).rejects.toThrow(overlaps);
+    });
+  });
+
+  test('a replay that runs past the end of the month leaves out the partitions of both', async () => {
+    const files = await on(NEW_YEARS_EVE, () => replay([plain]));
+    const late = async (): Promise<readonly SchemaDumpFile[]> => {
+      const started = new Date(NEW_YEARS_EVE);
+      return on('2027-01-01T00:00:01.000Z', () => dump([plain], started));
+    };
+    expect(await partitionsOf(client, 'events')).toEqual(ALL);
+    expect(await late()).toEqual(files);
+    // One table made before midnight, and the next month's partition after it.
+    await on('2027-01-01T00:00:01.000Z', () =>
+      client.query(
+        raw(partitionCallSql({ table: 'events', kind: 'timestamptz', unit: 'month', ahead: 2 })),
+      ),
+    );
+    expect(await partitionsOf(client, 'events')).toEqual([...ALL, 'events_p20270301']);
+    expect(await late()).toEqual(files);
+  });
+
+  test('the look leaves the database as it was, what is on a partition included', async () => {
+    const ups = [
+      guarded,
+      onThisMonth("comment on table %I is 'mine'"),
+      onThisMonth('create index on %I (kind)'),
+    ];
+    const comment = () =>
+      client.one<{ said: string | null }>(
+        raw(`select obj_description('${THIS}'::regclass, 'pg_class') as said`),
+      );
+    await on(NEW_YEARS_EVE, async () => {
+      await reset();
+      for (const up of ups) await applyScript(client, up);
+      const before = await introspectCatalog({ client });
+      await dump(ups);
+      expect(await introspectCatalog({ client })).toEqual(before);
+    });
+    expect(await comment()).toEqual({ said: 'mine' });
   });
 
   test('without a look at the calendar every partition is rendered', async () => {
@@ -259,6 +330,18 @@ describe('the schema dump · which partitions the calendar made', () => {
     const files = renderSchemaDump(await introspectCatalog({ client }));
     expect(kept(files)).toEqual(ALL);
     expect(files.some((file) => file.path.startsWith('11_partitions/'))).toBe(false);
+  });
+
+  test('a list is read from the function of ours alone: its name and its arguments', async () => {
+    await on(NEW_YEARS_EVE, () => replay([plain]));
+    const { functions } = await introspectCatalog({ client });
+    const ours = functions.find((each) => each.name === PARTITION_FUNCTION);
+    if (ours === undefined) return expect.unreachable('the migration writes the function');
+    expect(registeredPartitions(ours)).toMatchObject([
+      { table: 'events', unit: 'month', ahead: 2 },
+    ]);
+    expect(registeredPartitions({ ...ours, arguments: 'parent text' })).toEqual([]);
+    expect(registeredPartitions({ ...ours, name: 'maintain' })).toEqual([]);
   });
 
   test('another function of that name, and a list that is none, register nothing', async () => {

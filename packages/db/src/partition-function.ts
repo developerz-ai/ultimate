@@ -156,16 +156,17 @@ function parsedJson(text: string): unknown {
 }
 
 /**
- * The call that makes the current partition and `ahead` more, by the clock of whoever runs it, and
- * retires none. Every argument is there, and typed, so that it can only ever mean the function here.
+ * The call that makes the current partition and `ahead` more, by the clock of whoever runs it or as
+ * of `at`, and retires none. Every argument is there, and typed, so that it can only ever mean the
+ * function here.
  */
-export const partitionCallSql = (table: Omit<PartitionRegistration, 'keepMs'>): string =>
+export const partitionCallSql = (table: Omit<PartitionRegistration, 'keepMs'>, at?: Date): string =>
   `select ${NAME}(${[
     literal(table.table).text,
     literal(table.kind).text,
     literal(table.unit).text,
     String(table.ahead),
-    'null::bigint, now(), null::timestamptz',
+    `null::bigint, ${at === undefined ? 'now()' : `${literal(at.toISOString()).text}::timestamptz`}, null::timestamptz`,
   ].join(', ')});`;
 
 /**

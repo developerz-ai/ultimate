@@ -28,15 +28,35 @@ export interface CalendarPartitionsOptions {
   readonly catalog: CatalogDescription;
   /** What it was replayed from. A partition their text names, however, is never left out. */
   readonly migrations: readonly { readonly up: string }[];
+  /**
+   * `databaseClock` of it from before anything ran. What ran past the end of a month holds partitions
+   * of two calls, one on each side: both are asked for again, this one and the one of now.
+   */
+  readonly started: Date;
 }
 
-type Statements = readonly string[];
+/** What `now()` is to the migrations and to the function: the server's, and not this process's. */
+export async function databaseClock(client: DbClient): Promise<Date> {
+  const row = await client.one<{ at: Date | string }>(raw('select now() as at'));
+  return new Date(row?.at ?? Date.now());
+}
+
+/** One statement of the migrations, read once for all tables: its words, and its literals unquoted. */
+interface Statement {
+  readonly words: readonly string[];
+  readonly literals: readonly string[];
+}
+
+const statementOf = (text: string): Statement => {
+  const literals: string[] = [];
+  const words = tokensOf(pastComments(text), literals);
+  return { words, literals: literals.map((each) => each.slice(1, -1).replaceAll("''", "'")) };
+};
 
 /** `table`, and every name it had before a migration renamed it: its partitions keep the old one. */
-function namesOf(table: string, statements: Statements): ReadonlySet<string> {
+function namesOf(table: string, statements: readonly Statement[]): ReadonlySet<string> {
   const names = new Set([table]);
-  for (const statement of statements.toReversed()) {
-    const words = tokensOf(statement);
+  for (const { words } of statements.toReversed()) {
     const at = words.findIndex((word, i) => isWord(word, 'rename') && isWord(words[i + 1], 'to'));
     if (at === -1 || !isWord(words[0], 'alter') || !isWord(words[1], 'table')) continue;
     if (!names.has(nameOf(words[at + 2] ?? ''))) continue;
@@ -55,13 +75,11 @@ const CALLS: readonly string[] = [PARTITION_FUNCTION, EARLIER_PARTITION_FUNCTION
 function aheadOf(
   entry: PartitionRegistration,
   names: ReadonlySet<string>,
-  statements: Statements,
+  statements: readonly Statement[],
 ): number {
-  const asked = statements.flatMap((statement) => {
-    const literals: string[] = [];
-    const words = tokensOf(statement, literals);
+  const asked = statements.flatMap(({ words, literals }) => {
     if (!isWord(words[0], 'select') || !CALLS.includes(nameOf(words[1] ?? ''))) return [];
-    const [table, , unit] = literals.map((each) => each.slice(1, -1).replaceAll("''", "'"));
+    const [table, , unit] = literals;
     const ahead = Number(itemsOf(words.slice(3))[3]?.[0]);
     return names.has(table ?? '') && unit === entry.unit && Number.isInteger(ahead) ? [ahead] : [];
   });
@@ -86,28 +104,50 @@ async function besides(client: DbClient): Promise<ReadonlyMap<string, string>> {
   return new Map(rows.map((row) => [row.name, row.held]));
 }
 
+/** One look at the database, each thing in it found by the partition it is on. */
 interface Held {
-  readonly catalog: CatalogDescription;
-  readonly besides: ReadonlyMap<string, string>;
+  /** Everything there is of a partition but its name and whether it is closed, as one text. */
+  readonly described: (partition: CatalogTable) => string;
+  readonly flags: ReadonlyMap<string, CatalogRowSecurity>;
+  /** The partition of a table that holds these bounds. */
+  readonly holding: (parent: string, bound: string) => CatalogTable | undefined;
 }
 
-/** Everything `held` says of one partition but its name and whether it is closed, as one text. */
-function described({ catalog, besides: more }: Held, { name, ...table }: CatalogTable): string {
-  const on = <T extends { readonly table: string | null }>(all: readonly T[]) =>
-    all.filter((each) => each.table === name).map((each) => ({ ...each, table: null }));
-  return canonicalJson({
-    ...table,
-    indexes: on(catalog.indexes),
-    foreignKeys: on(catalog.foreignKeys),
-    triggers: on(catalog.triggers),
-    policies: on(catalog.policies),
-    unrendered: on(catalog.unrendered),
-    besides: more.get(name) ?? null,
-  });
+/** Rows by the table they are on, each without its name: a remade partition may have another. */
+function byTable(all: readonly { readonly table: string | null }[]): ReadonlyMap<string, object[]> {
+  const out = new Map<string, object[]>();
+  for (const { table, ...rest } of all) {
+    if (table === null) continue;
+    const found = out.get(table);
+    if (found === undefined) out.set(table, [rest]);
+    else found.push(rest);
+  }
+  return out;
 }
 
-const flagsOf = ({ rowSecurity }: CatalogDescription, name: string): CatalogRowSecurity =>
-  rowSecurity.find((each) => each.table === name) ?? { table: name, enabled: false, forced: false };
+function heldOf(catalog: CatalogDescription, more: ReadonlyMap<string, string>): Held {
+  const { indexes, foreignKeys, triggers, policies, unrendered } = catalog;
+  const on = Object.entries({ indexes, foreignKeys, triggers, policies, unrendered }).map(
+    ([kind, all]) => [kind, byTable(all)] as const,
+  );
+  const children = new Map(
+    catalog.tables.flatMap((each) =>
+      each.partitionOf === undefined
+        ? []
+        : [[canonicalJson([each.partitionOf.table, each.partitionOf.bound]), each] as const],
+    ),
+  );
+  return {
+    described: ({ name, ...table }) =>
+      canonicalJson({
+        ...table,
+        ...Object.fromEntries(on.map(([kind, by]) => [kind, by.get(name) ?? []])),
+        besides: more.get(name) ?? null,
+      }),
+    flags: new Map(catalog.rowSecurity.map((each) => [each.table, each])),
+    holding: (parent, bound) => children.get(canonicalJson([parent, bound])),
+  };
+}
 
 /** In the open transaction: dropped, unless a view or a key over it alone needs it. Then it is as it was. */
 async function dropped(parent: string, name: string): Promise<boolean> {
@@ -127,6 +167,7 @@ async function dropped(parent: string, name: string): Promise<boolean> {
 async function remade(
   entry: PartitionRegistration,
   children: readonly CatalogTable[],
+  days: readonly Date[],
 ): Promise<readonly CatalogTable[] | undefined> {
   try {
     return await withTransaction(async (tx) => {
@@ -134,12 +175,12 @@ async function remade(
       for (const child of children) {
         if (await dropped(entry.table, child.name)) gone.push(child);
       }
-      await tx.execute(raw(partitionCallSql(entry)));
+      for (const day of days) await tx.execute(raw(partitionCallSql(entry, day)));
       return gone;
     });
   } catch (error) {
-    // A call that fails here fails in every database the dump is loaded into: it holds none, and every
-    // partition of the table.
+    // Nothing it would make is known, so nothing is left out, and the dump does not hold a call that
+    // failed in the very database it is of. On another day, with other names and bounds, it may not fail.
     if (error instanceof DbError) return undefined;
     throw error;
   }
@@ -156,7 +197,7 @@ async function remade(
 export async function calendarPartitions(
   options: CalendarPartitionsOptions,
 ): Promise<CalendarPartitions> {
-  const { client, catalog } = options;
+  const { client, catalog, started } = options;
   const ups = options.migrations.map(({ up }) => up);
   const partitioned = new Set(
     catalog.tables.filter((each) => each.partitionBy !== undefined).map((each) => each.name),
@@ -166,12 +207,13 @@ export async function calendarPartitions(
     .filter((entry) => partitioned.has(entry.table));
   if (registered.length === 0) return NO_CALENDAR;
   const text = ups.join('\n').toLowerCase();
-  const statements = ups.flatMap((up) => statementsOf(up).map(pastComments));
+  const statements = ups.flatMap((up) => statementsOf(up).map(statementOf));
   const omitted = new Set<string>();
   const maintained: PartitionRegistration[] = [];
   await withTransaction(
     async (tx) => {
-      const before: Held = { catalog, besides: await besides(tx) };
+      const before = heldOf(catalog, await besides(tx));
+      const days = [started, await databaseClock(tx)];
       await tx.execute(raw('savepoint as_replayed'));
       const gone: (readonly [child: CatalogTable, names: ReadonlySet<string>])[] = [];
       for (const each of registered) {
@@ -181,15 +223,12 @@ export async function calendarPartitions(
           (table) =>
             table.partitionOf?.table === entry.table && !text.includes(table.name.toLowerCase()),
         );
-        const went = await remade(entry, children);
+        const went = await remade(entry, children, days);
         if (went === undefined) continue;
         maintained.push(entry);
         gone.push(...went.map((child) => [child, names] as const));
       }
-      const after: Held = {
-        catalog: await introspectCatalog({ client: tx }),
-        besides: await besides(tx),
-      };
+      const after = heldOf(await introspectCatalog({ client: tx }), await besides(tx));
       for (const [child, names] of gone) {
         if (isRemade(before, after, child, names)) omitted.add(child.name);
       }
@@ -207,16 +246,13 @@ function isRemade(
   child: CatalogTable,
   names: ReadonlySet<string>,
 ): boolean {
-  const parent = child.partitionOf?.table ?? '';
-  const again = after.catalog.tables.find(
-    (each) =>
-      each.partitionOf?.table === parent && each.partitionOf.bound === child.partitionOf?.bound,
-  );
+  const { table: parent, bound } = child.partitionOf ?? { table: '', bound: '' };
+  const again = after.holding(parent, bound);
   if (again === undefined) return false;
   const suffix = again.name.slice(parent.length);
   if (![...names].some((name) => `${name}${suffix}` === child.name)) return false;
-  const was = flagsOf(before.catalog, child.name);
-  const is = flagsOf(after.catalog, again.name);
-  if ((was.enabled && !is.enabled) || (was.forced && !is.forced)) return false;
-  return described(before, child) === described(after, again);
+  const was = before.flags.get(child.name);
+  const is = after.flags.get(again.name);
+  if ((was?.enabled && !is?.enabled) || (was?.forced && !is?.forced)) return false;
+  return before.described(child) === after.described(again);
 }

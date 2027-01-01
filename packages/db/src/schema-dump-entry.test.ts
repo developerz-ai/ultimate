@@ -35,6 +35,7 @@ describe('unit · @ultimat3/db/schema-dump', () => {
     const moved = [
       'calendarPartitions',
       'compareSchemaDump',
+      'databaseClock',
       'emptyCatalog',
       'introspectCatalog',
       'loadSchemaDump',

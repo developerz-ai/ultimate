@@ -107,7 +107,9 @@ describe('migratedDatabase', () => {
 
   /** A partitioned table in SQL alone: no snapshot says so, and its partition goes by the day. */
   const BY_HAND = `
-    create table visits (at date not null) partition by range (at);
+    create table visits (at date not null) partition /* by month */
+      -- and never by day
+      by range (at);
     do $$ declare month date := date_trunc('month', now() at time zone 'UTC'); begin
       execute format('create table %I partition of visits for values from (%L) to (%L)',
         'visits_p' || to_char(month, 'YYYYMMDD'), month, month + interval '1 month');
@@ -116,35 +118,37 @@ describe('migratedDatabase', () => {
   // Cached without its day, the template made on 31 December was laid down in May by `x db reset`
   // and by every test file: a migrated database that refuses every row of the day.
   test.each([
-    ['declared on its entity', () => writeVisits(root, root)],
-    ['made in SQL by hand', async () => migration('20261101000000_visits', BY_HAND)],
+    ['declared on its entity', () => writeVisits(root, root), 2],
+    ['made in SQL by hand', async () => migration('20261101000000_visits', BY_HAND), 1],
   ])(
     "a partitioned table %s has the partitions of the day it is opened on, never the template's",
-    async (_how, write) => {
+    async (_how, write, months) => {
       await write();
       const on = (day: string) =>
         withFrozenClock(day, async () => {
           const client = await migratedDatabase({ root });
           try {
-            return (await visitsPartitions(client))[0];
+            return await visitsPartitions(client);
           } finally {
             await client.close();
           }
         });
-      expect(await on('2026-12-31T23:59:59.000Z')).toBe('visits_p20261201');
-      expect(await on('2027-05-09T12:00:00.000Z')).toBe('visits_p20270501');
+      const december = ['visits_p20261201', 'visits_p20270101'].slice(0, months);
+      const may = ['visits_p20270501', 'visits_p20270601'].slice(0, months);
+      expect(await on('2026-12-31T23:59:59.000Z')).toEqual(december);
+      expect(await on('2027-05-09T12:00:00.000Z')).toEqual(may);
       const both = [...templates()].sort();
       expect(both).toHaveLength(2);
       // The same day is the same template, whatever the hour.
-      expect(await on('2027-05-09T18:00:00.000Z')).toBe('visits_p20270501');
+      expect(await on('2027-05-09T18:00:00.000Z')).toEqual(may);
       expect([...templates()].sort()).toEqual(both);
 
       // The process holds the template of the last day alone: with the files gone, that one is still
       // there, and the one of December is built again.
       rmSync(join(root, '.x', TEST_DB_DIR), { recursive: true });
-      expect(await on('2027-05-09T20:00:00.000Z')).toBe('visits_p20270501');
+      expect(await on('2027-05-09T20:00:00.000Z')).toEqual(may);
       expect(existsSync(join(root, '.x', TEST_DB_DIR))).toBe(false);
-      expect(await on('2026-12-31T10:00:00.000Z')).toBe('visits_p20261201');
+      expect(await on('2026-12-31T10:00:00.000Z')).toEqual(december);
       expect(templates()).toHaveLength(1);
     },
     PGLITE_BOOT_MS,

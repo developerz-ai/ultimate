@@ -81,7 +81,7 @@ describe('the schema dump · the calendar', () => {
   const dump = async (): Promise<readonly SchemaDumpFile[]> => {
     const catalog = await introspectCatalog({ client });
     return renderSchemaDump(catalog, {
-      calendar: await calendarPartitions({ client, catalog, migrations }),
+      calendar: await calendarPartitions({ client, catalog, migrations, started: new Date() }),
     });
   };
   const replay = async (): Promise<readonly SchemaDumpFile[]> => {

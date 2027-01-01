@@ -90,7 +90,12 @@ describe('the schema dump · the real embedded database', () => {
   };
   const dump = async (): Promise<readonly SchemaDumpFile[]> => {
     const catalog = await introspectCatalog({ client });
-    const calendar = await calendarPartitions({ client, catalog, migrations: [{ up: SCHEMA }] });
+    const calendar = await calendarPartitions({
+      client,
+      catalog,
+      migrations: [{ up: SCHEMA }],
+      started: new Date(),
+    });
     return renderSchemaDump(catalog, { calendar });
   };
   const reset = (): Promise<void> => apply('drop schema public cascade; create schema public;');
