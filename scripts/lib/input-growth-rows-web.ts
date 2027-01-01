@@ -1,6 +1,7 @@
 // Readers of a request before any handler runs: headers, the URL, cookies, the body's decoding and
 // what sign-in reads. Everything here is reachable with no session.
 
+import { postedActionInput } from '../../packages/admin/src/action-input';
 import { decodeAdminCursor } from '../../packages/admin/src/pagination';
 import { parseApiKey } from '../../packages/auth/src/api-keys';
 import { isRegisteredRedirect } from '../../packages/auth/src/authorization-server-request';
@@ -56,6 +57,12 @@ import { bearerToken as mcpBearerToken } from '../../packages/mcp/src/transport-
 import { t } from '../../packages/schema/src/index';
 import type { InputRow } from './input-growth-row';
 import { BODY_LIMIT, HEADER_LIMIT, octets, settle, utf8 } from './input-growth-row';
+
+/** An action whose one input is typed as JSON, under names no schema says. */
+const TYPED_JSON = {
+  name: 'orgs.label',
+  input: t.object({ labels: t.record(t.string) }),
+};
 
 const route = (path: string): Route => ({
   method: 'GET',
@@ -309,6 +316,14 @@ export const WEB_ROWS: readonly InputRow[] = [
     limit: HEADER_LIMIT,
     run: charsetOf,
     starts: ['text/plain;', 'text/plain; charset="'],
+  },
+  {
+    name: 'JSON typed into an admin action, drawn back on its form',
+    reads: ['packages/admin/src/action-input.ts#postedActionInput'],
+    limit: BODY_LIMIT,
+    run: (text) => postedActionInput(TYPED_JSON, { 'input.labels': text }),
+    starts: ['{"', 'api'],
+    pumps: ['a', 'a"', '"', ' ', 'a :', '"a": ', '-', '$'],
   },
   {
     name: 'Pagination cursor',

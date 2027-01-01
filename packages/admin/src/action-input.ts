@@ -51,8 +51,11 @@ function namesSecret(node: SchemaNode, above: ReadonlySet<SchemaNode> = new Set(
 const isSecretInput = (name: string, node: SchemaNode): boolean =>
   holdsSensitive(node) || isRedactedKey(name) || namesSecret(node);
 
-/** What may be a name in front of its value, in JSON as it was typed, which need not be JSON yet. */
-const TYPED_NAME = /([\w$-]+)["']?\s*:/g;
+/**
+ * What may be a name in front of its value, in JSON as it was typed, which need not be JSON yet. Begun
+ * at the start of a word alone: tried from each letter of it, a long one is read once for every letter.
+ */
+const TYPED_NAME = /(?<![\w$-])([\w$-]+)["']?\s*:/g;
 
 /** A name the schema never said, as in `t.record` or an unknown: the typed text is what holds it. */
 const typedSecret = (raw: string): boolean =>
