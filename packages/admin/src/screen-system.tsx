@@ -8,7 +8,12 @@ import { Button, Card, Checkbox, Field, Input, Link, Select } from '@ultimat3/ui
 import type { AdminApp, AdminRoute } from './admin';
 import styles from './admin.module.scss';
 import { type AuditEntry, type AuditQuery, auditCursorOf, auditEntryMatches } from './audit';
-import { AUDIT_OUTCOMES, type AuditRequest, auditHref, auditRequestOf } from './audit-request';
+import {
+  AUDIT_OUTCOMES,
+  type AuditPageRequest,
+  auditPageHref,
+  auditPageRequestOf,
+} from './audit-request';
 import { canOperate } from './crud';
 import { AuditDiff, auditVerdict, operationLabel } from './detail';
 import { rowPath } from './row-path';
@@ -25,7 +30,7 @@ const minuteOf = (instant: string | undefined): string => instant?.slice(0, 16) 
 /** One native GET form at the screen's own path: submitting it IS the navigation. No script. */
 function AuditFilter(props: {
   readonly action: string;
-  readonly asked: AuditRequest;
+  readonly asked: AuditPageRequest;
 }): JSX.Element {
   const { asked } = props;
   const filtered = Object.keys(asked).some((key) => key !== 'before');
@@ -110,7 +115,7 @@ export function auditScreen(app: AdminApp, route: AdminRoute): AdminScreen {
   return guardedScreen(app, route, async (request) => {
     // Refused before anything is read: a parameter this screen does not answer is a 400 naming
     // what it does (`guardedScreen`), never the unfiltered trail.
-    const asked = auditRequestOf(new URL(request.url));
+    const asked = auditPageRequestOf(new URL(request.url));
     // The trail's links and its filter form point at the page AS SERVED — under `/es/admin/audit`
     // that keeps the locale, where the declared `route.path` dropped it on every click.
     const here = new URL(request.url).pathname;
@@ -153,13 +158,13 @@ export function auditScreen(app: AdminApp, route: AdminRoute): AdminScreen {
               return (
                 <li>
                   <code>{entry.at}</code>{' '}
-                  <a href={auditHref(here, { ...filters, actorId: entry.actor.id })}>
+                  <a href={auditPageHref(here, { ...filters, actorId: entry.actor.id })}>
                     {entry.actor.id}
                   </a>{' '}
                   <span>{operationLabel(entry)}</span>{' '}
                   <span class={styles['mono']}>{entry.entity}</span>{' '}
                   {href === null ? null : <a href={href}>{entry.entityId}</a>}{' '}
-                  {auditVerdict(entry, auditHref(here, { requestId: entry.requestId }))}
+                  {auditVerdict(entry, auditPageHref(here, { requestId: entry.requestId }))}
                   <AuditDiff
                     diff={entry.diff}
                     masked={resource === undefined ? new Set() : maskedFieldsOf(resource)}
@@ -170,7 +175,9 @@ export function auditScreen(app: AdminApp, route: AdminRoute): AdminScreen {
           </ol>
         )}
         {last === null ? null : (
-          <Link href={auditHref(here, { ...filters, before: last })}>{t('admin.audit.older')}</Link>
+          <Link href={auditPageHref(here, { ...filters, before: last })}>
+            {t('admin.audit.older')}
+          </Link>
         )}
       </Card>
     );

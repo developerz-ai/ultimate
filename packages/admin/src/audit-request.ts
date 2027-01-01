@@ -66,22 +66,23 @@ type AuditParam = (typeof AUDIT_PARAMS)[number];
 /** What a URL may ask of the trail: `AuditQuery` minus the actor's tenant and the page size. */
 export type AuditRequest = Pick<
   AuditQuery,
-  | 'entity'
-  | 'actorId'
-  | 'outcome'
-  | 'requestId'
-  | 'since'
-  | 'until'
-  | 'changes'
-  | 'unfinished'
-  | 'before'
+  'entity' | 'actorId' | 'outcome' | 'since' | 'until' | 'changes' | 'before'
 >;
+
+/**
+ * The same, and the two that hold a call together: one request, and the starts with no end. What the
+ * screen reads; `AuditRequest` is exported, and a type of its form grows with a major only.
+ */
+export interface AuditPageRequest extends AuditRequest {
+  readonly requestId?: string;
+  readonly unfinished?: boolean;
+}
 
 const isParam = (key: string): key is AuditParam =>
   (AUDIT_PARAMS as readonly string[]).includes(key);
 
 /** The trail a URL asks for. Throws `X_ADMIN_FILTER_INVALID` for anything it cannot read. */
-export function auditRequestOf(url: URL): AuditRequest {
+export function auditPageRequestOf(url: URL): AuditPageRequest {
   const refuse = (asked: string, cause: string): never => {
     throw new AdminFilterInvalidError({
       entity: url.pathname,
@@ -91,7 +92,7 @@ export function auditRequestOf(url: URL): AuditRequest {
       fix: auditUrlFix(url.pathname),
     });
   };
-  const out: { -readonly [K in keyof AuditRequest]: AuditRequest[K] } = {};
+  const out: { -readonly [K in keyof AuditPageRequest]: AuditPageRequest[K] } = {};
   for (const key of new Set(url.searchParams.keys())) {
     const values = url.searchParams.getAll(key).filter((value) => value !== '');
     const last = values[values.length - 1];
@@ -133,7 +134,7 @@ export function auditRequestOf(url: URL): AuditRequest {
 }
 
 /** The URL of one slice of the trail, rooted at the screen's own path. */
-export function auditHref(path: string, request: AuditRequest): string {
+export function auditPageHref(path: string, request: AuditPageRequest): string {
   const query = new URLSearchParams();
   if (request.entity !== undefined) query.set('entity', request.entity);
   if (request.actorId !== undefined) query.set('actor', request.actorId);
@@ -146,4 +147,14 @@ export function auditHref(path: string, request: AuditRequest): string {
   if (request.before !== undefined) query.set('before', historyCursorText(request.before));
   const search = query.toString();
   return search === '' ? path : `${path}?${search}`;
+}
+
+/** `auditPageRequestOf`, as an app reads it. */
+export function auditRequestOf(url: URL): AuditRequest {
+  return auditPageRequestOf(url);
+}
+
+/** `auditPageHref`, for an app's own link to a slice of the trail. */
+export function auditHref(path: string, request: AuditRequest): string {
+  return auditPageHref(path, request);
 }
