@@ -41,19 +41,20 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   check reads it); a nested scope reports the root's.
 - **`withTransaction(fn, { retry })` re-runs `fn` only on `40001`/`40P01`**, default 0; each attempt
   its own pin, `BEGIN` and undo list (`runRoot`); a nested `retry` is `X_INVARIANT`. A re-run waits
-  (`transaction-backoff.ts`: 10 ms → 500 ms, full jitter; `{ sleep, random }` are seams).
+  (`transaction-backoff.ts`; `{ sleep, random }` are seams).
 - **Four codes are `retryable`** (`DB_ERROR_RETRY`); terminal ones stay unclassified
-  (`errors-retry.test.ts`). Core's `retry()` executor is NOT adopted.
+  (`errors-retry.test.ts`).
 - **`BEGIN` re-derives its isolation level from the closed set** (`isolationMode`; else `X_SQL_UNSAFE`).
 - **An aborted transaction is reported** (`X_DB_TRANSACTION_ABORTED`): `COMMIT` is then refused unsent; rejecting with no SQLSTATE is `X_DB_COMMIT_UNKNOWN`. Full rule: `docs/history/db.md`.
 - **A finished scope refuses** (`transaction-guard.ts`): `X_DB_TRANSACTION_CLOSED` once `outcome` left `open`; a coded `abandonment()` at a statement, nested scope, `BEGIN`, `COMMIT`, unless `completeTransaction()` marked the root. **Never in `runOn`.** README.
 - **Sibling nested scopes take turns** (`TxState.children`; savepoints are a stack) under a deadline
   (`sibling-turn.ts`, `siblingWaitMs`, `X_DB_SIBLING_SCOPE_TIMEOUT`). A nested
-  `isolation`/`readOnly`/`deferrable`/foreign `client` is `X_INVARIANT`.
+  `isolation`/`readOnly`/`deferrable`/foreign `client` is `X_INVARIANT`; another tenant than the
+  root's: `X_DB_TENANT_CHANGED` under row security, said once without.
 - **`close()` is BOUNDED by the driver's own `{ timeout }` in SECONDS** (`X_DB_DRAIN_TIMEOUT`). Full rule: `docs/history/db.md`.
 - **`dbClientInstalled()` reads `installed`, a flag only `setDbClient` writes**, never `ambient`, which
-  the lazy default also fills: a unit test that sent one statement through `db()` must not flip
-  entity's `testDriver()` onto a pool nobody asked for.
+  the lazy default also fills: one `db()` statement in a unit test must not flip entity's
+  `testDriver()` onto a pool.
 - **`client.listen` is ONE session beside the pool** (`listen.ts`), never a reserved pin. Full rule: `docs/history/db.md`.
 - **`pool-gauge.ts` derives `db_pool_*` from DEMAND** (`Bun.SQL` publishes no occupancy); `client.ts`
   is the one counter. Full rule: `docs/history/db.md`.

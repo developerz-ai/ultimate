@@ -98,8 +98,9 @@ Statements per list page: 1 for the rows (2 when the sort column is nullable, on
 |---|---|
 | `input: t.object({ … })` | the button is a link to the action's form; a refusal is a 422 with each issue on its field. No schema: a confirm only. An input that is `.sensitive()`, or named like a credential, is a password box and never drawn back (`As of 2027-01`) |
 | `landing: ({ id, output }) => '/orgs?org=' + encodeURIComponent(id ?? '')` | `As of 2027-01`. Where the browser goes when the action is done, and where its form's Cancel leads: an address of this admin, rooted at `basePath` as a page's `path` is. For an entity whose page is one of `pages:` and whose generated detail is refused. `id` is `null` for an app-wide action; `output` is the handler's answer, absent for Cancel. Absent: the row, or the home. A batch answers with its counts. An address outside the admin is reported and the row shown: the action has run |
+| `savesAsItGoes: true` | `As of 2027-01`. What the handler saved stays saved when it throws, and the trail has its start and its end: [what an action saves, and when](#what-an-action-saves-and-when). Absent: the handler and its entry are one transaction |
 | `when: (row) => boolean` | decides the button on the detail and each list row, and is asked again before the handler: `X_ADMIN_ACTION_NOT_APPLICABLE` (409) |
-| `batch: true` | in the list's batch bar: checked rows, or every row the list's URL matches (200 per request, continued from where it stopped). Each row through the button's gate and on the audit log; answered `done` / `refused` / `failed` / `remaining`. Only an "all matching" selection continues: a checked-rows batch past the bound answers `after: null` (screen and MCP) and the caller re-sends the remaining ids — `As of 2026-11-19`; its continuation used to widen to every row the list matched |
+| `batch: true` | in the list's batch bar: checked rows, or every row the list's URL matches (200 per request, continued from where it stopped). Each row through the button's gate and on the audit log; answered `done` / `refused` / `failed` / `remaining`, and why for each row that was not done: a refusal in the handler's own words, to an agent as `rows[].error` (`As of 2027-01`). Only an "all matching" selection continues: a checked-rows batch past the bound answers `after: null` (screen and MCP) and the caller re-sends the remaining ids — `As of 2026-11-19`; its continuation used to widen to every row the list matched |
 | `batch: { threshold, chunk? }` | past `threshold` rows, one `admin.batch` job per chunk, run by a worker as the operator; `queued` in the answer. The batch id is derived from actor, action, rows and input, so retrying a request whose enqueue failed part-way dedupes the chunks already queued. A chunk names the operator's `facts` and holds no value (`As of 33.4`): a rule, a `rows` scope, a handler or a service that reads one is refused (`X_ADMIN_DENIED`), in the request when one is read to admit the batch or as a service is built, else row by row on the worker. Such an action declares `batch: true`. The operator is plain data on the worker, their declared fields and no method: a `rows` scope that calls one of your actor's class fails, so write it over the fields |
 | `matching: ({ where, input, ctx }) => { affected, remaining }` | "all matching" as ONE set-based call over the list's `where` (row scope, scope, filters) — a store's bounded bulk verb — decided and audited once; a destructive one types `<entity>:all matching`. Checked rows still run row by row |
 | `readonly: true` | the action changes nothing (an export, a verification), so its admin-level gate is `admin:read`, not `admin:write`: a read-only staff role and an `admin:read` MCP token may run it. The action's own `permission` is still required beside it |
@@ -119,6 +120,29 @@ Still one MCP tool per action — a batch action's takes `ids`. No script on any
 A create, or an update of the fields it touches, whose resulting row falls outside the actor's `rows(actor)` is refused before the repo is called — audited as a denial, reason `admin.error.row-out-of-scope`, on the screens and over MCP alike. Both are then decided again on the validated values they write, as the subject's `input` (an update: beside its `row`).
 
 An edit form carries the row's version (`_version`); a row someone changed after the form was drawn is a 409 (`admin.error.row-changed`) with the form redrawn over the row as it is now — never overwritten. A control posted back as it was drawn is left out of the write (a `datetime-local` box holds minutes, a form post spells a line break CRLF): `null`, `''`, a multi-line text, an amount with a `scale` and an instant's seconds survive a save of another field, and an edit that changed nothing writes nothing. An optional boolean is a choice of three (unset, yes, no); a required select nobody answered stops the submit — `As of 2026-12`.
+
+### What an action saves, and when
+
+`As of 2027-01`. Without a word from you, a handler and its audit entry are one transaction
+(`AuditLog.atomic`): what it wrote, as the actor it was called for, commits together with the entry,
+and a throw undoes both. That is all it promises. Declare `savesAsItGoes: true` for a handler that
+writes as another tenant, calls a service with transactions of its own, goes through a list of which
+some may refuse, or refuses with something it has to keep, such as the request for a second person's
+approval.
+
+| Entry | When it is written |
+|---|---|
+| `started` | before the handler begins, committed by itself. If it cannot be, the handler does not run |
+| one for each thing changed | by your handler, in the transaction of that change, with `requestId: ctx.requestId`: `audit.append` joins an open transaction, and outside one is committed when it resolves. Without them, a list that was half done is a `failed` in the trail, and nothing says which half |
+| `allowed` or `failed` | after it, by itself. If it cannot be, that is logged (`admin.audit.end_lost`), counted (`admin_audit_ends_lost_total`), and the handler's answer stands |
+
+On the trail each entry links to the others of its request. A `started` with nothing after it says so:
+the call is still running, or it stopped. `/admin/audit?unfinished=1` lists those.
+
+With [row security](Policies-And-Authz#the-databases-own-guard--row-security-as-of-2026-11-06) on, a tenant's transaction has to be the
+outermost one, its actor installed before it: inside another it is refused, `X_DB_TENANT_CHANGED`. The
+[README](https://github.com/developerz-ai/ultimate/blob/main/packages/admin/README.md) has such an
+action whole.
 
 ## Sensitive and hidden columns
 
@@ -171,14 +195,14 @@ Two that fit are both applied, and the stricter answer stands: an object that ma
 |---|---|---|
 | `memoryAuditLog()` | this process's entries, until a restart | tests, `x dev` |
 | `postgresAuditLog()` | `x_admin_audit` — applied at boot with every framework table, from `@ultimat3/admin/schema`; one insert per audited write, inside the write's own transaction (`AuditLog.atomic`) — a CRUD write, an action's handler, a `matching` set and a queued batch's enqueues alike: an entry that cannot be written rolls the work back, and the log holds one `failed` entry | production: `audit: Bun.env['DATABASE_URL'] ? postgresAuditLog() : memoryAuditLog()` |
-| your own `AuditLog` | anything with `append`, `entries(query)` (async), `atomic(run)` and `kind`. `entries` honours every `AuditQuery` field — `entity`, `entityId`, `actorId`, `orgId`, `outcome`, `since` (inclusive), `until` (exclusive), `changes`, `before`; normalise bounds with `auditWindow`, test an entry with `auditEntryMatches`. `/admin/audit` re-checks each returned entry, so a log that ignores a field draws a short page, never a wider one | — |
+| your own `AuditLog` | anything with `append`, `entries(query)` (async), `atomic(run)` and `kind`. `entries` honours every `AuditQuery` field — `entity`, `entityId`, `actorId`, `orgId`, `outcome`, `requestId`, `unfinished`, `since` (inclusive), `until` (exclusive), `changes`, `before`; sets `unfinished` on a `started` entry no `startId` names; normalise bounds with `auditWindow`, test an entry with `auditEntryMatches`. `/admin/audit` re-checks each returned entry, so a log that ignores a field draws a short page, never a wider one | — |
 
 | Rule | Detail |
 |---|---|
 | What is recorded | every write and every refusal. An allowed read (`list`, `detail`, `search`, a page) is stored by `postgresAuditLog({ reads: true })` only |
 | Redaction | a `sensitive`, `hidden` or sealed value is only ever `[redacted]`, in the diff and on screen — [every way out](#sensitive-and-hidden-columns). `hidden` since 2026-12: an older entry may hold one in clear, masked on screen and not in the table |
 | Where it shows | the detail page's history card — `audit.entries({ entity, entityId, changes: true })`, keyset by `?history=`; `/admin/audit` (`audit:read`) for the whole trail, 100 per page, older pages by keyset. Both read only the actor's tenant's entries (`orgId`) when the actor has an org |
-| Searching the trail | `As of 2026-11`. `/admin/audit` is one native GET form: `?entity=` `?actor=` `?outcome=allowed\|denied\|failed` `?since=` `?until=` (ISO-8601 with an offset or `Z`, `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, read as the UTC its label says; `until` exclusive). A store (`AuditQuery`) takes only the first two: a zoneless time is refused `?changes=1` `?before=<at>~<id>`. The older link carries the filters. Any other parameter — `?org=` included, the tenant is the actor's — or an unreadable value is a 400, `X_ADMIN_FILTER_INVALID`, never the unfiltered trail. `auditHref(path, request)` builds a link to a filtered trail. An entry links to its row when the resource is mounted and the actor may open it. No CSV: an `AdminCustomPage` with `exportRows()` composes one |
+| Searching the trail | `As of 2026-11`. `/admin/audit` is one native GET form: `?entity=` `?actor=` `?outcome=started\|allowed\|denied\|failed` `?request=<id>` `?unfinished=1` `?since=` `?until=` (ISO-8601 with an offset or `Z`, `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, read as the UTC its label says; `until` exclusive). A store (`AuditQuery`) takes only the first two: a zoneless time is refused `?changes=1` `?before=<at>~<id>`. The older link carries the filters. Any other parameter — `?org=` included, the tenant is the actor's — or an unreadable value is a 400, `X_ADMIN_FILTER_INVALID`, never the unfiltered trail. `auditHref(path, request)` builds a link to a filtered trail. An entry links to its row when the resource is mounted and the actor may open it. No CSV: an `AdminCustomPage` with `exportRows()` composes one |
 | A copy elsewhere | `memoryAuditLog({ sinks })` / `postgresAuditLog({ sinks })` — each `AuditSink` (`@ultimat3/core/adapter`'s, the one audit port since 31.0.0) gets a copy of every entry; a sink is write-only and never read back |
 
 ### Retention

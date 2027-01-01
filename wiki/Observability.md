@@ -237,6 +237,8 @@ Declared in `runtime-metrics.ts`, so the role table, the Helm chart and the scra
 
 Recorders: `recordRequest({ method, route, status, durationMs })`, `recordConnection(delta)`, `recordQueueDepth(queue, depth)`, `recordJob(queue, outcome)`, `recordLeaseLost(queue)`.
 
+`@ultimat3/admin` declares `admin_audit_ends_lost_total{outcome}` (counter, `{entry}`, `As of 2027-01`): admin writes whose end could not be written to the audit trail. The write, or its refusal, was answered as usual; `admin.audit.end_lost` at `error` names the call. Alert on any.
+
 Beside them, `@ultimat3/jobs` declares its own: `jobs_retried_total{job,code}` (counter, `{attempt}`) — one per attempt that failed and went back to the queue, `code` the thrown `X_*` or `uncoded`. A retry is counted there and **not** sent to the `ErrorReporter`; a dead letter is, once, as `error`. A job opts its retries into the reporter, as `warning`, with `retry: { report: 'every-attempt' }` ([Jobs](Jobs-And-Workflows#concurrency-rate-limits-queues-retry)). A polling loop that fails every tick logs one line when the streak opens and one with the count when it closes: `jobs.{scheduler,worker,outbox}.tick-failed` / `.tick-recovered`, `db.listen.redial_failed` / `db.listen.redialed`, `jobs.wake.{listen,probe}-failed` / `-recovered`, and `cache.broadcast.deferred-failed` / `-recovered` — core's `failureStreak` (`@ultimat3/core`), one line per cause, for a loop of your own.
 
 All five recorders are wired `As of 2026-08`, each in the package that owns the event:

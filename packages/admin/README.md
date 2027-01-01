@@ -256,8 +256,9 @@ export const suspendUser: AdminAction = {
 | `input` | the button links to `<row>?action=<name>`; the form posts `input.<field>`, labelled `admin.input.<name>.<field>`; a refusal is a 422 with each issue on its field |
 | refused by the handler | a 4xx it throws is answered on the action's form, in the admin's frame (`As of 2027-01`): the error's code, cause and `callerFix`, over what was typed. Never an input that is `.sensitive()` or named like a credential: those are password boxes, empty again. The same for a generated create, edit or delete. A program (`accept` without HTML) reads the problem document, and a fault stays the error page |
 | `landing({ id, output })` | where the browser goes when the action is done, and where Cancel leads (`As of 2027-01`): an address rooted at `basePath`, `/orgs?org=<id>` for a page of `pages:`. `output` is the handler's answer, absent for Cancel. Absent: the row, or the home. One outside the admin is reported, not followed |
+| `savesAsItGoes: true` | what the handler saved stays saved when it throws (`As of 2027-01`). [Below](#what-an-action-saves-and-when). Absent: the handler and its audit entry are one transaction |
 | `when(row)` | hides the button where it answers false and is asked again before the handler: `X_ADMIN_ACTION_NOT_APPLICABLE`, a 409. The row carries no sealed column |
-| `batch` | the list's batch bar — checked rows, or every row the list's URL matches — each row through the button's gate and on the audit log, answered with `done` / `refused` / `failed` / `queued` / `remaining`. 200 rows inline per request (`MAX_BATCH_ROWS`), 1,000 queued (`MAX_BATCH_QUEUED_ROWS`); "all matching" continues from where it stopped; checked rows past the bound answer `after: null` — re-check the rest, never widened to all |
+| `batch` | the list's batch bar — checked rows, or every row the list's URL matches — each row through the button's gate and on the audit log, answered with `done` / `refused` / `failed` / `queued` / `remaining`, and for each row that was not done why: a handler's refusal in its own words (`rows[].error`, `As of 2027-01`; its code and title alone for a row a queue ran, whose output is kept), a fault as one, logged as `admin.batch.row_fault`. 200 rows inline per request (`MAX_BATCH_ROWS`), 1,000 queued (`MAX_BATCH_QUEUED_ROWS`); "all matching" continues from where it stopped; checked rows past the bound answer `after: null` — re-check the rest, never widened to all |
 | `matching` | "all matching" as ONE set-based call: handed the list's `where` (row scope, scope, filters), it answers `{ affected, remaining }` — a store's bounded bulk verb. Decided and audited once (`admin.batch.matching`); a destructive one types `<entity>:all matching`. Checked rows still run row by row. Requires `batch` |
 | `batch.threshold` | past it, one `admin.batch` job per `chunk` (default: the threshold), run by a worker as the operator who queued it. The worker must load the module calling `defineAdmin` (`X_ADMIN_MOUNT_MISSING`). Each row is a step of its job: one that stopped because the audit log could not write an entry goes on from that row when it is retried, and runs that one again; so does one that a deploy cuts short. The row it stood at can have been done, and be on the log, with its step not yet recorded: write the action so that a second run of one row does no harm. That is one more write to the queue's store for each row. A chunk names the operator's `facts` and holds no value: a rule, a `rows` scope, a handler or a service that reads one is refused (`X_ADMIN_DENIED`), in the request when one is read to admit the batch or as a service is built. Such an action declares `batch: true` |
 | `readonly` | the action changes nothing (an export, a verification): its admin-level gate is `admin:read`, not `admin:write`, so a read-only staff role and an `admin:read` MCP token may run it. `destructive` (`admin:destroy`) and `matching` (`admin:write`) win over it |
@@ -272,6 +273,70 @@ each of the app's catalogs for exactly that list (`X_CATALOG_MISSING_KEYS`).
 No script, anywhere: row checkboxes join the bar's form by their `form` attribute, and a
 confirmation is a server round trip. An action on a row the actor cannot see — gone, or outside
 its `rows` — is refused whether or not it declares `when`.
+
+#### What an action saves, and when
+
+Without a word from you, a handler and its audit entry are one transaction (`AuditLog.atomic`): what
+it wrote, as the actor it was called for, commits together with the entry, and a throw undoes both.
+That is all it promises. Four handlers need something else, and say so with `savesAsItGoes: true`:
+
+- one that writes as another tenant. With row security on, a transaction knows one tenant, so the
+  tenant's has to be the outermost: inside the admin's it is refused, `X_DB_TENANT_CHANGED`
+- one that calls a service with transactions of its own, each of which has to stand
+- one that goes through a list of which some may refuse
+- one whose refusal leaves something behind, such as the request for a second person's approval
+
+```ts
+import { type AdminAction, postgresAuditLog } from '@ultimat3/admin';
+import { type Actor, useContext, withChildContext } from '@ultimat3/core';
+import { withTransaction } from '@ultimat3/db';
+
+declare const staffOf: (org: string) => Actor;
+declare function suspend(org: string): Promise<void>;
+export const audit = postgresAuditLog(); // the one `defineAdmin({ audit })` is given too
+
+export const suspendOrgs: AdminAction = {
+  name: 'orgs.suspend_many',
+  permission: 'orgs:suspend',
+  savesAsItGoes: true,
+  handle: async ({ input, ctx }) => {
+    const { actor } = useContext();
+    for (const org of String(input['orgs']).split(',')) {
+      // The org's actor first, then its transaction; the change and its entry in that one.
+      await withChildContext({ actor: staffOf(org) }, () =>
+        withTransaction(async () => {
+          await suspend(org);
+          await audit.append({
+            requestId: ctx.requestId, // the call's own: the trail shows its entries together
+            actor: { id: actor.id, kind: actor.kind },
+            operation: 'org.suspend',
+            kind: 'action',
+            entity: 'orgs',
+            entityId: org,
+            permission: 'orgs:suspend',
+            outcome: 'allowed',
+            reason: 'orgs.suspended',
+          });
+        }),
+      );
+    }
+  },
+};
+```
+
+| Entry | When it is written |
+|---|---|
+| `started` | before the handler begins, committed by itself. If it cannot be, the handler does not run |
+| one for each thing changed | by the handler, in the transaction of that change. Without them, a list that was half done is a `failed` in the trail, and nothing says which half |
+| `allowed` or `failed` | after it, by itself, naming its `started` (`startId`). If it cannot be, that is logged (`admin.audit.end_lost`), counted (`admin_audit_ends_lost_total`), and the handler's own answer stands: a done write is no error page, and a refusal keeps its words |
+
+`append` inside an open transaction joins it; outside one it is committed when it resolves. That
+holds wherever you call it from, so an entry of yours is there exactly if its change is. Call the
+admin's action inside a transaction of your own, and its entries are that transaction's.
+
+On a queue, a row of such an action is not run again because its end could not be written. A
+`matching` verb follows the same flag. A queued batch's own enqueues are one unit with their entry,
+whatever the action says: they are the admin's write, and none of yours.
 
 ### The jobs dashboard
 
@@ -302,7 +367,7 @@ admin's own projection. `/_x/jobs` draws the same overview component over the de
 `postgresAuditLog()` writes one row per audited write to `x_admin_audit`, in the same
 transaction as the write (`AuditLog.atomic`) — a CRUD write, an action's handler, a `matching`
 set and a queued batch's enqueues alike, so an entry that cannot be written rolls the work back
-and the log holds one `failed` entry — and reads it back by keyset. An allowed READ is not
+and the log holds one `failed` entry — or, for an action that [saves as it goes](#what-an-action-saves-and-when), in entries that stand alone — and reads it back by keyset. An allowed READ is not
 written unless `reads: true` — a refused one always is. Sealed, `sensitive` and `hidden` values
 reach the table only as `[redacted]` — `@ultimat3/core`'s `REDACTED`, the logger's marker too. `memoryAuditLog()` is a ring that forgets at every restart. The
 table is applied at boot with every other framework table (`@ultimat3/cli`'s `FRAMEWORK_SCHEMA`),
@@ -332,13 +397,16 @@ holds `errors:read` reads every org's errors. Grant it to the operators of the s
 org's own admin role.
 
 `/admin/audit` is the whole trail, 100 entries per page, newest first, behind one native GET form:
-`?entity=`, `?actor=`, `?outcome=`, `?since=`, `?until=` (an instant with an offset or `Z`, a
+`?entity=`, `?actor=`, `?outcome=`, `?request=`, `?since=`, `?until=` (an instant with an offset or `Z`, a
 bare `YYYY-MM-DD` as that day's first UTC instant, or the form's `YYYY-MM-DDTHH:mm`, given its
-`Z` by `utcFormInstantOf` and nowhere else; `until` is exclusive), `?changes=1`, and the
+`Z` by `utcFormInstantOf` and nowhere else; `until` is exclusive), `?changes=1`, `?unfinished=1`, and the
 keyset `?before=`, which the older link writes with the filters kept. `auditRequestOf(url)`
 is the one parser and `auditHref(path, request)` the one builder; a parameter it does not
 read (`?org=` too: the tenant is the actor's) is `X_ADMIN_FILTER_INVALID`, a 400. Both stores
-take `outcome`, `since` and `until` (`AuditQuery`). An app's own log should too: the screen
+take `outcome`, `requestId`, `unfinished`, `since` and `until` (`AuditQuery`). Each entry says why
+(`reason`, in words where the catalog has them) and links to every entry of its request. A `started`
+with no end says so: the call is still running, or it stopped (`AuditEntry.unfinished`, which a log
+of your own sets when it reads; without it the page says `Started` and no more). An app's own log should too: the screen
 re-checks every entry it returns with `auditEntryMatches`, so a log that ignores a field draws
 a short page, never another tenant's or another outcome's entry. A diff on either screen
 masks a `sensitive`, `hidden` or sealed field's value, whatever the stored entry holds.
