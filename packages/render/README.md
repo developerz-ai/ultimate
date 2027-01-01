@@ -187,6 +187,30 @@ a rejection, so one `catch` covers both. The budget's *fields* stay optional:
 `budget.js === undefined` still means "declared no JS budget", which is exactly what fails
 a hydrating `site/` route below.
 
+## Viewport fit and browser color scheme
+
+Set either option in the object returned by `meta`. Both are emitted in the initial HTML `<head>`.
+
+```ts
+import { defineRoute } from '@ultimat3/render';
+
+export const config = defineRoute({
+  render: 'static',
+  offline: 'runtime',
+  meta: () => ({
+    title: 'Gallery',
+    description: 'An edge-to-edge gallery.',
+    viewport: 'cover',
+    colorScheme: 'dark',
+  }),
+});
+```
+
+`viewport: 'cover'` appends `viewport-fit=cover` to `width=device-width, initial-scale=1`.
+Omit it to keep just the width and scale. Set `colorScheme` to `'light'` or `'dark'` for
+browser-painted UI such as form controls and scrollbars. Omit it to keep `light dark`, regardless
+of the viewport setting. It does not set the app's `theme.defaultMode` or its `theme-color`.
+
 ## `cache` on an `ssr` route
 
 `defineRoute({ render: 'ssr', cache: 'no-store' | CacheHint })` replaces `ssrHeaders`' default
