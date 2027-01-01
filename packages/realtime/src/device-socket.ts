@@ -66,8 +66,9 @@ export interface DeviceSocketOptions {
   /** How often a device must send a frame (a `{ type: 'beat' }` is free); silent for two, it is closed. */
   readonly heartbeatMs?: number | undefined;
   /**
-   * How long a socket whose grant ended stays open for the answers to requests it already holds. It
-   * is handed no new request and its own frames are refused meanwhile; the last answer closes it.
+   * How long a socket whose grant ended stays open for the answers to requests it already holds,
+   * from when this node finds it ended (a beat later at most). It is handed no new request and its
+   * own frames are refused meanwhile, queued ones too; the last answer closes it, or this deadline.
    * Default 0: closed at once, and whoever waited cannot know whether the device ran it.
    */
   readonly finishExpiredMs?: number | undefined;
