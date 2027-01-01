@@ -59,6 +59,7 @@ async function node(
     heartbeatMs?: number;
     onOpen?: DeviceOpenHandler;
     onClose?: DeviceCloseHandler;
+    finishExpiredMs?: number;
   } = {},
 ) {
   const clock = testClock();
@@ -83,6 +84,7 @@ async function node(
     heartbeatMs: options.heartbeatMs ?? 10_000,
     onOpen: options.onOpen,
     onClose: options.onClose,
+    finishExpiredMs: options.finishExpiredMs,
   });
   const attachment = await link.attach({
     transport: new InProcessTransport(),
@@ -242,6 +244,79 @@ describe('unit · deviceSocket bounds', () => {
     expect(ws.closed).toBeNull();
     timers.advance(10_000);
     expect(ws.closed).toEqual({ code: 1008, reason: 'grant expired' });
+  });
+
+  describe('finishExpiredMs: a socket whose grant ended, holding a request', () => {
+    const TOLD = '{"type":"beat"}';
+    /** One request handed over while the grant stood, then the sweep that finds the grant ended. */
+    const ended = async (finishExpiredMs?: number, onFrame?: DeviceFrameHandler) => {
+      const made = await node({
+        heartbeatMs: 10_000,
+        ...(finishExpiredMs === undefined ? {} : { finishExpiredMs }),
+        ...(onFrame === undefined ? {} : { onFrame }),
+      });
+      const ws = await made.dial('tok-short');
+      made.timers.advance(10_000);
+      made.link.websocket.message(ws, TOLD);
+      const answer = made.link
+        .request(made.caller, 'dev-2', { cmd: 'write' }, { deadlineMs: 120_000 })
+        .catch((error: unknown) => error);
+      await flush();
+      const [asked] = requestsTo(ws);
+      made.timers.advance(10_000);
+      const respond = () =>
+        made.link.websocket.message(
+          ws,
+          JSON.stringify({ type: 'response', id: asked?.id, frame: { ok: true } }),
+        );
+      return { ...made, ws, answer, respond };
+    };
+    const delivered = (error: unknown) =>
+      isUltimateError(error) ? [error.code, error.meta?.['delivered']] : 'not coded';
+
+    test('is closed at once by default, and its caller cannot know whether it ran', async () => {
+      const { ws, answer } = await ended();
+      expect(ws.closed).toEqual({ code: 1008, reason: 'grant expired' });
+      expect(delivered(await answer)).toEqual(['X_DEVICE_OFFLINE', true]);
+    });
+
+    test('stays for the answer, is handed nothing new, and closes with it', async () => {
+      const frames: unknown[] = [];
+      const { link, ws, caller, answer, respond } = await ended(30_000, ({ frame }) => {
+        frames.push(frame);
+        return undefined;
+      });
+      expect(ws.closed).toBeNull();
+      // Nothing was handed over, so whoever asked may ask again once the device is back.
+      const next = await link.request(caller, 'dev-2', { cmd: 'next' }).catch((e: unknown) => e);
+      expect(delivered(next)).toEqual(['X_DEVICE_OFFLINE', false]);
+      link.websocket.message(ws, JSON.stringify({ type: 'frame', frame: { late: true } }));
+      await flush();
+      expect(frames).toEqual([]);
+      expect(ws.sent.at(-1)).toEqual({ type: 'error', code: 'X_SOCKET_UNAUTHENTICATED' });
+      expect(requestsTo(ws)).toHaveLength(1);
+
+      respond();
+      expect(await answer).toEqual({ ok: true });
+      expect(ws.closed).toEqual({ code: 1008, reason: 'grant expired' });
+    });
+
+    test('is closed at the bound, answer or none', async () => {
+      const { link, ws, timers, answer } = await ended(20_000);
+      link.websocket.message(ws, TOLD);
+      timers.advance(10_000);
+      expect(ws.closed).toBeNull();
+      link.websocket.message(ws, TOLD);
+      timers.advance(10_000);
+      expect(ws.closed).toEqual({ code: 1008, reason: 'grant expired' });
+      expect(delivered(await answer)).toEqual(['X_DEVICE_OFFLINE', true]);
+    });
+
+    test('a bound that is no time a request may take is refused at declaration', async () => {
+      for (const finishExpiredMs of [-1, Number.NaN, 600_001]) {
+        await expect(node({ finishExpiredMs })).rejects.toThrow('finishExpiredMs');
+      }
+    });
   });
 
   test('a second socket for one device replaces the first', async () => {

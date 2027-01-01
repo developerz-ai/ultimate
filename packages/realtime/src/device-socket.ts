@@ -65,6 +65,12 @@ export interface DeviceSocketOptions {
   readonly maxSocketsPerActor?: number | undefined;
   /** How often a device must send a frame (a `{ type: 'beat' }` is free); silent for two, it is closed. */
   readonly heartbeatMs?: number | undefined;
+  /**
+   * How long a socket whose grant ended stays open for the answers to requests it already holds. It
+   * is handed no new request and its own frames are refused meanwhile; the last answer closes it.
+   * Default 0: closed at once, and whoever waited cannot know whether the device ran it.
+   */
+  readonly finishExpiredMs?: number | undefined;
   /** Browser origins admitted, exactly. Empty (the default): an upgrade with an `Origin` is refused. */
   readonly allowedOrigins?: readonly string[] | undefined;
 }
@@ -225,6 +231,17 @@ function screenOrigins(origins: readonly string[] | undefined): readonly string[
   );
 }
 
+function screenFinishExpired(value: number | undefined): number {
+  const ms = finiteOption('deviceSocket', 'finishExpiredMs', value ?? 0);
+  // No longer than a request may wait: past that nobody is there to be answered.
+  if (ms >= 0 && ms <= DEVICE_MAX_DEADLINE_MS) return ms;
+  throw invalid(
+    '',
+    `finishExpiredMs must be between 0 and ${DEVICE_MAX_DEADLINE_MS}, not ${ms}`,
+    `deviceSocket({ finishExpiredMs: ${DEFAULT_DEVICE_REQUEST_DEADLINE_MS}, … })`,
+  );
+}
+
 function screenDeadline(value: number | undefined): number {
   const ms = finiteOption(
     'deviceLink.request',
@@ -245,6 +262,7 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
   const by = declarerFile([import.meta.path]);
   const path = screenPath(options.path, by);
   const heartbeatMs = screenHeartbeat(options.heartbeatMs);
+  const finishExpiredMs = screenFinishExpired(options.finishExpiredMs);
   const allowedOrigins = screenOrigins(options.allowedOrigins);
   // `PrincipalSockets` refuses a count below 1 or a fraction; the NaN screen is this one.
   const principals = new PrincipalSockets(
@@ -379,6 +397,7 @@ export function deviceSocket(options: DeviceSocketOptions): DeviceSocket {
         ? new DeviceHost({
             path,
             heartbeatMs,
+            finishExpiredMs,
             onFrame: options.onFrame,
             bus: ownBus,
             principals,

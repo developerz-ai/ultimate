@@ -57,11 +57,15 @@ interface Held {
   readonly requests: Map<string, { readonly from: string; readonly until: number }>;
   /** Why this node closed it, set by the first close this node makes; `null` until then. */
   reason: string | null;
+  /** The grant ended: the socket stays for the answers it owes, until this instant at the latest. */
+  endsBy: number | null;
 }
 
 export interface DeviceHostOptions {
   readonly path: string;
   readonly heartbeatMs: number;
+  /** `DeviceSocketOptions.finishExpiredMs`, screened. */
+  readonly finishExpiredMs: number;
   readonly onFrame: DeviceFrameHandler;
   readonly bus: DeviceBus;
   readonly principals: PrincipalSockets;
@@ -108,6 +112,7 @@ export class DeviceHost implements DeviceBusHandlers {
       queued: 0,
       requests: new Map(),
       reason: null,
+      endsBy: null,
     });
     this.#byDevice.set(key, socketId);
     this.#send(ws, {
@@ -148,7 +153,12 @@ export class DeviceHost implements DeviceBusHandlers {
         this.#options.bus.reply(asked.from, { kind: 'response', id: frame.id, frame: frame.frame }),
         'device.reply',
       );
-    } else if (frame.type === 'frame') this.#enqueue(held, frame.frame);
+      if (held.endsBy !== null && held.requests.size === 0) this.#expire(held);
+    } else if (frame.type === 'frame') {
+      // An ended grant speaks for nobody: what it still owes is an answer, never a frame of its own.
+      if (held.endsBy === null) this.#enqueue(held, frame.frame);
+      else this.#send(ws, { type: 'error', code: 'X_SOCKET_UNAUTHENTICATED' });
+    }
   }
 
   close(ws: DeviceWs): void {
@@ -176,6 +186,10 @@ export class DeviceHost implements DeviceBusHandlers {
     }
     if (request.socketId !== undefined && request.socketId !== socketId) {
       this.#offline(request.from, request.id, `socket ${request.socketId} no longer holds it`);
+      return;
+    }
+    if (held.endsBy !== null) {
+      this.#offline(request.from, request.id, 'its grant expired and its socket is closing');
       return;
     }
     if (held.requests.size >= DEVICE_REQUESTS_OUTSTANDING_MAX) {
@@ -227,11 +241,12 @@ export class DeviceHost implements DeviceBusHandlers {
         this.#shut(held, CLOSE.idle, 'no beat');
         continue;
       }
+      for (const [id, asked] of held.requests) if (asked.until <= now) held.requests.delete(id);
       if (grant.expiresAt !== undefined && !(grant.expiresAt > wall)) {
-        this.#shut(held, CLOSE.policy, 'grant expired');
+        held.endsBy ??= now + this.#options.finishExpiredMs;
+        if (held.requests.size === 0 || held.endsBy <= now) this.#expire(held);
         continue;
       }
-      for (const [id, asked] of held.requests) if (asked.until <= now) held.requests.delete(id);
       this.#background(
         this.#options.bus.refresh(tenant, grant.deviceId, socketId, this.#registrationTtl()),
         'device.refresh',
@@ -266,6 +281,10 @@ export class DeviceHost implements DeviceBusHandlers {
     }
     // Closed, not removed: each `close` callback releases its slot, its requests and its entry.
     for (const entry of [...this.#held.values()]) this.#shut(entry, CLOSE.goingAway, 'drain');
+  }
+
+  #expire(held: Held): void {
+    this.#shut(held, CLOSE.policy, 'grant expired');
   }
 
   /** Every close this node makes: the first reason is the one `onClose` reads. */
