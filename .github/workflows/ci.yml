@@ -1918,38 +1918,19 @@ jobs:
         working-directory: ${{ runner.temp }}/winapp
         run: |
           $doc = Join-Path $env:RUNNER_TEMP 'check.json'
-          # A red verify is data until its diagnostics have been rendered.
-          $PSNativeCommandUseErrorActionPreference = $false
           bun run verify --json > $doc
           $status = $LASTEXITCODE
           try {
-            $parsed = Get-Content -Raw $doc -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $parsed = Get-Content -Raw $doc | ConvertFrom-Json
             foreach ($step in @($parsed.steps)) {
               $mark = if ($step.skipped) { '-' } elseif ($step.ok) { 'ok' } else { 'FAIL' }
               "$mark $($step.name)  $($step.durationMs)ms"
               foreach ($finding in @($step.findings)) {
                 if ($finding) { "    $($finding.code)`n      cause: $($finding.cause)`n      fix:   $($finding.fix)" }
               }
-              if (-not $step.ok -and -not $step.skipped -and $step.output) {
-                $plain = $step.output -replace '\x1b\[[0-?]*[ -/]*[@-~]', ''
-                $lines = @($plain -split '\r?\n')
-                # Keep the first five failure markers and the preceding assertion or hook context.
-                $markers = 0
-                $context = for ($i = 0; $i -lt $lines.Count -and $markers -lt 5; $i++) {
-                  if ($lines[$i] -match '^\s*\(fail\)|^\s*# Unhandled error|worker crashed:|\b(?:hook|test) timed out\b') {
-                    $markers++
-                    $lines[([Math]::Max(0, $i - 12))..$i]
-                  }
-                }
-                '    failure context and output tail:'
-                foreach ($line in (@($context | Where-Object { $null -ne $_ }) + @($lines | Select-Object -Last 40))) {
-                  $clipped = $line.Substring(0, [Math]::Min($line.Length, 400))
-                  "      $clipped"
-                }
-              }
             }
           } catch {
-            "could not render Windows scaffold verdict (verify exit $status)"
+            Get-Content $doc -Tail 40
           }
           exit $status
       - name: x build --target binary
