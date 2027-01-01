@@ -48,8 +48,11 @@ type PgliteClass = PgliteModule['PGlite'];
 const importPglite = async (): Promise<PgliteClass> =>
   ((await import(PGLITE_PACKAGE)) as unknown as PgliteModule).PGlite;
 
-/** One template per key for the life of the process: the second file in a worker reads no disk. */
-const held = new Map<string, Blob>();
+/**
+ * One template per database for the life of the process: the second file in a worker reads no disk.
+ * Of the day it was last asked on, where it has one: a process that goes on for days holds one of each.
+ */
+const held = new Map<string, { readonly key: string; readonly template: Blob }>();
 
 /** Bumped when how a template is BUILT changes, so a template built the old way is rebuilt. */
 const TEMPLATE_RECIPE = 'framework-schema+migrations+checkpoint:1';
@@ -90,12 +93,15 @@ async function buildTemplate(
   }
 }
 
+const PARTITIONED = /\bpartition\s+by\s+(?:range|list|hash)\b/i;
+
 /**
  * The day, for an app with a partitioned table and for no other: its partitions are made around the
- * day the migrations RUN, so a template kept longer refuses the rows of today. UTC, as they are.
+ * day the migrations RUN, so a template kept longer refuses the rows of today. UTC, as they are. Read
+ * off the migrations' SQL, where one written by hand stands too.
  */
 const partitionDay = (migrations: readonly Migration[]): readonly string[] =>
-  migrations.some((each) => each.snapshot?.tables.some((table) => table.partitioned === true))
+  migrations.some((each) => PARTITIONED.test(each.up))
     ? [new Date().toISOString().slice(0, 10)]
     : [];
 
@@ -105,16 +111,17 @@ export async function migratedTemplate(options: MigratedDatabaseOptions): Promis
   // The migrations are read from the app ROOT whichever folder the caller named.
   const root = appDirOf(options.root) ?? options.root;
   const migrations = await readMigrations(root);
-  const key = templateKey([
+  const parts = [
     (await pgliteVersion()) ?? 'unknown',
     JSON.stringify(FRAMEWORK_SCHEMA),
     JSON.stringify(migrations),
     JSON.stringify(options.extensions ?? []),
     TEMPLATE_RECIPE,
-    ...partitionDay(migrations),
-  ]);
-  const memo = held.get(key);
-  if (memo !== undefined) return memo;
+  ];
+  const database = templateKey(parts);
+  const key = templateKey([...parts, ...partitionDay(migrations)]);
+  const memo = held.get(database);
+  if (memo?.key === key) return memo.template;
   const path = templatePath(root, key);
   const template =
     (await readTemplate(path)) ??
@@ -123,7 +130,7 @@ export async function migratedTemplate(options: MigratedDatabaseOptions): Promis
       await writeTemplate(path, built);
       return built;
     })());
-  held.set(key, template);
+  held.set(database, { key, template });
   return template;
 }
 

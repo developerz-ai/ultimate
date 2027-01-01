@@ -4,8 +4,8 @@
 // newest previous one (#738) — where an app's hand-rolled copy of this kept every one it ever made.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-// why: Bun has no mkdtemp, no directory listing and no recursive remove.
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+// why: Bun has no mkdtemp, no directory listing or probe and no recursive remove.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
@@ -105,34 +105,47 @@ describe('migratedDatabase', () => {
     PGLITE_BOOT_MS,
   );
 
+  /** A partitioned table in SQL alone: no snapshot says so, and its partition goes by the day. */
+  const BY_HAND = `
+    create table visits (at date not null) partition by range (at);
+    do $$ declare month date := date_trunc('month', now() at time zone 'UTC'); begin
+      execute format('create table %I partition of visits for values from (%L) to (%L)',
+        'visits_p' || to_char(month, 'YYYYMMDD'), month, month + interval '1 month');
+    end $$;`;
+
   // Cached without its day, the template made on 31 December was laid down in May by `x db reset`
   // and by every test file: a migrated database that refuses every row of the day.
-  test(
-    "a partitioned table has the partitions of the day it is opened on, never of the template's",
-    async () => {
-      await writeVisits(root, root);
+  test.each([
+    ['declared on its entity', () => writeVisits(root, root)],
+    ['made in SQL by hand', async () => migration('20261101000000_visits', BY_HAND)],
+  ])(
+    "a partitioned table %s has the partitions of the day it is opened on, never the template's",
+    async (_how, write) => {
+      await write();
       const on = (day: string) =>
         withFrozenClock(day, async () => {
           const client = await migratedDatabase({ root });
           try {
-            return await visitsPartitions(client);
+            return (await visitsPartitions(client))[0];
           } finally {
             await client.close();
           }
         });
-      const december = ['visits_p20261201', 'visits_p20270101'];
-      expect(await on('2026-12-31T23:59:59.000Z')).toEqual(december);
-      expect(await on('2027-05-09T12:00:00.000Z')).toEqual([
-        'visits_p20270501',
-        'visits_p20270601',
-      ]);
-      expect(templates()).toHaveLength(2);
-      // The same day is the same template.
-      expect(await on('2027-05-09T18:00:00.000Z')).toEqual([
-        'visits_p20270501',
-        'visits_p20270601',
-      ]);
-      expect(templates()).toHaveLength(2);
+      expect(await on('2026-12-31T23:59:59.000Z')).toBe('visits_p20261201');
+      expect(await on('2027-05-09T12:00:00.000Z')).toBe('visits_p20270501');
+      const both = [...templates()].sort();
+      expect(both).toHaveLength(2);
+      // The same day is the same template, whatever the hour.
+      expect(await on('2027-05-09T18:00:00.000Z')).toBe('visits_p20270501');
+      expect([...templates()].sort()).toEqual(both);
+
+      // The process holds the template of the last day alone: with the files gone, that one is still
+      // there, and the one of December is built again.
+      rmSync(join(root, '.x', TEST_DB_DIR), { recursive: true });
+      expect(await on('2027-05-09T20:00:00.000Z')).toBe('visits_p20270501');
+      expect(existsSync(join(root, '.x', TEST_DB_DIR))).toBe(false);
+      expect(await on('2026-12-31T10:00:00.000Z')).toBe('visits_p20261201');
+      expect(templates()).toHaveLength(1);
     },
     PGLITE_BOOT_MS,
   );
