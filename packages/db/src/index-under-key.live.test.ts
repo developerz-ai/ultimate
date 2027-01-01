@@ -2,7 +2,7 @@
 // rows that both rules refuse are sent the whole time: one that got in, at any moment, would be the
 // gap that dropping the key, or the index, on its own would open.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { probeDatabaseName } from '@ultimat3/core';
 import { type PostgresClient, postgresClient } from './client';
 import { checkDrift } from './drift';
@@ -41,6 +41,11 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
     client = postgresClient({ url: scoped.toString() });
   });
 
+  // Every table any test here makes: one left behind stands in the way of the next, in any order.
+  beforeEach(async () => {
+    await client.execute(raw('drop table if exists tags, old_tags, posts, x_migrations'));
+  });
+
   afterAll(async () => {
     await client.close();
     await admin.execute(raw(`drop database "${SCRATCH}" with (force)`));
@@ -52,7 +57,6 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
     ['its own name', { ...OLD, include: ['z'] }],
   ] as const) {
     test(`under ${name}: no orphan and no duplicate gets in, forwards or back`, async () => {
-      await client.execute(raw('drop table if exists tags, posts, x_migrations'));
       const shipped: Migration[] = [];
       const ship = async (generated: GeneratedMigration): Promise<number> => {
         const steps = [
@@ -129,7 +133,6 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
       'a',
     ],
   ])('a key %s moves, and back', async (_name, byHand, key) => {
-    await client.execute(raw('drop table if exists tags, posts, x_migrations'));
     const standing = async () =>
       (
         await client.query<{ readonly name: string; readonly index: string; readonly ok: boolean }>(
@@ -182,7 +185,6 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
       ['in one go', 0],
       ['when the step stopped before its last statement and ran again', 1],
     ])('%s, and back', async (_how, unsent) => {
-      await client.execute(raw('drop table if exists tags, old_tags, posts, x_migrations'));
       const entities = [at(OLD), tags];
       const init = generateMigration({ entities, name: 'init', now: AT });
       await migrate({ migrations: [init], client, appVersion: 'test' });
