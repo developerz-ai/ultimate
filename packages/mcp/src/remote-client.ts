@@ -193,8 +193,8 @@ export function mcpClient(options: McpClientOptions): McpClient {
       // An abort is the caller's decision, never the server's fault: it passes through.
       if (error.code === 'X_ABORTED') throw error;
       if (budget !== undefined && error.code === 'X_OUTBOUND_TOO_LARGE') {
-        // One page past both caps is the list's refusal where the app set one for the list, and that
-        // of one answer where it did not.
+        // The tighter cap refuses. Where the two are one number it is the list's refusal if the app
+        // set one for the list, and that of one answer if it did not.
         const both = budget.left === pageMaxBytes && options.listMaxBytes !== undefined;
         if (both || budget.left < pageMaxBytes) {
           throw new McpRemoteListTooLargeError({

@@ -246,17 +246,26 @@ describe('mcpHttpRoute.handle: a split call is metered by its door', () => {
       clock: frozenClock(1_700_000_000_000),
       rateLimits: { read: 5, write: 2 },
     });
-  const through = (door: string, action: string, resource = 'github') =>
+  const through = (
+    door: string,
+    action: string,
+    resource = 'github',
+    approval: Readonly<Record<string, boolean>> = {},
+  ) =>
     request(
       {
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: door, arguments: { resource, action } },
+        params: { name: door, arguments: { resource, action, ...approval } },
       },
       { authorization: 'Bearer t' },
     );
-  /** The status of each call, and `ok` where a tool's result is in it: a refusal is a 200 as well. */
+  const APPROVED = { live: true, confirmed_by_user: true };
+  /**
+   * The status of each call, and the tool's own answer where one ran: a refusal is a 200 as well, and
+   * so is the preview of a delete, which runs nothing.
+   */
   const answers = async (calls: readonly Request[]): Promise<readonly string[]> => {
     const route = routeOf();
     const out: string[] = [];
@@ -264,7 +273,7 @@ describe('mcpHttpRoute.handle: a split call is metered by its door', () => {
       const response = await route.handle(call);
       const body = response.status === 200 ? await response.json() : undefined;
       const ok = body?.result !== undefined && body.result.isError !== true;
-      out.push(`${response.status}${ok ? ' ok' : ''}`);
+      out.push(ok ? `200 ${body.result.content[0].text}` : String(response.status));
     }
     return out;
   };
@@ -276,7 +285,7 @@ describe('mcpHttpRoute.handle: a split call is metered by its door', () => {
         ...reads,
         through('read_resource', 'whoami', 'hub'),
         through('write_resource', 'github.create'),
-        through('delete_resource', 'github.delete'),
+        through('delete_resource', 'github.delete', 'github', APPROVED),
         through('write_resource', 'github.create'),
       ]),
     ).toEqual([...reads.map(() => '200 ok'), '429', '200 ok', '200 ok', '429']);

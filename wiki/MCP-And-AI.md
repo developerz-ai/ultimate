@@ -249,7 +249,7 @@ nothing this caller can see, after the tenant step, with `McpSplitMiss` `{ calle
 action, params }`: returning keeps the hidden not-found byte for byte, a throw is the answer,
 rendered and audited as a thrown refusal (its `callerFix` under `errorAudience: 'caller'`). It decides only from what the caller may already see plus
 public data, or the answer becomes an oracle across tenants. `split.commitParams` (`As of 2027-01`) answers the params a commit still
-needs (`{ _reason: '<why>' }`), so the preview's `commit_with` and the refusal's `retry_with` hold the whole call. `retry_with` has no `params` where the caller's and these together are over 2,048 bytes or hold a credential's name: the caller then sends its own params with what the `fix` text adds, a hint cut at 200 characters. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
+needs (`{ _reason: '<why>' }`), so the preview's `commit_with` and the refusal's `retry_with` hold the whole call. `retry_with` has no `params` where the caller's and these together are over 2,048 bytes or hold a credential's name: the caller then sends its own params with what the `fix` text adds, a hint cut at 200 characters and, past 2,048 together, the rest counted with where to read them. The caller is told your words as they are: put nothing in them that it may not read. The audit line carries `door`. `X_MCP_SPLIT_INVALID` at boot. Full contract:
 [`packages/mcp/README.md`](https://github.com/developerz-ai/ultimate/blob/main/packages/mcp/README.md).
 
 **What the model reads is compact.** A tool's text block is one-line JSON (the 2-space form until
