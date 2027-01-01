@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { renderFixShellArg } from '../packages/core/src/error-render';
 import { flagBool, flagList, flagString, parseScriptArgs } from './lib/args';
 import { breakingBySection } from './lib/changelog-pairing';
@@ -29,6 +29,7 @@ import { fixtureFindings, fixtureLines } from './upgrade-fixtures-findings';
 import { nextRelease } from './upgrade-fixtures-packument';
 import { packHead } from './upgrade-fixtures-registry';
 import { runFixture, scaffoldHead } from './upgrade-fixtures-run';
+import { removeFixture } from './upgrade-fixtures-services';
 
 const SCRIPT = 'upgrade-fixtures';
 
@@ -150,7 +151,10 @@ if (import.meta.main) {
         headScaffold,
       });
       runs.push(one);
-      if (!keep) rmSync(dirname(one.dir), { recursive: true, force: true });
+      if (!keep) {
+        const left = await removeFixture(one.dir, env);
+        if (left !== undefined) console.error(left);
+      }
     }
   } finally {
     rmSync(packDir, { recursive: true, force: true });
