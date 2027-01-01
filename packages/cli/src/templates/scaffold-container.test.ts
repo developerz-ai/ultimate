@@ -93,6 +93,15 @@ function serviceBlocks(compose: string): ReadonlyMap<string, string> {
 }
 
 describe('unit · the scaffolded container files', () => {
+  // A platform that keeps an image's ENTRYPOINT hands it the release command as arguments. The
+  // server reads none, so `env ROLE=migrate bun apps/web/server.ts` served ROLE=web and never exited.
+  test('the server is the image’s CMD, so a release command replaces it on every platform', () => {
+    const instructions = fileAt('docker/Dockerfile')
+      .split('\n')
+      .filter((line) => /^(?:CMD|ENTRYPOINT)\b/.test(line));
+    expect(instructions).toEqual(['CMD ["bun", "apps/web/server.ts"]']);
+  });
+
   test('the ignore matcher treats regex metacharacters as literal path data', () => {
     expect(ignored('[config].json', '[config].json')).toBe(true);
     expect(ignored('[config].json', 'config.json')).toBe(false);

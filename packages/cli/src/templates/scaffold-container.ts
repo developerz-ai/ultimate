@@ -102,7 +102,12 @@ RUN mkdir -p /app/.x && chown -R ${RUNTIME_UID}:${RUNTIME_UID} /app/.x
 USER ${RUNTIME_UID}:${RUNTIME_UID}
 # apps/web/server.ts reads ROLE and PORT and nothing else. \`migrate\` applies the migrations and
 # exits; every other role serves until SIGTERM.
-ENTRYPOINT ["bun", "apps/web/server.ts"]
+#
+# CMD, never ENTRYPOINT: a platform's release or one-off command has to REPLACE this line. Some
+# platforms replace an image's entrypoint with that command and some hand it over as arguments —
+# which this entry reads none of, so "migrate" served ROLE=web forever and applied nothing. The base
+# image's own entrypoint runs whatever it is given with \`exec\`, so bun is still PID 1.
+CMD ["bun", "apps/web/server.ts"]
 `;
 
 /**
@@ -238,30 +243,29 @@ pending migration in \`packages/db/migrations\` under a Postgres advisory lock, 
 \`x_migrations\` ledger with its checksum, and exits 0. Concurrent migrators serialise; a checksum
 that no longer matches an applied migration stops the release instead of corrupting it.
 
+The command is \`env ROLE=migrate bun apps/web/server.ts\` — \`env\`, because a platform that runs it
+without a shell reads a bare \`ROLE=migrate\` as the name of a program.
+
 | Platform | Where the command goes |
 |---|---|
-| Heroku | \`release: bun apps/web/server.ts\` in \`Procfile\`, with \`ROLE=migrate\` on the release dyno |
-| Render | \`preDeployCommand: ROLE=migrate bun apps/web/server.ts\` |
-| Fly.io | \`[deploy] release_command = "bun apps/web/server.ts"\` with \`ROLE=migrate\` |
-| Railway | a pre-deploy command running the same |
+| Heroku | \`release.command\` in \`heroku.yml\` |
+| Render | \`preDeployCommand\` in \`render.yaml\` — the whole file: \`bunx x docs "deploy to render"\` |
+| Fly.io | \`[deploy] release_command\` in \`fly.toml\` |
+| Railway | the service's pre-deploy command |
 | Kubernetes | the chart's one \`migrate\` Job on the same image (\`docker/helm\`), ordered before every role — never a per-pod \`initContainer\` |
 | Compose | the \`migrate\` service; every other role waits on \`service_completed_successfully\` |
 
 There is no \`x db migrate\` in that list on purpose: it is the developer's command and it needs the
 toolchain, while the release phase runs the shipped image and nothing else.
 
-### One-off commands need a new entrypoint, not arguments
+### One-off commands
 
-\`ENTRYPOINT\` is \`bun apps/web/server.ts\`, and that entry reads \`ROLE\` and \`PORT\` and **nothing
-else** — argv never reaches a parser. So arguments appended to it are discarded in silence:
+The server is the image's \`CMD\`, so a command given to the container runs in its place, in the same
+image and the same environment:
 
 \`\`\`sh
-docker run ${app.kebab}:dev db backfill --all --write     # serves ROLE=web, forever
-docker run --entrypoint bun ${app.kebab}:dev node_modules/@ultimat3/cli/src/bin.ts db backfill --all --write --json
+docker run --rm -e DATABASE_URL=postgres://... ${app.kebab}:dev bunx x db backfill --all --write --json
 \`\`\`
-
-The \`backfill\` service in \`docker-compose.prod.yml\` is the second form. A Kubernetes \`Job\` running
-a one-off command sets \`command:\` (the entrypoint) as well as \`args:\`, for the same reason.
 
 ## Environment
 

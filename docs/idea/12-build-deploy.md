@@ -12,7 +12,7 @@ x build --target static     # site/ output only: HTML, assets, sitemap, feeds
 
 | Target | Output | Use | State `As of 2026-08` |
 |---|---|---|---|
-| `docker` | one OCI image, `ROLE` selects behavior | the normal path ([`11-topology.md`](./11-topology.md)) | works — entry `docker/Dockerfile`, `ENTRYPOINT ["bun", "apps/web/server.ts"]` |
+| `docker` | one OCI image, `ROLE` selects behavior | the normal path ([`11-topology.md`](./11-topology.md)) | works — entry `docker/Dockerfile`, `CMD ["bun", "apps/web/server.ts"]` |
 | `binary` | `dist/myapp` — `bun build --compile`, all roles inside | VMs, systemd, air-gapped, a CLI-shaped product | compiles and **boots**; not yet served from a bare VM |
 | `static` | `dist/static/` — one self-contained HTML file per `render: 'static'` route | CDN / object storage, deployed independently | works — entry `apps/web/prerender.ts`. Writes the island chunks, the surface stylesheets and the hashed site assets beside the HTML (`prerender.ts`) `As of 2026-11` |
 
