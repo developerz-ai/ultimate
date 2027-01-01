@@ -18,7 +18,8 @@ function children(node: SchemaNode): readonly SchemaNode[] {
   ];
 }
 
-function holdsSensitive(node: SchemaNode): boolean {
+/** Whether a node, or anything under it, is `.sensitive()`. */
+export function holdsSensitive(node: SchemaNode): boolean {
   const known = flagged.get(node);
   if (known !== undefined) return known;
   // Seeded false before the walk, so a node graph that reaches itself terminates.
