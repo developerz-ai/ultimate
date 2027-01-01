@@ -4,6 +4,7 @@
 
 /// <reference path="../../types/babel-modules.d.ts" />
 
+import { BABEL_ALONE } from '../babel-alone';
 import type { CodemodApp } from './codemod';
 
 /** A syntax node: its kind and its source span. Every other field is read through `field`. */
@@ -70,8 +71,7 @@ export async function parseSource(source: string, path: string): Promise<AstNode
   try {
     const ast = await parseAsync(source, {
       filename: path,
-      babelrc: false,
-      configFile: false,
+      ...BABEL_ALONE,
       parserOpts: { plugins },
     });
     return isNode(ast) ? ast : undefined;
