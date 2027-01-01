@@ -26,7 +26,7 @@ const TYPICAL_WORDS = 400;
 /** The longest doc a search answers whole, in characters: about 4,000 tokens nobody asked to read. */
 export const MAX_INLINE_CHARS = 16_000;
 /** What a search shows of a longer one: parts of it, this many characters at most and this many. */
-const MAX_PARTS_CHARS = 6_000;
+export const MAX_PARTS_CHARS = 6_000;
 const MAX_PARTS = 5;
 /** Different words under one heading of a reference. */
 const TYPICAL_PART_WORDS = 60;
@@ -165,8 +165,10 @@ export interface RecipePart {
   readonly own: string;
 }
 
-/** Longer than any heading: a longer anchor names none, and is not worked on. */
+/** The longest anchor a part has, its number aside: the start of a longer heading's names it. */
 const MAX_ANCHOR_LENGTH = 200;
+/** What a caller sends past this is no link of ours, percent signs and all, and is not worked on. */
+const MAX_ASKED_LENGTH = 4_000;
 
 const anchorOf = (heading: string): string =>
   heading
@@ -189,44 +191,90 @@ function headingOf(line: string): { readonly level: number; readonly words: stri
   return closed === '' ? undefined : { level, words: closed };
 }
 
-const FENCE = /^ {0,3}(```|~~~)/;
+/** A run of three or more, and what the line says after it. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 
-export function partsOf(markdown: string): readonly RecipePart[] {
-  const lines = markdown.split('\n');
-  const found: { at: number; level: number; heading: string; anchor: string }[] = [];
-  const seen = new Map<string, number>();
+/** The fence still open after `line`: a closing one is of its kind, as long, and says nothing more. */
+function fenceAfter(line: string, open: string | undefined): string | undefined {
+  const [, mark = '', said = ''] = FENCE.exec(line) ?? [];
+  if (mark === '') return open;
+  // A line of code such as ```` ```a``` ```` opens nothing.
+  if (open === undefined) return mark[0] === '`' && said.includes('`') ? undefined : mark;
+  const closes = mark[0] === open[0] && mark.length >= open.length && said.trim() === '';
+  return closes ? undefined : open;
+}
+
+interface Heading {
+  readonly at: number;
+  readonly level: number;
+  readonly heading: string;
+  readonly anchor: string;
+}
+
+function headingsOf(lines: readonly string[]): readonly Heading[] {
+  const found: Heading[] = [];
+  /** Every anchor given, and the last number tried after it. */
+  const given = new Map<string, number>();
+  const anchorFor = (words: string): string => {
+    const base = anchorOf(words).slice(0, MAX_ANCHOR_LENGTH);
+    let anchor = base;
+    while (given.has(anchor)) {
+      const times = (given.get(base) ?? 0) + 1;
+      given.set(base, times);
+      anchor = `${base}-${String(times)}`;
+    }
+    given.set(anchor, 0);
+    return anchor;
+  };
   let fence: string | undefined;
   lines.forEach((line, at) => {
-    const mark = FENCE.exec(line)?.[1];
-    if (mark !== undefined && (fence === undefined || fence === mark)) {
-      fence = fence === undefined ? mark : undefined;
-      return;
-    }
-    const heading = fence === undefined ? headingOf(line) : undefined;
+    const before = fence;
+    fence = fenceAfter(line, fence);
+    const heading = before === undefined && fence === undefined ? headingOf(line) : undefined;
     if (heading === undefined) return;
-    const anchor = anchorOf(heading.words);
-    const times = seen.get(anchor) ?? 0;
-    seen.set(anchor, times + 1);
     found.push({
       at,
       level: heading.level,
       heading: heading.words,
-      anchor: times === 0 ? anchor : `${anchor}-${String(times)}`,
+      anchor: anchorFor(heading.words),
     });
   });
-  const until = (from: number, to: number | undefined): string =>
-    `${lines.slice(from, to).join('\n').trimEnd()}\n`;
-  return found.map(({ at, level, heading, anchor }, index) => ({
-    anchor,
-    heading,
-    text: until(at, found.slice(index + 1).find((next) => next.level <= level)?.at),
-    own: until(at, found[index + 1]?.at),
-  }));
+  return found;
 }
 
-/** An anchor as a caller sends it, in the spelling `RecipePart.anchor` has. */
+export function partsOf(markdown: string): readonly RecipePart[] {
+  const lines = markdown.split('\n');
+  const headings = headingsOf(lines);
+  const until = (from: number, to: number): string =>
+    `${lines.slice(from, to).join('\n').trimEnd()}\n`;
+  /** By level, the line of the nearest heading below the one looked at: found from the last one up. */
+  const below = new Map<number, number>();
+  const parts: RecipePart[] = [];
+  let next = lines.length;
+  for (const { at, level, heading, anchor } of [...headings].reverse()) {
+    let end = lines.length;
+    for (const [other, line] of below) if (other <= level) end = Math.min(end, line);
+    const ownEnd = next;
+    // Cut out when it is read: a link reads one part, and a search the lines of its own alone.
+    parts.push({
+      anchor,
+      heading,
+      get text() {
+        return until(at, end);
+      },
+      get own() {
+        return until(at, ownEnd);
+      },
+    });
+    below.set(level, at);
+    next = at;
+  }
+  return parts.reverse();
+}
+
+/** An anchor as a caller sends it, in the spelling `RecipePart.anchor` has; empty names no part. */
 function asked(anchor: string): string {
-  if (anchor.length > MAX_ANCHOR_LENGTH) return '';
+  if (anchor.length > MAX_ASKED_LENGTH) return '';
   try {
     return anchorOf(decodeURIComponent(anchor));
   } catch {
@@ -237,7 +285,11 @@ function asked(anchor: string): string {
 
 export const partAt = (parts: readonly RecipePart[], anchor: string): RecipePart | undefined => {
   const wanted = asked(anchor);
-  return parts.find((part) => part.anchor === wanted);
+  if (wanted === '') return undefined;
+  const start = wanted.slice(0, MAX_ANCHOR_LENGTH);
+  return (
+    parts.find((part) => part.anchor === wanted) ?? parts.find((part) => part.anchor === start)
+  );
 };
 
 /** The part a mistyped anchor most likely meant, or nothing. */
@@ -246,7 +298,7 @@ export const nearestPart = (
   anchor: string,
 ): RecipePart | undefined => {
   const close = nearestName(
-    asked(anchor),
+    asked(anchor).slice(0, MAX_ANCHOR_LENGTH),
     parts.map((part) => part.anchor),
   );
   return parts.find((part) => part.anchor === close);

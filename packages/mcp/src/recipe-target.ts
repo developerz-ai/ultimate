@@ -98,7 +98,16 @@ export class RecipeTarget {
       if (tool === DESCRIBE_RESOURCE) {
         const named = literalNames(example?.['resources']);
         if (named.length === 0 || this.#dynamic) return true;
-        return meta.describe(named, caller, this.#actionsNamed(example)).ok;
+        const actions = this.#actionsNamed(example);
+        return (
+          meta.describe(named, caller, actions).ok &&
+          actions.every((action) =>
+            named.some((name) => {
+              const described = meta.addressed(name, action);
+              return described !== undefined && reachable(described, caller);
+            }),
+          )
+        );
       }
       const target = addressed(meta, example);
       if (target === undefined) return true;

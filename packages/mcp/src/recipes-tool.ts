@@ -10,6 +10,7 @@
 import { FRAMEWORK_CODE, renderCauseValue, UltimateError } from '@ultimat3/core';
 import {
   MAX_INLINE_CHARS,
+  MAX_PARTS_CHARS,
   MAX_QUERY_LENGTH,
   matchingParts,
   nearestPart,
@@ -220,13 +221,23 @@ function readPart(
 }
 
 /** The heading an error code has in one of the app's docs: an agent searches for what it was told. */
-function codeAnswer(visible: readonly SourcedRecipe[], q: string): string | undefined {
+function codeAnswer(
+  visible: readonly SourcedRecipe[],
+  q: string,
+  call: DocsCall,
+): string | undefined {
   const code = q.trim();
   if (!FRAMEWORK_CODE.test(code.toUpperCase())) return undefined;
   for (const { recipe, source } of visible) {
     if (source === 'caller') continue;
     const part = partAt(partsOf(renderRecipe(recipe)), code);
-    if (part !== undefined) return `${part.text}\n---\nFrom ${uriOf(recipe)}\n`;
+    if (part === undefined) continue;
+    const from = `From ${uriOf(recipe)}\n`;
+    if (part.text.length <= MAX_INLINE_CHARS) return `${part.text}\n---\n${from}`;
+    const line = part.text.lastIndexOf('\n', MAX_PARTS_CHARS);
+    const begun = part.text.slice(0, line > 0 ? line : MAX_PARTS_CHARS);
+    const all = call(`${recipeKey(recipe)}#${part.anchor}`);
+    return `${begun}\n---\nThe first ${String(begun.length)} of ${String(part.text.length)} characters. The whole heading: ${all}\n${from}`;
   }
   return undefined;
 }
@@ -255,7 +266,7 @@ function excerpt({ recipe, source }: SourcedRecipe, q: string, call: DocsCall): 
 
 /** The best match inlined, with the runners-up named; a miss names the nearest instead. */
 function answerQuery(visible: readonly SourcedRecipe[], q: string, call: DocsCall): string {
-  const ofCode = codeAnswer(visible, q);
+  const ofCode = codeAnswer(visible, q, call);
   if (ofCode !== undefined) return ofCode;
   const sources = new Map(visible.map((entry) => [uriOf(entry.recipe), entry]));
   const { matches, nearest } = rankRecipes(

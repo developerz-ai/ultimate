@@ -21,7 +21,7 @@ import { sesDeliveryEvents } from '../../packages/mail/src/delivery-event-ses';
 import { isPinnedCertificateUrl, snsTopicRegion } from '../../packages/mail/src/sns-signature';
 import { decodeHeader } from '../../packages/mcp/src/protocol-era';
 import { assertReadOnlyQuery } from '../../packages/mcp/src/readonly-sql';
-import { rankRecipes } from '../../packages/mcp/src/recipe-search';
+import { partAt, partsOf, rankRecipes } from '../../packages/mcp/src/recipe-search';
 import { MAX_LISTEN_EVENT_CHARS } from '../../packages/mcp/src/remote-listen';
 import {
   parseJson,
@@ -179,6 +179,20 @@ export const WIRE_ROWS: readonly InputRow[] = [
     limit: 1000,
     run: (text) => rankRecipes(RECIPES, text),
     pumps: ['ab ', 'page '],
+  },
+  {
+    name: 'The headings of a doc, and the one a link asks for',
+    reads: [
+      'packages/mcp/src/recipe-search.ts#partsOf',
+      'packages/mcp/src/recipe-search.ts#partAt',
+    ],
+    limit: DEFAULT_MCP_BODY_LIMIT_BYTES,
+    run: (text) => {
+      const parts = partsOf(text);
+      partAt(parts, text);
+      partAt(parts, 'a');
+    },
+    pumps: ['# a\n', '## a\n### b\n', '# a-1\n', '```\n', '`', '#', '%41'],
   },
   {
     name: 'A mail provider webhook body',

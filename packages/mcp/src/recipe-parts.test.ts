@@ -130,6 +130,21 @@ describe('docs({ q }) with a code', () => {
     }
   });
 
+  test('a section too long for an answer is begun, and the call that reads it whole is given', async () => {
+    const line = 'Another call holds the resource, and this line says so again.';
+    const body = `## X_RESOURCE_BUSY\n\n${`${line}\n`.repeat(400)}\n## X_RESOURCE_GONE\n\nRemoved.\n`;
+    const huge = recipeFromMarkdown('errors', body, 'ref');
+    const answer = await ask([huge], { q: 'X_RESOURCE_BUSY' });
+    expect(answer).toStartWith(`## X_RESOURCE_BUSY\n\n${line}\n`);
+    expect(answer.length).toBeLessThan(7000);
+    // Whole lines, and nothing of the next section.
+    expect(answer.split('\n---\n')[0]?.endsWith(line)).toBe(true);
+    expect(answer).not.toContain('X_RESOURCE_GONE');
+    expect(answer).toContain("docs({ name: 'ref/errors#x_resource_busy' })");
+    const whole = await ask([huge], { name: 'ref/errors#x_resource_busy' });
+    expect(whole.length).toBeGreaterThan(MAX_INLINE_CHARS);
+  });
+
   test('a code no doc has a heading for is searched as words are', async () => {
     expect(await ask([create], { q: 'X_INVOICE_NEVER' })).toStartWith('# Issue an invoice');
   });
@@ -242,5 +257,50 @@ describe('partsOf', () => {
     expect(parts[0]?.text).toBe('# One `code`!\n```sh\n# not a heading\n```\n## Use\na\n');
     expect(parts[0]?.own).toBe('# One `code`!\n```sh\n# not a heading\n```\n');
     expect(parts[3]?.text).toBe('## Use ##\nb\n#hashtag\n');
+  });
+
+  const anchors = (markdown: string) => partsOf(markdown).map((part) => part.anchor);
+
+  test('a fence ends with one as long as it began, of its own kind, and nothing after it', () => {
+    expect(anchors('````md\n```\n# in\n```\n````\n# out')).toEqual(['out']);
+    expect(anchors('```sh\n# in\n``` not an end\n# in\n~~~\n# in\n`````  \n# out')).toEqual([
+      'out',
+    ]);
+    expect(anchors('~~~~\n~~~\n# in\n~~~~\n# out')).toEqual(['out']);
+    // A line of code is no fence: its words hold the mark that would close it.
+    expect(anchors('```a``` b\n# out')).toEqual(['out']);
+  });
+
+  test('no two headings share an anchor, whatever one of them is called', () => {
+    for (const markdown of [
+      '# Use\n# Use\n# Use-1',
+      '# Use-1\n# Use\n# Use\n# Use',
+      '# Use-1\n# Use-1\n# Use',
+    ]) {
+      const found = anchors(markdown);
+      expect(new Set(found).size).toBe(found.length);
+    }
+    expect(anchors('# Use\n# Use\n# Use-1')).toEqual(['use', 'use-1', 'use-1-1']);
+  });
+
+  test('a heading of any length is reached by the link that names it', async () => {
+    const heading = `Ein ${'sehr '.repeat(60)}langer Titel`;
+    const twice = `## ${heading}\n\nfirst\n\n## ${heading}\n\nsecond\n`;
+    const doc = recipeFromMarkdown('long', `# Long\n\n${'x '.repeat(9000)}\n\n${twice}`);
+    const answer = await ask([doc], { q: 'langer titel' });
+    expect(answer).toContain('first');
+    const [, one, two] = partsOf(doc.body ?? '');
+    for (const [part, said] of [
+      [one, 'first'],
+      [two, 'second'],
+    ] as const) {
+      expect(await ask([doc], { name: `long#${part?.anchor ?? ''}` })).toContain(`\n\n${said}\n`);
+    }
+    // As a Markdown host spells it, which knows nothing of a limit here.
+    const host = heading.toLowerCase().replaceAll(' ', '-');
+    expect(await ask([doc], { name: `long#${host}` })).toContain('\n\nfirst\n');
+    expect(await ask([doc], { name: `long#${'%F0%9F%8D%8E'.repeat(20_000)}` })).toContain(
+      'no such heading',
+    );
   });
 });

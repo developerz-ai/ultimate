@@ -27,11 +27,15 @@ const TOOLS = [
   read('github.get'),
   read('github.list'),
   read('github.audit', { visibleTo: ['admin'] }),
+  read('github.scoped', { scope: 'github:write' }),
   read('linear.get'),
   read('linear.list'),
 ];
 const GROUPS = {
-  github: { description: 'GitHub', tools: ['github.get', 'github.list', 'github.audit'] },
+  github: {
+    description: 'GitHub',
+    tools: ['github.get', 'github.list', 'github.audit', 'github.scoped'],
+  },
   linear: { description: 'Linear', tools: ['linear.get', 'linear.list'] },
 };
 const agent: McpCaller = { actor: agentActor({ id: 'a1', orgId: 'o1' }), scopes: new Set() };
@@ -84,7 +88,7 @@ describe('describe_resource with actions', () => {
 
   test('no filter, and an empty one, answer the whole resource', async () => {
     const whole = await described({ resources: ['github'] });
-    expect(whole).toEqual({ github: ['github.get', 'github.list'] });
+    expect(whole).toEqual({ github: ['github.get', 'github.list', 'github.scoped'] });
     expect(await described({ resources: ['github'], actions: [] })).toEqual(whole);
   });
 
@@ -126,5 +130,10 @@ describe('describe_resource with actions', () => {
       target.visible('describe_resource', { resources: ['github'], actions }, agent);
     expect(visible(['github.get'])).toBe(true);
     expect(visible(['github.audit'])).toBe(false);
+    // Seen, and not to be called with this token: followable no more than a step that calls it.
+    expect(visible(['github.scoped'])).toBe(false);
+    const scoped = { ...agent, scopes: new Set(['github:write']) };
+    const step2 = { resources: ['github'], actions: ['github.scoped'] };
+    expect(target.visible('describe_resource', step2, scoped)).toBe(true);
   });
 });
