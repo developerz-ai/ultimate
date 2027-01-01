@@ -4,7 +4,7 @@
 
 ### Added
 
-- [Deploy to Render](https://github.com/developerz-ai/ultimate/wiki/Deploy-To-Render): the `render.yaml`, the button, checking the release, the first account. CI runs the file in containers on every push; nobody has run it on Render yet, and the page says what only an account can answer.
+- [Deploy to Render](https://github.com/developerz-ai/ultimate/wiki/Deploy-To-Render): the `render.yaml`, the button, checking the release, the first account. CI runs the file in containers on every push that changes code or the page; nobody has run it on Render yet, and the page says what only an account can answer.
 - `x token create --user` takes an account's address as well as its id, and the key acts in that account's org when `--org` is not given.
 - `ULTIMATE_SECRETS_KEY` may be 32 bytes in base64, which is what a host that generates the value writes, as well as 64 hex characters.
 

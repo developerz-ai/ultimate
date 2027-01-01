@@ -39,9 +39,9 @@ describe('unit · ci-changes · a diff that only moves prose skips the heavy job
     expect(verdict.code).toEqual(['packages/core/src/errors.ts']);
   });
 
-  // `render.sh` runs blocks of two pages. Read as prose, an edit to one merges green and turns the
-  // next code push red.
-  test('a page a proof executes is not prose, and every page the proof reads is one of them', async () => {
+  // `render.sh` runs blocks of two pages. With the proof skipped, an edit to one merges green and
+  // turns the next code push red.
+  test('a page the deploy proof executes starts that proof, and no other heavy job', async () => {
     const proof = await Bun.file(join(repoRoot(), 'docker/deploy-proof/render.sh')).text();
     const code = proof
       .split('\n')
@@ -49,7 +49,12 @@ describe('unit · ci-changes · a diff that only moves prose skips the heavy job
       .join('\n');
     const pages = [...new Set(code.match(/wiki\/[\w-]+\.md/g))].sort();
     expect(pages).toEqual(['wiki/Auth.md', 'wiki/Deploy-To-Render.md']);
-    for (const page of pages) expect(classifyChanges([page]).heavy).toBe(true);
+    for (const page of pages) {
+      expect(classifyChanges([page])).toMatchObject({ heavy: false, deploys: true });
+    }
+    expect(classifyChanges(['wiki/Home.md']).deploys).toBe(false);
+    expect(classifyChanges(['packages/core/src/errors.ts']).deploys).toBe(true);
+    expect(classifyChanges([]).deploys).toBe(true);
   });
 
   // Every path the coordinator's brief names, and markdown that ships or is read by a job.

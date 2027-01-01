@@ -14,6 +14,8 @@ export interface RenderService {
   readonly type: string;
   readonly dockerfile: string;
   readonly context: string;
+  /** `autoDeployTrigger`: what a push has to pass before the host deploys it. */
+  readonly deploysOn: string;
   /** The pre-deploy command as the host runs it: words, no shell. */
   readonly preDeploy: readonly string[];
   /** `''` on a service with no health path: a worker has none. */
@@ -27,6 +29,8 @@ export interface RenderService {
 export interface RenderPlan {
   readonly services: readonly RenderService[];
   readonly postgresMajor: string;
+  /** Who reaches the database from outside the host's network; `undefined` is the host's default: all. */
+  readonly databaseOpenTo: readonly unknown[] | undefined;
   readonly unread: readonly string[];
 }
 
@@ -52,6 +56,9 @@ export function blueprintOf(page: string): string {
 
 /** Render's compute plans name their own size: `0.5c-512mb`, `1c-2g`. */
 const PLAN = /^(?<cpus>[\d.]+)c-(?<amount>\d+)(?<unit>mb|g)$/;
+const ROOT_FIELDS = new Set(['services', 'databases', 'envVarGroups']);
+const DATABASE_FIELDS = new Set(['name', 'plan', 'postgresMajorVersion', 'ipAllowList']);
+const GROUP_FIELDS = new Set(['name', 'envVars']);
 const SERVICE_FIELDS = new Set([
   'type',
   'name',
@@ -72,6 +79,13 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
   const unread: string[] = [];
   const databases = rows(root['databases']);
   const services = rows(root['services']);
+  const known = (row: Row, fields: ReadonlySet<string>, at: string): void => {
+    for (const field of Object.keys(row)) {
+      if (!fields.has(field)) unread.push(at === '' ? field : `${at}: ${field}`);
+    }
+  };
+  known(root, ROOT_FIELDS, '');
+  for (const database of databases) known(database, DATABASE_FIELDS, text(database['name']));
 
   /** One `envVars` entry outside a group, as the host resolves it; `undefined` says it cannot be. */
   const resolved = (entry: Row, own: Row): string | undefined => {
@@ -109,15 +123,14 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
   // Once per group, so two services share one generated secret: that is what a group is for.
   const groups = new Map<string, Readonly<Record<string, string>>>();
   for (const group of rows(root['envVarGroups'])) {
+    known(group, GROUP_FIELDS, text(group['name']));
     groups.set(text(group['name']), table(rows(group['envVars']), {}, text(group['name'])));
   }
 
   return {
     services: services.map((service) => {
       const name = text(service['name']);
-      for (const field of Object.keys(service)) {
-        if (!SERVICE_FIELDS.has(field)) unread.push(`${name}: ${field}`);
-      }
+      known(service, SERVICE_FIELDS, name);
       const size = PLAN.exec(text(service['plan']))?.groups;
       if (size === undefined) unread.push(`${name}: plan ${text(service['plan'])} names no size`);
       if (service['runtime'] !== 'docker') unread.push(`${name}: runtime is not docker`);
@@ -126,6 +139,7 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
         type: text(service['type']),
         dockerfile: text(service['dockerfilePath']),
         context: text(service['dockerContext']),
+        deploysOn: text(service['autoDeployTrigger']),
         preDeploy: text(service['preDeployCommand']).split(/\s+/).filter(Boolean),
         health: text(service['healthCheckPath']),
         cpus: size?.['cpus'] ?? '',
@@ -135,6 +149,9 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
       };
     }),
     postgresMajor: text(databases[0]?.['postgresMajorVersion']),
+    databaseOpenTo: Array.isArray(databases[0]?.['ipAllowList'])
+      ? databases[0]['ipAllowList']
+      : undefined,
     unread,
   };
 }

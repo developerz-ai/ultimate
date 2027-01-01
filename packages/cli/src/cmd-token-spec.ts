@@ -37,7 +37,7 @@ export const tokenSpec: CommandSpec = {
       name: 'user',
       type: 'string',
       summary:
-        'the user the token belongs to, by id or address: its scopes are cut to what that user may do',
+        'the user the token belongs to, by id or address: at each use its scopes are cut to what that user may do then',
       subcommands: ['create'],
     },
     {

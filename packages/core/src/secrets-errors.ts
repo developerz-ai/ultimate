@@ -109,7 +109,7 @@ export class SecretsKeyInvalidError extends UltimateError {
         from === 'env'
           ? `export ULTIMATE_SECRETS_KEY="$(cat .secrets.key)"   # the key file holds the ${input.expected} characters on one line`
           : from === 'file'
-            ? `wc -c ${renderFixShellArg(input.at, '<the key file the cause names>')}   # ${input.expected + 1} is a whole key and its newline; any other count is the truncated or padded file to restore`
+            ? `wc -c ${renderFixShellArg(input.at, '<the key file the cause names>')}   # ${input.expected + 1} is a hex key and its newline, 45 a base64 one; any other count is the truncated or padded file to restore`
             : `export const runtime = { secretSource }   # apps/<app>/runtime.ts — that source must answer the key as ${input.expected} lowercase hex characters (hex-encode a KMS data key)`,
       meta: { at: input.at },
     });

@@ -27,29 +27,37 @@ const PROSE = [
 /**
  * Pages with a block `compose-deploy` runs (`docker/deploy-proof/render.sh`). An edit to one is an
  * edit to that proof: skipped as prose, it would go red on the next push that changed code instead.
+ * Prose to every other job, so it starts that one alone (`deploys`).
  */
 const EXECUTED_PAGES: readonly string[] = ['wiki/Auth.md', 'wiki/Deploy-To-Render.md'];
 
 export interface ChangeVerdict {
   readonly heavy: boolean;
+  /** `heavy`, or a page `compose-deploy` executes changed. */
+  readonly deploys: boolean;
   /** The changed paths that are not proven prose: why `heavy` is true. */
   readonly code: readonly string[];
   readonly reason: string;
 }
 
 const isProse = (path: string): boolean =>
-  !path.split('/').includes('..') &&
-  !EXECUTED_PAGES.includes(path) &&
-  PROSE.some((pattern) => pattern.test(path));
+  !path.split('/').includes('..') && PROSE.some((pattern) => pattern.test(path));
 
 export function classifyChanges(files: readonly string[]): ChangeVerdict {
   if (files.length === 0) {
-    return { heavy: true, code: [], reason: 'no changed paths were read, so nothing is proven' };
+    const reason = 'no changed paths were read, so nothing is proven';
+    return { heavy: true, deploys: true, code: [], reason };
   }
   const code = files.filter((path) => !isProse(path));
-  return code.length === 0
-    ? { heavy: false, code, reason: `${files.length} changed path(s), every one prose` }
-    : { heavy: true, code, reason: `${code.length} of ${files.length} changed path(s) not prose` };
+  const heavy = code.length > 0;
+  return {
+    heavy,
+    deploys: heavy || files.some((path) => EXECUTED_PAGES.includes(path)),
+    code,
+    reason: heavy
+      ? `${code.length} of ${files.length} changed path(s) not prose`
+      : `${files.length} changed path(s), every one prose`,
+  };
 }
 
 /** `git diff --name-only` output, one path a line; `undefined` (no file) is an empty list. */

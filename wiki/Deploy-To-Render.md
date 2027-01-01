@@ -5,9 +5,9 @@ service, the worker, the database and the secrets; Render builds the `docker/Doc
 already has. The file is yours, pasted from this page: the framework ships no host config, no
 generator and no adapter ([Deploy recipes](Deploy-Recipes)).
 
-`As of 2027-01-01` — **run in containers, not on Render**. On every push CI takes the file below off
-this page, builds and starts a fresh scaffold as it says, on a Postgres 18, and connects an MCP
-client to the result
+`As of 2027-01-01` — **run in containers, not on Render**. On every push that changes code or this
+page, CI takes the file below off it, builds and starts a fresh scaffold as it says, on a Postgres 18,
+and connects an MCP client to the result
 ([`docker/deploy-proof/render.sh`](https://github.com/developerz-ai/ultimate/blob/main/docker/deploy-proof/render.sh)).
 What only an account can answer: [the last section](#what-still-needs-a-real-account).
 
@@ -113,8 +113,8 @@ envVarGroups:
 | no `BUILD_ID` | unset, the boot computes the id `x deploy verify` expects |
 
 **The Dockerfile declares `CMD`, not `ENTRYPOINT`.** `x new` has written `CMD` since 2027-01. An app
-from before has `ENTRYPOINT ["bun", "apps/web/server.ts"]` as its last line: change that one word to
-`CMD`. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
+from before has `ENTRYPOINT ["bun", "apps/web/server.ts"]` as its last line: `bunx x upgrade` changes
+that one word, and so can you. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
 a web server instead of the migration, and the deploy waits until it times out.
 
 ### When the app has more
@@ -123,12 +123,24 @@ a web server instead of the migration, and the deploy waits until it times out.
 |---|---|
 | sends no mail and enqueues no job | delete the `worker` service; `x deploy verify --idle-ok default` stays green until the day a job waits |
 | declares a `task()` (`tasks` in `x.manifest.json` is not empty) | copy the `worker` service as `myapp-scheduler` with `ROLE` set to `scheduler`. It only enqueues: keep the worker |
-| takes uploads | the local disk is emptied by every deploy. Add `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` to the group, each `sync: false`: Render asks for the values when it creates the service |
-| has a `secrets.enc.json` | `ULTIMATE_SECRETS_KEY` must be the key that sealed it: replace its `generateValue: true` with `sync: false` and paste the content of `.secrets.key` |
-| has `pwa.push` on | add `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to the group, each `sync: false`, and paste the pair `bunx x vapid create` makes |
-| requires a key of its own in `envSchema` | add it to the group with `sync: false` |
+| takes uploads | the local disk is emptied by every deploy. [Ask for](#a-value-only-you-have) `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` |
+| has a `secrets.enc.json` | `ULTIMATE_SECRETS_KEY` must be the key that sealed it: take it out of the group, [ask for it](#a-value-only-you-have) and paste the content of `.secrets.key` |
+| has `pwa.push` on | [ask for](#a-value-only-you-have) `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and paste the pair `bunx x vapid create` makes |
+| requires a key of its own in `envSchema` | [ask for it](#a-value-only-you-have) |
 | has a custom domain | give `APP_URL` a plain `value: https://www.example.com` |
 | uses live queries or channels | needs the `sync` role as a public service of its own, named to the pages by `SYNC_URL` ([Deployment](Deployment#routing-a-proxy-to-the-sync-role)). Not in this file and not proven here. A new app uses none |
+
+### A value only you have
+
+```yaml
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+```
+
+Under `envVars` of **every service**, `web` and `worker` alike, never under `envVarGroups`:
+[Render takes no `sync: false` in a group](https://render.com/docs/blueprint-spec.md). It asks for
+each one while it creates the service, and only then. On a service that exists already, Render ignores
+the line: type the value on the service's **Environment** page.
 
 ## The button
 
@@ -180,7 +192,10 @@ An app with a sign-in page (`bunx x g sign-in --password`) starts with nobody in
 `first-user` seed from [Auth](Auth#create-the-first-user), push, then once, on the Shell page:
 
 ```sh
-FIRST_USER_EMAIL=you@example.com FIRST_USER_PASSWORD='a long password' bunx x db seed first-user
+read -rs FIRST_USER_PASSWORD   # type the password, Enter: nothing is shown and no history keeps it
+export FIRST_USER_PASSWORD
+FIRST_USER_EMAIL=you@example.com bunx x db seed first-user
+unset FIRST_USER_PASSWORD
 ```
 
 ## What still needs a real account

@@ -2,7 +2,7 @@
 // and prints (the plaintext once per render, never in the summary), that `list` carries no secret,
 // that `revoke` is idempotent, and that every refusal lands before a store is opened.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun has no mkdtemp, and Bun.write is async in this synchronous fixture helper.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -175,11 +175,11 @@ describe('unit · x token create', () => {
     expect(await ownerOf('--user', 'ada')).toEqual(mine);
     expect(await ownerOf('--org', 'org-2')).toEqual({ userId: null, orgId: 'org-2' });
     // An address is looked up, so a wrong one is refused here and stores nothing.
-    const before = (await adapter.listApiKeys('ada')).length;
+    const stored = spyOn(adapter, 'putApiKey');
     await expect(ownerOf('--user', 'nobody@example.com')).rejects.toBeUltimateError(
       'X_CLI_BAD_FLAG',
     );
-    expect((await adapter.listApiKeys('ada')).length).toBe(before);
+    expect(stored).not.toHaveBeenCalled();
     expect(opened.closed).toBe(opened.count);
   });
 

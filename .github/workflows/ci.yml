@@ -234,6 +234,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.classify.outputs.heavy }}
+      deploys: ${{ steps.classify.outputs.deploys }}
       scaffold: ${{ steps.classify.outputs.scaffold }}
     steps:
       # Depth 2: a pull request checks out its merge commit, whose first parent is the base tip.
@@ -1449,10 +1450,11 @@ jobs:
   # Then the same scaffold by the other path the docs give: `render.sh` takes the `render.yaml` off
   # wiki/Deploy-To-Render.md, builds the committed files and runs them as that file says, down to an
   # MCP client using the app with its owner's key. Here and not in a job of its own: it starts from
-  # the app and the image layers the first step made.
+  # the app and the image layers the first step made. `deploys` and not `heavy`: an edit to a page the
+  # step executes starts this job, and no other.
   compose-deploy:
     needs: [tested, changes]
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.heavy != 'false' }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.deploys != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

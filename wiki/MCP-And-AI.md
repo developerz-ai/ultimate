@@ -440,8 +440,8 @@ mounted after the framework's routes and before the pages, through the whole pip
 
 ### Connect an AI client to a deployed app
 
-`As of 2027-01`. Every deployed app is an MCP server at `https://<host>/mcp`. Three things are missing
-on the day it goes live: actions an agent may call, a key, and the client that holds it.
+`As of 2027-01`. An app that `x new` wrote is an MCP server at `https://<host>/mcp` once it is deployed,
+unless its config says `ai: { mcp: { expose: false } }`. Three things are missing on the day it goes live: actions an agent may call, a key, and the client that holds it.
 
 **1. Say what an agent may do.** A new app offers `health` and nothing else. Each action or query an
 agent should have gets one line, and the description is what the agent reads to choose it. In
@@ -467,6 +467,9 @@ bunx x token create --name "My assistant" --user you@example.com --scopes post:r
   shown once: only its hash is stored, and no command prints it again
 ```
 
+Where the next steps say `$KEY`, put it there without writing it into a command, which a shell's
+history keeps: `read -rs KEY`, paste, Enter.
+
 | Flag | Rule |
 |---|---|
 | `--user` | your account's address. The key acts in your org and never does more than you may. No account yet: [create the first user](Auth#create-the-first-user) |
@@ -479,8 +482,8 @@ bunx x token create --name "My assistant" --user you@example.com --scopes post:r
 | The client wants | Give it |
 |---|---|
 | a form: name, URL, sign-in | the URL `https://<host>/mcp`; sign-in *API key*, sent as `Authorization: Bearer` |
-| an `mcpServers` file | the block below |
-| a terminal command | `… mcp add --transport http myapp https://<host>/mcp --header "Authorization: Bearer <key>"` in the clients that have one |
+| an `mcpServers` file | the block below. In a file of your own, never one the repository tracks; a client that fills in `${VARIABLES}` takes `Bearer ${MYAPP_KEY}` in place of the key |
+| a terminal command | `… mcp add --transport http myapp https://<host>/mcp --header "Authorization: Bearer $KEY"` in the clients that have one |
 | OAuth and nothing else | no key fits: mount [the authorization server](#oauth-discovery-for-remote-connectors) |
 
 ```json
@@ -513,8 +516,8 @@ curl -s https://<host>/mcp -H "Authorization: Bearer $KEY" -H 'content-type: app
 The key is a password. Take it back with `bunx x token revoke <id>`: the id is the part between
 `ult_prod_` and the next `_`.
 
-**An app from before 2027-01** resolves a key that a person owns to nothing when that person holds
-only roles: in `apps/web/app/auth/agent-token.ts`, pass `apiKeyResolver` the `grantsOf` the
+**An app from before 2027-01** takes a key that a person owns, lists the tools, and answers each call
+with `X_FORBIDDEN` when that person holds only roles: in `apps/web/app/auth/agent-token.ts`, pass `apiKeyResolver` the `grantsOf` the
 [auth README](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md) shows.
 
 ### OAuth discovery for remote connectors

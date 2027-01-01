@@ -226,7 +226,9 @@ Commit what \`bun run setup\` wrote first — the lockfile, the migration, the m
 | a box with Docker | \`bunx x env init --production\`, \`bunx x build --target docker\`, \`bunx x deploy\` |
 | a cluster, or another host | [Deploy recipes](https://github.com/developerz-ai/ultimate/wiki/Deploy-Recipes), [\`docker/README.md\`](docker/README.md) |
 
-Then \`bunx x deploy verify --url https://<host>\` says whether that address serves this build.
+Then \`bunx x deploy verify --url https://<host>\` says whether that address serves this build. The
+build id is the manifest's: after a push that changed no route, action, job or schema it is the same one,
+so which commit is live is the host's own page to say.
 
 **Your AI client can use it.** The app serves its actions as tools at \`https://<host>/mcp\`: describe
 one with \`mcp: { expose: true, description: '…' }\`, issue a key with \`bunx x token create\` where the

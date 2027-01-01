@@ -26,11 +26,28 @@ describe('unit · codemod docker-command', () => {
     ['one with a command of its own', `${OLDER}CMD ["--smol"]\n`],
     ['one with another entrypoint', OLDER.replace('"bun", "apps', '"tini", "bun", "apps')],
     ['one on another base', OLDER.replaceAll('FROM oven/bun', 'FROM registry.acme.test/bun')],
+    [
+      'one that builds on Bun and runs on another image',
+      OLDER.replace('FROM deps AS runtime', 'FROM acme/init:3 AS runtime'),
+    ],
+    ['one whose base is an argument', OLDER.replace('FROM deps AS runtime', 'FROM $BASE')],
+    ['one with the line in an earlier stage', `${OLDER}FROM oven/bun:1.5-alpine\n`],
+    [
+      'one whose earlier stage starts something',
+      OLDER.replace('FROM deps AS runtime', 'CMD ["sh"]\nFROM deps AS runtime'),
+    ],
     ['one that only quotes the line', TODAY.replace(COMMAND, `# ${COMMAND}`)],
   ])('%s is left as it is', async (_name, held) => {
     const app = memoryCodemodApp({ [PATH]: held });
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
     expect(app.files[PATH]).toBe(held);
+  });
+
+  test('a stage is followed to its image, whatever its case and its platform', async () => {
+    const app = memoryCodemodApp({
+      [PATH]: `FROM --platform=linux/amd64 docker.io/oven/bun:1.5-alpine as Deps\nFROM deps\n${COMMAND.replace('CMD', 'ENTRYPOINT')}\n`,
+    });
+    expect((await codemod.run(app)).changed).toEqual([PATH]);
   });
 
   test('no Dockerfile is nothing', async () => {

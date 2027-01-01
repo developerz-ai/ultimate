@@ -11,7 +11,7 @@ import {
   postgresAuthAdapter,
   revokeApiKey,
 } from '@ultimat3/auth';
-import { type Clock, systemClock, tryResolveEnvironment } from '@ultimat3/core';
+import { type Clock, renderCauseValue, systemClock, tryResolveEnvironment } from '@ultimat3/core';
 import { requireAppRoot } from './app-root';
 import { TOKEN_MAX_DAYS, TOKEN_SUBCOMMANDS, tokenSpec } from './cmd-token-spec';
 import type { CliCommand, CommandContext } from './command';
@@ -132,7 +132,7 @@ async function underOwner(store: TokenStore, record: AuthApiKeyRecord): Promise<
     throw new BadFlagError({
       flag: 'user',
       command: 'token create',
-      reason: `no account has the address ${named}`,
+      reason: `no account has the address ${renderCauseValue(named)}`,
       fix: 'x token create --scopes post:read --org <org-id> --json   # a key no person owns; or create the account first, then name its address',
     });
   }

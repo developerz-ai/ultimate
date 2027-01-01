@@ -9,14 +9,21 @@
 #   KEEP_STACK=1 bash docker/deploy-proof/render.sh   # leave the containers up to inspect
 #   WORK=<dir>                               # reuse compose.sh's scaffold, and the image layers with it
 #
+# Two runs on one machine do not meet: each names its own containers, network and images, and takes
+# away those alone. A directory it made goes too, once green: red, its logs are what a `fix:` reads.
+#
 # Not proven by it: anything only an account answers. The page lists those.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="${WORK:-$(mktemp -d)}"
+OWN_WORK=''
+[ -n "${WORK:-}" ] || OWN_WORK="$(mktemp -d)"
+WORK="${WORK:-$OWN_WORK}"
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
 APP="$WORK/proofapp"
 CHECKOUT="$WORK/render-checkout"
-NET=ultimate-render-proof
+RUN="ultimate-render-$$"
 PORT=10000
 PLAN="$WORK/render-plan.json"
 EMAIL=owner@example.com
@@ -30,13 +37,16 @@ for tool in docker bun jq curl git; do
   command -v "$tool" >/dev/null || refuse "$tool is not on PATH. fix: install $tool, then re-run bash docker/deploy-proof/render.sh"
 done
 
+GREEN=0
 cleanup() {
   [ "${KEEP_STACK:-0}" = 1 ] && return
-  docker rm -f render-web render-worker render-db >/dev/null 2>&1 || true
-  docker network rm "$NET" >/dev/null 2>&1 || true
+  for name in web worker db; do docker logs "$RUN-$name" >"$WORK/$name.log" 2>&1 || true; done
+  docker rm -f "$RUN-web" "$RUN-worker" "$RUN-db" >/dev/null 2>&1 || true
+  docker network rm "$RUN" >/dev/null 2>&1 || true
+  docker rmi "$RUN:web" "$RUN:worker" >/dev/null 2>&1 || true
+  [ "$GREEN" = 0 ] || [ -z "$OWN_WORK" ] || rm -rf "$OWN_WORK"
 }
 trap cleanup EXIT
-cleanup
 
 if [ ! -f "$APP/app.config.ts" ]; then
   step "x new proofapp, on this tree's packages"
@@ -100,50 +110,54 @@ bun -e '
 [ "$(jq '.unread | length' "$PLAN")" = 0 ] || refuse "render.yaml has what this proof does not check: $(jq -c .unread "$PLAN"). fix: read it in scripts/lib/render-blueprint.ts"
 of() { jq -r --arg type "$1" ".services[] | select(.type == \$type) | $2" "$PLAN"; }
 
-step "build $(of web .dockerfile) from the commit"
-docker build -q -f "$(of web .dockerfile)" -t proofapp:render "$(of web .context)" >/dev/null \
-  || refuse "docker build failed on a clean checkout. fix: cd $CHECKOUT && docker build -f docker/Dockerfile ."
+# Each service by its own two lines of the file. The second build is the first one's layers.
+for role in web worker; do
+  step "build $(of "$role" .dockerfile) from the commit, for $role"
+  docker build -q -f "$(of "$role" .dockerfile)" -t "$RUN:$role" "$(of "$role" .context)" >/dev/null \
+    || refuse "docker build failed on a clean checkout. fix: cd $CHECKOUT && docker build -f $(of "$role" .dockerfile) $(of "$role" .context)"
+done
 
 step "Postgres $(jq -r .postgresMajor "$PLAN"), with a database owner who is no superuser"
-docker network create "$NET" >/dev/null
-docker run -d --name render-db --network "$NET" -e POSTGRES_PASSWORD=admin "postgres:$(jq -r .postgresMajor "$PLAN")-alpine" >/dev/null
+docker network create "$RUN" >/dev/null
+docker run -d --name "$RUN-db" --network "$RUN" --network-alias render-db -e POSTGRES_PASSWORD=admin "postgres:$(jq -r .postgresMajor "$PLAN")-alpine" >/dev/null
 for _ in $(seq 1 60); do
-  docker exec render-db pg_isready -q -h 127.0.0.1 -U postgres && break
+  docker exec "$RUN-db" pg_isready -q -h 127.0.0.1 -U postgres && break
   sleep 1
 done
-docker exec render-db psql -q -U postgres -c "create role proofapp_user login password 'pw'" -c 'create database proofapp_db owner proofapp_user' >/dev/null \
-  || refuse "the database never accepted a statement. fix: docker logs render-db"
+docker exec "$RUN-db" psql -q -U postgres -c "create role proofapp_user login password 'pw'" -c 'create database proofapp_db owner proofapp_user' >/dev/null \
+  || refuse "the database never accepted a statement. fix: cat $WORK/db.log"
 
 # Both readings of "run this command in the image": the image's start command replaced, and its
 # entrypoint kept with the command handed over. Render has done each. Side by side, because every
 # service of the file rolls by itself and both take the migration lock.
 step "the pre-deploy command of both services, at once"
-read -ra MIGRATE <<<"$(of web '.preDeploy | join(" ")')"
-docker run --rm --network "$NET" --env-file "$PLAN.web.env" --entrypoint "${MIGRATE[0]}" proofapp:render "${MIGRATE[@]:1}" >"$WORK/migrate-web.log" 2>&1 &
+read -ra WEB_RELEASE <<<"$(of web '.preDeploy | join(" ")')"
+read -ra WORKER_RELEASE <<<"$(of worker '.preDeploy | join(" ")')"
+docker run --rm --network "$RUN" --env-file "$PLAN.web.env" --entrypoint "${WEB_RELEASE[0]}" "$RUN:web" "${WEB_RELEASE[@]:1}" >"$WORK/migrate-web.log" 2>&1 &
 REPLACED=$!
-timeout 90 docker run --rm --network "$NET" --env-file "$PLAN.worker.env" proofapp:render "${MIGRATE[@]}" >"$WORK/migrate-worker.log" 2>&1 \
+timeout 90 docker run --rm --network "$RUN" --env-file "$PLAN.worker.env" "$RUN:worker" "${WORKER_RELEASE[@]}" >"$WORK/migrate-worker.log" 2>&1 \
   || refuse "the pre-deploy command did not exit 0 behind the image's own entrypoint: $(tail -2 "$WORK/migrate-worker.log"). fix: the last line of docker/Dockerfile is CMD, never ENTRYPOINT"
 wait "$REPLACED" || refuse "the pre-deploy command failed in place of the entrypoint: $(tail -2 "$WORK/migrate-web.log")"
 APPLIED="$(cat "$WORK"/migrate-*.log | grep -h '"ultimate migrate applied"' | jq -s 'map(.applied) | add')"
 [ "$APPLIED" = 1 ] || refuse "two pre-deploys applied $APPLIED migrations between them, and the commit holds 1. fix: cat $WORK/migrate-*.log"
 
 serve() {
-  docker run -d --name "render-$1" --network "$NET" --cpus "$(of "$1" .cpus)" --memory "$(of "$1" .memory)" \
-    --env-file "$PLAN.$1.env" "${@:2}" proofapp:render >/dev/null
+  docker run -d --name "$RUN-$1" --network "$RUN" --cpus "$(of "$1" .cpus)" --memory "$(of "$1" .memory)" \
+    --env-file "$PLAN.$1.env" "${@:2}" "$RUN:$1" >/dev/null
 }
 step "web and worker, each at its plan's size"
 serve web -e "PORT=$PORT" -p "127.0.0.1:0:$PORT"
 serve worker
-ORIGIN="http://$(docker port render-web "$PORT/tcp" | sed -n 1p)"
+ORIGIN="http://$(docker port "$RUN-web" "$PORT/tcp" | sed -n 1p)"
 CODE=000
 for _ in $(seq 1 60); do
   CODE="$(curl -s -o /dev/null -w '%{http_code}' "$ORIGIN$(of web .health)" || true)"
   [ "$CODE" = 200 ] && break
   sleep 1
 done
-[ "$CODE" = 200 ] || refuse "GET $(of web .health) answered $CODE after 60 s: $(docker logs render-web 2>&1 | tail -2). fix: KEEP_STACK=1 bash docker/deploy-proof/render.sh, then docker logs render-web"
+[ "$CODE" = 200 ] || refuse "GET $(of web .health) answered $CODE after 60 s: $(docker logs "$RUN-web" 2>&1 | tail -2). fix: cat $WORK/web.log"
 CODE="$(curl -s -o /dev/null -w '%{http_code}' "$ORIGIN/")"
-[ "$CODE" = 200 ] || refuse "GET / answered $CODE from a healthy web service. fix: docker logs render-web"
+[ "$CODE" = 200 ] || refuse "GET / answered $CODE from a healthy web service. fix: cat $WORK/web.log"
 
 # Two visitors through the chain the host appends, and one of them making up an address of their own.
 step "each visitor has their own allowance behind $(of web .env.TRUSTED_PROXY_HOPS) proxies"
@@ -159,16 +173,16 @@ OTHER="$(left 198.51.100.4)"
 
 # From here on, the owner's half: each command as the pages give it, in the web service's shell.
 step "the first account"
-docker exec -e FIRST_USER_EMAIL="$EMAIL" -e FIRST_USER_PASSWORD='a long password' render-web bunx x db seed first-user >"$WORK/seed.log" 2>&1 \
+docker exec -e FIRST_USER_EMAIL="$EMAIL" -e FIRST_USER_PASSWORD='a long password' "$RUN-web" bunx x db seed first-user >"$WORK/seed.log" 2>&1 \
   || refuse "the first-user seed failed in the image: $(tail -3 "$WORK/seed.log")"
 
 step "x deploy verify, from inside the service"
-docker exec render-web bunx x deploy verify --url "http://127.0.0.1:$PORT" --window 5s --interval 1s --timeout 60s --json >"$WORK/verify.json" \
-  || refuse "x deploy verify is red on a healthy deploy: $(jq -c .findings "$WORK/verify.json"). fix: docker logs render-worker"
+docker exec "$RUN-web" bunx x deploy verify --url "http://127.0.0.1:$PORT" --window 5s --interval 1s --timeout 60s --json >"$WORK/verify.json" \
+  || refuse "x deploy verify is red on a healthy deploy: $(jq -c .findings "$WORK/verify.json"). fix: cat $WORK/worker.log"
 [ "$(jq .data.queues.graded "$WORK/verify.json")" = true ] || refuse "x deploy verify graded no queue, though DATABASE_URL is set in the service"
 
 step "a key for the owner's agent, and an MCP client holding it"
-KEY="$(docker exec render-web bunx x token create --name 'My assistant' --user "$EMAIL" --scopes post:write --json | jq -r .data.token)"
+KEY="$(docker exec "$RUN-web" bunx x token create --name 'My assistant' --user "$EMAIL" --scopes post:write --json | jq -r .data.token)"
 rpc() {
   curl -s "$ORIGIN/mcp" -H "Authorization: Bearer $1" -H 'content-type: application/json' \
     -H 'accept: application/json, text/event-stream' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}"
@@ -183,9 +197,10 @@ MADE="$(rpc "$KEY" tools/call '{"name":"createPost","arguments":{"title":"From a
 
 step "SIGTERM drains both inside maxShutdownDelaySeconds"
 for role in web worker; do
-  docker stop -t "$(of "$role" .shutdownSeconds)" "render-$role" >/dev/null
-  CODE="$(docker inspect -f '{{.State.ExitCode}}' "render-$role")"
-  [ "$CODE" = 0 ] || refuse "$role exited $CODE on SIGTERM: the signal never reached the server, or the drain outran $(of "$role" .shutdownSeconds) s. fix: docker logs render-$role"
+  docker stop -t "$(of "$role" .shutdownSeconds)" "$RUN-$role" >/dev/null
+  CODE="$(docker inspect -f '{{.State.ExitCode}}' "$RUN-$role")"
+  [ "$CODE" = 0 ] || refuse "$role exited $CODE on SIGTERM: the signal never reached the server, or the drain outran $(of "$role" .shutdownSeconds) s. fix: cat $WORK/$role.log"
 done
 
+GREEN=1
 echo "ok: the page's render.yaml built, migrated and served a fresh scaffold at its plan's size; x deploy verify is green, and a client holding the owner's key used the app's own action over MCP"

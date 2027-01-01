@@ -71,7 +71,7 @@ curl -fsS http://127.0.0.1:3000/readyz
 
 ## Render
 
-`As of 2027-01-01` — **not executed** on Render; the `render.yaml` is run in containers on every push.
+`As of 2027-01-01` — **not executed** on Render; the `render.yaml` is run in containers on every push that changes code or its page.
 The file, the button and the whole path for an owner who runs no infrastructure:
 [Deploy to Render](Deploy-To-Render).
 

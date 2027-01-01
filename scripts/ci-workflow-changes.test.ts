@@ -27,6 +27,7 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
     const outputs: unknown = (changes as Readonly<Record<string, unknown>>)['outputs'];
     expect(outputs).toEqual({
       heavy: expr('steps.classify.outputs.heavy'),
+      deploys: expr('steps.classify.outputs.deploys'),
       scaffold: expr('steps.classify.outputs.scaffold'),
     });
     expect(steps.find((step) => step.id === 'classify')?.uses).toBe(ACTION);
@@ -84,7 +85,9 @@ describe('unit · ci.yml · a prose-only diff skips the heavy jobs, never the ve
       .filter(([, condition]) => condition.includes('needs.changes'));
     expect(readers.length).toBe(6);
     for (const [name, condition] of readers) {
-      expect({ [name]: condition.includes("needs.changes.outputs.heavy != 'false'") }).toEqual({
+      expect({
+        [name]: /needs\.changes\.outputs\.(?:heavy|deploys) != 'false'/.test(condition),
+      }).toEqual({
         [name]: true,
       });
       expect({ [name]: /needs\.changes\.outputs\.heavy (==|!=) 'true'/.test(condition) }).toEqual({
