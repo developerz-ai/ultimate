@@ -29,6 +29,10 @@ export const ADMIN_AUDIT_TABLE = 'x_admin_audit';
  * **`diff` is what the admin already redacted.** A sealed column and a `sensitive` field reach it
  * as `[redacted]` (`crud-input.ts`'s `rowDiff`), so no plaintext is ever a value in this table.
  *
+ * **Plain here, `concurrently` on a large table.** These are not sent as they stand: the migrate step
+ * builds an index of a table past 8 MB beside its writes (`@ultimat3/cli`'s `framework-schema-plan.ts`;
+ * `framework-schema-apply.test.ts` does it to this one, as an earlier release left it).
+ *
  * The nullable addition leaves legacy rows unclassified. The retention index is opt-in.
  */
 export const SQL_ADMIN_AUDIT_TABLE = `

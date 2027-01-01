@@ -4,7 +4,6 @@
 
 import { canonicalJson, finiteCount, REDACTED } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
-import { copyEntry } from './audit-copies';
 import type { AdminActor, AdminDecision } from './authz';
 import { AdminFilterInvalidError } from './errors';
 import { instantOf } from './list-filters';
@@ -136,8 +135,11 @@ export interface AuditLog {
    * joins nothing: `memoryAuditLog()` holds the entry at once, whatever becomes of the transaction.
    *
    * `postgresAuditLog()` answers the entry of an allowed read and does not store it, unless `reads`.
+   *
+   * `stored` is called once with the entry when it is in the log, before any copy of it is handed on:
+   * a throw after that is of a copy. A log that never calls it is taken at its throw, as not stored.
    */
-  append(draft: AuditDraft): Promise<AuditEntry>;
+  append(draft: AuditDraft, stored?: (entry: AuditEntry) => void): Promise<AuditEntry>;
   /**
    * Newest first, at most `limit` (`AUDIT_PAGE_MAX` at the outside). A copy — the log cannot be
    * mutated through what it hands out. Async because the record is a table, not this process.
@@ -294,14 +296,15 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
 
   return {
     kind: 'memory',
-    async append(draft: AuditDraft): Promise<AuditEntry> {
+    async append(draft, stored): Promise<AuditEntry> {
       // Timestamp first: the entry is stamped when it happened, not when the id generator
       // got around to it.
       const at = now();
       const entry = auditEntry(draft, nextId(), at);
       log.push(entry);
       if (log.length > capacity) log.splice(0, log.length - capacity);
-      await copyEntry(sinks, entry);
+      stored?.(entry);
+      for (const sink of sinks) await sink.write(entry);
       return entry;
     },
     async entries(asked = {}): Promise<readonly AuditEntry[]> {

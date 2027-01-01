@@ -179,7 +179,7 @@ describe('forms', () => {
       const { win, doc, calls } = tab(
         {
           '/send': () =>
-            htmlAnswer('page:Busy', page('Busy', { build: 'b1' }), {
+            htmlAnswer('page:Busy', page('Busy', { build }), {
               status: 409,
               headers: { 'x-ultimate-build': build, 'cache-control': 'private, no-store' },
             }),

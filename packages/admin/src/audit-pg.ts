@@ -4,7 +4,7 @@
 
 import { isUltimateError, uuidV7 } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
-import { type DbClient, db, withTransaction } from '@ultimat3/db';
+import { currentTx, type DbClient, db, withTransaction } from '@ultimat3/db';
 import {
   AUDIT_OUTCOMES,
   AUDIT_READ_OPERATIONS,
@@ -18,7 +18,6 @@ import {
   auditWindow,
   isAllowedRead,
 } from './audit';
-import { copyEntry } from './audit-copies';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 import { jsonText } from './json-text';
 
@@ -173,12 +172,17 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
   const nextId = options.nextId ?? uuidV7;
   const sinks = options.sinks ?? [];
   const reads = options.reads === true;
-  // Resolved per statement, never captured: inside `atomic` it is the open transaction.
-  const client = (): DbClient => (options.client === undefined ? db() : options.client);
+  // Resolved per statement, never captured: inside `atomic` it is the open transaction. A client of its
+  // own too: asked for itself, a pool sends the entry on another connection, where no rollback reaches it.
+  const client = (): DbClient => {
+    if (options.client === undefined) return db();
+    const open = currentTx();
+    return open?.origin === options.client ? open : options.client;
+  };
 
   return {
     kind: 'postgres',
-    async append(draft: AuditDraft): Promise<AuditEntry> {
+    async append(draft, stored): Promise<AuditEntry> {
       const entry = auditEntry(draft, nextId(), now());
       if (reads || !isAllowedRead(entry)) {
         // A plain `{ text, values }`, the shape `dbExecutor` hands the same client: the text
@@ -207,8 +211,9 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
             entry.started ?? null,
           ],
         });
+        stored?.(entry);
       }
-      await copyEntry(sinks, entry);
+      for (const sink of sinks) await sink.write(entry);
       return entry;
     },
     async entries(asked = {}): Promise<readonly AuditEntry[]> {

@@ -173,4 +173,29 @@ describe('a node that reaches itself', () => {
     });
     expect(() => assertNoSensitiveOutput('the folder action', a)).toThrow('last');
   });
+
+  test('a union that is its own branch is tried once for a value', () => {
+    const a: { kind: 'union'; anyOf: SchemaNode[] } = { kind: 'union', anyOf: [] };
+    const b: SchemaNode = { kind: 'union', anyOf: [a, { kind: 'number' }] };
+    a.anyOf = [b, { kind: 'object', properties: { pin: secret, next: a } }];
+    expect(maskSensitive(a, 1, R)).toBe(1);
+    expect(maskSensitive(a, { pin: '1', next: { pin: '2' } }, R)).toEqual({
+      pin: R,
+      next: { pin: R },
+    });
+  });
+
+  // Each of 40 levels is reached two ways. Walked once for each way, that is 2 to the 40th.
+  test('a graph that shares its parts is walked once', () => {
+    const root: { kind: 'object'; properties: Record<string, SchemaNode> } = {
+      kind: 'object',
+      properties: {},
+    };
+    let shared: SchemaNode = { kind: 'object', properties: { root } };
+    for (let level = 0; level < 40; level += 1) {
+      shared = { kind: 'object', properties: { left: shared, right: shared } };
+    }
+    root.properties = { shared, secret };
+    expect(() => assertNoSensitiveOutput('the shared action', root)).toThrow('secret');
+  });
 });

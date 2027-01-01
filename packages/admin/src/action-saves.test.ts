@@ -160,40 +160,76 @@ describe('unit · an action that saves as it goes', () => {
     expect(lost).toMatchObject({ allowed: 0, failed: 1 });
   });
 
-  /** A log that keeps every entry, and hands those of `refusedBy` to a sink that is down. */
-  const copied = (refusedBy: string): AuditLog =>
+  /** A log that keeps every entry, and hands those of `refusedBy` to a sink that throws `thrown`. */
+  const copied = (refusedBy: string, thrown: unknown): AuditLog =>
     memoryAuditLog({
       sinks: [
         {
-          write: (entry) => {
-            if (which(entry) === refusedBy) throw sinkDown();
-          },
+          write: (entry) => (which(entry) === refusedBy ? Promise.reject(thrown) : undefined),
         },
       ],
     });
+  /** As it is caught, whatever it is: a string is thrown as well as an error. */
+  const thrownBy = (work: Promise<unknown>): Promise<unknown> =>
+    work.then(
+      () => expect.unreachable('it threw nothing'),
+      (thrown: unknown) => thrown,
+    );
 
-  test('an end that is there and was not copied is no lost end: it is the answer', async () => {
-    const log = copied('allowed');
-    const lost = await lostEnds(async () => {
-      const result = await run(log, async () => 'answer');
-      expect(result).toMatchObject({ ok: true, value: 'answer' });
-      expect(result.audit.startId).toBeDefined();
-    });
-    expect(lost).toMatchObject({ allowed: 0, failed: 0, lines: [] });
-    expect(lost.copies).toHaveLength(1);
+  test.each([
+    ['an error', sinkDown()],
+    ['a string', 'sink down'],
+  ])(
+    'an end that is there and was not copied is no lost end: it is the answer (%s)',
+    async (_what, thrown) => {
+      const log = copied('allowed', thrown);
+      const lost = await lostEnds(async () => {
+        const result = await run(log, async () => 'answer');
+        expect(result).toMatchObject({ ok: true, value: 'answer' });
+        expect(result.audit.startId).toBeDefined();
+      });
+      expect(lost).toMatchObject({ allowed: 0, failed: 0, lines: [] });
+      expect(lost.copies).toHaveLength(1);
+      expect(await log.entries({ unfinished: true })).toEqual([]);
+    },
+  );
+
+  test.each([
+    ['an error', sinkDown()],
+    ['a string', 'sink down'],
+  ])(
+    'a start that was not copied stops the call, and is not left open (%s)',
+    async (_what, thrown) => {
+      const log = copied('started', thrown);
+      const lost = await lostEnds(async () => {
+        expect(await thrownBy(run(log, async () => 'answer'))).toBe(thrown);
+      });
+      expect(happened).toEqual([]);
+      expect(lost).toMatchObject({ lines: [], copies: [] });
+      const [end, start] = await log.entries();
+      expect(end).toMatchObject({ outcome: 'failed', reason: 'admin.audit.not-begun' });
+      expect(end?.startId).toBe(start?.id ?? 'no start');
+    },
+  );
+
+  test('two calls at once whose sink throws one and the same error each end their own start', async () => {
+    const log = copied('started', sinkDown());
+    await Promise.allSettled([run(log, async () => 1), run(log, async () => 2)]);
+    const entries = await log.entries();
+    const starts = entries.filter((entry) => entry.started === true).map((entry) => entry.id);
+    expect(starts).toHaveLength(2);
+    expect(entries.flatMap((entry) => entry.startId ?? []).sort()).toEqual(starts.sort());
     expect(await log.entries({ unfinished: true })).toEqual([]);
   });
 
-  test('a start that was not copied stops the call, which the trail says and does not leave open', async () => {
-    const log = copied('started');
-    const lost = await lostEnds(() =>
-      expect(run(log, async () => 'answer')).rejects.toBeUltimateError('X_ADMIN_INVALID'),
-    );
-    expect(happened).toEqual([]);
-    expect(lost).toMatchObject({ lines: [], copies: [] });
-    const [end, start] = await log.entries();
-    expect(end).toMatchObject({ outcome: 'failed', reason: 'admin.audit.not-begun' });
-    expect(end?.startId).toBe(start?.id ?? 'no start');
+  test('an entry the store refused with the error a sink threw before is not the one before', async () => {
+    const same = sinkDown();
+    const log = copied('started', same);
+    await thrownBy(run(log, async () => 1));
+    const refusing: AuditLog = { ...log, append: () => Promise.reject(same) };
+    await thrownBy(run(refusing, async () => 2));
+    // The first call's start and its end, and nothing of the second.
+    expect(await log.entries()).toHaveLength(2);
   });
 
   test('on a worker a lost start stops the chunk, and a lost end does not run the row again', async () => {

@@ -254,7 +254,7 @@ export const suspendUser: AdminAction = {
 | Piece | Behaviour |
 |---|---|
 | `input` | the button links to `<row>?action=<name>`; the form posts `input.<field>`, labelled `admin.input.<name>.<field>`; a refusal is a 422 with each issue on its field |
-| refused by the handler | a 4xx it throws is answered on the action's form, in the admin's frame (`As of 2027-01`): the error's code, cause and `callerFix`, over what was typed. Never an input that is `.sensitive()` or named like a credential, at any depth of it: a string is a password box, and a JSON box that holds one is empty again. The same for a generated create or edit. A delete has no form to draw again: its refusal stands alone, with a link back to the row. A program (`accept` without HTML) reads the problem document, and a fault stays the error page |
+| refused by the handler | a 4xx it throws is answered on the action's form, in the admin's frame (`As of 2027-01`): the error's code, cause and `callerFix`, over what was typed. Never an input that is `.sensitive()` or named like a credential, at any depth of it: a string is a password box, and a JSON box is empty again if it holds one, or if what was typed is no JSON. The same for a generated create or edit. A delete has no form to draw again: its refusal stands alone, with a link back to the row. A program (`accept` without HTML) reads the problem document, and a fault stays the error page |
 | `landing({ id, output })` | where the browser goes when the action is done, and where Cancel leads (`As of 2027-01`): an address rooted at `basePath`, `/orgs?org=<id>` for a page of `pages:`. `output` is the handler's answer, absent for Cancel. Absent: the row, or the home. One outside the admin is reported, not followed |
 | `savesAsItGoes: true` | what the handler saved stays saved when it throws (`As of 2027-01`). [Below](#what-an-action-saves-and-when). Absent: the handler and its audit entry are one transaction |
 | `when(row)` | hides the button where it answers false and is asked again before the handler: `X_ADMIN_ACTION_NOT_APPLICABLE`, a 409. The row carries no sealed column |
@@ -338,7 +338,8 @@ export const suspendOrgs: AdminAction = {
 `append` of a `postgresAuditLog()` inside an open transaction of its client joins it; outside one it
 is committed when it resolves. So an entry of yours is there exactly if its change is. A
 `memoryAuditLog()` joins nothing and keeps the entry of a change that was undone. Call the admin's
-action inside a transaction of your own, and its start and its end are that transaction's.
+action inside a transaction of your own, and with a log that joins it its start and its end are that
+transaction's.
 
 On a queue, a row of such an action is not run again because its end could not be written. A
 `matching` verb follows the same flag. A queued batch's own enqueues are one unit with their entry,

@@ -10,8 +10,7 @@ import {
   type AuditLog,
   deniedDraft,
 } from './audit';
-import { storedDespite } from './audit-copies';
-import { appendEnd } from './audit-end';
+import { appendEnd, appended } from './audit-end';
 import type { AdminDecision } from './authz';
 import type { CrudCtx, CrudResult } from './crud';
 import type { AdminOperation } from './permissions';
@@ -109,13 +108,13 @@ export async function atomicallyAudited<T>(
   try {
     return await audit.atomic(async () => {
       const value = await write();
-      const appended = await audit.append({
+      const done = await audit.append({
         ...entry,
         ...written(value),
         outcome: 'allowed',
         reason: reasons.allowed,
       });
-      return { value, audit: appended };
+      return { value, audit: done };
     });
   } catch (error) {
     const reason = typeof reasons.failed === 'string' ? reasons.failed : reasons.failed(error);
@@ -139,22 +138,21 @@ export const auditedAsItGoes: typeof atomicallyAudited = async (
   write,
   written,
 ) => {
-  const start = {
+  const { entry: started, failure } = await appended(audit, {
     ...entry,
     entityId,
     outcome: 'allowed',
     reason: STARTED_REASON,
     started: true,
-  } as const;
-  const started = await audit.append(start).catch(async (error: unknown) => {
+  });
+  if (failure !== undefined) {
     // A copy of it failed: the start is in the trail, and would read as a call that was cut off.
-    const kept = storedDespite(error, start);
-    if (kept !== undefined) {
-      const end = { ...entry, entityId, outcome: 'failed', startId: kept.id } as const;
+    if (started !== undefined) {
+      const end = { ...entry, entityId, outcome: 'failed', startId: started.id } as const;
       await appendEnd(audit, { ...end, reason: NOT_BEGUN_REASON });
     }
-    throw error;
-  });
+    throw failure.error;
+  }
   const startId = started.id;
   let value: Awaited<ReturnType<typeof write>>;
   try {

@@ -113,6 +113,13 @@ beforeAll(async () => {
       },
       { name: 'org.poke', permission: write, entity: ENTITY, handle: run },
       {
+        name: 'org.rotate',
+        permission: write,
+        entity: ENTITY,
+        input: t.object({ pin: t.string, hint: t.record(t.string) }).sensitive(),
+        handle: run,
+      },
+      {
         name: 'org.drop',
         permission: write,
         entity: ENTITY,
@@ -266,13 +273,35 @@ describe('unit · an action that refuses', () => {
     for (const secret of SECRETS) expect(html).not.toContain(secret);
   });
 
-  test('a credential typed under a name of its own is not drawn back, in JSON that is none either', async () => {
-    const asked = (labels: string) =>
-      ask(`${LIST}/${id}`, action('org.suspend', { ...typed, reason: 'no', labels }));
-    const { html: broken } = await asked('{"team": "blue", "api_token": "tok-half",');
-    expect(broken).not.toContain('tok-half');
-    const { html: harmless } = await asked('{"team":"blue"}');
+  test.each([
+    ['under a name the schema never said', '{"team":"blue","password":"hunter-typed"}'],
+    ['with the name in escapes', '{"team":"blue","p\\u0061ssword":"hunter-typed"}'],
+    ['deep in a list', '[{"a":[{"api_token":"hunter-typed"}]}]'],
+    ['in JSON that is none yet', '{"team":"blue","note":"hunter-typed",'],
+  ])('a credential typed %s is not drawn back', async (_how, labels) => {
+    const { html } = await ask(
+      `${LIST}/${id}`,
+      action('org.suspend', { ...typed, reason: 'no', labels }),
+    );
+    expect(html).toContain('name="input.labels"');
+    expect(html).not.toContain('hunter-typed');
+  });
+
+  test('JSON that holds none is, and an input that is a secret as a whole is not', async () => {
+    const { html: harmless } = await ask(
+      `${LIST}/${id}`,
+      action('org.suspend', { ...typed, reason: 'no', labels: '{"team":"blue"}' }),
+    );
     expect(harmless).toContain('blue');
+    const { answer, html } = await refusing(
+      new SecondPersonError({ approval: 'K12' }),
+      `${LIST}/${id}`,
+      action('org.rotate', { pin: 'pin-typed', hint: '{"first":"hint-typed"}' }),
+    );
+    expect(statusOf(answer)).toBe(409);
+    expect(html).not.toContain('pin-typed');
+    expect(html).not.toContain('hint-typed');
+    expect(html.match(/<input[^>]*name="input.pin"[^>]*>/)?.[0]).toContain('type="password"');
   });
 
   test('one without input has its button again, under the words', async () => {

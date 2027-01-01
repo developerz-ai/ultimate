@@ -25,6 +25,8 @@ export interface ActionInputField {
   /** `admin.input.<action>.<name>` — beside the action's own label key, never under it. */
   readonly labelKey: string;
   readonly control: ActionInputControl;
+  /** Never written back into a page, whatever its control: `postedActionInput` leaves it out. */
+  readonly secret: boolean;
   readonly required: boolean;
   /** The closed set of a `select`. */
   readonly values: readonly string[];
@@ -32,14 +34,14 @@ export interface ActionInputField {
 }
 
 /** Whether the logs would redact anything under `node` by its name, at any depth. */
-function namesSecret(node: SchemaNode, above: ReadonlySet<SchemaNode> = new Set()): boolean {
-  if (above.has(node)) return false;
-  const here = new Set([...above, node]);
+function namesSecret(node: SchemaNode, seen: Set<SchemaNode> = new Set()): boolean {
+  if (seen.has(node)) return false;
+  seen.add(node);
   const { properties = {}, items, valueNode, anyOf = [] } = node;
   return (
     Object.keys(properties).some(isRedactedKey) ||
     [...Object.values(properties), items, valueNode, ...anyOf].some(
-      (under) => under !== undefined && namesSecret(under, here),
+      (under) => under !== undefined && namesSecret(under, seen),
     )
   );
 }
@@ -52,19 +54,26 @@ const isSecretInput = (name: string, node: SchemaNode): boolean =>
   holdsSensitive(node) || isRedactedKey(name) || namesSecret(node);
 
 /**
- * What may be a name in front of its value, in JSON as it was typed, which need not be JSON yet. Begun
- * at the start of a word alone: tried from each letter of it, a long one is read once for every letter.
+ * Whether JSON as it was typed may hold a secret: under a name the schema never said, as in `t.record`
+ * or an unknown, read as the parser reads it, escapes and all. Of text that is no JSON nobody can tell.
  */
-const TYPED_NAME = /(?<![\w$-])([\w$-]+)["']?\s*:/g;
+function mayHoldSecret(raw: string): boolean {
+  let named = false;
+  try {
+    JSON.parse(raw, (key, value: unknown) => {
+      named ||= isRedactedKey(key);
+      return value;
+    });
+  } catch {
+    return true;
+  }
+  return named;
+}
 
-/** A name the schema never said, as in `t.record` or an unknown: the typed text is what holds it. */
-const typedSecret = (raw: string): boolean =>
-  [...raw.matchAll(TYPED_NAME)].some(([, name = '']) => isRedactedKey(name));
-
-const controlOf = (name: string, node: SchemaNode): ActionInputControl => {
+const controlOf = (node: SchemaNode, secret: boolean): ActionInputControl => {
   switch (node.kind) {
     case 'string':
-      if (isSecretInput(name, node)) return 'secret';
+      if (secret) return 'secret';
       return node.format === 'date-time' ? 'datetime' : 'text';
     case 'number':
       return 'number';
@@ -91,16 +100,21 @@ export function actionInputFields(
   const node = tryIntrospect(action.input);
   if (node === undefined || node.kind !== 'object' || node.properties === undefined) return [];
   const required = requiredKeys(node);
-  return Object.entries(node.properties).map(([name, property]) => ({
-    name,
-    // Under `admin.input`, never under the action's own `admin.action.<name>`: a JSON catalog is
-    // a tree, so the action's label (a leaf) could not also hold its fields (a branch).
-    labelKey: `admin.input.${action.name}.${name}`,
-    control: controlOf(name, property),
-    required: required.includes(name),
-    values: (property.values ?? []).map(String),
-    node: property,
-  }));
+  return Object.entries(node.properties).map(([name, property]) => {
+    // `.sensitive()` on the input as a whole is on each of its fields.
+    const secret = node.sensitive === true || isSecretInput(name, property);
+    return {
+      name,
+      // Under `admin.input`, never under the action's own `admin.action.<name>`: a JSON catalog is
+      // a tree, so the action's label (a leaf) could not also hold its fields (a branch).
+      labelKey: `admin.input.${action.name}.${name}`,
+      control: controlOf(property, secret),
+      secret,
+      required: required.includes(name),
+      values: (property.values ?? []).map(String),
+      node: property,
+    };
+  });
 }
 
 /** The input takes "nothing": it is optional, has a default, or its schema admits `null`. */
@@ -169,9 +183,9 @@ export function postedActionInput(
 ): Readonly<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const field of actionInputFields(action)) {
-    if (isSecretInput(field.name, field.node)) continue;
+    if (field.secret) continue;
     const raw = posted(form, `${ACTION_INPUT_PREFIX}${field.name}`);
-    if (raw === undefined || (field.control === 'json' && typedSecret(raw))) continue;
+    if (raw === undefined || (field.control === 'json' && mayHoldSecret(raw))) continue;
     out[field.name] = raw;
   }
   return out;

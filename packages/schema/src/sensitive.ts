@@ -82,8 +82,15 @@ function maskRecord(node: SchemaNode, value: Record<string, unknown>, replacemen
   return masked.size === 0 ? value : withKeys(value, masked);
 }
 
-function mask(node: SchemaNode, value: unknown, replacement: string): unknown {
-  if (!holdsSensitive(node) || value === undefined) return value;
+function mask(
+  node: SchemaNode,
+  value: unknown,
+  replacement: string,
+  /** The branches this same value was held against: a union may be its own branch. */
+  tried: Set<SchemaNode> = new Set(),
+): unknown {
+  if (tried.has(node) || !holdsSensitive(node) || value === undefined) return value;
+  tried.add(node);
   if (node.sensitive === true) return replacement;
   let out: unknown = value;
   if (isRecord(out)) out = maskRecord(node, out, replacement);
@@ -93,7 +100,7 @@ function mask(node: SchemaNode, value: unknown, replacement: string): unknown {
   }
   // Every branch's mask, in turn, and no branch resolution: a value the walker misreads as the
   // wrong branch must still lose the keys the right one flags. Fail closed.
-  for (const branch of node.anyOf ?? []) out = mask(branch, out, replacement);
+  for (const branch of node.anyOf ?? []) out = mask(branch, out, replacement, tried);
   return out;
 }
 
@@ -113,13 +120,14 @@ export function maskSensitive(schema: unknown, value: unknown, replacement: stri
 function sensitivePath(
   node: SchemaNode,
   at: string,
-  above: ReadonlySet<SchemaNode> = new Set(),
+  seen: Set<SchemaNode> = new Set(),
 ): string | undefined {
-  if (above.has(node) || !holdsSensitive(node)) return undefined;
+  // Once each: what a node met before leads to is found from there, or is nothing.
+  if (seen.has(node) || !holdsSensitive(node)) return undefined;
   if (node.sensitive === true) return at;
-  const here = new Set([...above, node]);
+  seen.add(node);
   for (const [key, child] of Object.entries(node.properties ?? {})) {
-    const found = sensitivePath(child, at === '' ? key : `${at}.${key}`, here);
+    const found = sensitivePath(child, at === '' ? key : `${at}.${key}`, seen);
     if (found !== undefined) return found;
   }
   const nested = [
@@ -128,7 +136,7 @@ function sensitivePath(
     ...(node.anyOf ?? []).map((branch) => [branch, at] as const),
   ];
   for (const [child, path] of nested) {
-    const found = sensitivePath(child, path, here);
+    const found = sensitivePath(child, path, seen);
     if (found !== undefined) return found;
   }
   return undefined;

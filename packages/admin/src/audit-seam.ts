@@ -42,7 +42,7 @@ export const withoutFacts = (log: AuditLog): AuditLog => ({
   },
   entries: (query) => log.entries(query),
   atomic: (run) => log.atomic(run),
-  append: (draft) => log.append({ ...draft, actor: whoActed(draft.actor) }),
+  append: (draft, stored) => log.append({ ...draft, actor: whoActed(draft.actor) }, stored),
 });
 
 export interface WatchedAudit {
@@ -68,9 +68,9 @@ export const watched = (log: AuditLog): WatchedAudit => {
       kind: log.kind,
       entries: (query) => log.entries(query),
       atomic: (run) => log.atomic(run),
-      append: async (draft) => {
+      append: async (draft, stored) => {
         try {
-          return await log.append(draft);
+          return await log.append(draft, stored);
         } catch (error) {
           if (draft.startId === undefined) lost ??= { error };
           throw error;
