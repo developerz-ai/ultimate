@@ -163,8 +163,9 @@ export class McpUserConfirmationRequiredError extends UltimateError {
     needs?: Readonly<Record<string, string>>;
   }) {
     const needs = input.needs ?? {};
-    const named = Object.keys(needs);
-    const filled = named.length === 0 ? '' : ` and ${named.join(', ')} filled in`;
+    const named = Object.keys(needs).join(', ');
+    const filled =
+      named === '' ? '' : ` and ${named.length > 200 ? 'what it adds' : named} filled in`;
     // One call, said twice: the text of both fixes and `meta.retry_with` cannot name other arguments.
     const call = retryCall({
       tool: 'delete_resource',

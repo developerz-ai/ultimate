@@ -2,7 +2,7 @@
 // `callerFix`, as data in `meta`. Both are read off ONE list of arguments, so an argument cannot be
 // in one half and missing from the other (#1875).
 
-import { isRedactedKey, isSecret } from '@ultimat3/core';
+import { cutText, isRedactedKey, isSecret } from '@ultimat3/core';
 
 export interface RetryCall {
   /** `tool({ project: "acme/app", resource: "crm", action: "remove", params, live: true })`. */
@@ -28,8 +28,10 @@ const ENVELOPE = new Set(['resource', 'action', 'params', 'live', 'confirmed_by_
  */
 const MAX_ECHO_BYTES = 2048;
 const MAX_ECHO_DEPTH = 8;
-/** The longest the text says of one param the app asks for: a hint, and the app's own to keep short. */
+/** The longest the text says of one param the app asks for, where no `params` carry it whole. */
 const MAX_HINT_CHARS = 200;
+/** And of all of them together: a refusal is read by a model, and an app may ask for any number. */
+const MAX_HINTS_CHARS = 2048;
 
 const bytesOf = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -49,17 +51,19 @@ function cleanEcho(value: unknown, depth: number): boolean {
 
 /**
  * The caller's own params with what the call still `needs`, if they are fit to hand back together,
- * else `undefined` (the call then names them and the caller resends its own). Fit means ALL of: plain JSON, nested no deeper than
- * `MAX_ECHO_DEPTH` levels, at most `MAX_ECHO_BYTES` UTF-8 bytes, and no field NAME the framework
- * redacts (`isRedactedKey`, the one answer logs and audit rows ask) at any depth.
+ * else `undefined` (the call then names them and the caller resends its own). Fit means ALL of:
+ * plain JSON, nested no deeper than `MAX_ECHO_DEPTH` levels, at most `MAX_ECHO_BYTES` UTF-8 bytes,
+ * and no field NAME the framework redacts (`isRedactedKey`, the one answer logs and audit rows ask)
+ * at any depth.
  *
- * What this guarantees, exactly: the echo is built from the call's own params and the words the app
- * gave for the missing ones, so no server-side value can enter it, and a field the framework would redact by name never rides a
- * document that is logged, stored in a transcript or relayed by an HTTP door. What it does NOT
- * claim: it reads names and shapes, never free-text VALUES, so a credential the caller typed into a
- * field that is not named like one (a `note`) is echoed back to that same caller, as the preview
- * (`params: resolved.args`) already returns it. Where that is not acceptable, an app names the
- * field like a credential, or an action declares nothing it should not take as input.
+ * What this guarantees, exactly: the framework adds no value of the server's own, and a field it
+ * would redact by name never rides a document that is logged, stored in a transcript or relayed by
+ * an HTTP door. What it does NOT claim: the words for the missing params are the app's
+ * (`split.commitParams`) and are said to the caller as they are, so an app puts nothing in them that
+ * the caller may not read. And it reads names and shapes, never free-text VALUES, so a credential
+ * the caller typed into a field that is not named like one (a `note`) is echoed back to that same
+ * caller, as the preview (`params: resolved.args`) already returns it. Where that is not acceptable,
+ * an app names the field like a credential, or an action declares nothing it should not take as input.
  */
 function echoedParams(
   params: unknown,
@@ -84,7 +88,28 @@ const PLAIN_NAME = /^[A-Za-z_$][\w$]*$/;
 const keyText = (name: string): string => (PLAIN_NAME.test(name) ? name : JSON.stringify(name));
 
 const hintText = (words: string): string =>
-  JSON.stringify(words.length > MAX_HINT_CHARS ? `${words.slice(0, MAX_HINT_CHARS)}…` : words);
+  JSON.stringify(words.length > MAX_HINT_CHARS ? `${cutText(words, MAX_HINT_CHARS)}…` : words);
+
+/** What the call adds to the caller's params: as `retry_with` has it, or cut, and counted past a size. */
+function needsText(needs: Readonly<Record<string, string>>, whole: boolean): readonly string[] {
+  const all = Object.entries(needs);
+  if (whole) return all.map(([name, words]) => `${keyText(name)}: ${JSON.stringify(words)}`);
+  const said: string[] = [];
+  let left = MAX_HINTS_CHARS;
+  for (const [name, words] of all) {
+    const text = `${keyText(name)}: ${hintText(words)}`;
+    left -= text.length;
+    if (left < 0) break;
+    said.push(text);
+  }
+  const more = all.length - said.length;
+  return more === 0
+    ? said
+    : [
+        ...said,
+        `/* and ${String(more)} more: commit_with.params of this call with live: false, or describe_resource */`,
+      ];
+}
 
 /**
  * The call's OTHER top-level arguments: the tenant, and the envelope fields an app's dispatcher
@@ -110,17 +135,18 @@ const argsOf = (parts: readonly Argument[]): Record<string, unknown> =>
   Object.fromEntries(parts.flatMap(({ name, echo }) => (echo ? [[name, echo.value]] : [])));
 
 /** `undefined` for a key takes it out: JSON has no word for it, so it is never sent. */
-const paramsText = (input: {
-  readonly nestedApproval?: boolean;
-  readonly leaves?: readonly string[];
-  readonly needs?: Readonly<Record<string, string>>;
-}): string => {
+const paramsText = (
+  input: {
+    readonly nestedApproval?: boolean;
+    readonly leaves?: readonly string[];
+    readonly needs?: Readonly<Record<string, string>>;
+  },
+  echoed: boolean,
+): string => {
   const changed = [
     ...(input.nestedApproval === true ? ['confirmed_by_user: true'] : []),
     ...(input.leaves ?? []).map((name) => `${keyText(name)}: undefined`),
-    ...Object.entries(input.needs ?? {}).map(
-      ([name, words]) => `${keyText(name)}: ${hintText(words)}`,
-    ),
+    ...needsText(input.needs ?? {}, echoed),
   ];
   return changed.length === 0 ? 'params' : `params: { ...params, ${changed.join(', ')} }`;
 };
@@ -159,8 +185,8 @@ export function retryCall(input: {
     said('action', input.action),
     {
       name: 'params',
-      // Always by name: the caller holds them, and a line an agent reads is no place for 2 KB.
-      text: paramsText(input),
+      // The caller's own always by name: it holds them, and a line an agent reads is no place for 2 KB.
+      text: paramsText(input, params !== undefined),
       ...(params === undefined ? {} : { echo: { value: params } }),
     },
     ...(input.flags ?? []).map((flag) => said(flag, true)),

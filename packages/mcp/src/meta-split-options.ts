@@ -93,7 +93,10 @@ export interface McpSplitOptions {
    * `retry_with` has no `params` where those two together are over 2,048 bytes, nested past 8 levels
    * or hold a name the framework redacts (`api_token`): sent as it is, that object is not the whole
    * call. Its `fix` then says `params: { ...params, _reason: "…" }`: the caller's own params, and
-   * these added. There a hint is cut at 200 characters, so keep it to one sentence.
+   * these added. There a hint is cut at 200 characters, and past 2,048 together the rest are counted
+   * and not said, so keep each to one sentence.
+   *
+   * The caller is told these words as they are: nothing in them that it may not read.
    *
    * Without the hook a commit your tool refuses for a missing reason is the one the
    * framework told the agent to send. `undefined` or `{}`: both answers are what they were.

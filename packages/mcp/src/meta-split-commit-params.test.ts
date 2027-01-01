@@ -153,6 +153,38 @@ describe('split.commitParams', () => {
     expect(text(prompt).length).toBeLessThan(1000);
   });
 
+  test('a hint `retry_with` holds whole is whole in the text, so the two are one call', async () => {
+    const long = `<${'why '.repeat(75)}>`;
+    const prompt = await send(server({ commitParams: () => ({ _reason: long }) }), {
+      ...CALL,
+      live: true,
+    });
+    expect(retryOf(prompt)['params']).toEqual({ issue: 4, _reason: long });
+    expect(text(prompt)).toContain(`params: { ...params, _reason: ${JSON.stringify(long)} }`);
+  });
+
+  test('hints are said up to one size together, and the text says where the rest is', async () => {
+    const added = Object.fromEntries(
+      Array.from({ length: 100 }, (_, index) => [`field_${String(index)}`, 'w'.repeat(200)]),
+    );
+    const mcp = server({ commitParams: () => added });
+    const prompt = text(await send(mcp, { ...CALL, live: true }));
+    expect(prompt.length).toBeLessThan(3500);
+    expect(prompt).toContain(`field_0: "${'w'.repeat(200)}"`);
+    const said = prompt.match(/field_\d+: /g)?.length ?? 0;
+    expect(said).toBeGreaterThan(5);
+    expect(prompt).toContain(`${String(100 - said)} more: commit_with.params of this call`);
+    // Where it points is where they are.
+    const preview = JSON.parse(text(await send(mcp, CALL)));
+    expect(preview.commit_with.params).toMatchObject(added);
+    // Still a call a caller can read as one.
+    const call = prompt.slice(
+      prompt.indexOf('delete_resource({'),
+      prompt.indexOf(' with the same'),
+    );
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(call)).not.toThrow();
+  });
+
   test('the caller’s params and the hint are one budget', async () => {
     const mcp = server({ commitParams: () => ({ _reason: `<${'w'.repeat(1200)}>` }) });
     const note = 'x'.repeat(1200);
