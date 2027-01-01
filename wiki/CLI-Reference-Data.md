@@ -16,8 +16,8 @@ x db gen "add publish_at" [--merge-fork] | migrate | rollback [--steps n] | rese
 ```
 
 `x db migrate` and `ROLE=migrate` share migration execution and live schema comparison, not the
-rollback verdict. The CLI keeps the strict drift report. Only `ROLE=migrate` tolerates extra tables
-and columns after the ledger accepts a rollback; every other drift finding still fails the release
+rollback verdict. The CLI keeps the strict drift report. Only `ROLE=migrate` tolerates extra tables,
+and extra columns an older insert can omit (nullable, defaulted, identity or generated), after the ledger accepts a rollback; every other drift finding still fails the release
 (`As of 2027-01`).
 
 | Subcommand | Does | Notes |

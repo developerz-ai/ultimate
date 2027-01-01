@@ -186,7 +186,7 @@ kustomize-controller does not gate ([`01-kubernetes.md`](./01-kubernetes.md#the-
 
 | The schema ahead of the older build | Its migrate | Its serving roles |
 |---|---|---|
-| additive app migrations | logs `ultimate migrate ledger ahead of build`; after ledger acceptance, tolerates extra tables and columns only. Other drift findings against the older build's snapshots still fail the Job (`As of 2027-01`) | serve, each logging `ultimate app migrations ahead` once |
+| additive app migrations | logs `ultimate migrate ledger ahead of build`; after ledger acceptance, tolerates extra tables, and extra columns an older insert can omit (nullable, defaulted, identity or generated). Other drift findings against the older build's snapshots still fail the Job (`As of 2027-01`) | serve, each logging `ultimate app migrations ahead` once |
 | a migration recorded destructive | `X_MIGRATION_ROLLBACK_DESTRUCTIVE`, nothing serves | — |
 | a framework schema change | re-applies its own DDL and moves its hash to the front of the stamp | serve; a major apart logs the skew line |
 

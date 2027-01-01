@@ -275,7 +275,7 @@ const TYPE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
 // Compare type modifiers too, without folding quoted or qualified user types into builtins.
 function comparableType(type: string): string {
   const match =
-    /^([a-z][a-z\d ]*?) *(\([\d,+ -]+\))?( with(?:out)? time zone)?((?: *\[\])*)$/i.exec(
+    /^([a-z][a-z\d]*(?: [a-z\d]+)*?) ?(\([\d,+ -]+\))?( with(?:out)? time zone)?((?: ?\[\])*)$/i.exec(
       type.trim().replace(/\s+/g, ' '),
     );
   if (match === null) return type.trim();
@@ -294,7 +294,7 @@ function comparableType(type: string): string {
 function compareTable(
   live: TableDescription,
   expected: TableDescription,
-  rollback?: ReadonlySet<string>,
+  rollbackOmittable?: ReadonlySet<string>,
 ): DriftDifference[] {
   const differences: DriftDifference[] = [];
   const expectedColumns = new Map(expected.columns.map((column) => [column.name, column]));
@@ -304,10 +304,10 @@ function compareTable(
   for (const column of live.columns) {
     if (expectedColumns.has(column.name)) continue;
     if (
-      rollback !== undefined &&
+      rollbackOmittable !== undefined &&
       (column.nullable ||
         column.default !== null ||
-        rollback.has(JSON.stringify([live.name, column.name])))
+        rollbackOmittable.has(JSON.stringify([live.name, column.name])))
     )
       continue;
     differences.push(unexpectedColumn(live.name, column.name));
@@ -319,7 +319,7 @@ function compareTable(
       continue;
     }
     if (
-      rollback !== undefined &&
+      rollbackOmittable !== undefined &&
       comparableType(column.dataType) !== comparableType(counterpart.dataType)
     ) {
       differences.push({
@@ -366,13 +366,15 @@ function compareSchema(
   live: SchemaDescription,
   expected: SchemaDescription,
   schema: string,
-  rollback?: ReadonlySet<string>,
+  rollbackOmittable?: ReadonlySet<string>,
 ): DriftReport {
   const differences: DriftDifference[] = [];
   for (const table of live.tables) {
     const counterpart = findTable(expected, table.name);
-    if (counterpart !== undefined) differences.push(...compareTable(table, counterpart, rollback));
-    else if (rollback === undefined) differences.push(unexpectedTable(table.schema, table.name));
+    if (counterpart !== undefined)
+      differences.push(...compareTable(table, counterpart, rollbackOmittable));
+    else if (rollbackOmittable === undefined)
+      differences.push(unexpectedTable(table.schema, table.name));
   }
   for (const table of expected.tables) {
     if (findTable(live, table.name) === undefined) {
@@ -483,7 +485,7 @@ export async function checkDrift(options: DriftOptions): Promise<DriftReport> {
   const live = introspectSchema({ client, schema });
   if (!options.releaseRollback) return diffSchema(appTables(await live), expected, schema);
   // Introspection already has defaults, but identity and generation are separate catalog fields.
-  const [held, generated] = await Promise.all([
+  const [held, identityOrGenerated] = await Promise.all([
     live,
     client.query<{ table_name: string; column_name: string }>(sql`
       select table_name, column_name from information_schema.columns
@@ -491,7 +493,7 @@ export async function checkDrift(options: DriftOptions): Promise<DriftReport> {
     `),
   ]);
   const omittable = new Set(
-    generated.map((row) => JSON.stringify([row.table_name, row.column_name])),
+    identityOrGenerated.map((row) => JSON.stringify([row.table_name, row.column_name])),
   );
   return compareSchema(appTables(held), expected, schema, omittable);
 }

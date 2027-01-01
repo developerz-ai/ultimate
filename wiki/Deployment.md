@@ -583,7 +583,7 @@ Two design-only companions — **specification, not shipped behaviour**: [`docs/
 
 Redeploy the previous image tag: `x deploy --image <previous> --json`. `helm rollback` runs the older build's migrate first only onto a revision a 31.29+ chart rendered (a `pre-rollback` hook; Helm runs the target revision's hooks); onto an older one it skips the checks below → [Kubernetes migrations](https://github.com/developerz-ai/ultimate/blob/main/docs/ops/01-kubernetes.md#migrations). Inside an `assets.retain` window (below) a rollback 404s nobody mid-session; without one, a tab holding the other build's document reloads.
 
-The older image's migrate role decides whether the schema allows it (`As of 2027-01`). After the ledger accepts a rollback, the role applies nothing, logs the ahead IDs, and ignores drift findings for extra tables and columns only. Other findings still fail the release, including missing or changed objects the older build's snapshots declare. `ROLLBACK_ALLOW_DESTRUCTIVE` overrides the ledger refusal, not that drift check.
+The older image's migrate role decides whether the schema allows it (`As of 2027-01`). After the ledger accepts a rollback, the role applies nothing, logs the ahead IDs, and tolerates extra tables, and extra columns an older insert can omit (nullable, defaulted, identity or generated). Other findings still fail the release, including missing or changed objects the older build's snapshots declare. `ROLLBACK_ALLOW_DESTRUCTIVE` overrides the ledger refusal, not that drift check.
 
 | Ledger ahead of the build | Migrate role |
 |---|---|
