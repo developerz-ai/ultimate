@@ -24,6 +24,12 @@ const PROSE = [
   /^[\w-][\w.-]*\.md$/,
 ];
 
+/**
+ * Pages with a block `compose-deploy` runs (`docker/deploy-proof/render.sh`). An edit to one is an
+ * edit to that proof: skipped as prose, it would go red on the next push that changed code instead.
+ */
+const EXECUTED_PAGES: readonly string[] = ['wiki/Auth.md', 'wiki/Deploy-To-Render.md'];
+
 export interface ChangeVerdict {
   readonly heavy: boolean;
   /** The changed paths that are not proven prose: why `heavy` is true. */
@@ -32,7 +38,9 @@ export interface ChangeVerdict {
 }
 
 const isProse = (path: string): boolean =>
-  !path.split('/').includes('..') && PROSE.some((pattern) => pattern.test(path));
+  !path.split('/').includes('..') &&
+  !EXECUTED_PAGES.includes(path) &&
+  PROSE.some((pattern) => pattern.test(path));
 
 export function classifyChanges(files: readonly string[]): ChangeVerdict {
   if (files.length === 0) {

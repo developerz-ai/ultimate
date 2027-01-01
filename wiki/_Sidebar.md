@@ -82,6 +82,7 @@
 - [Adapters](Adapters)
 - [Deployment](Deployment)
 - [Deploy recipes](Deploy-Recipes)
+- [Deploy to Render](Deploy-To-Render)
 - [Observability](Observability)
 - [Upgrading](Upgrading)
 - [Stability](Stability)

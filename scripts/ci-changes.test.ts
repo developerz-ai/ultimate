@@ -39,6 +39,19 @@ describe('unit · ci-changes · a diff that only moves prose skips the heavy job
     expect(verdict.code).toEqual(['packages/core/src/errors.ts']);
   });
 
+  // `render.sh` runs blocks of two pages. Read as prose, an edit to one merges green and turns the
+  // next code push red.
+  test('a page a proof executes is not prose, and every page the proof reads is one of them', async () => {
+    const proof = await Bun.file(join(repoRoot(), 'docker/deploy-proof/render.sh')).text();
+    const code = proof
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+    const pages = [...new Set(code.match(/wiki\/[\w-]+\.md/g))].sort();
+    expect(pages).toEqual(['wiki/Auth.md', 'wiki/Deploy-To-Render.md']);
+    for (const page of pages) expect(classifyChanges([page]).heavy).toBe(true);
+  });
+
   // Every path the coordinator's brief names, and markdown that ships or is read by a job.
   test.each([
     'packages/core/README.md',

@@ -9,7 +9,7 @@ Ultimate — a laptop, a single VPS, ECS, Nomad, Kubernetes, a Raspberry Pi.
 Build once. `ROLE` selects behaviour at start; nothing else differs between processes.
 
 That is the **app** image — `x build --target docker` over the `docker/Dockerfile` that `x new`
-writes into your app, whose `ENTRYPOINT` is `bun apps/web/server.ts` and whose `runRole()` reads
+writes into your app, whose `CMD` is `bun apps/web/server.ts` and whose `runRole()` reads
 `ROLE`. The `Dockerfile` in *this* directory is the framework's own CLI image (`x`, compiled to one
 binary); it contains no app, so it serves no role. See its header.
 
@@ -49,7 +49,7 @@ cleanly.
 | `test-services.env` | the `TEST_*_URL` each of those services is found at. The one place they are written |
 | `docker-compose.prod.yml` | the production topology: one service per role, one box. Point `IMAGE` at an app image |
 | `helm/` | Kubernetes chart with **per-role HPAs** — where `web` and `sync` actually scale out |
-| `deploy-proof/` | milestone 11's proof: `bash docker/deploy-proof/run.sh` scaffolds an app on this tree, installs it into kind with `x deploy --method helm`, and upgrades it under load, failing on one non-2xx. The upgrade crosses a migration (`x db gen deploy_proof_v2`, one nullable column) and holds a 90 s job (`HOLD_SECONDS`) past the drain budget: the proof refuses unless the v1 worker that claimed it finished it once through the retire and a v2 worker runs the next one. CI's `deploy-proof` job runs it on `main`. Test harness only — nothing here ships |
+| `deploy-proof/` | milestone 11's proof: `bash docker/deploy-proof/run.sh` scaffolds an app on this tree, installs it into kind with `x deploy --method helm`, and upgrades it under load, failing on one non-2xx. The upgrade crosses a migration (`x db gen deploy_proof_v2`, one nullable column) and holds a 90 s job (`HOLD_SECONDS`) past the drain budget: the proof refuses unless the v1 worker that claimed it finished it once through the retire and a v2 worker runs the next one. CI's `deploy-proof` job runs it on `main`. `compose.sh` is the Compose deploy of a fresh scaffold, and `render.sh` the `render.yaml` of [Deploy to Render](../wiki/Deploy-To-Render.md) run in containers; `compose-deploy` runs both on every push. Test harness only — nothing here ships |
 
 ## Local
 
