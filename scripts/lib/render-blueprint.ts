@@ -56,6 +56,22 @@ export function blueprintOf(page: string): string {
 
 /** Render's compute plans name their own size: `0.5c-512mb`, `1c-2g`. */
 const PLAN = /^(?<cpus>[\d.]+)c-(?<amount>\d+)(?<unit>mb|g)$/;
+/** The one shape each kind of `envVars` entry has; any other is reported whole. */
+const ENTRY_SHAPES = new Set([
+  'fromGroup',
+  'key value',
+  'generateValue key',
+  'fromDatabase(name property) key',
+  'fromService(envVarKey name type) key',
+]);
+const shapeOf = (entry: Row): string =>
+  Object.keys(entry)
+    .sort()
+    .map((field) => {
+      const inner = entry[field];
+      return isRow(inner) ? `${field}(${Object.keys(inner).sort().join(' ')})` : field;
+    })
+    .join(' ');
 const ROOT_FIELDS = new Set(['services', 'databases', 'envVarGroups']);
 const DATABASE_FIELDS = new Set(['name', 'plan', 'postgresMajorVersion', 'ipAllowList']);
 const GROUP_FIELDS = new Set(['name', 'envVars']);
@@ -85,7 +101,13 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
     }
   };
   known(root, ROOT_FIELDS, '');
-  for (const database of databases) known(database, DATABASE_FIELDS, text(database['name']));
+  for (const database of databases) {
+    const name = text(database['name']);
+    known(database, DATABASE_FIELDS, name);
+    if (!PLAN.test(text(database['plan']))) {
+      unread.push(`${name}: plan ${text(database['plan'])} names no size`);
+    }
+  }
 
   /** One `envVars` entry outside a group, as the host resolves it; `undefined` says it cannot be. */
   const resolved = (entry: Row, own: Row): string | undefined => {
@@ -108,6 +130,11 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
   const table = (entries: readonly Row[], own: Row, at: string): Record<string, string> => {
     const env: Record<string, string> = {};
     for (const entry of entries) {
+      const shape = shapeOf(entry);
+      if (!ENTRY_SHAPES.has(shape)) {
+        unread.push(`${at}: ${text(entry['key'])} is an entry of ${shape}`);
+        continue;
+      }
       if (typeof entry['fromGroup'] === 'string') {
         const group = groups.get(entry['fromGroup']);
         if (group === undefined) unread.push(`${at}: group ${entry['fromGroup']} is not declared`);

@@ -9,7 +9,7 @@ import { join } from 'node:path'; // why: Bun exposes no path-join primitive.
 import { type TempTree, tempTree } from '@ultimat3/testing';
 import { actionSteps } from './lib/ci/action-read';
 import { expr, type Job, jobOf, readWorkflow, type Step, text } from './lib/ci-workflow-read';
-import { repoRoot } from './lib/run';
+import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 
 const ci = await readWorkflow('ci.yml');
 const job = (name: string): Job => jobOf(ci, name);
@@ -191,6 +191,38 @@ describe('unit · .github/actions/changes · the paths it finds', () => {
     const file = Bun.file(join(temp, 'changed.txt'));
     return (await file.exists()) ? await file.text() : undefined;
   }
+
+  /** The second step over a list of paths: what it leaves in `GITHUB_OUTPUT` for the jobs to read. */
+  async function answers(...changed: readonly string[]): Promise<Record<string, string>> {
+    const temp = join(tree.path, Bun.randomUUIDv7());
+    await Bun.write(join(temp, 'changed.txt'), `${changed.join('\n')}\n`);
+    const classify = text(asked.find((step) => step.id === 'classify')?.run);
+    const child = tree.spawn(['bash', '-e', '-o', 'pipefail', '-c', classify], {
+      cwd: repoRoot(),
+      env: {
+        PATH: Bun.env['PATH'] ?? '',
+        RUNNER_TEMP: temp,
+        GITHUB_EVENT_NAME: 'pull_request',
+        GITHUB_OUTPUT: join(temp, 'output'),
+      },
+    });
+    expect(await child.exited).toBe(0);
+    const lines = (await Bun.file(join(temp, 'output')).text()).trim().split('\n');
+    return Object.fromEntries(lines.map((line) => line.split(/=(.*)/s).slice(0, 2)));
+  }
+
+  test(
+    'a page the deploy proof executes answers deploys and not heavy; prose and code answer both alike',
+    async () => {
+      expect(await answers('wiki/Deploy-To-Render.md')).toMatchObject({
+        heavy: 'false',
+        deploys: 'true',
+      });
+      expect(await answers('wiki/Home.md')).toMatchObject({ heavy: 'false', deploys: 'false' });
+      expect(await answers('packages/a.ts')).toMatchObject({ heavy: 'true', deploys: 'true' });
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 
   const MOVED = 'a.md\npackages/a.ts\n';
 

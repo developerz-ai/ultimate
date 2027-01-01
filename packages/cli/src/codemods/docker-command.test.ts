@@ -24,6 +24,8 @@ describe('unit · codemod docker-command', () => {
   test.each([
     ['today`s own', TODAY],
     ['one with a command of its own', `${OLDER}CMD ["--smol"]\n`],
+    ['one with an indented command of its own', `${OLDER}  CMD ["--smol"]\n`],
+    ['one with an indented stage after it', `${OLDER}  FROM acme/init:3\n`],
     ['one with another entrypoint', OLDER.replace('"bun", "apps', '"tini", "bun", "apps')],
     ['one on another base', OLDER.replaceAll('FROM oven/bun', 'FROM registry.acme.test/bun')],
     [

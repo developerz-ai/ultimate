@@ -116,7 +116,7 @@ describe('X_SECRETS_KEY_INVALID', () => {
     expect(error.fix).not.toContain('$(cat');
     // ONE runnable command: the measurement that says whether the restored file is whole.
     expect(error.fix).toBe(
-      'wc -c /srv/app/.secrets.key   # 65 is a hex key and its newline, 45 a base64 one; any other count is the truncated or padded file to restore',
+      'wc -c /srv/app/.secrets.key   # a hex key and its newline count 65, a base64 one 45: a file of another length is truncated or padded, one of these lengths holds another character; restore either',
     );
     // What no command can do is said in the cause, not the fix.
     expect(error.cause).toContain('a lost key cannot be recovered');

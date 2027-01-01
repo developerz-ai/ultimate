@@ -98,13 +98,22 @@ describe('unit · the render.yaml on the wiki', () => {
         '      - key: SESSION_SECRET\n        generateValue: true',
         '      - key: SESSION_SECRET\n        sync: false',
       )
+      .replace(
+        '      - key: SESSION_SECRET\n        sync: false',
+        '      - key: SESSION_SECRET\n        sync: false\n      - key: MADE\n        generateValue: true\n        sync: false',
+      )
+      .replace('plan: 0.1c-256mb', 'plan: not-a-plan')
+      .replace('          property: connectionString', '          proprety: connectionString')
       .concat('projects: []\n');
     expect(renderPlan(odd, host()).unread).toEqual([
       'projects',
       'myapp-db: ipAlowList',
-      'myapp-env: SESSION_SECRET has no value',
+      'myapp-db: plan not-a-plan names no size',
+      'myapp-env: SESSION_SECRET is an entry of key sync',
+      'myapp-env: MADE is an entry of generateValue key sync',
       'myapp: helthCheckPath',
       'myapp: APP_URL has no value',
+      'myapp: DATABASE_URL is an entry of fromDatabase(name proprety) key',
       'myapp: group other is not declared',
     ]);
     expect(blueprintOf('# a page with no such block')).toBe('');

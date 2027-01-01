@@ -7,25 +7,17 @@
 #
 #   bash docker/deploy-proof/render.sh       # needs docker bun jq curl git
 #   KEEP_STACK=1 bash docker/deploy-proof/render.sh   # leave the containers up to inspect
-#   WORK=<dir>                               # reuse compose.sh's scaffold, and the image layers with it
+#   WORK=<dir>                               # start from compose.sh's scaffold there, and its image layers
 #
-# Two runs on one machine do not meet: each names its own containers, network and images, and takes
-# away those alone. A directory it made goes too, once green: red, its logs are what a `fix:` reads.
+# Each run has a directory, containers, a network and images of its own, and takes away those alone,
+# so two at once do not meet. Red, the directory stays: its logs are what a `fix:` reads.
 #
 # Not proven by it: anything only an account answers. The page lists those.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-OWN_WORK=''
-[ -n "${WORK:-}" ] || OWN_WORK="$(mktemp -d)"
-WORK="${WORK:-$OWN_WORK}"
-mkdir -p "$WORK"
-WORK="$(cd "$WORK" && pwd)"
-APP="$WORK/proofapp"
-CHECKOUT="$WORK/render-checkout"
 RUN="ultimate-render-$$"
 PORT=10000
-PLAN="$WORK/render-plan.json"
 EMAIL=owner@example.com
 
 refuse() { echo "::error title=render proof::$1"; exit 1; }
@@ -37,18 +29,28 @@ for tool in docker bun jq curl git; do
   command -v "$tool" >/dev/null || refuse "$tool is not on PATH. fix: install $tool, then re-run bash docker/deploy-proof/render.sh"
 done
 
+SHARED="${WORK:-}"
+[ -z "$SHARED" ] || { mkdir -p "$SHARED" && SHARED="$(cd "$SHARED" && pwd)"; }
+WORK="$(mktemp -d "${SHARED:-${TMPDIR:-/tmp}}/render-proof.XXXXXX")"
+APP="$WORK/proofapp"
+CHECKOUT="$WORK/checkout"
+PLAN="$WORK/plan.json"
+
 GREEN=0
 cleanup() {
-  [ "${KEEP_STACK:-0}" = 1 ] && return
   for name in web worker db; do docker logs "$RUN-$name" >"$WORK/$name.log" 2>&1 || true; done
-  docker rm -f "$RUN-web" "$RUN-worker" "$RUN-db" >/dev/null 2>&1 || true
+  [ "${KEEP_STACK:-0}" = 1 ] && return
+  docker rm -fv "$RUN-web" "$RUN-worker" "$RUN-db" "$RUN-release-web" "$RUN-release-worker" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   docker rmi "$RUN:web" "$RUN:worker" >/dev/null 2>&1 || true
-  [ "$GREEN" = 0 ] || [ -z "$OWN_WORK" ] || rm -rf "$OWN_WORK"
+  [ "$GREEN" = 0 ] || rm -rf "$WORK"
 }
 trap cleanup EXIT
 
-if [ ! -f "$APP/app.config.ts" ]; then
+if [ -n "$SHARED" ] && [ -f "$SHARED/proofapp/app.config.ts" ]; then
+  step "a copy of the scaffold in $SHARED"
+  cp -a "$SHARED/proofapp" "$APP"
+else
   step "x new proofapp, on this tree's packages"
   scaffold_proof_app "$REPO" "$WORK"
 fi
@@ -90,7 +92,6 @@ git -c user.name=proof -c user.email=proof@example.com commit -qm "deploy to ren
 
 # Render builds what was pushed, never the working tree: a file `bun run setup` wrote and nobody
 # committed is absent here as it would be there. World-readable, as a host's own clone is.
-rm -rf "$CHECKOUT"
 (umask 022 && git clone -q "$APP" "$CHECKOUT")
 cd "$CHECKOUT"
 
@@ -133,9 +134,9 @@ docker exec "$RUN-db" psql -q -U postgres -c "create role proofapp_user login pa
 step "the pre-deploy command of both services, at once"
 read -ra WEB_RELEASE <<<"$(of web '.preDeploy | join(" ")')"
 read -ra WORKER_RELEASE <<<"$(of worker '.preDeploy | join(" ")')"
-docker run --rm --network "$RUN" --env-file "$PLAN.web.env" --entrypoint "${WEB_RELEASE[0]}" "$RUN:web" "${WEB_RELEASE[@]:1}" >"$WORK/migrate-web.log" 2>&1 &
+timeout 90 docker run --rm --name "$RUN-release-web" --network "$RUN" --env-file "$PLAN.web.env" --entrypoint "${WEB_RELEASE[0]}" "$RUN:web" "${WEB_RELEASE[@]:1}" >"$WORK/migrate-web.log" 2>&1 &
 REPLACED=$!
-timeout 90 docker run --rm --network "$RUN" --env-file "$PLAN.worker.env" "$RUN:worker" "${WORKER_RELEASE[@]}" >"$WORK/migrate-worker.log" 2>&1 \
+timeout 90 docker run --rm --name "$RUN-release-worker" --network "$RUN" --env-file "$PLAN.worker.env" "$RUN:worker" "${WORKER_RELEASE[@]}" >"$WORK/migrate-worker.log" 2>&1 \
   || refuse "the pre-deploy command did not exit 0 behind the image's own entrypoint: $(tail -2 "$WORK/migrate-worker.log"). fix: the last line of docker/Dockerfile is CMD, never ENTRYPOINT"
 wait "$REPLACED" || refuse "the pre-deploy command failed in place of the entrypoint: $(tail -2 "$WORK/migrate-web.log")"
 APPLIED="$(cat "$WORK"/migrate-*.log | grep -h '"ultimate migrate applied"' | jq -s 'map(.applied) | add')"

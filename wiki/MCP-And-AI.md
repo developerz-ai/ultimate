@@ -467,8 +467,8 @@ bunx x token create --name "My assistant" --user you@example.com --scopes post:r
   shown once: only its hash is stored, and no command prints it again
 ```
 
-Where the next steps say `$KEY`, put it there without writing it into a command, which a shell's
-history keeps: `read -rs KEY`, paste, Enter.
+Take it to the computer your client runs on, and into a variable there, never into a command, which the
+shell's history keeps: `IFS= read -rs MYAPP_KEY && export MYAPP_KEY`, paste, Enter (bash and zsh).
 
 | Flag | Rule |
 |---|---|
@@ -482,8 +482,8 @@ history keeps: `read -rs KEY`, paste, Enter.
 | The client wants | Give it |
 |---|---|
 | a form: name, URL, sign-in | the URL `https://<host>/mcp`; sign-in *API key*, sent as `Authorization: Bearer` |
-| an `mcpServers` file | the block below. In a file of your own, never one the repository tracks; a client that fills in `${VARIABLES}` takes `Bearer ${MYAPP_KEY}` in place of the key |
-| a terminal command | `… mcp add --transport http myapp https://<host>/mcp --header "Authorization: Bearer $KEY"` in the clients that have one |
+| an `mcpServers` file | the block below. A client that fills in `${VARIABLES}` takes it as it is, with `MYAPP_KEY` in its environment; another needs the key itself there, in a file the repository does not track |
+| a terminal command | `… mcp add --transport http myapp https://<host>/mcp --header 'Authorization: Bearer ${MYAPP_KEY}'` in the clients that have one. Single quotes: the client stores the name and reads the key from its environment |
 | OAuth and nothing else | no key fits: mount [the authorization server](#oauth-discovery-for-remote-connectors) |
 
 ```json
@@ -492,7 +492,7 @@ history keeps: `read -rs KEY`, paste, Enter.
     "myapp": {
       "type": "http",
       "url": "https://<host>/mcp",
-      "headers": { "Authorization": "Bearer <key>" }
+      "headers": { "Authorization": "Bearer ${MYAPP_KEY}" }
     }
   }
 }
@@ -501,7 +501,8 @@ history keeps: `read -rs KEY`, paste, Enter.
 **4. See it answer** before you blame the client:
 
 ```sh
-curl -s https://<host>/mcp -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+printf 'Authorization: Bearer %s' "$MYAPP_KEY" |
+  curl -s https://<host>/mcp -H @- -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```

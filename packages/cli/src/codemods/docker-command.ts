@@ -7,8 +7,9 @@ import type { Codemod } from './codemod';
 const DOCKERFILE = 'docker/Dockerfile';
 /** The instruction `x new` wrote until 33.6.0, the whole of its line. */
 const SHIPPED = /^ENTRYPOINT (\["bun", "apps\/web\/server\.ts"\])$/m;
-const FROM = /^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$/i;
-const STARTS = /^(?:CMD|ENTRYPOINT)\b/gim;
+/** Docker reads an instruction behind spaces too. */
+const FROM = /^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?\s*$/i;
+const STARTS = /^[ \t]*(?:CMD|ENTRYPOINT)\b/gim;
 const BUN_IMAGE = /^(?:docker\.io\/)?oven\/bun(?:[:@]|$)/;
 
 /**
@@ -39,7 +40,7 @@ export const codemod: Codemod = {
     }
     // One start instruction, in the last stage: a second one, in any stage, is the app's own design.
     const alone =
-      held.match(STARTS)?.length === 1 && !/^FROM\b/im.test(held.split(SHIPPED).at(-1) ?? '');
+      held.match(STARTS)?.length === 1 && !/^[ \t]*FROM\b/im.test(held.split(SHIPPED).at(-1) ?? '');
     if (!alone || !BUN_IMAGE.test(finalBase(held) ?? '')) return { changed: [], skipped: [] };
     await app.write(DOCKERFILE, text);
     return { changed: [DOCKERFILE], skipped: [] };

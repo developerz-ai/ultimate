@@ -5,9 +5,9 @@ service, the worker, the database and the secrets; Render builds the `docker/Doc
 already has. The file is yours, pasted from this page: the framework ships no host config, no
 generator and no adapter ([Deploy recipes](Deploy-Recipes)).
 
-`As of 2027-01-01` — **run in containers, not on Render**. On every push that changes code or this
-page, CI takes the file below off it, builds and starts a fresh scaffold as it says, on a Postgres 18,
-and connects an MCP client to the result
+`As of 2027-01-01` — **run in containers, not on Render**. For every change to code or to this page,
+CI takes the file below off it, builds and starts a fresh scaffold as it says, on a Postgres 18, and
+connects an MCP client to the result
 ([`docker/deploy-proof/render.sh`](https://github.com/developerz-ai/ultimate/blob/main/docker/deploy-proof/render.sh)).
 What only an account can answer: [the last section](#what-still-needs-a-real-account).
 
@@ -114,7 +114,8 @@ envVarGroups:
 
 **The Dockerfile declares `CMD`, not `ENTRYPOINT`.** `x new` has written `CMD` since 2027-01. An app
 from before has `ENTRYPOINT ["bun", "apps/web/server.ts"]` as its last line: `bunx x upgrade` changes
-that one word, and so can you. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
+that one word where the file starts nothing else, and by hand it is the same edit. Look at the line
+before you deploy. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
 a web server instead of the migration, and the deploy waits until it times out.
 
 ### When the app has more
@@ -192,7 +193,7 @@ An app with a sign-in page (`bunx x g sign-in --password`) starts with nobody in
 `first-user` seed from [Auth](Auth#create-the-first-user), push, then once, on the Shell page:
 
 ```sh
-read -rs FIRST_USER_PASSWORD   # type the password, Enter: nothing is shown and no history keeps it
+IFS= read -rs FIRST_USER_PASSWORD   # type the password, Enter: nothing is shown and no history keeps it
 export FIRST_USER_PASSWORD
 FIRST_USER_EMAIL=you@example.com bunx x db seed first-user
 unset FIRST_USER_PASSWORD
