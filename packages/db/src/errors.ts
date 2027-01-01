@@ -43,6 +43,7 @@ export const DB_OWNED_ERROR_CODES = [
   'X_DB_TRANSACTION_ABORTED',
   'X_DB_COMMIT_UNKNOWN',
   'X_DB_SIBLING_SCOPE_TIMEOUT',
+  'X_DB_TENANT_CHANGED',
   'X_APPEND_ONLY_TRIGGER_MISSING',
   'X_MIGRATION_APPEND_ONLY_BACKFILL',
   'X_MIGRATION_CONCURRENT_IN_TRANSACTION',
@@ -110,6 +111,7 @@ export const DB_ERROR_TITLES: Readonly<Record<DbOwnedErrorCode, string>> = {
   X_DB_TRANSACTION_ABORTED: 'the server rolled the transaction back',
   X_DB_COMMIT_UNKNOWN: 'the connection was lost while COMMIT was in flight',
   X_DB_SIBLING_SCOPE_TIMEOUT: 'a nested transaction scope waited too long for its sibling',
+  X_DB_TENANT_CHANGED: 'a transaction was opened for another tenant inside one that is open',
   X_APPEND_ONLY_TRIGGER_MISSING: 'an append-only table has lost its refusing trigger',
   X_MIGRATION_APPEND_ONLY_BACKFILL:
     'a NOT NULL column added to an append-only table needs a default',

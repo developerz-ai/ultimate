@@ -25,7 +25,12 @@ import {
 } from './transaction-guard';
 import { beginStatement, type DbTx, type TransactionOptions } from './transaction-options';
 import { newRevision, noteStatement, type Revision, revise } from './transaction-revision';
-import { transactionSettings } from './transaction-settings';
+import {
+  refuseTenantChange,
+  type ScopeTenant,
+  scopeTenant,
+  transactionSettings,
+} from './transaction-settings';
 
 export interface TxState {
   readonly tx: DbTx;
@@ -67,6 +72,8 @@ export interface TxState {
   readonly holder: { value: string | undefined };
   /** `transactionRevision()`'s number — shared by reference across nesting, like `live`. */
   readonly revision: Revision;
+  /** Whose rows the root's BEGIN opened it for: what every nested scope is held to. */
+  readonly tenant: ScopeTenant;
 }
 
 /**
@@ -180,6 +187,7 @@ async function runNested<T>(
 ): Promise<T> {
   refuseIfFinished(outer.tx.id, outer.outcome.value);
   refuseAbandoned(outer.completing);
+  refuseTenantChange(outer.tenant);
   // Held to the end of this function, on every exit: the next sibling's SAVEPOINT is sent only
   // after this scope's RELEASE or ROLLBACK TO has been answered. Under a deadline, because a body
   // awaiting a sibling queued behind it is a cycle (`sibling-turn.ts`).
@@ -285,6 +293,7 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     completing,
     revision,
   );
+  const settings = transactionSettings();
   // Each attempt gets its own state, and therefore its own `live` — a retry re-runs `fn` against a
   // transaction that is genuinely new, so the abandoned attempt's stragglers must read as closed.
   const state: TxState = {
@@ -299,13 +308,14 @@ async function runRoot<T>(fn: (tx: DbTx) => Promise<T>, options: TransactionOpti
     children: createTurnQueue(),
     holder: { value: undefined },
     revision,
+    tenant: scopeTenant(settings),
   };
 
   let committed = false;
   let commitSent = false;
   try {
     // Row security's tenant, local to this transaction and sent with its BEGIN, so it ends with it.
-    await beginWith(connection, beginStatement(options), transactionSettings());
+    await beginWith(connection, beginStatement(options), settings);
     const result = await storage.run(state, () => fn(tx));
     // Refused before the COMMIT is sent: the server would answer it `ROLLBACK` with no error. The
     // funnels read that tag too (`commit-tag.ts`), for an abort this scope's handle never saw.
