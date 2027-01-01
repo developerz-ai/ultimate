@@ -146,18 +146,25 @@ describe('bearerMount through the pipeline', () => {
   });
 
   test('a primitive outside the token scopes is 404, exactly like an unknown path', async () => {
-    const hidden = await pipelineFor().handle(
-      call('POST', '/v1/create-case', { authorization: 'Bearer tok-read' }),
-      { role: 'web' },
-    );
-    const unknown = await pipelineFor().handle(
-      call('POST', '/v1/grant-credits', { authorization: 'Bearer tok-write' }),
-      { role: 'web' },
-    );
-    expect(hidden.status).toBe(404);
-    expect(unknown.status).toBe(404);
-    expect(((await hidden.json()) as { code: string }).code).toBe('X_ROUTE_NOT_FOUND');
-    expect(((await unknown.json()) as { code: string }).code).toBe('X_ROUTE_NOT_FOUND');
+    /** All that a caller is told, but for the path that they sent and the id of the request. */
+    const told = async (path: string): Promise<unknown> => {
+      const response = await pipelineFor().handle(
+        call('POST', path, { authorization: 'Bearer tok-read' }),
+        { role: 'web' },
+      );
+      const body = (await response.json()) as Record<string, unknown>;
+      const { requestId: _each, ...said } = body;
+      const text = JSON.stringify(said).replaceAll(path, '<path>');
+      return { status: response.status, said: JSON.parse(text) as unknown };
+    };
+    const unknown = await told('/v1/no-such-thing');
+    expect(unknown).toMatchObject({
+      status: 404,
+      said: { code: 'X_ROUTE_NOT_FOUND', fix: expect.stringContaining('documentation') },
+    });
+    // One the token lacks the scope for, and one the mount never lists.
+    expect(await told('/v1/create-case')).toEqual(unknown);
+    expect(await told('/v1/grant-credits')).toEqual(unknown);
   });
 
   test('the per-token allowance answers RateLimit-* and a 429 with Retry-After', async () => {

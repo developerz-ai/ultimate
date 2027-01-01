@@ -264,6 +264,8 @@ describe('pg · the finished-job sweep', () => {
       ['own, high', 'f0000000-0000-4000-8000-000000000001', 20],
       ['own, high and young', 'f0000000-0000-4000-8000-000000000002', 3],
       ['own, between', ranAt(10), 20],
+      // The same one five days on, when the window has moved over its id.
+      ['own, between, five days on', ranAt(15), 25],
     ] as const) {
       await executor.query(
         `insert into x_job_steps (run_id, name, status, started_at)
@@ -276,10 +278,9 @@ describe('pg · the finished-job sweep', () => {
         await executor.query<{ name: string }>('select name from x_job_steps order by name', [])
       ).map((row) => row.name);
     await (await target()).purgeExpired(now);
+    // The one in between is found late, never lost: its id sorts among those of the runs of the last
+    // two weeks, and to find it there is to read them all. About one random id in 200,000 does.
     expect(await names()).toEqual(['minted young', 'own, between', 'own, high and young']);
-    // The window moves over the one in between: as it does by itself four days later.
-    await executor.query(SQL_JOBS_RETENTION_ORPHANS, [9 * DAY_MS, 100]);
-    expect(await names()).toEqual(['minted young', 'own, high and young']);
   });
 
   test('a window that is not a positive number is refused at construction', async () => {

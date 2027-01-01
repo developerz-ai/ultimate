@@ -147,7 +147,10 @@ export const methodNotAllowed = (
     code: 'X_METHOD_NOT_ALLOWED',
     cause: `${pathname} accepts ${allow.join(', ')} but the request used ${method}`,
     fix: `x routes --json   # ${pathname} has no ${method} route: add one, or call it with ${allow[0] ?? 'GET'}`,
-    callerFix: `send it with ${allow.length === 0 ? 'GET' : allow.join(' or ')}: this path answers no other method`,
+    callerFix:
+      allow.length === 0
+        ? MISSED_CALLER_FIX
+        : `send it with ${allow.join(' or ')}: this path answers no other method`,
   });
 
 /**

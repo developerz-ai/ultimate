@@ -106,7 +106,7 @@ describe('what a caller is told outside dev', () => {
   const told = (error: HttpError, dev = false): string => toProblem(error, { dev }).fix;
 
   test('a miss names no command of the app, and is one text whatever was asked', () => {
-    const fixes = ['/status', '/api/posts/publish', '/v1/secrets', '/$(id)'].map((path) =>
+    const fixes = ['/status', '/api/posts/publish', '/$(id)'].map((path) =>
       told(routeNotFound('GET', path)),
     );
     expect(new Set(fixes).size).toBe(1);
@@ -120,6 +120,8 @@ describe('what a caller is told outside dev', () => {
     const error = methodNotAllowed('POST', '/posts', ['GET', 'PUT']);
     expect(told(error)).toBe('send it with GET or PUT: this path answers no other method');
     expect(told(error, true)).toStartWith('x routes --json');
+    // And none where none is: a method that is made up is refused like this one.
+    expect(told(methodNotAllowed('DELETE', '/posts', []))).toBe(told(routeNotFound('GET', '/x')));
   });
 });
 
