@@ -9,13 +9,9 @@
 // preview or a confirmation prompt answers in the tool's place, unless its `previewing` hook does.
 
 import { isJsonObject } from '@ultimat3/core';
-import {
-  McpUserConfirmationRequiredError,
-  McpWrongToolError,
-  META_UNKNOWN_FIX,
-} from './meta-errors';
+import { McpUserConfirmationRequiredError, McpWrongToolError } from './meta-errors';
 import type { MetaHost } from './meta-host';
-import { resolveAddressed } from './meta-host';
+import { notLocated, resolveAddressed } from './meta-host';
 import { DELETE_RESOURCE, effectOf, toolForEffect } from './meta-split';
 import type { McpSplitCall } from './meta-split-options';
 import { demandsStricter, fieldsOf, missRefusal, previewRefusal } from './meta-split-options';
@@ -72,7 +68,7 @@ export async function splitCall(
     const asked = { caller, tool: name, resource, action, params };
     const missed = await missRefusal(meta.split, asked, signal);
     return missed === undefined
-      ? host.notFound(id, action, caller, META_UNKNOWN_FIX)
+      ? notLocated(host, meta, id, { resource, action }, caller)
       : host.refuse(id, action, missed.thrown, caller);
   }
   // `assertEffects` refused an undeclared write at boot, so `effectOf` answers for a served tool.

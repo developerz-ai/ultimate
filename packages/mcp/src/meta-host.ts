@@ -3,8 +3,12 @@
 
 import type { McpAuditor } from './audit-hook';
 import type { McpCatalogDetail } from './meta-catalog-render';
+import { META_UNKNOWN_FIX } from './meta-errors';
+import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolRegistry, ToolResolution } from './registry';
+import type { McpAddress } from './unreached';
+import { nearestAddresses } from './unreached';
 import { validateArgs } from './validate-args';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 
@@ -21,6 +25,16 @@ export interface MetaHost {
     caller: McpCaller,
   ): Promise<JsonRpcResponse>;
   notFound(id: JsonRpcId, name: string, caller: McpCaller, fix: string): JsonRpcResponse;
+  /**
+   * The same outcome under `notFound: 'result'`, for a door whose arguments reach nothing; `undefined`
+   * where the app did not ask for it. `nearest` is asked only then, and of this caller's catalog.
+   */
+  unreached(
+    id: JsonRpcId,
+    name: string,
+    caller: McpCaller,
+    nearest: () => readonly McpAddress[],
+  ): JsonRpcResponse | undefined;
   /** A coded refusal rendered and audited exactly as a thrown one — `tool-thrown.ts`. */
   refuse(id: JsonRpcId, name: string, error: unknown, caller: McpCaller): JsonRpcResponse;
 }
@@ -43,4 +57,22 @@ export function resolveAddressed(
   return listed.ok
     ? resolved
     : { kind: 'invalid-args', name: tool.name, issues: listed.issues, tool };
+}
+
+/**
+ * A dispatcher's `{ resource, action }` that is no visible member: one answer for absent and hidden,
+ * the app's choice which (`notFound`).
+ */
+export function notLocated(
+  host: MetaHost,
+  meta: MetaSurface,
+  id: JsonRpcId,
+  asked: { readonly resource: string; readonly action: string },
+  caller: McpCaller,
+): JsonRpcResponse {
+  return (
+    host.unreached(id, asked.action, caller, () =>
+      nearestAddresses(meta.listResources(caller), asked),
+    ) ?? host.notFound(id, asked.action, caller, META_UNKNOWN_FIX)
+  );
 }

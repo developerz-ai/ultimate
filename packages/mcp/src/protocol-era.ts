@@ -128,11 +128,12 @@ export function discoverResult(instructions: string | undefined): Record<string,
   };
 }
 
-/** A modern result: `resultType`, `serverInfo` in `_meta`, and `ttlMs: 0` where the spec caches. */
+/** A modern result: `resultType`, `serverInfo` in `_meta`, and the cache pair where the spec caches. */
 export function stamped(
   response: JsonRpcResponse,
   method: string,
   serverInfo: ServerInfo,
+  ttlMs: number,
 ): JsonRpcResponse {
   const result = response.result;
   if (!isJsonObject(result)) return response;
@@ -142,7 +143,7 @@ export function stamped(
     // `input_required` is the one other type this server answers (`url-elicitation.ts`).
     resultType: result['resultType'] === 'input_required' ? 'input_required' : 'complete',
     _meta: { ...meta, [META_SERVER_INFO]: serverInfo },
-    ...(CACHEABLE.has(method) ? { ttlMs: 0, cacheScope: 'private' } : {}),
+    ...(CACHEABLE.has(method) ? { ttlMs, cacheScope: 'private' } : {}),
   });
 }
 

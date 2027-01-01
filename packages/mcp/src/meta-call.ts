@@ -6,11 +6,12 @@
 import { renderCatalog } from './meta-catalog-render';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaHost } from './meta-host';
-import { resolveAddressed } from './meta-host';
+import { notLocated, resolveAddressed } from './meta-host';
 import { splitCall } from './meta-split-call';
 import { DESCRIBE_RESOURCE, LIST_RESOURCES, type MetaSurface } from './meta-surface';
 import type { McpCaller } from './registry';
 import { jsonResult, textResult } from './registry';
+import { nearestAddresses } from './unreached';
 import { validateArgs } from './validate-args';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, METHOD_NOT_FOUND, resultResponse } from './wire';
@@ -52,6 +53,11 @@ export async function metaCall(
   if (name === DESCRIBE_RESOURCE) {
     const described = meta.describe(args.value['resources'] as readonly string[], caller);
     if (!described.ok) {
+      const asked = { resource: described.name };
+      const unreached = host.unreached(id, name, caller, () =>
+        nearestAddresses(meta.listResources(caller), asked),
+      );
+      if (unreached !== undefined) return unreached;
       // Absent and hidden are one answer, with no `data`, exactly as for a tool.
       host.audit.toolCall({ tool: name, outcome: 'hidden', caller, code: 'X_MCP_TOOL_UNKNOWN' });
       return errorResponse(
@@ -71,7 +77,7 @@ export async function metaCall(
   const resource = args.value['resource'] as string;
   const action = args.value['action'] as string;
   const tool = meta.locate(resource, action, caller);
-  if (tool === undefined) return host.notFound(id, action, caller, META_UNKNOWN_FIX);
+  if (tool === undefined) return notLocated(host, meta, id, { resource, action }, caller);
   return host.dispatch(
     id,
     action,
