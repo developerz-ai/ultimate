@@ -9,6 +9,18 @@ import type { ParamHeader } from './remote-headers';
 import { paramHeadersOf } from './remote-headers';
 
 const MAX_TOOL_PAGES = 50;
+/**
+ * `listMaxBytes` unless the app says otherwise. A catalog of 2,500 tools is about 3 MiB, and parsed
+ * it takes several times its size in memory: fifty pages of `maxBytes` each were a process's.
+ */
+export const DEFAULT_LIST_MAX_BYTES = 8 * 1024 * 1024;
+
+/** What one listing may still read, over all its pages. The client takes each answer's bytes off. */
+export interface ListBudget {
+  left: number;
+  /** Pages read whole. */
+  pages: number;
+}
 
 export interface RemoteToolList {
   readonly tools: readonly RemoteTool[];
@@ -18,8 +30,13 @@ export interface RemoteToolList {
 
 export interface RemoteListInput {
   readonly server: string;
-  /** One page: the `tools/list` result at `cursor`, or the first. */
-  readonly page: (cursor: string | undefined) => Promise<Record<string, unknown>>;
+  /** The most bytes all pages together may be. */
+  readonly maxBytes: number;
+  /** One page: the `tools/list` result at `cursor`, or the first, read within `budget`. */
+  readonly page: (
+    cursor: string | undefined,
+    budget: ListBudget,
+  ) => Promise<Record<string, unknown>>;
   /** Asked after a page answered: the first call is what settles the era. */
   readonly modern: () => boolean;
   readonly refused: (reason: string, failure: McpRemoteFailure) => McpRemoteRefusedError;
@@ -28,11 +45,12 @@ export interface RemoteListInput {
 export async function listRemoteTools(input: RemoteListInput): Promise<RemoteToolList> {
   const tools: RemoteTool[] = [];
   const owed: RemoteToolList['owed'] = new Map();
+  const budget: ListBudget = { left: input.maxBytes, pages: 0 };
   let cursor: string | undefined;
   // Paged; bounded so a server that loops its cursor cannot hold the boot forever — and a list
   // still unfinished at the bound is refused, never handed back as if it were whole.
-  for (let page = 0; page < MAX_TOOL_PAGES; page += 1) {
-    const result = await input.page(cursor);
+  for (; budget.pages < MAX_TOOL_PAGES; budget.pages += 1) {
+    const result = await input.page(cursor, budget);
     for (const raw of Array.isArray(result['tools']) ? result['tools'] : []) {
       if (!isJsonObject(raw) || typeof raw['name'] !== 'string') continue;
       const tool = remoteTool(raw);

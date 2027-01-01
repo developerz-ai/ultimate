@@ -42,6 +42,8 @@ export interface McpToolsDef {
   readonly maxResultChars?: number;
   /** The largest answer one call reads off the wire, in bytes (`mcpClient`'s). Default 16 MiB. */
   readonly maxBytes?: number;
+  /** The most bytes one `tools/list` reads over all its pages (`mcpClient`'s). Default 8 MiB. */
+  readonly listMaxBytes?: number;
   /** The transport under `outbound()` (`mcpClient`'s `fetch`). Default `fetch`. */
   readonly fetch?: OutboundFetch;
   /**
@@ -117,6 +119,7 @@ export function mcpTools(def: McpToolsDef): McpTools {
     ...(def.deadlineMs === undefined ? {} : { deadlineMs: def.deadlineMs }),
     ...(def.auth === undefined ? {} : { auth: def.auth }),
     ...(def.maxBytes === undefined ? {} : { maxBytes: def.maxBytes }),
+    ...(def.listMaxBytes === undefined ? {} : { listMaxBytes: def.listMaxBytes }),
     ...(def.fetch === undefined ? {} : { fetch: def.fetch }),
     // The server's list moved: forget the verdict, so the next call re-lists and is held to the
     // lock again — a drift there is `X_MCP_REMOTE_TOOL_CHANGED`, never a quietly new tool.

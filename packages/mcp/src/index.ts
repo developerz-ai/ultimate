@@ -203,6 +203,7 @@ export { mcpClient } from './remote-client';
 export type { McpRemoteFailure } from './remote-errors';
 export {
   McpRemoteAuthRequiredError,
+  McpRemoteListTooLargeError,
   McpRemoteRefusedError,
   McpRemoteToolChangedError,
 } from './remote-errors';
