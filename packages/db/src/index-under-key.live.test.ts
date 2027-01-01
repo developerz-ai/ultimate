@@ -41,11 +41,6 @@ describe.skipIf(!hasPostgres)('live · a unique index under a foreign key, repla
     client = postgresClient({ url: scoped.toString() });
   });
 
-  // Every table any test here makes: one left behind stands in the way of the next, in any order.
-  beforeEach(async () => {
-    await client.execute(raw('drop table if exists tags, old_tags, posts, x_migrations'));
-  });
-
   afterAll(async () => {
     await client.close();
     await admin.execute(raw(`drop database "${SCRATCH}" with (force)`));
