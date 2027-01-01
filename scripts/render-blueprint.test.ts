@@ -71,7 +71,9 @@ describe('unit · the render.yaml on the wiki', () => {
     expect(plan.services[0]?.env['APP_URL']).toBe('https://myapp.onrender.com');
   });
 
-  test('the database answers on the private network alone', () => {
+  test('the database keeps its plan, and answers on the private network alone', () => {
+    // The proof's Postgres runs at no plan, so what the owner is asked to pay for is held here.
+    expect(plan.databasePlan).toBe('0.1c-256mb');
     expect(plan.databaseOpenTo).toEqual([]);
     const open = renderPlan(blueprint.replace('    ipAllowList: []\n', ''), host());
     expect(open.databaseOpenTo).toBeUndefined();
@@ -104,6 +106,10 @@ describe('unit · the render.yaml on the wiki', () => {
       )
       .replace('plan: 0.1c-256mb', 'plan: not-a-plan')
       .replace('          property: connectionString', '          proprety: connectionString')
+      .replace(
+        '      - key: ROLE\n        value: worker',
+        '      - ROLE=worker\n      - key: ROLE\n        value: worker',
+      )
       .concat('projects: []\n');
     expect(renderPlan(odd, host()).unread).toEqual([
       'projects',
@@ -115,7 +121,9 @@ describe('unit · the render.yaml on the wiki', () => {
       'myapp: APP_URL has no value',
       'myapp: DATABASE_URL is an entry of fromDatabase(name proprety) key',
       'myapp: group other is not declared',
+      'myapp-worker: "ROLE=worker"',
     ]);
+    expect(renderPlan('services: web\n', host()).unread).toContain('services: "web"');
     expect(blueprintOf('# a page with no such block')).toBe('');
   });
 });

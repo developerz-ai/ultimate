@@ -29,6 +29,7 @@ export interface RenderService {
 export interface RenderPlan {
   readonly services: readonly RenderService[];
   readonly postgresMajor: string;
+  readonly databasePlan: string;
   /** Who reaches the database from outside the host's network; `undefined` is the host's default: all. */
   readonly databaseOpenTo: readonly unknown[] | undefined;
   readonly unread: readonly string[];
@@ -46,7 +47,6 @@ export interface RenderHost {
 type Row = Readonly<Record<string, unknown>>;
 const isRow = (value: unknown): value is Row =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const rows = (value: unknown): readonly Row[] => (Array.isArray(value) ? value.filter(isRow) : []);
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 /** The `yaml` block under the page's `## render.yaml` heading, or `''`. */
@@ -93,8 +93,14 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
   const parsed: unknown = YAML.parse(blueprint);
   const root = isRow(parsed) ? parsed : {};
   const unread: string[] = [];
-  const databases = rows(root['databases']);
-  const services = rows(root['services']);
+  /** The entries of one list of the file; one that is no mapping, and a list that is none, are named. */
+  const rows = (value: unknown, at: string): readonly Row[] => {
+    const list: readonly unknown[] = Array.isArray(value) ? value : [value];
+    for (const one of list) if (!isRow(one)) unread.push(`${at}: ${JSON.stringify(one)}`);
+    return list.filter(isRow);
+  };
+  const databases = rows(root['databases'], 'databases');
+  const services = rows(root['services'], 'services');
   const known = (row: Row, fields: ReadonlySet<string>, at: string): void => {
     for (const field of Object.keys(row)) {
       if (!fields.has(field)) unread.push(at === '' ? field : `${at}: ${field}`);
@@ -149,9 +155,10 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
   };
   // Once per group, so two services share one generated secret: that is what a group is for.
   const groups = new Map<string, Readonly<Record<string, string>>>();
-  for (const group of rows(root['envVarGroups'])) {
-    known(group, GROUP_FIELDS, text(group['name']));
-    groups.set(text(group['name']), table(rows(group['envVars']), {}, text(group['name'])));
+  for (const group of rows(root['envVarGroups'], 'envVarGroups')) {
+    const name = text(group['name']);
+    known(group, GROUP_FIELDS, name);
+    groups.set(name, table(rows(group['envVars'], name), {}, name));
   }
 
   return {
@@ -172,9 +179,10 @@ export function renderPlan(blueprint: string, host: RenderHost): RenderPlan {
         cpus: size?.['cpus'] ?? '',
         memory: `${size?.['amount'] ?? ''}${size?.['unit'] === 'g' ? 'g' : 'm'}`,
         shutdownSeconds: Number(service['maxShutdownDelaySeconds'] ?? 30),
-        env: table(rows(service['envVars']), service, name),
+        env: table(rows(service['envVars'], name), service, name),
       };
     }),
+    databasePlan: text(databases[0]?.['plan']),
     postgresMajor: text(databases[0]?.['postgresMajorVersion']),
     databaseOpenTo: Array.isArray(databases[0]?.['ipAllowList'])
       ? databases[0]['ipAllowList']

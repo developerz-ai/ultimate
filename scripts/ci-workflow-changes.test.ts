@@ -214,10 +214,9 @@ describe('unit · .github/actions/changes · the paths it finds', () => {
   test(
     'a page the deploy proof executes answers deploys and not heavy; prose and code answer both alike',
     async () => {
-      expect(await answers('wiki/Deploy-To-Render.md')).toMatchObject({
-        heavy: 'false',
-        deploys: 'true',
-      });
+      for (const page of ['wiki/Deploy-To-Render.md', 'wiki/Auth.md']) {
+        expect(await answers(page)).toMatchObject({ heavy: 'false', deploys: 'true' });
+      }
       expect(await answers('wiki/Home.md')).toMatchObject({ heavy: 'false', deploys: 'false' });
       expect(await answers('packages/a.ts')).toMatchObject({ heavy: 'true', deploys: 'true' });
     },

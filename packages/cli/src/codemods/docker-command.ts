@@ -20,8 +20,10 @@ function finalBase(dockerfile: string): string | undefined {
   const stages = new Map<string, string>();
   let base: string | undefined;
   for (const line of dockerfile.split('\n')) {
+    if (!/^\s*FROM\b/i.test(line)) continue;
+    // One this does not read whole, as where a `\` carries it on, leaves the last stage unknown.
     const [, image, name] = FROM.exec(line) ?? [];
-    if (image === undefined) continue;
+    if (image === undefined) return undefined;
     base = stages.get(image.toLowerCase()) ?? image;
     if (name !== undefined) stages.set(name.toLowerCase(), base);
   }

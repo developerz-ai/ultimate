@@ -32,6 +32,7 @@ done
 SHARED="${WORK:-}"
 [ -z "$SHARED" ] || { mkdir -p "$SHARED" && SHARED="$(cd "$SHARED" && pwd)"; }
 WORK="$(mktemp -d "${SHARED:-${TMPDIR:-/tmp}}/render-proof.XXXXXX")"
+WORK="$(cd "$WORK" && pwd)"
 APP="$WORK/proofapp"
 CHECKOUT="$WORK/checkout"
 PLAN="$WORK/plan.json"

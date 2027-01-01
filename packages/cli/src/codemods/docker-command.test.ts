@@ -32,6 +32,10 @@ describe('unit · codemod docker-command', () => {
       'one that builds on Bun and runs on another image',
       OLDER.replace('FROM deps AS runtime', 'FROM acme/init:3 AS runtime'),
     ],
+    [
+      'one whose last stage is named over two lines',
+      OLDER.replace('FROM deps AS runtime', 'FROM acme/init:3 \\\n  AS runtime'),
+    ],
     ['one whose base is an argument', OLDER.replace('FROM deps AS runtime', 'FROM $BASE')],
     ['one with the line in an earlier stage', `${OLDER}FROM oven/bun:1.5-alpine\n`],
     [
@@ -47,7 +51,7 @@ describe('unit · codemod docker-command', () => {
 
   test('a stage is followed to its image, whatever its case and its platform', async () => {
     const app = memoryCodemodApp({
-      [PATH]: `FROM --platform=linux/amd64 docker.io/oven/bun:1.5-alpine as Deps\nFROM deps\n${COMMAND.replace('CMD', 'ENTRYPOINT')}\n`,
+      [PATH]: `FROM --platform=linux/amd64 docker.io/oven/bun:1.5-alpine as Deps\n  FROM deps\n${COMMAND.replace('CMD', 'ENTRYPOINT')}\n`,
     });
     expect((await codemod.run(app)).changed).toEqual([PATH]);
   });
