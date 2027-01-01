@@ -232,14 +232,14 @@ export class PwaPushFailedError extends UltimateError {
 /** The push service refused the message, and will refuse it again. */
 export class PwaPushRejectedError extends UltimateError {
   static readonly code = 'X_PWA_PUSH_REJECTED' as const;
-  constructor(input: { origin: string; status: number; body: string }) {
+  constructor(input: { origin: string; status: number }) {
     super({
       code: PwaPushRejectedError.code,
-      cause: `the push service at ${input.origin} refused the message with status ${input.status}${input.body === '' ? '' : `: ${input.body}`}`,
+      cause: `the push service at ${input.origin} refused the message with status ${input.status}`,
       fix:
         input.status === 403 || input.status === 401
           ? 'x vapid show   # the service refused OUR token: a public key the subscription was not made with, a pwa.vapid.subject it rejects, or a server clock outside the 12 h the token is valid for — the subscription is kept'
-          : "vapid: { subject: 'mailto:ops@example.com' }   # pwa.vapid in app.config.ts — the push service's answer in the cause names the field it refused",
+          : "vapid: { subject: 'mailto:ops@example.com' }   # check pwa.vapid in app.config.ts and use the HTTP status to check the push service's requirements",
       meta: { origin: input.origin, status: input.status },
     });
   }

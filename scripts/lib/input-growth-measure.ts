@@ -116,6 +116,8 @@ export interface MeasureOptions {
  * reading before had cost 0.02. The engine does it once idle, so the caller's turn has to end.
  */
 const forgetPatterns = async (): Promise<void> => {
+  // JavaScriptCore can discard the shrink if a collection is still active when it runs.
+  Bun.gc(true);
   Bun.shrink();
   await Bun.sleep(FORGETS_MS);
 };

@@ -1,7 +1,7 @@
 // The verdict, on readers whose cost is counted rather than timed: the clock is the reader's own
 // step count, so each case is exact and the same on every machine.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { cpuClockOf, measureGrowth, type Shape, threadCpu } from './input-growth-measure';
 
 const STEPS_PER_MS = 100_000;
@@ -205,16 +205,46 @@ describe('how far it reads', () => {
     },
   );
 
-  // The engine's own: `Bun.shrink` is what makes it forget, and nothing but this says it still does.
-  test('a real pattern it gives up, on the real clock', async () => {
+  // Exercise the actual engine reset under collector pressure, not the injected reset above.
+  test('a real pattern it gives up while collection is pending, on the real clock', async () => {
     const hopeless = /^(?:a+)+$/;
     // Cheap up to one rung and past all patience at the next: one half as steep is proven sooner.
     const build = (n: number): string => (n < 40 ? 'b' : `${'a'.repeat(n)}b`);
     const shape: Shape = { label: 'a × n, b', build };
-    const { found: slow } = await measureGrowth((text) => hopeless.test(text), [shape], {
-      limit: 640,
+    const live = Array.from({ length: 500_000 }, (_, i) => ({ i }));
+    const calls: string[] = [];
+    const gc = Bun.gc;
+    const shrink = Bun.shrink;
+    const collect = spyOn(Bun, 'gc').mockImplementation((sync) => {
+      calls.push(sync ? 'drain' : 'request');
+      return gc(sync);
     });
-    expect(slow).toHaveLength(1);
+    const clear = spyOn(Bun, 'shrink').mockImplementation(() => {
+      calls.push('shrink');
+      shrink();
+    });
+    try {
+      let requested = false;
+      const { found: slow } = await measureGrowth(
+        (text) => {
+          const answer = hopeless.test(text);
+          if (!requested && text.length >= 40) {
+            requested = true;
+            Bun.gc(false);
+          }
+          return answer;
+        },
+        [shape],
+        { limit: 640 },
+      );
+      expect(slow).toHaveLength(1);
+      // A fast collector can finish early. The required call order still holds.
+      expect(calls).toEqual(['request', 'drain', 'shrink']);
+      expect(live.at(-1)?.i).toBe(499_999);
+    } finally {
+      clear.mockRestore();
+      collect.mockRestore();
+    }
   }, 60_000);
 
   // 2027-01-01, in the gate: 39.5 ms on 84 characters of a mail's headers, twice. What is forgotten is

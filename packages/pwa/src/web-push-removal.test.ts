@@ -3,7 +3,7 @@
 // that re-subscribed between the sender's read and its removal keeps its new subscription.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { frozenClock, installLogSink, UltimateError } from '@ultimat3/core';
 import type { PushSubscriptionKeys, PushSubscriptionRecord } from './push';
 import { encodeBase64Url } from './push-bytes';
 import { installWebPush, resetWebPush, webPushRuntime } from './push-runtime';
@@ -40,7 +40,10 @@ const record = (path: string, keys: PushSubscriptionKeys): PushSubscriptionRecor
 });
 
 /** A push service answering by path; `during` runs while the request is in flight. */
-const install = (store: PushSubscriptionStore, during: (path: string) => Promise<void>) =>
+const install = (
+  store: PushSubscriptionStore,
+  during: (path: string, signal: AbortSignal) => Promise<void>,
+) =>
   generateVapidKeys().then((keys) =>
     installWebPush({
       pushHosts: ['push.example.test'],
@@ -49,9 +52,10 @@ const install = (store: PushSubscriptionStore, during: (path: string) => Promise
       subject: 'mailto:ops@example.test',
       translate: () => (key) => key,
       clock: frozenClock(NOW),
-      fetch: (async (input: string | URL | Request) => {
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
         const path = new URL(input instanceof Request ? input.url : input).pathname.slice(1);
-        await during(path);
+        if (!init?.signal) return expect.unreachable('push POST has no deadline signal');
+        await during(path, init.signal);
         return new Response(null, { status: path.startsWith('gone') ? 410 : 201 });
       }) as typeof fetch,
     }),
@@ -150,36 +154,50 @@ describe('unit · the sender reports and conditions what it removes', () => {
   test('nothing is deleted until every send is done, then in endpoint order', async () => {
     const inner = memoryPushSubscriptionStore();
     const log: string[] = [];
+    const finishedLaterEndpoint = Promise.withResolvers<void>();
+    let deleting = false;
     const store: PushSubscriptionStore = {
       save: (row) => inner.save(row),
       listFor: (actorId) => inner.listFor(actorId),
       remove: (endpoint, actorId) => inner.remove(endpoint, actorId),
-      removeExact: (row) => {
-        log.push(`delete ${row.endpoint.slice(BASE.length + 1)}`);
-        return inner.removeExact?.(row) ?? expect.unreachable('memory implements removeExact');
+      removeExact: async (row) => {
+        expect(deleting).toBe(false);
+        deleting = true;
+        log.push(row.endpoint);
+        const removed =
+          (await inner.removeExact?.(row)) ?? expect.unreachable('memory implements removeExact');
+        deleting = false;
+        return removed;
       },
     };
-    for (const path of ['gone-a', 'live', 'gone-b']) {
+    for (const path of ['gone-a', 'gone-b']) {
       await store.save(record(path, await browserKeys()));
     }
-    await install(store, async (path) => void log.push(`send ${path}`));
-    await pushToActor('ana', MESSAGE);
-    expect(log).toEqual([
-      'send gone-a',
-      'send gone-b',
-      'send live',
-      'delete gone-a',
-      'delete gone-b',
-    ]);
+    const unlisted = 'https://other.example.test/unsendable';
+    await store.save({ ...record('unused', await browserKeys()), endpoint: unlisted });
+    await install(store, async (path) => {
+      if (path === 'gone-a') {
+        await finishedLaterEndpoint.promise;
+        expect(log).toEqual([]);
+      } else {
+        finishedLaterEndpoint.resolve();
+      }
+    });
+    expect(await pushToActor('ana', MESSAGE)).toEqual({
+      delivered: 0,
+      removed: 2,
+      refused: 1,
+      removedEndpoints: [unlisted, `${BASE}/gone-a`, `${BASE}/gone-b`],
+    });
+    expect(log).toEqual([unlisted, `${BASE}/gone-a`, `${BASE}/gone-b`]);
   });
 
-  test('a throw after a 410 still deletes the dead row, and rethrows the original error', async () => {
+  test('a translator throw still deletes a sibling that answered 410 and rethrows the original error', async () => {
     const store = memoryPushSubscriptionStore();
     await store.save(record('gone-a', await browserKeys()));
     await store.save({ ...record('next-b', await browserKeys()), locale: 'de' });
     await install(store, async () => undefined);
     const broken = new RangeError('the catalog for de failed to load');
-    // The translator for the second device throws, after the first device answered 410.
     const runtime = webPushRuntime('test');
     await installWebPush({
       pushHosts: ['push.example.test'],
@@ -193,8 +211,157 @@ describe('unit · the sender reports and conditions what it removes', () => {
         return (key) => key;
       },
     });
-    expect(await pushToActor('ana', MESSAGE).catch((error: unknown) => error)).toBe(broken);
+    const pending: (readonly string[])[] = [];
+    expect(
+      await pushToActor('ana', MESSAGE, undefined, {
+        onRetryEndpoints: (endpoints) => {
+          pending.push(endpoints);
+        },
+      }).catch((error: unknown) => error),
+    ).toBe(broken);
+    expect(pending).toEqual([[`${BASE}/next-b`]]);
     expect((await store.listFor('ana')).map((row) => row.endpoint)).toEqual([`${BASE}/next-b`]);
+  });
+
+  test('an unexpected sender throw keeps the unsent endpoint in the retry selection', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const row = record('unsent', await browserKeys());
+    const broken = new RangeError('subscription keys unavailable');
+    const store: PushSubscriptionStore = {
+      ...inner,
+      listFor: async () => [
+        {
+          ...row,
+          get keys(): PushSubscriptionKeys {
+            throw broken;
+          },
+        },
+      ],
+    };
+    await install(store, async () => expect.unreachable('unsent POST'));
+    const pending: (readonly string[])[] = [];
+    await expect(
+      pushToActor('ana', MESSAGE, undefined, {
+        onRetryEndpoints: (endpoints) => {
+          pending.push(endpoints);
+        },
+      }),
+    ).rejects.toBe(broken);
+    expect(pending).toEqual([[row.endpoint]]);
+  });
+
+  test('cancellation during cleanup does not retry confirmed deliveries', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const caller = new AbortController();
+    const store: PushSubscriptionStore = {
+      ...inner,
+      removeExact: async (row) => {
+        caller.abort(new DOMException('caller stopped', 'AbortError'));
+        return (await inner.removeExact?.(row)) ?? false;
+      },
+    };
+    await store.save(record('live', await browserKeys()));
+    await store.save({ ...record('expired', await browserKeys()), expirationTime: 0 });
+    await install(store, async () => undefined);
+    const pending: (readonly string[])[] = [];
+    expect(
+      await pushToActor('ana', MESSAGE, caller.signal, {
+        onRetryEndpoints: (endpoints) => {
+          pending.push(endpoints);
+        },
+      }),
+    ).toMatchObject({ delivered: 1, removed: 1 });
+    expect(pending).toEqual([[]]);
+  });
+
+  test('cancellation drains a running send before cleanup, and a cleanup throw cannot mask it', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const deleteFailure = new RangeError('delete failed');
+    const store: PushSubscriptionStore = {
+      ...inner,
+      removeExact: () => {
+        checked = true;
+        expect(drained).toBe(true);
+        throw deleteFailure;
+      },
+    };
+    let drained = false;
+    let checked = false;
+    const caller = new AbortController();
+    const reason = new DOMException('caller stopped', 'AbortError');
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await store.save({ ...record('expired', await browserKeys()), expirationTime: 0 });
+    await store.save(record('live', await browserKeys()));
+    await install(store, async (_path, signal) => {
+      started.resolve();
+      await release.promise;
+      drained = true;
+      signal.throwIfAborted();
+    });
+    const sending = pushToActor('ana', MESSAGE, caller.signal).catch((error: unknown) => error);
+    try {
+      expect(await Promise.race([started.promise.then(() => 'started'), sending])).toBe('started');
+      caller.abort(reason);
+      await Bun.sleep(0);
+      expect(checked).toBe(false);
+    } finally {
+      release.resolve();
+      await sending;
+    }
+    expect(await sending).toBe(reason);
+    expect(checked).toBe(true);
+  });
+
+  test('secondary cleanup and observer failures log codes without capability text', async () => {
+    const inner = memoryPushSubscriptionStore();
+    const marker = 'synthetic-capability';
+    const failure = new UltimateError({
+      code: 'X_DRAINING',
+      cause: marker,
+      fix: 'x jobs list --json',
+    });
+    const store: PushSubscriptionStore = {
+      ...inner,
+      removeExact: async () => {
+        throw failure;
+      },
+      listFor: async (actorId) =>
+        (await inner.listFor(actorId)).map((row) =>
+          row.endpoint.endsWith('/unattempted')
+            ? {
+                ...row,
+                get keys(): PushSubscriptionKeys {
+                  throw failure;
+                },
+              }
+            : row,
+        ),
+    };
+    await store.save({ ...record('expired', await browserKeys()), expirationTime: 0 });
+    await store.save(record('unattempted', await browserKeys()));
+    await install(store, async () => expect.unreachable('unattempted POST'));
+    const lines: string[] = [];
+    const release = installLogSink((line) => {
+      lines.push(line);
+    });
+    try {
+      await expect(
+        pushToActor('ana', MESSAGE, undefined, {
+          onRetryEndpoints: () => {
+            throw failure;
+          },
+        }),
+      ).rejects.toBe(failure);
+      for (const msg of ['pwa.push.cleanup', 'pwa.push.retry-observer']) {
+        expect(lines.map((line) => JSON.parse(line))).toContainEqual(
+          expect.objectContaining({ msg, code: 'X_DRAINING' }),
+        );
+      }
+      expect(lines.join('')).not.toContain(marker);
+    } finally {
+      release();
+    }
   });
 
   test('removedEndpoints comes from what was deleted, even from a store that mutates its listing', async () => {

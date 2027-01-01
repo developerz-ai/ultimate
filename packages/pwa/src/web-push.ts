@@ -1,12 +1,11 @@
-// Single responsibility: one notification to EVERY device of one person. Renders the payload's
-// catalog keys in each subscription's own locale, sends each one, deletes the dead, and reports
-// the rest — throwing only when a retry could change the answer.
+// Single responsibility: fan out one notification to the selected devices of one person, then
+// reconcile dead subscriptions and report which deliveries still need a retry.
 //
 // `webPush()` is the shape `@ultimat3/notify`'s `pushChannel({ pusher })` takes, declared there
 // structurally (notify cannot import this package: same tier), so `notify(user, …)` reaches every
 // subscription that user holds with no glue in the app.
 
-import { isUltimateError, logger, renderThrowable } from '@ultimat3/core';
+import { abandonment, isUltimateError, logger, mapBounded } from '@ultimat3/core';
 import type { PushPayload, PushSubscriptionRecord } from './push';
 import { renderPushPayload, serializePushMessage, subscriptionState } from './push';
 import { webPushRuntime } from './push-runtime';
@@ -31,12 +30,26 @@ export interface PushReport {
   readonly removedEndpoints?: readonly string[] | undefined;
 }
 
+export interface PushToActorOptions {
+  /** Select endpoints from this actor's current subscriptions. Omit for all; `[]` selects none. */
+  readonly onlyEndpoints?: readonly string[] | undefined;
+  /**
+   * Synchronously replace the caller's retry selection once the selected sends settle, even on
+   * cancellation. Endpoints are in endpoint order; an empty list clears the previous selection.
+   * Keep these capability URLs in trusted state. An unanswered POST may already have been accepted.
+   */
+  readonly onRetryEndpoints?: ((endpoints: readonly string[]) => void) | undefined;
+}
+
+const PUSH_FANOUT_WIDTH = 8;
+
+type DeliveryOutcome =
+  | { readonly kind: 'delivered' | 'dead' | 'refused' | 'unsendable' | 'pending' }
+  | { readonly kind: 'retry' | 'unattempted'; readonly error: unknown };
+
 /**
- * Every subscription of `actorId`, in endpoint order. A refusal that a retry cannot cure is logged
- * with its code and fix and counted; a failure a retry CAN cure (`X_PWA_PUSH_FAILED`) is rethrown
- * AFTER every other device was tried, so one flaky push service does not hold back the rest — and
- * on the retry the devices that did receive it get it again. A notification with a `tag` replaces
- * itself on those devices; one without shows twice, which is why a notifier should always set one.
+ * Send to the selected subscriptions of `actorId` with bounded concurrency. The first retryable
+ * failure in endpoint order is rethrown after settlement; permanent refusals are counted.
  *
  * Dead rows are deleted AFTER the last send, never between sends: inside a transaction a delete
  * holds its row lock to the end, and a save of that endpoint would wait on every later request.
@@ -52,43 +65,41 @@ export async function pushToActor(
   actorId: string,
   notification: PushNotification,
   signal?: AbortSignal,
+  options?: PushToActorOptions,
 ): Promise<PushReport> {
   const runtime = webPushRuntime('pushToActor');
-  const subscriptions = await runtime.store.listFor(actorId);
-  let delivered = 0;
-  let refused = 0;
-  /** Dead as read — counted in `removed` — or unsendable, to delete once every send is done. */
-  const dead = new Set<PushSubscriptionRecord>();
-  const unsendable: PushSubscriptionRecord[] = [];
   const { store } = runtime;
-  const removeAsRead = (row: PushSubscriptionRecord): Promise<boolean> =>
-    store.removeExact === undefined
-      ? store.remove(row.endpoint, row.actorId)
-      : store.removeExact(row);
-  const deleted = new Set<string>();
-  let removed = 0;
-  // One at a time, in endpoint order: the same lock order on every call, so two senders never
-  // deadlock on each other's rows.
-  const cleanUp = async (): Promise<void> => {
-    for (const row of [...dead, ...unsendable].sort(byEndpoint)) {
-      if (!(await removeAsRead(row))) continue;
-      deleted.add(row.endpoint);
-      if (dead.has(row)) removed += 1;
-    }
+  const only = options?.onlyEndpoints === undefined ? undefined : new Set(options.onlyEndpoints);
+  const subscriptions = (await store.listFor(actorId))
+    .filter((row) => row.actorId === actorId && (only === undefined || only.has(row.endpoint)))
+    .sort(byEndpoint);
+  const cancellation = (): { readonly error: unknown } | undefined => {
+    if (signal?.aborted) return { error: signal.reason };
+    const reason = abandonment();
+    return reason === undefined ? undefined : { error: reason };
   };
-  let retry: unknown;
-  try {
-    for (const subscription of subscriptions) {
+
+  // Passing the signal to mapBounded would discard results on abort, before active sends settle.
+  const outcomes = await mapBounded(
+    subscriptions,
+    async (subscription): Promise<DeliveryOutcome> => {
       if (subscriptionState(subscription, null, runtime.clock) === 'expired') {
-        dead.add(subscription);
-        continue;
+        return { kind: 'dead' };
       }
-      const rendered = renderPushPayload(
-        notification,
-        subscription.locale,
-        runtime.translate(subscription.locale),
-      );
+      if (cancellation() !== undefined) return { kind: 'pending' };
+      let rendered: ReturnType<typeof renderPushPayload>;
+      try {
+        rendered = renderPushPayload(
+          notification,
+          subscription.locale,
+          runtime.translate(subscription.locale),
+        );
+      } catch (error) {
+        // Rendering never reached the sender, even if the translator threw a coded refusal.
+        return { kind: 'unattempted', error };
+      }
       for (const warning of rendered.warnings) logger.warn('pwa.push.render', { warning });
+      if (cancellation() !== undefined) return { kind: 'pending' };
       try {
         const outcome = await sendPushMessage({
           target: subscription,
@@ -100,43 +111,108 @@ export async function pushToActor(
           signal,
           pushHosts: runtime.pushHosts,
         });
-        if (outcome.kind === 'gone') dead.add(subscription);
-        else delivered += 1;
+        return { kind: outcome.kind === 'gone' ? 'dead' : 'delivered' };
       } catch (error) {
-        if (isUltimateError(error) && error.code === 'X_PWA_PUSH_FAILED') {
-          retry ??= error;
-          continue;
+        const cancelled = cancellation();
+        if (cancelled !== undefined && error === cancelled.error) return { kind: 'pending' };
+        if (isUltimateError(error)) {
+          switch (error.code) {
+            case 'X_PWA_PUSH_FAILED':
+              return { kind: 'retry', error };
+            case 'X_PWA_PUSH_SUBSCRIPTION_INVALID':
+            case 'X_PWA_PUSH_HOST_UNLISTED':
+              logger.error('pwa.push.refused', { code: error.code, fix: error.fix });
+              return { kind: 'unsendable' };
+            case 'X_PWA_PUSH_REJECTED': // A 401/403 can be our token's fault, so keep the row.
+            case 'X_PWA_PUSH_PAYLOAD_TOO_LARGE':
+              logger.error('pwa.push.refused', { code: error.code, fix: error.fix });
+              return { kind: 'refused' };
+          }
         }
-        if (!isUltimateError(error)) throw error;
-        refused += 1;
-        // A stored subscription no send will ever reach is deleted, so the next notification does
-        // not pay for it again: a malformed key, a host this app does not send to. A 401/403 is NOT
-        // one: it is what a push service answers a fault in OUR token (a `subject` it refuses, a
-        // skewed clock) as well as a rotated key, and deleting on it unsubscribed every device a
-        // send reached. Kept; a browser under an old key replaces its own (`subscribeToPush`).
-        if (
-          error.code === 'X_PWA_PUSH_SUBSCRIPTION_INVALID' ||
-          error.code === 'X_PWA_PUSH_HOST_UNLISTED'
-        ) {
-          unsendable.push(subscription);
-        }
-        logger.error('pwa.push.refused', { code: error.code, cause: error.cause, fix: error.fix });
+        if (cancelled !== undefined) return { kind: 'pending' };
+        throw error;
       }
+    },
+    { width: PUSH_FANOUT_WIDTH, settle: 'all' },
+  );
+
+  let delivered = 0;
+  let removed = 0;
+  let refused = 0;
+  const removedEndpoints: string[] = [];
+  const pending: string[] = [];
+  const deletions: { readonly row: PushSubscriptionRecord; readonly dead: boolean }[] = [];
+  let retry: { readonly error: unknown } | undefined;
+  let unexpected: { readonly error: unknown } | undefined;
+  for (const [index, outcome] of outcomes.entries()) {
+    const row = subscriptions[index];
+    if (row === undefined) continue;
+    if (outcome.status === 'rejected') {
+      unexpected ??= { error: outcome.reason };
+      pending.push(row.endpoint);
+      continue;
+    }
+    switch (outcome.value.kind) {
+      case 'delivered':
+        delivered += 1;
+        break;
+      case 'unsendable':
+        refused += 1;
+        deletions.push({ row, dead: false });
+        break;
+      case 'dead':
+        deletions.push({ row, dead: true });
+        break;
+      case 'refused':
+        refused += 1;
+        break;
+      case 'retry':
+        retry ??= outcome.value;
+        pending.push(row.endpoint);
+        break;
+      case 'unattempted':
+        unexpected ??= outcome.value;
+        pending.push(row.endpoint);
+        break;
+      case 'pending':
+        pending.push(row.endpoint);
+        break;
+    }
+  }
+
+  const removeAsRead = (row: PushSubscriptionRecord): Promise<boolean> =>
+    store.removeExact === undefined
+      ? store.remove(row.endpoint, row.actorId)
+      : store.removeExact(row);
+  let cleanup: { readonly error: unknown } | undefined;
+  // Serial deletes in endpoint order keep row lock order stable across concurrent senders.
+  try {
+    for (const { row, dead } of deletions) {
+      if (!(await removeAsRead(row))) continue;
+      removedEndpoints.push(row.endpoint);
+      if (dead) removed += 1;
     }
   } catch (error) {
-    // An unexpected throw (a translator, the caller's abort) still deletes what was found dead,
-    // as every row was deleted where it was found before cleanup moved after the sends. The
-    // original error is the one rethrown; a cleanup failure beside it is logged, never masks it.
-    await cleanUp().catch((cleanup: unknown) => {
-      logger.error('pwa.push.cleanup', { detail: renderThrowable(cleanup) });
-    });
-    throw error;
+    cleanup = { error };
   }
-  await cleanUp();
-  if (retry !== undefined) throw retry;
-  // Filled in endpoint order by `cleanUp`, never re-read from `subscriptions`: a store may hand
-  // back an array it mutates on delete.
-  const removedEndpoints = [...deleted];
+  let observer: { readonly error: unknown } | undefined;
+  try {
+    options?.onRetryEndpoints?.(Object.freeze(pending));
+  } catch (error) {
+    observer = { error };
+  }
+  const primary =
+    (pending.length > 0 ? cancellation() : undefined) ?? unexpected ?? retry ?? cleanup ?? observer;
+  // Store and observer throws can contain capability URLs. Never log their text.
+  if (cleanup !== undefined && primary !== cleanup)
+    logger.error('pwa.push.cleanup', {
+      code: isUltimateError(cleanup.error) ? cleanup.error.code : 'uncoded',
+    });
+  if (observer !== undefined && primary !== observer)
+    logger.error('pwa.push.retry-observer', {
+      code: isUltimateError(observer.error) ? observer.error.code : 'uncoded',
+    });
+  if (primary !== undefined) throw primary.error;
   return { delivered, removed, refused, removedEndpoints };
 }
 
