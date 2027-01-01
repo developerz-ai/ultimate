@@ -3,6 +3,7 @@
 // definer`), so the serving role, which owns nothing, can ask for the next partition. All it can
 // ask about is the list the migration wrote into the body: a table, its interval, its retention.
 
+import { isJsonObject } from '@ultimat3/core';
 import type { CatalogFunction } from './catalog';
 import { APP_ROLE } from './row-security-roles';
 import { identifier, literal } from './sql';
@@ -124,9 +125,6 @@ const PARTITION_ARGUMENTS =
 
 const REGISTRY = /^ {2}registered jsonb := (E?)'((?:[^']|'')*)'::jsonb -> parent;$/m;
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 /**
  * `registryLiteral` read back, from the function as the catalog holds it. Another function of that name,
  * and a list somebody wrote by hand that is not one, register nothing: nobody knows what they make.
@@ -138,9 +136,9 @@ export function registeredPartitions(
   const [, escaped, text = 'null'] = REGISTRY.exec(fn.definition) ?? [];
   const json = text.replaceAll("''", "'");
   const held = parsedJson(escaped === 'E' ? json.replaceAll('\\\\', '\\') : json);
-  if (!isRecord(held)) return [];
+  if (!isJsonObject(held)) return [];
   return Object.entries(held).flatMap(([table, entry]) => {
-    if (!isRecord(entry)) return [];
+    if (!isJsonObject(entry)) return [];
     const { kind, unit, ahead, keep_ms: keepMs } = entry;
     return typeof kind === 'string' && typeof unit === 'string' && typeof ahead === 'number'
       ? [{ table, kind, unit, ahead, keepMs: typeof keepMs === 'number' ? keepMs : null }]
