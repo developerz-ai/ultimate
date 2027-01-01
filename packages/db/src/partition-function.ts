@@ -3,6 +3,7 @@
 // definer`), so the serving role, which owns nothing, can ask for the next partition. All it can
 // ask about is the list the migration wrote into the body: a table, its interval, its retention.
 
+import type { CatalogFunction } from './catalog';
 import { APP_ROLE } from './row-security-roles';
 import { identifier, literal } from './sql';
 
@@ -117,26 +118,43 @@ function registryLiteral(tables: readonly PartitionRegistration[]): string {
   return `${literal(json).text}::jsonb`;
 }
 
-/** One entry of that list, under the names it has there. */
-interface HeldRegistration extends Omit<PartitionRegistration, 'table' | 'keepMs'> {
-  readonly keep_ms: number | null;
-}
+/** The function's own arguments, as `pg_get_function_identity_arguments` spells them. */
+const PARTITION_ARGUMENTS =
+  'parent text, kind text, unit text, ahead integer, keep_ms bigint, instant timestamp with time zone, since timestamp with time zone';
 
 const REGISTRY = /^ {2}registered jsonb := (E?)'((?:[^']|'')*)'::jsonb -> parent;$/m;
 
-/** `registryLiteral` read back, from the function's text as the catalog holds it. Empty for any other. */
-export function registeredPartitions(definition: string): readonly PartitionRegistration[] {
-  const [, escaped, literalText] = REGISTRY.exec(definition) ?? [];
-  if (literalText === undefined) return [];
-  const json = literalText.replaceAll("''", "'");
-  const held: Readonly<Record<string, HeldRegistration>> = JSON.parse(
-    escaped === '' ? json : json.replaceAll('\\\\', '\\'),
-  );
-  return Object.entries(held).map(([table, { keep_ms: keepMs, ...rest }]) => ({
-    table,
-    ...rest,
-    keepMs,
-  }));
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * `registryLiteral` read back, from the function as the catalog holds it. Another function of that name,
+ * and a list somebody wrote by hand that is not one, register nothing: nobody knows what they make.
+ */
+export function registeredPartitions(
+  fn: Pick<CatalogFunction, 'name' | 'arguments' | 'definition'>,
+): readonly PartitionRegistration[] {
+  if (fn.name !== PARTITION_FUNCTION || fn.arguments !== PARTITION_ARGUMENTS) return [];
+  const [, escaped, text = 'null'] = REGISTRY.exec(fn.definition) ?? [];
+  const json = text.replaceAll("''", "'");
+  const held = parsedJson(escaped === 'E' ? json.replaceAll('\\\\', '\\') : json);
+  if (!isRecord(held)) return [];
+  return Object.entries(held).flatMap(([table, entry]) => {
+    if (!isRecord(entry)) return [];
+    const { kind, unit, ahead, keep_ms: keepMs } = entry;
+    return typeof kind === 'string' && typeof unit === 'string' && typeof ahead === 'number'
+      ? [{ table, kind, unit, ahead, keepMs: typeof keepMs === 'number' ? keepMs : null }]
+      : [];
+  });
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The server would refuse the same text at the first call, and say so there.
+    return undefined;
+  }
 }
 
 /**

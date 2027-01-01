@@ -55,21 +55,25 @@ describe('the schema dump across a New Year', () => {
   );
 
   test(
-    'a dump of an earlier release is one change, and the next x db gen repairs it',
+    'a dump of an earlier release: the drift step names both files, and x db gen writes both',
     async () => {
-      const table = Bun.file(join(root, SCHEMA_DUMP_DIR, '04_tables/visits.sql'));
-      const now = await table.text();
+      const at = (path: string): string => `${SCHEMA_DUMP_DIR}/${path}`;
+      const [table, call] = ['04_tables/visits.sql', '11_partitions/visits.sql'];
+      const held = (path: string) => Bun.file(join(root, at(path))).text();
+      const now = [await held(table), await held(call)];
       await Bun.write(
-        table,
-        `${now}\ncreate table "visits_p20261201" partition of "visits" FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');\n`,
+        join(root, at(table)),
+        `${now[0]}\ncreate table "visits_p20261201" partition of "visits" FOR VALUES FROM ('2026-12-01 00:00:00+00') TO ('2027-01-01 00:00:00+00');\n`,
       );
+      await Bun.file(join(root, at(call))).delete();
       expect((await checkSchemaDump(root, {})).map((finding) => [finding.at, finding.fix])).toEqual(
-        [[`${SCHEMA_DUMP_DIR}/04_tables/visits.sql`, 'x db gen']],
+        [
+          [at(table), 'x db gen'],
+          [at(call), 'x db gen'],
+        ],
       );
-      expect((await refreshSchemaDump(root, {})).written).toEqual([
-        `${SCHEMA_DUMP_DIR}/04_tables/visits.sql`,
-      ]);
-      expect(await table.text()).toBe(now);
+      expect((await refreshSchemaDump(root, {})).written).toEqual([at(table), at(call)]);
+      expect([await held(table), await held(call)]).toEqual(now);
     },
     REPLAY_MS,
   );

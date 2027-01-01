@@ -224,7 +224,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   catalog name — `identifier()` refuses whitespace and `"`, which a migration may have created.
 - **`x_` owner → `framework/` twin** (`FRAMEWORK_TABLE_PREFIX`).
 - **What cannot be rendered is named** (`unrenderedRows` → `unrendered.sql`); never render a
-  partition as a plain table, nor one the clock made (`schema-dump-partitions.ts`). `docs/history/db.md`.
+  partition as a plain table, nor one the clock made (`calendar-partitions.ts`). `docs/history/db.md`.
 - **`loadSchemaDump()`**: one transaction, `check_function_bodies` off, a savepoint per file, and
   only `42P01`/`42883`/`42704` are retried. Its refusal is `X_SCHEMA_DUMP_DRIFT` (`dump-drift.ts`).
 - **`object-drift.ts`**: `unexpectedObjects(live, expected)` compares IDENTITY (kind, table, name,

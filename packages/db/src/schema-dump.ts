@@ -7,9 +7,10 @@ import type { CatalogDescription, CatalogType } from './catalog';
 import { FRAMEWORK_TABLE_PREFIX } from './drift';
 import { inLoadOrder } from './partition-order';
 import {
+  type CalendarPartitions,
+  NO_CALENDAR,
   partitionStatements,
-  type TimelessCatalog,
-  timelessCatalog,
+  withoutCalendar,
 } from './schema-dump-partitions';
 import { policyStatement, rowSecurityStatements } from './schema-dump-policies';
 import { constraintClause, createSequence, tableStatements } from './schema-dump-table';
@@ -106,7 +107,7 @@ class Buckets {
   }
 }
 
-function collect({ catalog, maintained }: TimelessCatalog): Buckets {
+function collect(catalog: CatalogDescription, calendar: CalendarPartitions): Buckets {
   const out = new Buckets();
   const materialized = new Set(catalog.views.filter((v) => v.materialized).map((v) => v.name));
   for (const extension of catalog.extensions) {
@@ -162,8 +163,8 @@ function collect({ catalog, maintained }: TimelessCatalog): Buckets {
     out.add('10_policies', policy.table, policy.table, policyStatement(policy));
   }
   // After the policies: the function closes each partition of a table that has one.
-  for (const entry of maintained) {
-    out.add('11_partitions', entry.table, entry.table, ...partitionStatements(catalog, entry));
+  for (const [table, statements] of partitionStatements(catalog, calendar.maintained)) {
+    out.add('11_partitions', table, table, ...statements);
   }
   return out;
 }
@@ -197,29 +198,27 @@ function unrenderedFiles(catalog: CatalogDescription): readonly SchemaDumpFile[]
 }
 
 export interface RenderSchemaDumpOptions {
-  /**
-   * The migrations the catalog was replayed from: a partition one of them declares is rendered. With
-   * none, every partition named and bounded as `partitionBy`'s are is taken for the calendar's.
-   */
-  readonly migrations?: readonly { readonly up: string }[] | undefined;
+  /** `calendarPartitions()` of the replayed database. Without it every partition is rendered. */
+  readonly calendar?: CalendarPartitions | undefined;
 }
 
 /**
  * The whole dump, sorted by path. Deterministic by construction: the catalog arrives sorted
- * (`introspectCatalog`), nothing here reads a clock, a version or an owner, what the clock of the
- * replay made is left out (`schema-dump-partitions.ts`), and every file ends in exactly one newline.
+ * (`introspectCatalog`), nothing here reads a clock, a version or an owner, what the calendar
+ * made is left out (`schema-dump-partitions.ts`), and every file ends in exactly one newline.
  */
 export function renderSchemaDump(
   replayed: CatalogDescription,
   options: RenderSchemaDumpOptions = {},
 ): readonly SchemaDumpFile[] {
-  const timeless = timelessCatalog(replayed, options.migrations ?? []);
-  const files = collect(timeless)
+  const calendar = options.calendar ?? NO_CALENDAR;
+  const catalog = withoutCalendar(replayed, calendar);
+  const files = collect(catalog, calendar)
     .entries()
     .flatMap(([path, statements]) =>
       split(path, `${SCHEMA_DUMP_HEADER}\n\n${statements.join('\n\n')}\n`),
     );
-  return [...files, ...unrenderedFiles(timeless.catalog)].sort((a, b) =>
+  return [...files, ...unrenderedFiles(catalog)].sort((a, b) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
 }

@@ -527,13 +527,13 @@ Proof: `generate-partition-fixture.ts`, on PGlite (`generate-partition-embedded.
 ## The schema dump
 
 **Imported from `@ultimat3/db/schema-dump`, never from the barrel** (23.0.0): `introspectCatalog`,
-`emptyCatalog`, the `Catalog*` types, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
+`emptyCatalog`, the `Catalog*` types, `calendarPartitions`, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
 `reloadDifferences`, `schemaDumpDrift`, `schemaDumpDifferenceOf` and `unexpectedObjects`. Three
 callers run them — `x db gen`, `x db migrate`, the gate's `drift` step — and `@ultimat3/db` is in
 every role's boot graph, where these ten modules served nothing. `schema-dump-entry.test.ts` holds
 both halves: the barrel evaluates none of them, and no name has two homes.
 
-`renderSchemaDump(await introspectCatalog({ client }), { migrations })` is the schema as files: one directory per
+`renderSchemaDump(await introspectCatalog({ client }))` is the schema as files: one directory per
 object kind, numbered in the order a database is built in, one file per named object.
 
 | Directory | Holds |
@@ -558,13 +558,14 @@ object kind, numbered in the order a database is built in, one file per named ob
 - A name becomes a file name with everything outside `[A-Za-z0-9_-]` percent-encoded.
 - A file over 500 lines (`SCHEMA_DUMP_MAX_LINES`, the `filesize` ceiling) is split `<name>.1.sql`, `<name>.2.sql`;
   `loadSchemaDump()` joins the parts in numeric order.
-- A partitioned table is rendered with `partition by`, each partition a migration declares `partition of … for values` in
+- A partitioned table is rendered with `partition by`, each partition `partition of … for values` in
   its root's file, parent first (`partition-order.ts`); a partition's attached indexes, cloned keys
   and cloned triggers are not, the parent's recreate them. `As of 2026-11-06`.
-- What the clock of the replay made is left out (`schema-dump-partitions.ts`), `As of 2027-01-01`: a partition of a
-  table on the list of `ultimate_maintain_partitions`, named and bounded as that function does it, that no migration
-  names. `renderSchemaDump(catalog, { migrations })` is how it knows; without `migrations` it takes each for the
-  clock's. An app with the function of 33.3 or older alone keeps them all: that one has no list.
+- What the calendar made is left out, `As of 2027-01-01`. `calendarPartitions({ client, catalog, migrations })` asks a
+  SCRATCH database which partitions the call in `11_partitions/` makes again just as they are: it drops each, makes
+  the call, compares, and undoes it (`calendar-partitions.ts`). Anything else stays, and so does a partition a migration
+  names. Hand the answer to `renderSchemaDump(catalog, { calendar })`; without it every partition is rendered. An app
+  that has the function of 33.3 or older alone keeps them all: that one holds no list of its tables.
 - Row security is `10_policies/<table>.sql`: `enable`, `force`, then each policy with every clause
   (`catalog-policies.ts`, `schema-dump-policies.ts`). `As of 2026-11-06`.
 - What cannot be spelled — inheritance children, foreign tables, composite and range types,

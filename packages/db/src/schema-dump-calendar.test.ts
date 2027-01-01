@@ -4,6 +4,7 @@
 // migration declares stays. The real embedded database, whose clock is this process's `Date`.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { calendarPartitions } from './calendar-partitions';
 import { declaredSchema, diffSchema } from './drift';
 import { generateMigration } from './generate';
 import { monthPartition, partitionsOf } from './generate-partition-fixture';
@@ -77,8 +78,12 @@ describe('the schema dump · the calendar', () => {
   const client = pgliteClient();
   const reset = (): Promise<void> =>
     applyScript(client, 'drop schema public cascade; create schema public;');
-  const dump = async (): Promise<readonly SchemaDumpFile[]> =>
-    renderSchemaDump(await introspectCatalog({ client }), { migrations });
+  const dump = async (): Promise<readonly SchemaDumpFile[]> => {
+    const catalog = await introspectCatalog({ client });
+    return renderSchemaDump(catalog, {
+      calendar: await calendarPartitions({ client, catalog, migrations }),
+    });
+  };
   const replay = async (): Promise<readonly SchemaDumpFile[]> => {
     await reset();
     for (const { up } of migrations) await applyScript(client, up);
@@ -143,11 +148,25 @@ describe('the schema dump · the calendar', () => {
         expect(await partitionsOf(client, 'events')).toEqual([...HAND, ...(await months())].sort());
         expect(await months()).toContain('events_p20270501');
         expect(await dump()).toEqual(files);
-        // A row of the day goes in, and no statement that names its partition reads it.
+        // A row of the day goes in, and a role that may read but not bypass a policy does not find it
+        // in its partition by name.
         await applyScript(
           client,
-          `insert into events (id, at, kind, org_id) values (gen_random_uuid(), now(), 'k', gen_random_uuid())`,
+          `insert into events (id, at, kind, org_id) values (gen_random_uuid(), now(), 'k', gen_random_uuid());
+           drop role if exists calendar_reader; create role calendar_reader;
+           grant usage on schema public to calendar_reader;
+           grant select on all tables in schema public to calendar_reader;`,
         );
+        const rows = async (): Promise<number | undefined> =>
+          (await client.one<{ n: number }>(raw('select count(*)::int as n from events_p20270501')))
+            ?.n;
+        expect(await rows()).toBe(1);
+        await client.execute(raw('set role calendar_reader'));
+        try {
+          expect(await rows()).toBe(0);
+        } finally {
+          await client.execute(raw('reset role'));
+        }
         const open = await client.query<{ name: string }>(
           raw(
             `select c.relname as name from pg_inherits h join pg_class c on c.oid = h.inhrelid

@@ -10,6 +10,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 // why: Bun ships no path joiner.
 import { join } from 'node:path';
+import { calendarPartitions } from './calendar-partitions';
 import { DbError } from './errors';
 import { introspectCatalog } from './introspect-catalog';
 import { partitionCallSql, partitionSetupSql } from './partition-function';
@@ -87,8 +88,11 @@ describe('the schema dump · the real embedded database', () => {
   const apply = async (script: string): Promise<void> => {
     for (const statement of statementsOf(script)) await client.execute(raw(statement));
   };
-  const dump = async (): Promise<readonly SchemaDumpFile[]> =>
-    renderSchemaDump(await introspectCatalog({ client }));
+  const dump = async (): Promise<readonly SchemaDumpFile[]> => {
+    const catalog = await introspectCatalog({ client });
+    const calendar = await calendarPartitions({ client, catalog, migrations: [{ up: SCHEMA }] });
+    return renderSchemaDump(catalog, { calendar });
+  };
   const reset = (): Promise<void> => apply('drop schema public cascade; create schema public;');
 
   afterAll(async () => {

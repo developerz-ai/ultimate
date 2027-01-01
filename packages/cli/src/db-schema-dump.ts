@@ -15,6 +15,7 @@ import type {
   SchemaDumpFile,
 } from '@ultimat3/db/schema-dump';
 import {
+  calendarPartitions,
   introspectCatalog,
   loadSchemaDump,
   reloadDifferences,
@@ -62,8 +63,12 @@ export async function replaySchema(
   return withScratchDatabase(engine, options.stateDir, async (client) => {
     await applyFrameworkSchema((statement) => client.execute(raw(statement)));
     await migrate({ migrations, client });
-    const catalog = await introspectCatalog({ client });
-    const files = renderSchemaDump(catalog, { migrations });
+    const read = async () => {
+      const catalog = await introspectCatalog({ client });
+      const calendar = await calendarPartitions({ client, catalog, migrations });
+      return { catalog, files: renderSchemaDump(catalog, { calendar }) };
+    };
+    const { catalog, files } = await read();
     if (options.reload !== true || catalog.unrendered.length > 0) {
       return { catalog, files, reload: [] };
     }
@@ -78,8 +83,8 @@ export async function replaySchema(
       if (refused === undefined) throw error;
       return { catalog, files, reload: [refused] };
     }
-    const reloaded = renderSchemaDump(await introspectCatalog({ client }), { migrations });
-    return { catalog, files, reload: reloadDifferences(files, reloaded) };
+    const reloaded = await read();
+    return { catalog, files, reload: reloadDifferences(files, reloaded.files) };
   });
 }
 
