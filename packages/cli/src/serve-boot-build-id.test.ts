@@ -10,7 +10,10 @@ import { rm } from 'node:fs/promises'; // why: Bun has no recursive remove, only
 import { join } from 'node:path';
 import { BUILD_ID_HEADER, ctxOf, healthReport, resetLifecycle } from '@ultimat3/core';
 import { installedBuildId } from '@ultimat3/core/adapter';
+import { getJob } from '@ultimat3/jobs';
+import { appManifest } from './app-manifest';
 import { processRoot } from './process-root-fixture';
+import { PURGE_JOB_NAME } from './runtime-purge';
 import { serveApp } from './serve';
 
 const ROOT = processRoot(join(import.meta.dir, '..', '.serve-build-id-fixture'));
@@ -35,12 +38,16 @@ describe('unit · the boot installs the build id it resolved', () => {
       "import { defineConfig } from '@ultimat3/core';\n" +
         "export const config = defineConfig({ name: 'serve-build-id-fixture' });\n",
     );
+    // What `x manifest` commits and `x deploy verify` reads, taken before a boot registers anything.
+    const committed = (await appManifest(ROOT)).manifest.buildId;
     process.env['BUILD_ID'] = '';
     const env = { NODE_ENV: 'test', ULTIMATE_STATE_DIR: join(ROOT, '.x'), BUILD_ID: '' };
     const served = await serveApp({ root: ROOT, env, role: 'worker', port: 0, metricsPort: 0 });
     if (served.kind !== 'served') return expect.unreachable('a worker boot serves');
     try {
-      expect(served.buildId).not.toBe('');
+      // The boot's own retention sweep is in the registries by now, and in neither id.
+      expect(getJob(PURGE_JOB_NAME)).toBeDefined();
+      expect(served.buildId).toBe(committed);
       const healthz = await fetch(`${served.running.metricsUrl}/healthz`);
       expect(healthz.headers.get(BUILD_ID_HEADER)).toBe(served.buildId);
       expect(healthReport().buildId).toBe(served.buildId);

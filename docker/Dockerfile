@@ -14,8 +14,8 @@
 # An app's image is written by `x new` (packages/cli/src/templates/scaffold-container.ts) and built
 # by `x build --target docker`, which compiles the APP's own `docker/Dockerfile`
 # (packages/cli/src/cmd-build.ts, `BUILD_ENTRY.docker` — an app-root-relative path, never this
-# file). That image is `ENTRYPOINT ["bun", "apps/web/server.ts"]` with no CMD, and it is the one
-# that keeps the one-image-every-role promise.
+# file). That image is `CMD ["bun", "apps/web/server.ts"]` behind its base's entrypoint, and it is
+# the one that keeps the one-image-every-role promise.
 #
 # What this file is for, since nothing deploys it: it is the only artifact in the repository that
 # proves the `--compile` + `--define ULTIMATE_FRAMEWORK_VERSION` + distroless-libc chain end to end

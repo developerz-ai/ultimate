@@ -135,6 +135,7 @@ Follow in order. Each page states what it was executed against in its own first 
 | [Adapters](Adapters) | every swappable backend — one `runtime.ts` field each: the interface, the reference to copy, the conformance suite, the default |
 | [Deployment](Deployment) | one image, six roles, `ROLE`/`PORT`, drain, compose, Helm, targets, the prebuilt island store, `docs/ops/` |
 | [Deploy recipes](Deploy-Recipes) | per host — Compose, the chart, Fly.io, Render, Railway, Heroku, bare VM — the build source, port, health path, release command and services, each marked executed or not |
+| [Deploy to Render](Deploy-To-Render) | one file and one click, then every push: the `render.yaml`, the button, checking the release, the first account, and what only a real account can prove |
 | [Observability](Observability) | counters, gauges, histograms, process and pool gauges, `MetricExporter`, the Prometheus body, `/metrics` on its own port, and what the chart still cannot reach |
 | [Known gaps](Known-Gaps) | every defect and unfinished seam in the published release, named |
 | [Upgrading](Upgrading) | one section per major with every manual edit, the newest first, each as a checklist, version skew — and how `x upgrade` walks them, one major per run |

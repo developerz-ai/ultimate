@@ -2,7 +2,7 @@
 // and prints (the plaintext once per render, never in the summary), that `list` carries no secret,
 // that `revoke` is idempotent, and that every refusal lands before a store is opened.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun has no mkdtemp, and Bun.write is async in this synchronous fixture helper.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 // why: Bun exposes no tmpdir(), so only node:os answers the platform temp root.
@@ -147,6 +147,40 @@ describe('unit · x token create', () => {
       const { works, warnings } = await create(...argv);
       expect({ argv, works, warnings }).toEqual({ argv, works: true, warnings: [] });
     }
+  });
+
+  test('--user takes the address a person knows, and the token acts in their org', async () => {
+    const { adapter, opened, command } = fixture();
+    await adapter.createUser({
+      id: 'ada',
+      email: 'ada@example.com',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: [],
+      createdAt: clock.now(),
+    });
+    const ownerOf = async (...argv: string[]) => {
+      const result = await command.run(
+        ctxFor(appRoot(), ['token', 'create', '--scopes', 'a:b', ...argv]),
+      );
+      const { record } = await verifyApiKey(
+        adapter,
+        (result.data as { token: string }).token,
+        clock,
+      );
+      return { userId: record.userId, orgId: record.orgId };
+    };
+    const mine = { userId: 'ada', orgId: 'org-1' };
+    expect(await ownerOf('--user', ' Ada@Example.com')).toEqual(mine);
+    expect(await ownerOf('--user', 'ada')).toEqual(mine);
+    expect(await ownerOf('--org', 'org-2')).toEqual({ userId: null, orgId: 'org-2' });
+    // An address is looked up, so a wrong one is refused here and stores nothing.
+    const stored = spyOn(adapter, 'putApiKey');
+    await expect(ownerOf('--user', 'nobody@example.com')).rejects.toBeUltimateError(
+      'X_CLI_BAD_FLAG',
+    );
+    expect(stored).not.toHaveBeenCalled();
+    expect(opened.closed).toBe(opened.count);
   });
 
   test('refuses no scopes, a wildcard, a bad env label and a bad --days before opening a store', async () => {

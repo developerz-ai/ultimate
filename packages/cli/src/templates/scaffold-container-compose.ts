@@ -135,11 +135,10 @@ services:
   # Dry run is the default, so \`--write\` is explicit.
   backfill:
     <<: *image
-    # The image's ENTRYPOINT is \`bun apps/web/server.ts\`, and that entry reads ROLE and PORT and
-    # NOTHING ELSE — argv never reaches a parser. A bare \`command:\` is appended to it and silently
-    # discarded, so this service used to serve HTTP as ROLE=web under a name that said otherwise.
-    # Overriding the entrypoint is what makes the words below a command. The file path, not
-    # \`node_modules/.bin/x\`: it needs no bin symlink and no executable bit inside the image.
+    # Both halves, so the words below are a command whatever the image declares: an app whose
+    # Dockerfile still has \`ENTRYPOINT ["bun", "apps/web/server.ts"]\` discards a bare \`command:\` and
+    # serves HTTP as ROLE=web under this name. The file path, not \`node_modules/.bin/x\`: it needs no
+    # bin symlink and no executable bit inside the image.
     entrypoint: ['bun', 'node_modules/@ultimat3/cli/src/bin.ts']
     command: ['db', 'backfill', '--all', '--write', '--json']
     depends_on:

@@ -28,7 +28,9 @@ const record = (value: unknown): Readonly<Record<string, unknown>> =>
  * itself whether the diff is prose (`ci-workflow-changes.test.ts`).
  */
 const REUSED = ['gate', 'reference-app-verify', 'packages'] as const;
-const PATH_SKIPPED = ['fault-drills', 'container', 'compose-deploy', 'windows', 'macos'] as const;
+const PATH_SKIPPED = ['fault-drills', 'container', 'windows', 'macos'] as const;
+/** Skipped for prose as those are, except for a page it executes (`deploys`, `ci-changes.ts`). */
+const DEPLOY_SKIPPED = ['compose-deploy'] as const;
 
 /**
  * Never reused: `deploy-proof` keeps its own due rule; `tested` and `changes` are questions;
@@ -49,10 +51,11 @@ const OWN_RULE = [
 
 const REUSE_IF = "needs.tested.outputs.tested != 'true'";
 const PATH_IF = "needs.changes.outputs.heavy != 'false'";
+const DEPLOY_IF = "needs.changes.outputs.deploys != 'false'";
 
 describe('unit · ci.yml · a push a green PR run already tested', () => {
   test('every job is either reused through tested, or named here with its own rule', () => {
-    const named: readonly string[] = [...REUSED, ...PATH_SKIPPED, ...OWN_RULE];
+    const named: readonly string[] = [...REUSED, ...PATH_SKIPPED, ...DEPLOY_SKIPPED, ...OWN_RULE];
     expect(Object.keys(ci.jobs ?? {}).filter((name) => !named.includes(name))).toEqual([]);
     expect(named.filter((name) => ci.jobs?.[name] === undefined)).toEqual([]);
   });
@@ -66,10 +69,11 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
       expect({ [name]: needsOf(job(name)) }).toEqual({ [name]: ['tested'] });
       expect({ [name]: job(name).if }).toEqual({ [name]: expr(`!cancelled() && ${REUSE_IF}`) });
     }
-    for (const name of PATH_SKIPPED) {
+    for (const name of [...PATH_SKIPPED, ...DEPLOY_SKIPPED]) {
+      const skip = name === 'compose-deploy' ? DEPLOY_IF : PATH_IF;
       expect({ [name]: needsOf(job(name)) }).toEqual({ [name]: ['tested', 'changes'] });
       expect({ [name]: job(name).if }).toEqual({
-        [name]: expr(`!cancelled() && ${REUSE_IF} && ${PATH_IF}`),
+        [name]: expr(`!cancelled() && ${REUSE_IF} && ${skip}`),
       });
     }
   });
@@ -91,7 +95,7 @@ describe('unit · ci.yml · a push a green PR run already tested', () => {
   test('a red or cancelled tested job runs everything: the reuse condition is evaluated past it', () => {
     // GitHub's job status functions: `success()` is implied unless the `if` names one, and
     // `!cancelled()` is the one that admits a failed `needs` and refuses a cancelled workflow.
-    for (const name of [...REUSED, ...PATH_SKIPPED, 'verify'] as const) {
+    for (const name of [...REUSED, ...PATH_SKIPPED, ...DEPLOY_SKIPPED, 'verify'] as const) {
       const condition = text(job(name).if);
       expect({ [name]: condition.startsWith(expr('!cancelled() &&').slice(0, -3)) }).toEqual({
         [name]: true,
