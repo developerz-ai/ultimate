@@ -151,7 +151,7 @@ async function world(store: PushSubscriptionStore): Promise<World> {
     async receivers() {
       posted.length = 0;
       await pushToActor('ana', { titleKey: 'push.title', bodyKey: 'push.body', url: '/' });
-      return [...posted];
+      return [...posted].sort();
     },
     async devices() {
       return (await store.listFor('ana')).map((row) => row.endpoint);

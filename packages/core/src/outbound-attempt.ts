@@ -221,11 +221,17 @@ export async function runAttempt(call: AttemptCall, attempt: number): Promise<At
     if (isUltimateError(error)) return error;
     if (deadline.timedOut()) return timedOut();
     if (idle) return outboundTimeout(call.site, 'idle', call.idleMs);
-    return outboundUnreachable(call.site, error);
+    // An empty diagnostic path means origin-only.
+    return outboundUnreachable(
+      call.site,
+      call.site.path === '' ? 'transport detail withheld' : error,
+    );
   };
   const failure = (cause: WatchedFailure): unknown => {
     if (cause.kind === 'too-large') return outboundTooLarge(call.site, call.maxBytes);
-    return coded(cause.kind === 'idle' ? undefined : cause.error);
+    // Even a coded source error can echo a capability URL. Only the stream's error is discarded;
+    // coded() still sees caller aborts and the attempt's own bounds.
+    return coded(cause.kind === 'source' && call.site.path !== '' ? cause.error : undefined);
   };
   let status: number | undefined;
   try {

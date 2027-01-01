@@ -149,5 +149,5 @@ export type { ResolvedVapidKeys } from './vapid-keys';
 export { DEV_VAPID_KEYS, resolveVapidKeys, usesDevVapidKeys } from './vapid-keys';
 export type { BuildIdInput, DeployChannel } from './version-skew';
 export { assertBuildId, buildId, cacheNamespace } from './version-skew';
-export type { PushNotification, PushReport, WebPusher } from './web-push';
+export type { PushNotification, PushReport, PushToActorOptions, WebPusher } from './web-push';
 export { pushToActor, webPush } from './web-push';

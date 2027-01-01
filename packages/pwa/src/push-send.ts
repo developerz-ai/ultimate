@@ -7,7 +7,6 @@ import {
   abandonment,
   classifyAddress,
   isRetryableStatus,
-  renderThrowable,
   retryAfterSecondsOf,
 } from '@ultimat3/core';
 import { outboundResponse } from '@ultimat3/core/outbound';
@@ -165,12 +164,13 @@ export async function sendPushMessage(input: PushSendInput): Promise<PushSendOut
         signal: input.signal,
       },
       input.fetch === undefined ? {} : { fetch: input.fetch },
+      'origin-only',
     );
   } catch (error) {
     // The CALLER cancelled: not the push service's fault, so not the retryable class — a retry
     // would re-deliver to every device already served. Rethrown as is; the fan-out stops.
     if (input.signal?.aborted === true || abandonment() !== undefined) throw error;
-    throw new PwaPushFailedError({ origin, status: null, detail: renderThrowable(error) });
+    throw new PwaPushFailedError({ origin, status: null, detail: 'with no usable response' });
   }
   if (response.status >= 200 && response.status < 300) {
     await response.body?.cancel();
@@ -192,7 +192,6 @@ export async function sendPushMessage(input: PushSendInput): Promise<PushSendOut
       ),
     });
   }
-  // The service's own words, bounded: FCM and Mozilla both name the field they refused.
-  const text = (await response.text().catch(() => '')).slice(0, 200);
-  throw new PwaPushRejectedError({ origin, status: response.status, body: text });
+  await response.body?.cancel();
+  throw new PwaPushRejectedError({ origin, status: response.status, body: '' });
 }

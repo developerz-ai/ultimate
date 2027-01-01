@@ -454,10 +454,26 @@ ES256) signing on WebCrypto. `As of 26.1.0`.
 | subscribe | `pushSubscribe({ permission })` / `pushUnsubscribe({ permission })` — factories returning real actions an app exports from its own actions module: route, OpenAPI, typed client, contract tests, the one policy path. Stored against `ctx.actor.id` and the sign-in that made it (`sessionId`, from `ctx.actor.sessionId`); an agent is refused | `apps/web/app/<slice>/actions.ts` |
 | a device ends with its sign-in | `installWebPush` registers on `@ultimat3/auth`'s `onSessionEvent`, `As of 2026-12`: `logout`, `revokeSession`, `revokeOtherSessions` (keeps the current one's), `revokeUserSessions`, `disableUser`, `revokeOrgSessions` (every member's), a password change, a member removed, and an expired or disabled session when its cookie is presented again each delete the devices of the sessions they end, before the sessions go — a failure fails the revocation, so a retry ends both. A cookie never presented after it expires ends nothing. `rotateSession` moves a device to the new id. A row with no `sessionId` (stored before the column, or by an actor with no session) belongs to no sign-in and goes on its holder's next sign-out of any session. `revokeSessionsCreatedBefore` removes the devices of the sessions it names; an app auth adapter without `listSessionsCreatedBefore` names none, and its devices stay until their holder's next sign-out. A subscribe racing a sign-out in the same process is settled first, or takes its row back after the save; across two processes the window between the listener and the delete stays open. A store of the app's own without `removeForSession` / `moveSession` is served by reading (`listFor`) and then `remove` or `save` per row — not atomic with a re-subscribe racing it, and it must store `sessionId` or one sign-out takes every device; implement the two for one conditional statement each. An app applying the DDL itself applies `SQL_PUSH_SUBSCRIPTIONS_SESSION` after `SQL_PUSH_SUBSCRIPTIONS_TABLE` | `@ultimat3/pwa` |
 | the button | `subscribeToPush({ save: client.subscribePush })` from `@ultimat3/pwa/client` (an import-free subpath an island can afford), on a click; answers `subscribed`, `denied`, `unsupported` or `unconfigured`. A save refused with `X_PWA_PUSH_ENDPOINT_HELD` (another person subscribed on this browser) unsubscribes the browser, subscribes anew and saves that, once | an island |
-| send | `pushChannel({ pusher: webPush(), message })` in a notifier — every device of the recipient, each in its own locale; or `pushToActor(id, notification)` directly, which answers `{ delivered, removed, refused, removedEndpoints }`. `removedEndpoints` names every row the call deleted (its length is the total; `removed` counts the 404/410 and expired ones), for an app that keeps a row beside a subscription. Rows are deleted after the last send, each only as it was read (actor, keys, expiry) through the store's `removeExact`, so a browser that re-subscribed in between keeps its subscription; a store without `removeExact` gets `remove(endpoint, actorId)`. A rethrown `X_PWA_PUSH_FAILED` carries no report, so reconcile such rows by listing, outside the transaction. Inside one transaction, push to several people in a stable order, or from a job: two transactions deleting each other's rows in opposite orders deadlock (`40P01`) | [Notify](Notify#push) |
+| send | `pushChannel({ pusher: webPush(), message })` in a notifier, or `pushToActor(id, notification)` directly. Up to eight concurrent sends per call, each in the subscription's own locale. `pushToActor` answers `{ delivered, removed, refused, removedEndpoints }` on success | [Notify](Notify#push) |
 | the device | the emitted `push` handler shows `title`/`body`/`tag`/`actions` from the body; `notificationclick` focuses or opens the URL, same origin only | `sw.js` |
 
-Push strings are catalog KEYS (`titleKey`, `bodyKey`), rendered server-side per subscription locale —
+**Direct retries:** pass `onRetryEndpoints` in the fourth argument and replace your selection with
+its readonly, endpoint-ordered list once the sends settle, even on cancellation. Pass that list as
+`onlyEndpoints` on the next attempt for the same actor and notification, with a fresh signal. Omit
+`onlyEndpoints` for all current subscriptions; `[]` selects none. Only retryable or unconfirmed
+cancelled deliveries appear in the list. A POST interrupted or unanswered may already have been
+accepted. Keep endpoint capability URLs in trusted application state. [Notify](Notify#push) still
+retries the whole delivery.
+
+**Cleanup:** dead and unsendable rows are deleted serially in endpoint order after started sends
+settle. `removeExact` compares actor, keys and expiry as read, so a concurrent resubscription
+survives. A store without it gets `remove(endpoint, actorId)`. `removedEndpoints` names every row
+deleted; `removed` counts only 404/410 and expired rows actually deleted. A rethrown
+`X_PWA_PUSH_FAILED` carries no report; reconcile related rows by listing outside the transaction.
+Inside one transaction, push to several people in a stable order, or send from a job: two
+transactions deleting each other's rows in opposite orders deadlock (`40P01`).
+
+Push strings are catalog KEYS (`titleKey`, `bodyKey`), rendered server-side per subscription locale:
 the sending server has no request to read a language off. One message is one 4096-byte record
 (`X_PWA_PUSH_PAYLOAD_TOO_LARGE` past 3993 bytes of notification): send a path to the content, never
 the content. `ttlSeconds` (default a day), `urgency` and `topic` (the push service's collapse key)

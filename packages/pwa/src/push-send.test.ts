@@ -3,7 +3,7 @@
 // gone (and deleted), 429/5xx retried, 403 refused for good.
 
 import { afterEach, describe, expect, test } from 'bun:test';
-import { frozenClock } from '@ultimat3/core';
+import { frozenClock, installLogSink, subscribe } from '@ultimat3/core';
 import type { PushSubscriptionRecord, Translate } from './push';
 import { encodeBase64Url } from './push-bytes';
 import { installWebPush, resetWebPush } from './push-runtime';
@@ -226,13 +226,74 @@ describe('unit · one message to one subscription', () => {
     };
     expect(wrong.code).toBe('X_PWA_PUSH_REJECTED');
     expect(wrong.retry).toBe('terminal');
-    // A refusal's raw text is never kept (`outbound()`'s detail: a JSON object, redacted, or nothing).
+    // Web Push never keeps a refusal body, even when the provider returns structured detail.
     expect(wrong.cause).not.toContain('invalid JWT provided');
     expect(wrong.cause).toContain('403');
     expect(wrong.fix).toContain('x vapid show');
   });
 
-  test('a connection that never opens is retryable; an http endpoint off loopback is never dialled', async () => {
+  test.each([
+    ['fetch rejection', 0, 'X_OUTBOUND_UNREACHABLE', 'X_PWA_PUSH_FAILED'],
+    ['response stream failure', 201, 'X_OUTBOUND_UNREACHABLE', 'X_PWA_PUSH_FAILED'],
+    ['provider refusal', 403, 'X_OUTBOUND_REFUSED', 'X_PWA_PUSH_REJECTED'],
+    ['provider throttling', 429, 'X_OUTBOUND_THROTTLED', 'X_PWA_PUSH_FAILED'],
+  ] as const)('%s redacts the endpoint', async (_, status, outboundCode, pushCode) => {
+    const marker = 'synthetic-push-capability';
+    const endpoint = `${base}/${marker}/device`;
+    const vapid = await generateVapidKeys();
+    const keys = await importVapidKeys(vapid);
+    const ua = await userAgent();
+    const dialled: string[] = [];
+    const lines: string[] = [];
+    const events: unknown[] = [];
+    const releaseLog = installLogSink((line) => {
+      lines.push(line);
+    });
+    const unsubscribe = subscribe('outbound.request', ({ payload }) => {
+      if (payload.vendor === 'push') events.push(payload);
+    });
+    try {
+      const failure = await codeOf(() =>
+        sendPushMessage({
+          target: { endpoint, keys: ua.keys },
+          pushHosts: STUB_HOSTS,
+          plaintext: new Uint8Array(1),
+          vapid: { keys, publicKey: vapid.publicKey, subject: 'mailto:a@b.c' },
+          fetch: (async (input: string | URL | Request) => {
+            const url = new Request(input).url;
+            dialled.push(url);
+            const error = new TypeError(`transport error at ${url}`);
+            if (status === 0) return Promise.reject(error);
+            if (status === 201) {
+              const body = new ReadableStream<Uint8Array>({
+                start: (stream) => stream.error(error),
+              });
+              return new Response(body, { status });
+            }
+            return Response.json({ message: url }, { status, headers: { 'retry-after': '23' } });
+          }) as typeof fetch,
+        }),
+      );
+      expect(dialled).toEqual([endpoint]);
+      expect(lines.filter((line) => line.includes('outbound.attempt'))).toHaveLength(1);
+      expect(events).toEqual([
+        expect.objectContaining({ error: expect.objectContaining({ code: outboundCode }) }),
+      ]);
+      expect(failure).toMatchObject({
+        code: pushCode,
+        meta: {
+          status: status < 400 ? null : status,
+          ...(status === 429 && { retryAfterSeconds: 23 }),
+        },
+      });
+      expect(JSON.stringify({ lines, events, failure })).not.toContain(marker);
+    } finally {
+      unsubscribe();
+      releaseLog();
+    }
+  });
+
+  test('an http endpoint off loopback is never dialled', async () => {
     const vapid = await generateVapidKeys();
     const signer = {
       keys: await importVapidKeys(vapid),
@@ -240,17 +301,6 @@ describe('unit · one message to one subscription', () => {
       subject: 'mailto:a@b.c',
     };
     const ua = await userAgent();
-    const refused = (await codeOf(() =>
-      sendPushMessage({
-        pushHosts: STUB_HOSTS,
-        target: { endpoint: 'https://push.example.test/x', keys: ua.keys },
-        plaintext: new Uint8Array(1),
-        vapid: signer,
-        fetch: (() =>
-          Promise.reject(new TypeError('connect ECONNREFUSED'))) as unknown as typeof fetch,
-      }),
-    )) as { code: string };
-    expect(refused.code).toBe('X_PWA_PUSH_FAILED');
     const plain = (await codeOf(() =>
       sendPushMessage({
         pushHosts: STUB_HOSTS,
@@ -293,15 +343,13 @@ describe('unit · one notification to every device of one person', () => {
 
   test('each device in its own locale; gone deleted; refused logged; a 429 retried AFTER the rest', async () => {
     const store = memoryPushSubscriptionStore();
-    const [de, en, gone, wrong, busy] = await Promise.all([1, 2, 3, 4, 5].map(() => userAgent()));
-    if (
-      de === undefined ||
-      en === undefined ||
-      gone === undefined ||
-      wrong === undefined ||
-      busy === undefined
-    )
-      return expect.unreachable('five user agents');
+    const [de, en, gone, wrong, busy] = await Promise.all([
+      userAgent(),
+      userAgent(),
+      userAgent(),
+      userAgent(),
+      userAgent(),
+    ]);
     await store.save(record(`${base}/a-de`, de.keys, 'de'));
     await store.save(record(`${base}/b-en`, en.keys, 'en'));
     await store.save(record(`${base}/busy`, busy.keys, 'en'));
@@ -324,10 +372,13 @@ describe('unit · one notification to every device of one person', () => {
       url: '/posts/1',
       tag: 'post:1',
     };
-    const failed = (await codeOf(() => pushToActor('ana', notification))) as { code: string };
-    expect(failed.code).toBe('X_PWA_PUSH_FAILED');
+    expect(await codeOf(() => pushToActor('ana', notification))).toMatchObject({
+      code: 'X_PWA_PUSH_FAILED',
+      retry: 'retry-after',
+      meta: { retryAfterSeconds: 30 },
+    });
     // Every device was tried — the busy one did not hold the others back; ben's never was.
-    expect(seen.map((request) => request.path)).toEqual([
+    expect(seen.map((request) => request.path).sort()).toEqual([
       '/a-de',
       '/b-en',
       '/busy',
