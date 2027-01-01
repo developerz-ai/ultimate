@@ -68,14 +68,17 @@ export class McpRemoteListTooLargeError extends McpRemoteRefusedError {
     readonly maxBytes: number;
     /** Pages read whole before the one that did not fit. */
     readonly pages: number;
+    /** That one is past `maxBytes` as well, so raising the list's cap alone reads no more of it. */
+    readonly liftsPage?: boolean;
     readonly sourceError?: unknown;
   }) {
-    const { maxBytes, pages, ...rest } = input;
+    const { maxBytes, pages, liftsPage, ...rest } = input;
+    const more = String(maxBytes * 4);
     super({
       ...rest,
       failure: 'malformed',
       reason: `lists more than ${String(maxBytes)} bytes of tools over its tools/list pages; the read stopped at the cap`,
-      fix: `mcpClient({ name, url, listMaxBytes: ${String(maxBytes * 4)} })   # or the same option of mcpTools(), for a server you trust with that much memory`,
+      fix: `mcpClient({ name, url, ${liftsPage === true ? `maxBytes: ${more}, ` : ''}listMaxBytes: ${more} })   // or the same of mcpTools(), for a server you trust with that much memory`,
       callerFix: `ask whoever runs the MCP server ${renderCauseValue(input.server)} for a shorter tool list, or connect one that offers fewer tools`,
       meta: { listMaxBytes: maxBytes, pages },
     });

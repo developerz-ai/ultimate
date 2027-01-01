@@ -3,9 +3,9 @@
 // there, and the refusal is typed. `remote-client.test.ts` holds the cap on the number of pages.
 
 import { describe, expect, test } from 'bun:test';
+import { OUTBOUND_MAX_BYTES } from '@ultimat3/core/outbound';
 import { mcpClient } from './remote-client';
 import { McpRemoteListTooLargeError, McpRemoteRefusedError } from './remote-errors';
-import { DEFAULT_LIST_MAX_BYTES } from './remote-list';
 import { mcpTools } from './remote-tools';
 
 const URL = 'http://remote.test/mcp';
@@ -55,14 +55,26 @@ const refusalOf = async (listing: Promise<unknown>): Promise<McpRemoteListTooLar
 };
 
 describe('listTools, over all its pages', () => {
-  test('a server that pages on is left at the default cap, whatever one page may hold', async () => {
-    const { fetch, seen } = paging(MIB, 50);
+  test('a server that pages on is left at what one answer may hold, unless the app says more', async () => {
+    const { fetch, seen } = paging(2 * MIB, 50);
     const client = mcpClient({ name: 'peer', url: URL, dial: 'named', fetch });
     const error = await refusalOf(client.listTools());
-    expect(seen.pages).toBeLessThanOrEqual(DEFAULT_LIST_MAX_BYTES / MIB);
+    expect(seen.pages).toBeLessThanOrEqual(OUTBOUND_MAX_BYTES / (2 * MIB));
     // Nothing is read past the cap but what a stream buffers ahead of its reader.
-    expect(seen.sent).toBeLessThan(DEFAULT_LIST_MAX_BYTES + 256 * KIB);
-    expect(error.maxBytes).toBe(DEFAULT_LIST_MAX_BYTES);
+    expect(seen.sent).toBeLessThan(OUTBOUND_MAX_BYTES + 256 * KIB);
+    expect(error.maxBytes).toBe(OUTBOUND_MAX_BYTES);
+  });
+
+  test('with no byte option, a page as large as one answer may be is a list, as it always was', async () => {
+    const { fetch } = paging(15 * MIB, 1);
+    const client = mcpClient({ name: 'peer', url: URL, dial: 'named', fetch });
+    expect(await client.listTools()).toHaveLength(1);
+  });
+
+  test('a small `maxBytes` is for one answer, and leaves a list of many pages what it had', async () => {
+    const { fetch } = paging(100 * KIB, 5);
+    const small = { name: 'peer', url: URL, dial: 'named', maxBytes: 200 * KIB, fetch } as const;
+    expect(await mcpClient(small).listTools()).toHaveLength(5);
   });
 
   test('the refusal is a remote refusal like any other, and says which cap and how to lift it', async () => {
@@ -86,6 +98,27 @@ describe('listTools, over all its pages', () => {
     expect(error.cause).toContain('256000 bytes');
     expect(error.fix).toContain(`listMaxBytes: ${String(1000 * KIB)}`);
     expect(error.callerFix).not.toContain('mcpClient');
+    // It is pasted into TypeScript: the remark after the call has to be one there.
+    expect(() => new Bun.Transpiler({ loader: 'ts' }).transformSync(error.fix)).not.toThrow();
+  });
+
+  test('a first page past both caps is the list’s refusal, and its fix lifts both', async () => {
+    const both = {
+      name: 'peer',
+      url: URL,
+      dial: 'named',
+      maxBytes: KIB,
+      listMaxBytes: KIB,
+    } as const;
+    const first = paging(2 * KIB, 1);
+    const error = await refusalOf(mcpClient({ ...both, fetch: first.fetch }).listTools());
+    expect(error.meta).toMatchObject({ listMaxBytes: KIB, pages: 0 });
+    // And it is no sign of an older server: one request, and no handshake after it.
+    expect(first.seen.pages).toBe(1);
+    expect(error.fix).toContain(`maxBytes: ${String(4 * KIB)}, listMaxBytes: ${String(4 * KIB)}`);
+    const lifted = { ...both, maxBytes: 4 * KIB, listMaxBytes: 4 * KIB };
+    const client = mcpClient({ ...lifted, fetch: paging(2 * KIB, 1).fetch });
+    expect(await client.listTools()).toHaveLength(1);
   });
 
   test('pages that fit together are one list, and each listing has the whole cap', async () => {
@@ -111,11 +144,15 @@ describe('listTools, over all its pages', () => {
     expect((error as McpRemoteRefusedError).meta?.['failure']).toBe('transport');
   });
 
-  test('an app that lets one answer be larger than the default lets a list be as large', async () => {
-    const { fetch } = paging(DEFAULT_LIST_MAX_BYTES, 1);
+  test('one answer past the default is that refusal still, and a larger `maxBytes` lifts the list too', async () => {
+    const { fetch } = paging(OUTBOUND_MAX_BYTES, 1);
     const large = { name: 'peer', url: URL, dial: 'named', fetch } as const;
-    await refusalOf(mcpClient(large).listTools());
-    const client = mcpClient({ ...large, maxBytes: 2 * DEFAULT_LIST_MAX_BYTES });
+    const error = (await mcpClient(large)
+      .listTools()
+      .catch((thrown: unknown) => thrown)) as McpRemoteRefusedError;
+    expect(error).not.toBeInstanceOf(McpRemoteListTooLargeError);
+    expect(error.meta?.['failure']).toBe('transport');
+    const client = mcpClient({ ...large, maxBytes: 2 * OUTBOUND_MAX_BYTES });
     expect(await client.listTools()).toHaveLength(1);
   });
 

@@ -42,7 +42,7 @@ export interface McpToolsDef {
   readonly maxResultChars?: number;
   /** The largest answer one call reads off the wire, in bytes (`mcpClient`'s). Default 16 MiB. */
   readonly maxBytes?: number;
-  /** The most bytes one `tools/list` reads over all its pages (`mcpClient`'s). Default 8 MiB. */
+  /** The most bytes one `tools/list` reads over all its pages (`mcpClient`'s). Default 16 MiB, or `maxBytes` where that is more. */
   readonly listMaxBytes?: number;
   /** The transport under `outbound()` (`mcpClient`'s `fetch`). Default `fetch`. */
   readonly fetch?: OutboundFetch;

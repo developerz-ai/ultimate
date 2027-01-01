@@ -17,7 +17,7 @@ import {
 } from './remote-errors';
 import { paramHeaderValues } from './remote-headers';
 import type { ListBudget, RemoteToolList } from './remote-list';
-import { DEFAULT_LIST_MAX_BYTES, listRemoteTools } from './remote-list';
+import { listRemoteTools } from './remote-list';
 import type { Listener } from './remote-listen';
 import { openListener } from './remote-listen';
 import {
@@ -49,7 +49,8 @@ export interface McpClientOptions {
   readonly maxBytes?: number;
   /**
    * The most bytes one `listTools()` reads over ALL its pages; past it the read stops and the list is
-   * refused, `McpRemoteListTooLargeError`. Default 8 MiB, or `maxBytes` where that is more.
+   * refused, `McpRemoteListTooLargeError`. Default 16 MiB, or `maxBytes` where that is more: what one
+   * page alone may be, so a list that fits one answer fits here.
    */
   readonly listMaxBytes?: number;
   /**
@@ -109,10 +110,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
       ? undefined
       : finiteCount('mcpClient', 'maxBytes', options.maxBytes, 1);
   const pageMaxBytes = maxBytes ?? OUTBOUND_MAX_BYTES;
+  // Parsed, a list takes several times its size in memory: fifty pages of `maxBytes` each were a
+  // process's. Never less than one answer may be by default: a smaller `maxBytes` is for the calls.
   const listMaxBytes = finiteCount(
     'mcpClient',
     'listMaxBytes',
-    options.listMaxBytes ?? Math.max(DEFAULT_LIST_MAX_BYTES, maxBytes ?? 0),
+    options.listMaxBytes ?? Math.max(OUTBOUND_MAX_BYTES, pageMaxBytes),
     1,
   );
   /** The open `GET` stream; `'unsupported'` once the server answered it 405, `'closed'` after close(). */
@@ -189,14 +192,20 @@ export function mcpClient(options: McpClientOptions): McpClient {
       if (!isUltimateError(error)) throw error;
       // An abort is the caller's decision, never the server's fault: it passes through.
       if (error.code === 'X_ABORTED') throw error;
-      if (budget !== undefined && cap < pageMaxBytes && error.code === 'X_OUTBOUND_TOO_LARGE') {
-        throw new McpRemoteListTooLargeError({
-          server: options.name,
-          url: options.url,
-          maxBytes: listMaxBytes,
-          pages: budget.pages,
-          sourceError: error,
-        });
+      if (budget !== undefined && error.code === 'X_OUTBOUND_TOO_LARGE') {
+        // One page past both caps is the list's refusal where the app set one for the list, and that
+        // of one answer where it did not.
+        const both = budget.left === pageMaxBytes && options.listMaxBytes !== undefined;
+        if (both || budget.left < pageMaxBytes) {
+          throw new McpRemoteListTooLargeError({
+            server: options.name,
+            url: options.url,
+            maxBytes: listMaxBytes,
+            pages: budget.pages,
+            liftsPage: both,
+            sourceError: error,
+          });
+        }
       }
       const reason =
         error.code === 'X_OUTBOUND_TOO_LARGE'

@@ -9,12 +9,6 @@ import type { ParamHeader } from './remote-headers';
 import { paramHeadersOf } from './remote-headers';
 
 const MAX_TOOL_PAGES = 50;
-/**
- * `listMaxBytes` unless the app says otherwise. A catalog of 2,500 tools is about 3 MiB, and parsed
- * it takes several times its size in memory: fifty pages of `maxBytes` each were a process's.
- */
-export const DEFAULT_LIST_MAX_BYTES = 8 * 1024 * 1024;
-
 /** What one listing may still read, over all its pages. The client takes each answer's bytes off. */
 export interface ListBudget {
   left: number;
