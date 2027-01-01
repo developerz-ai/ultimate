@@ -168,6 +168,19 @@ export const _loadTypesMeta = (): RouteConfig<typeof post> =>
     meta: ({ data }) => ({ title: data.post.title }),
   });
 
+/** Pin the fields on the metadata type, not just extra properties on the callback's return. */
+export const _documentMeta = (): RouteConfig =>
+  defineRoute({
+    render: 'static',
+    offline: 'runtime',
+    meta: (): Awaited<ReturnType<RouteConfig['meta']>> => ({
+      title: 'Gallery',
+      description: 'An edge-to-edge gallery.',
+      viewport: 'cover',
+      colorScheme: 'dark',
+    }),
+  });
+
 /** A page of the group may restate a default. */
 export const _aDefaultIsRestated = (): RouteConfig =>
   groupRoute({ offline: 'network-only', meta: ({ url }) => ({ title: url }) });

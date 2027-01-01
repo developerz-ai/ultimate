@@ -1,8 +1,5 @@
-// The document-level HEADS a route cannot decide: the install head (#362 — `pwa.enabled` had no
-// reader, so no document ever carried a manifest link), the no-flash theme boot, and the app's own
-// favicon. Each is ONE string on EVERY document — an installable app is one whose every page
-// carries the manifest, and a favicon is one per app. The `stream` branch builds its head
-// separately from `documentFrom`, so it could carry a link and lose the title, or the reverse.
+// Pin both app-wide and per-route head tags on every served render mode. The stream's
+// opening head is assembled separately, so testing only buffered pages could miss it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 // why: Bun ships no throwaway-directory API: mkdtempSync/rmSync own a fixture app root's lifetime,
@@ -25,6 +22,7 @@ import {
   setAssetResolver,
 } from '@ultimat3/render';
 import { clearStylesheets, loadStylesheet, siteAssetTable } from '@ultimat3/render/server';
+import type { RouteMeta } from '@ultimat3/seo';
 import { renderRoute } from '@ultimat3/testing';
 import { faviconBytes } from './favicon';
 import { appRoutes } from './runtime-render';
@@ -37,6 +35,7 @@ function register(fixture: {
   readonly file: string;
   readonly render: RenderMode;
   readonly revalidate?: { readonly ttl: string };
+  readonly documentMeta?: Pick<RouteMeta, 'viewport' | 'colorScheme'>;
 }): void {
   // Generic, matching the `defineRoute<…>` below: `RegisterRouteInput` defaults `TData` to
   // `RouteData`, and a `meta` written against `{ url, params }` cannot be handed a bare record.
@@ -47,7 +46,11 @@ function register(fixture: {
       offline: 'network-only',
       hydrate: 'never',
       budget: { js: '0kb' },
-      meta: (data) => ({ title: `title of ${fixture.file}`, description: `rendered ${data.url}` }),
+      meta: (data) => ({
+        title: `title of ${fixture.file}`,
+        description: `rendered ${data.url}`,
+        ...fixture.documentMeta,
+      }),
       ...(fixture.revalidate === undefined ? {} : { revalidate: fixture.revalidate }),
     }),
   };
@@ -84,6 +87,35 @@ const PAGES = [
 const CASES = PAGES.flatMap((page) =>
   SURFACE_SPECS[page.surface].allowedModes.map((render) => ({ ...page, render })),
 );
+
+const DEFAULT_VIEWPORT = 'width=device-width, initial-scale=1';
+const COVER_VIEWPORT = `${DEFAULT_VIEWPORT}, viewport-fit=cover`;
+const DOCUMENT_META_CASES = [
+  {
+    setting: 'both',
+    documentMeta: { viewport: 'cover', colorScheme: 'dark' },
+    viewportContent: COVER_VIEWPORT,
+    schemeContent: 'dark',
+  },
+  {
+    setting: 'viewport only',
+    documentMeta: { viewport: 'cover' },
+    viewportContent: COVER_VIEWPORT,
+    schemeContent: 'light dark',
+  },
+  {
+    setting: 'scheme only',
+    documentMeta: { colorScheme: 'light' },
+    viewportContent: DEFAULT_VIEWPORT,
+    schemeContent: 'light',
+  },
+  {
+    setting: 'neither',
+    documentMeta: {},
+    viewportContent: DEFAULT_VIEWPORT,
+    schemeContent: 'light dark',
+  },
+] as const;
 
 /** A throwaway app root: its `app.config.ts` and whatever else the case needs on disk. */
 const appRoot = async (config: string, files: Record<string, string> = {}): Promise<string> => {
@@ -129,6 +161,33 @@ describe('unit · the document-level heads, on every mode and every page', () =>
     expect(head).toContain(THEME_HEAD);
     expect(head).toContain(FAVICON_HEAD);
   });
+
+  test.each(CASES.flatMap((page) => DOCUMENT_META_CASES.map((meta) => ({ ...page, ...meta }))))(
+    '$surface/ in $render renders document metadata ($setting)',
+    async ({ file, url, render, documentMeta, viewportContent, schemeContent }) => {
+      register({
+        file,
+        render,
+        documentMeta,
+        ...(render === 'isr' ? { revalidate: { ttl: '5m' } } : {}),
+      });
+      const response = await get(url);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      const start = body.indexOf('<head>');
+      const end = body.indexOf('</head>');
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      const head = body.slice(start, end);
+      expect(head.match(/<meta\b[^>]*\bname="viewport"[^>]*>/g)).toEqual([
+        `<meta name="viewport" content="${viewportContent}">`,
+      ]);
+      expect(head.match(/<meta\b[^>]*\bname="color-scheme"[^>]*>/g)).toEqual([
+        `<meta name="color-scheme" content="${schemeContent}">`,
+      ]);
+    },
+  );
+
   test('a streamed page carries them beside its own title, in the first flush', async () => {
     register({ file: 'apps/web/app/feed/page.tsx', render: 'stream' });
     const body = await (
