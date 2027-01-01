@@ -7,7 +7,7 @@ import { agentActor, ctxOf, runWithContext } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import { defineAppMcp } from './app-tools';
 import { recipeFromMarkdown } from './recipe-markdown';
-import { MAX_INLINE_CHARS, partsOf, rankRecipes } from './recipe-search';
+import { MAX_INLINE_CHARS, partAt, partsOf, rankRecipes } from './recipe-search';
 import type { McpRecipe } from './recipes';
 import type { DocsToolOptions } from './recipes-tool';
 
@@ -302,5 +302,36 @@ describe('partsOf', () => {
     expect(await ask([doc], { name: `long#${'%F0%9F%8D%8E'.repeat(20_000)}` })).toContain(
       'no such heading',
     );
+  });
+
+  /** What a link to each anchor reads, by the part's own last line. */
+  const reads = (markdown: string, anchor: string): string | undefined =>
+    partAt(partsOf(markdown), anchor)?.own.trim().split('\n').at(-1);
+
+  test('a long link is looked up whole: two headings that begin alike are two', () => {
+    const begin = 'same words '.repeat(30);
+    const host = (end: string) => `${begin}${end}`.replaceAll(' ', '-');
+    const doc = `# ${begin}one\nfirst\n# ${begin}two\nsecond\n# ${begin}two\nthird\n`;
+    expect(reads(doc, host('one'))).toBe('first');
+    expect(reads(doc, host('two'))).toBe('second');
+    // The number a Markdown host gives a repeated heading is part of its link.
+    expect(reads(doc, `${host('two')}-1`)).toBe('third');
+    // And one no heading has is a miss, never the first that begins like it.
+    expect(reads(doc, host('three'))).toBeUndefined();
+  });
+
+  test('the short anchor of a long heading is no other heading’s link', () => {
+    const exact = 'b'.repeat(200);
+    const doc = `# ${exact}bbb\nlonger\n# ${exact}\nexact\n`;
+    expect(reads(doc, exact)).toBe('exact');
+    expect(reads(doc, `${exact}bbb`)).toBe('longer');
+    for (const part of partsOf(doc)) expect(partAt(partsOf(doc), part.anchor)).toEqual(part);
+  });
+
+  test('an anchor is cut between two characters, never in one', () => {
+    const doc = `# ${'a'.repeat(199)}𠮷𠮷𠮷\nfound\n`;
+    const [part] = partsOf(doc);
+    expect(part?.anchor).toBe('a'.repeat(199));
+    expect(reads(doc, encodeURIComponent(part?.anchor ?? ''))).toBe('found');
   });
 });

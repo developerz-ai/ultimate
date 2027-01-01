@@ -233,11 +233,13 @@ function codeAnswer(
     const part = partAt(partsOf(renderRecipe(recipe)), code);
     if (part === undefined) continue;
     const from = `From ${uriOf(recipe)}\n`;
-    if (part.text.length <= MAX_INLINE_CHARS) return `${part.text}\n---\n${from}`;
-    const line = part.text.lastIndexOf('\n', MAX_PARTS_CHARS);
-    const begun = part.text.slice(0, line > 0 ? line : MAX_PARTS_CHARS);
+    // Read once: a part's text is cut out of its doc each time it is asked for.
+    const whole = part.text;
+    if (whole.length <= MAX_INLINE_CHARS) return `${whole}\n---\n${from}`;
+    const line = whole.lastIndexOf('\n', MAX_PARTS_CHARS);
+    const begun = whole.slice(0, line > 0 ? line : MAX_PARTS_CHARS);
     const all = call(`${recipeKey(recipe)}#${part.anchor}`);
-    return `${begun}\n---\nThe first ${String(begun.length)} of ${String(part.text.length)} characters. The whole heading: ${all}\n${from}`;
+    return `${begun}\n---\nThe first ${String(begun.length)} of ${String(whole.length)} characters. The whole heading: ${all}\n${from}`;
   }
   return undefined;
 }

@@ -11,7 +11,7 @@
 // (`docs://ref/errors#x_resource_busy`). Read only of an app's OWN recipes: a caller's text may be
 // marked as a whole (an untrusted fence), and a part has no mark.
 
-import { nearestName } from '@ultimat3/core';
+import { cutText, nearestName } from '@ultimat3/core';
 import type { McpRecipe } from './recipes';
 import { renderRecipe, uriOf } from './recipes';
 
@@ -158,6 +158,8 @@ function distance(a: string, b: string): number {
 export interface RecipePart {
   /** As a Markdown host spells it: lowercase, words joined by `-`, a repeated one numbered. */
   readonly anchor: string;
+  /** The whole of it, number and all, as a Markdown host links to the heading. */
+  readonly slug: string;
   readonly heading: string;
   /** From the heading to the next one of its level or above: what a link to it reads. */
   readonly text: string;
@@ -165,7 +167,7 @@ export interface RecipePart {
   readonly own: string;
 }
 
-/** The longest anchor a part has, its number aside: the start of a longer heading's names it. */
+/** The longest anchor a part has, its number aside: a longer heading's is the start of its slug. */
 const MAX_ANCHOR_LENGTH = 200;
 /** What a caller sends past this is no link of ours, percent signs and all, and is not worked on. */
 const MAX_ASKED_LENGTH = 4_000;
@@ -208,24 +210,29 @@ interface Heading {
   readonly at: number;
   readonly level: number;
   readonly heading: string;
-  readonly anchor: string;
+  readonly slug: string;
 }
 
-function headingsOf(lines: readonly string[]): readonly Heading[] {
-  const found: Heading[] = [];
-  /** Every anchor given, and the last number tried after it. */
+/** Each name once: one already given gets a number after it, as a repeated heading's link does. */
+function once(): (name: string) => string {
+  /** Every name given, and the last number tried after it. */
   const given = new Map<string, number>();
-  const anchorFor = (words: string): string => {
-    const base = anchorOf(words).slice(0, MAX_ANCHOR_LENGTH);
-    let anchor = base;
-    while (given.has(anchor)) {
-      const times = (given.get(base) ?? 0) + 1;
-      given.set(base, times);
-      anchor = `${base}-${String(times)}`;
+  return (name) => {
+    let own = name;
+    while (given.has(own)) {
+      const times = (given.get(name) ?? 0) + 1;
+      given.set(name, times);
+      own = `${name}-${String(times)}`;
     }
-    given.set(anchor, 0);
-    return anchor;
+    given.set(own, 0);
+    return own;
   };
+}
+
+/** Every heading, and the anchor of each: both from one list of names, so none has another's. */
+function headingsOf(lines: readonly string[]): readonly (Heading & { readonly anchor: string })[] {
+  const found: Heading[] = [];
+  const named = once();
   let fence: string | undefined;
   lines.forEach((line, at) => {
     const before = fence;
@@ -236,10 +243,15 @@ function headingsOf(lines: readonly string[]): readonly Heading[] {
       at,
       level: heading.level,
       heading: heading.words,
-      anchor: anchorFor(heading.words),
+      slug: named(anchorOf(heading.words)),
     });
   });
-  return found;
+  // After every slug has its name: a short anchor that took one would be another heading's link.
+  return found.map((heading) => {
+    const whole = anchorOf(heading.heading).length <= MAX_ANCHOR_LENGTH;
+    const anchor = whole ? heading.slug : named(cutText(heading.slug, MAX_ANCHOR_LENGTH));
+    return { ...heading, anchor };
+  });
 }
 
 export function partsOf(markdown: string): readonly RecipePart[] {
@@ -251,13 +263,14 @@ export function partsOf(markdown: string): readonly RecipePart[] {
   const below = new Map<number, number>();
   const parts: RecipePart[] = [];
   let next = lines.length;
-  for (const { at, level, heading, anchor } of [...headings].reverse()) {
+  for (const { at, level, heading, slug, anchor } of [...headings].reverse()) {
     let end = lines.length;
     for (const [other, line] of below) if (other <= level) end = Math.min(end, line);
     const ownEnd = next;
     // Cut out when it is read: a link reads one part, and a search the lines of its own alone.
     parts.push({
       anchor,
+      slug,
       heading,
       get text() {
         return until(at, end);
@@ -272,7 +285,7 @@ export function partsOf(markdown: string): readonly RecipePart[] {
   return parts.reverse();
 }
 
-/** An anchor as a caller sends it, in the spelling `RecipePart.anchor` has; empty names no part. */
+/** An anchor as a caller sends it, in the spelling a part's has; empty names no part. */
 function asked(anchor: string): string {
   if (anchor.length > MAX_ASKED_LENGTH) return '';
   try {
@@ -286,10 +299,7 @@ function asked(anchor: string): string {
 export const partAt = (parts: readonly RecipePart[], anchor: string): RecipePart | undefined => {
   const wanted = asked(anchor);
   if (wanted === '') return undefined;
-  const start = wanted.slice(0, MAX_ANCHOR_LENGTH);
-  return (
-    parts.find((part) => part.anchor === wanted) ?? parts.find((part) => part.anchor === start)
-  );
+  return parts.find((part) => part.anchor === wanted || part.slug === wanted);
 };
 
 /** The part a mistyped anchor most likely meant, or nothing. */
@@ -298,7 +308,7 @@ export const nearestPart = (
   anchor: string,
 ): RecipePart | undefined => {
   const close = nearestName(
-    asked(anchor).slice(0, MAX_ANCHOR_LENGTH),
+    cutText(asked(anchor), MAX_ANCHOR_LENGTH),
     parts.map((part) => part.anchor),
   );
   return parts.find((part) => part.anchor === close);
