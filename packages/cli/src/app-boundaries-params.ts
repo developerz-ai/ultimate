@@ -9,6 +9,7 @@ import type { BabelPath } from '@babel/core';
 import { errorDocsUrl } from '@ultimat3/core';
 import { routePathFromFile, surfaceOf } from '@ultimat3/render';
 import type { SourceFile } from './app-boundaries';
+import { BABEL_ALONE } from './babel-alone';
 import { commentSafe } from './comment-safe';
 import type { Finding } from './output';
 
@@ -190,8 +191,7 @@ async function paramReads(file: SourceFile): Promise<readonly ParamRead[]> {
   try {
     const ast = await parseAsync(file.source, {
       filename: file.path,
-      babelrc: false,
-      configFile: false,
+      ...BABEL_ALONE,
       parserOpts: { plugins: ['typescript', 'jsx'] },
     });
     traverse(ast, { enter: (path) => reads.enter(path) });

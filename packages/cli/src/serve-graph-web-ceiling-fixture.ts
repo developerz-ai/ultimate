@@ -393,5 +393,7 @@
  * raised 1979 → 2019, measured 2019 (2026-12-31, the 33.5.0 sweep): the thirty-six on
  * `SERVING_ROLE_CEILING`, a remote MCP server of either revision (`mcp/src/remote-era.ts`,
  * `mcp/src/remote-headers.ts`, `mcp/src/remote-list.ts`) and `pwa/src/own-icons.ts`, the icons an app drew.
+ * raised 2019 → 2020, measured 2020 (2027-01-01, 33.5.1): `cli/src/babel-alone.ts`, the three switches
+ * that `solid-loader.ts` hands Babel, in one place for the four calls of this package. Web-only.
  */
-export const WEB_ROLE_CEILING = 2019;
+export const WEB_ROLE_CEILING = 2020;

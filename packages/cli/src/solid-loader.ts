@@ -8,6 +8,7 @@
 // not included and its `declare module` never applies. `tsc -b` proves it in this repo.
 import { contentHash } from '@ultimat3/render/server';
 import type { BunPlugin, OnLoadArgs } from 'bun';
+import { BABEL_ALONE } from './babel-alone';
 import { IslandBuildFailedError } from './errors';
 
 /** The two packages whose code an island's bytes are: the compiler and the Babel that runs it. */
@@ -130,8 +131,7 @@ export async function transformIslandTsx(
     filename: path,
     // The app's own Babel config is not this transform's business, and an app that happens to
     // have one must not change what its islands compile to.
-    babelrc: false,
-    configFile: false,
+    ...BABEL_ALONE,
     retainLines,
     parserOpts: { plugins: [...PARSER_PLUGINS] },
     plugins: [[solidPlugin, SOLID_OPTIONS]],
