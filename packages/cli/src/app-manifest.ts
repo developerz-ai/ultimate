@@ -26,6 +26,7 @@ import { ssrHeaders } from '@ultimat3/render/server';
 import { loadApp } from './app-load';
 import { AppPackageInvalidError } from './errors';
 import type { Finding } from './output';
+import { PURGE_JOB_NAME, PURGE_TASK_NAME } from './runtime-purge';
 
 export interface AppManifest {
   readonly manifest: Manifest;
@@ -51,21 +52,24 @@ export async function appManifest(root: string): Promise<AppManifest> {
   // Through the registrar `defineApi` uses (`define-api.ts`): the declared name wins, and the
   // same handle seated twice is one registration, so a second build of one tree is unchanged.
   primitiveRegistrar('job')(RUNTIME_JOBS);
-  const manifest = buildManifest(
-    frameworkSources({
-      app: await appIdentity(root),
-      routes: routeFacts(),
-      policies: policyFacts(),
-      tasks: taskFacts(),
-      // The i18n registry, never a scan of `packages/i18n/catalogs/`: `loadApp` above has already
-      // imported every app module, so each `defineCatalogs()` has run and registered its locales.
-      // Counting catalog files instead would be a second answer, wrong the day the two disagree.
-      locales: registeredLocales(),
-      // The shipped guards this app runs built in raise codes its gate emits, as a vendored copy's
-      // did: listed, so moving the guard into the framework removes no code from the contract.
-      errorCodes: withBuiltInGuardCodes(loaded.errorCodes, await builtInGuardCodes(root)),
-    }),
-  );
+  const sources = frameworkSources({
+    app: await appIdentity(root),
+    routes: routeFacts(),
+    policies: policyFacts(),
+    tasks: taskFacts(),
+    // The i18n registry, never a scan of `packages/i18n/catalogs/`: `loadApp` above has already
+    // imported every app module, so each `defineCatalogs()` has run and registered its locales.
+    // Counting catalog files instead would be a second answer, wrong the day the two disagree.
+    locales: registeredLocales(),
+    // The shipped guards this app runs built in raise codes its gate emits, as a vendored copy's
+    // did: listed, so moving the guard into the framework removes no code from the contract.
+    errorCodes: withBuiltInGuardCodes(loaded.errorCodes, await builtInGuardCodes(root)),
+  });
+  // A running process has declared the retention sweep and `x manifest`'s has not. Left in, the id an
+  // unstamped image computes at boot was never the one the committed file hashes to, and
+  // `x deploy verify` refused every healthy deploy of an image nobody passed a BUILD_ID.
+  const jobs = (sources.jobs ?? []).filter((job) => job.name !== PURGE_JOB_NAME);
+  const manifest = buildManifest({ ...sources, jobs });
   return { manifest, findings: loaded.findings };
 }
 
@@ -190,4 +194,5 @@ export function policyFacts(): readonly PolicyFact[] {
 const taskFacts = (): readonly TaskFact[] =>
   registeredTasks()
     .map((handle) => handle.describe())
+    .filter((task) => task.name !== PURGE_TASK_NAME)
     .map((task) => ({ name: task.name, cron: task.cron, tz: task.tz, enqueues: task.jobs }));

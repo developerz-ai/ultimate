@@ -438,6 +438,89 @@ reaches `x dev` (its middleware, rate-limit store and plain `routes`) and `runRo
 wire format none speaks — an OAuth token endpoint answering RFC 6749 JSON to a form-encoded POST —
 mounted after the framework's routes and before the pages, through the whole pipeline.
 
+### Connect an AI client to a deployed app
+
+`As of 2027-01`. An app that `x new` wrote is an MCP server at `https://<host>/mcp` once it is deployed,
+unless its config says `ai: { mcp: { expose: false } }`. Three things are missing on the day it goes live: actions an agent may call, a key, and the client that holds it.
+
+**1. Say what an agent may do.** A new app offers `health` and nothing else. Each action or query an
+agent should have gets one line, and the description is what the agent reads to choose it. In
+`apps/web/app/post/actions/create-post.ts`, of the example `x new` writes:
+
+```diff
+   policy: canPostCreate,
++  mcp: { expose: true, description: 'Create a post with a title and a price.' },
+```
+
+`bunx x manifest`, commit, push. The `permissions` beside that action in `x.manifest.json` are what
+the key has to carry.
+
+**2. Issue a key**, where the app runs: the host's shell page for the web service, or
+`docker compose exec web sh`.
+
+```sh
+bunx x token create --name "My assistant" --user you@example.com --scopes post:read,post:write
+```
+
+```text
+  ult_prod_648d30781b665b24_<43 characters, the secret>
+  shown once: only its hash is stored, and no command prints it again
+```
+
+Take it to the computer your client runs on, and into a variable there, never into a command, which the
+shell's history keeps: `IFS= read -rs MYAPP_KEY && export MYAPP_KEY`, paste, Enter (bash and zsh).
+
+| Flag | Rule |
+|---|---|
+| `--user` | your account's address. The key acts in your org and never does more than you may. No account yet: [create the first user](Auth#create-the-first-user) |
+| `--org <id>` in its place | a key no person owns, for an app with no sign-in. With neither, every tool that reads an org's rows refuses it |
+| `--scopes` | permissions by name, never `*`. A tool whose permission is not here is listed and refused |
+| `--days 90` | a key that ends by itself |
+
+**3. Give it to the client.** Two values: the address and the key.
+
+| The client wants | Give it |
+|---|---|
+| a form: name, URL, sign-in | the URL `https://<host>/mcp`; sign-in *API key*, sent as `Authorization: Bearer` |
+| an `mcpServers` file | the block below. A client that fills in `${VARIABLES}` takes it as it is, with `MYAPP_KEY` in its environment; another needs the key itself there, in a file the repository does not track |
+| a terminal command | `… mcp add --transport http myapp https://<host>/mcp --header 'Authorization: Bearer ${MYAPP_KEY}'` in the clients that have one. Single quotes: the client stores the name and reads the key from its environment |
+| OAuth and nothing else | no key fits: mount [the authorization server](#oauth-discovery-for-remote-connectors) |
+
+```json
+{
+  "mcpServers": {
+    "myapp": {
+      "type": "http",
+      "url": "https://<host>/mcp",
+      "headers": { "Authorization": "Bearer ${MYAPP_KEY}" }
+    }
+  }
+}
+```
+
+**4. See it answer** before you blame the client:
+
+```sh
+printf 'Authorization: Bearer %s' "$MYAPP_KEY" |
+  curl -s https://<host>/mcp -H @- -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+| You get | Because |
+|---|---|
+| `401` | the key is mistyped, revoked, past its days, or its owner is disabled. `dev-agent.<role>` works under `x dev` alone |
+| a list without your tool | the action has no `mcp: { expose: true }` in the build that is live |
+| `X_FORBIDDEN … actor lacks post:write` | the key does not carry that scope, or its owner's role does not grant it |
+| `X_FORBIDDEN … predicate returned false` | the key has no org: issue it with `--user` or `--org` |
+
+The key is a password. Take it back with `bunx x token revoke <id>`: the id is the part between
+`ult_prod_` and the next `_`.
+
+**An app from before 2027-01** takes a key that a person owns, lists the tools, and answers each call
+with `X_FORBIDDEN` when that person holds only roles: in `apps/web/app/auth/agent-token.ts`, pass `apiKeyResolver` the `grantsOf` the
+[auth README](https://github.com/developerz-ai/ultimate/blob/main/packages/auth/README.md) shows.
+
 ### OAuth discovery for remote connectors
 
 `defineAppMcp({ oauth })` makes the endpoint an OAuth 2.1 protected resource per the MCP

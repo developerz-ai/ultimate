@@ -11,9 +11,11 @@ What every host needs, whatever its words for it:
 |---|---|
 | build source | `docker/Dockerfile`, context the app root |
 | port | the host injects `PORT`; `web` binds exactly it, every interface |
+| proxies | `TRUSTED_PROXY_HOPS`, the number the host puts in front of `web` ([Deployment](Deployment#behind-a-proxy--trusted_proxy_hops)). Unset, every visitor shares one address and one allowance |
 | health path | `/readyz` (may it take traffic) — never a TCP check |
 | release command | the image's own entry with `ROLE=migrate`: `env ROLE=migrate bun apps/web/server.ts`, exit 0 before any role serves |
 | services | one per role from the one image, `ROLE` set on each: `web`, `worker`, `scheduler`; `sync` only once realtime is on ([Deployment](Deployment#routing-a-proxy-to-the-sync-role)) |
+| image | starts with `CMD`, so a release command replaces it (`x new` since 2027-01). An older app's `docker/Dockerfile` ends in `ENTRYPOINT ["bun", "apps/web/server.ts"]`: `x upgrade` to 33.6.0 changes the word to `CMD`, and by hand it is the same edit. Left, a host that keeps an entrypoint serves `web` where it was asked to migrate |
 | environment | `ULTIMATE_ENV=production`, `DATABASE_URL`, `ULTIMATE_CURSOR_SECRET`, `STORAGE_SIGNING_SECRET` (unless `S3_ENDPOINT` and `S3_BUCKET` are set), `SESSION_SECRET`, `APP_URL` — `x env init --production` writes them all with fresh secrets; copy the values into the host's secret store. `NODE_ENV=production x env check --json` asks what a deployed boot would refuse |
 
 ## One box, Compose
@@ -64,21 +66,23 @@ curl -fsS http://127.0.0.1:3000/readyz
 | port | `[http_service] internal_port = 8080` and `[env] PORT = "8080"` |
 | health path | `[[http_service.checks]] path = "/readyz"` |
 | release command | `[deploy] release_command = "env ROLE=migrate bun apps/web/server.ts"` |
-| services | `[processes]` is a command per group, and the image's `ENTRYPOINT` reads `ROLE`: one Fly app per role (`fly apps create <app>-worker`), each with `ROLE` in `[env]` |
+| services | `[processes]` is a command per group, and the server reads `ROLE` from the environment: one Fly app per role (`fly apps create <app>-worker`), each with `ROLE` in `[env]` |
 | what it loses | machines that stop when idle stop `worker` and `scheduler` with them ([Tutorial 5](Tutorial-05-Deploy-Free#what-a-free-tier-costs-you)) |
 
 ## Render
 
-`As of 2026-11-03` — **not executed**.
+`As of 2027-01-01` — **not executed** on Render; the `render.yaml` is run in containers for every change to code or to its page.
+The file, the button and the whole path for an owner who runs no infrastructure:
+[Deploy to Render](Deploy-To-Render).
 
 | Setting | Here |
 |---|---|
-| build source | a Docker web service, Dockerfile path `docker/Dockerfile`, context `.` |
+| build source | `runtime: docker`, `dockerfilePath: docker/Dockerfile`, `dockerContext: .` |
 | port | Render injects `PORT` |
-| health path | Health Check Path `/readyz` |
-| release command | Pre-Deploy Command `env ROLE=migrate bun apps/web/server.ts` — a paid instance type only |
+| health path | `healthCheckPath: /readyz` |
+| release command | `preDeployCommand: env ROLE=migrate bun apps/web/server.ts` on every service — a paid instance type only |
 | services | a web service with `ROLE=web`; a background worker per other role, same repository and Dockerfile |
-| what it loses | a free web service sleeps when idle, and free has no background worker and no pre-deploy command: run the migrate one-off yourself before promoting |
+| what it loses | a free web service sleeps when idle, and free has no background worker, no pre-deploy command and no shell |
 
 ## Railway
 
@@ -105,6 +109,20 @@ curl -fsS http://127.0.0.1:3000/readyz
 | release command | `release: { image: web, command: ['env', 'ROLE=migrate', 'bun', 'apps/web/server.ts'] }` in `heroku.yml` |
 | services | one process type per role in `run:`, each `env ROLE=<role> bun apps/web/server.ts` |
 | what it loses | no free tier at all |
+
+## DigitalOcean App Platform
+
+No recipe, `As of 2027-01-01`, because its button cannot carry this app. What was read, in
+DigitalOcean's own pages:
+
+| The app needs | App Platform |
+|---|---|
+| a migration before each release | a `PRE_DEPLOY` job, in an app spec. [The button](https://docs.digitalocean.com/products/app-platform/how-to/add-deploy-do-button/) takes one service and a dev database, and no job |
+| four secrets nobody types | [the spec](https://docs.digitalocean.com/products/app-platform/reference/app-spec/) has no generated value: the owner would make and paste each one |
+| a private repository | the button takes public ones only |
+
+`doctl apps create --spec` takes the whole spec, job included. That path needs a terminal, a token and
+the pasted secrets, and somebody who ran it.
 
 ## Bare VM, no container runtime
 

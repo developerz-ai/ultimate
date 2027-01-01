@@ -111,7 +111,7 @@ bun node_modules/@ultimat3/cli/src/bin.ts retire --wait --timeout 3600s --json
 | Flag | Default | Does |
 |---|---|---|
 | `--wait` | off | after the signal, poll every 1 s until the pid is gone, re-sending SIGUSR2 every 5 s (a signal landing before the boot armed its listener is dropped; a repeat joins the retire in flight) |
-| `--pid <n>` | `1`, the container's ENTRYPOINT | the process to retire |
+| `--pid <n>` | `1`, the container's first process | the process to retire. That is the server, unless an init is (`init: true` in Compose): name the server's own pid there |
 | `--timeout <duration>` | `3600s` (`WORKER_RETIRE_DEFAULT_MS`) | how long `--wait` waits: `3600s`, `2h`, `PT1H`. Match it to `drain.workerRetireMs`, and give the orchestrator's stop timeout at least this plus the drain budget |
 
 | Outcome | Exit | Means |
