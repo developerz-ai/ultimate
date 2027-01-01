@@ -1,7 +1,8 @@
 // `/admin/audit`, rendered as a request renders it: every entry is reachable by paging, filtered or
 // not; a filter survives the older link; the actor's tenant is the only one drawn, whatever the URL
 // or the log says; an app's own log that ignores a field draws no entry it should not; and a
-// sensitive field's value is masked even when the entry holds it in clear.
+// sensitive field's value is masked even when the entry holds it in clear. And a call that saves as
+// it goes reads as one call: its start, what it changed, its end, or that it has none.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { ctxOf, REDACTED, runWithContext, userActor } from '@ultimat3/core';
@@ -219,5 +220,73 @@ describe('unit · /admin/audit is a trail one can page and filter', () => {
     expect(page.status).toBe(400);
     expect(page.html).toContain('since=last-week');
     expect(drawn(page.html, 'u')).toBe(0);
+  });
+});
+
+describe('unit · /admin/audit shows a call that saves as it goes as one', () => {
+  const call = (requestId: string, over: Partial<AuditDraft>): AuditDraft =>
+    draft('u-caller', { requestId, operation: 'note.sweep', kind: 'action', ...over });
+  const ENDED = 'req-0190aaaa-ended';
+  const CUT = 'req-0190aaaa-stopped';
+
+  beforeEach(async () => {
+    trail = memoryAuditLog({ capacity: 5_000 });
+    const start = await trail.append(call(ENDED, { outcome: 'started' }));
+    await trail.append(call(ENDED, { entityId: rowId, reason: 'swept-by-hand' }));
+    await trail.append(call(CUT, { outcome: 'started', entityId: rowId }));
+    await trail.append(
+      call(ENDED, {
+        outcome: 'failed',
+        reason: 'admin.error.action-failed',
+        startId: start.id,
+      }),
+    );
+  });
+
+  const lines = (html: string): readonly string[] =>
+    [...html.matchAll(/<li>(.*?)<\/li>/gs)]
+      .map((found) => found[1] ?? '')
+      .filter((line) => line.includes('data-outcome'));
+
+  test('every entry names its request, and the link to it shows that call alone', async () => {
+    const all = await get(paged, '/admin/audit?actor=u-caller');
+    expect(lines(all.html).map((line) => /…\S{8}(?=<)/.exec(line)?.[0])).toEqual([
+      '…aa-ended',
+      '…-stopped',
+      '…aa-ended',
+      '…aa-ended',
+    ]);
+    const href = /href="([^"]*request=[^"]*ended)"/.exec(all.html)?.[1];
+    if (href === undefined) return expect.unreachable('no entry links to its request');
+    // All of it: the filter the entry was found with would leave the rest of its call out.
+    expect(href).toBe(`/admin/audit?request=${ENDED}`);
+    const one = await get(paged, href);
+    expect(lines(one.html)).toHaveLength(3);
+    expect(one.html).not.toContain('…-stopped');
+  });
+
+  test('a start with no end says so, and one that ended does not', async () => {
+    const all = await get(paged, '/admin/audit?actor=u-caller');
+    const [, cut, , begun] = lines(all.html);
+    const open = 'Started, with no end recorded: it is still running, or it stopped';
+    expect(cut).toContain(open);
+    expect(begun).toContain('>Started<');
+    expect(begun).not.toContain(open);
+    // On the history of the row it was pressed on, too.
+    expect((await get(paged, `/admin/${ENTITY}/${rowId}`)).html).toContain(open);
+  });
+
+  test('those with no end are one filter away, and the box stays ticked', async () => {
+    const open = await get(paged, '/admin/audit?unfinished=1');
+    expect(lines(open.html)).toHaveLength(1);
+    expect(open.html).toContain('…-stopped');
+    expect(open.html).toMatch(/<input[^>]*name="unfinished"[^>]*checked/);
+  });
+
+  test('every entry says why, in words where there are any', async () => {
+    const all = await get(paged, '/admin/audit?actor=u-caller');
+    expect(all.html).toContain('The action threw before it finished.');
+    expect(all.html).toContain('<span>swept-by-hand</span>');
+    expect((await get(paged, `/admin/${ENTITY}/${rowId}`)).html).toContain('swept-by-hand');
   });
 });

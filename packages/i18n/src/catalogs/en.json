@@ -202,15 +202,21 @@
         "entity": "Entity",
         "actor": "Actor",
         "outcome": "Outcome",
+        "request": "Request",
         "since": "From",
         "until": "Before",
-        "changes": "Changes and refusals only"
+        "changes": "Changes and refusals only",
+        "unfinished": "Started and not ended only"
       },
       "outcome": {
+        "started": "Started",
+        "unfinished": "Started, with no end recorded: it is still running, or it stopped",
         "allowed": "Allowed",
         "denied": "Denied",
         "failed": "Failed"
       },
+      "request": "Request {id}",
+      "write-failed": "The write failed, and nothing was saved.",
       "older": "Older entries"
     },
     "brand": {
@@ -361,6 +367,7 @@
       "impersonate": "Act as another account"
     },
     "policy": {
+      "none-declared": "the page declares no permission to read it",
       "all-granted": "every required permission is granted",
       "granted": "the grant list contains this permission",
       "missing": "no policy is registered for this permission",
@@ -426,7 +433,8 @@
         "all": "Runs on every row this list matches.",
         "count": "Runs on {count} rows."
       },
-      "matching": "Ran once over every matching row"
+      "matching": "Ran once over every matching row",
+      "fact-withheld": "A rule reads a fact of the operator that a queued batch does not carry."
     },
     "x_jobs": {
       "title": "Job runs",

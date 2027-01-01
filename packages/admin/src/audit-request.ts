@@ -3,7 +3,8 @@
 // older link is a URL. One parser and one builder, so the two cannot disagree about a name. A
 // parameter the screen does not answer is REFUSED — never the unfiltered trail.
 //
-//   ?entity=<name>  ?actor=<id>  ?outcome=<allowed|denied|failed>  ?changes=1
+//   ?entity=<name>  ?actor=<id>  ?outcome=<started|allowed|denied|failed>  ?changes=1
+//   ?request=<id>  every entry of one request     ?unfinished=1  the starts with no end
 //   ?since=<instant>  ?until=<instant>   ISO-8601 with an offset, YYYY-MM-DD as UTC, or the
 //                                        form's YYYY-MM-DDTHH:mm, given the Z its UTC label states
 //   ?before=<at>~<id>                    keyset: the entry the previous page ended on
@@ -38,16 +39,18 @@ export function historyCursorOf(raw: string | null): AuditCursor | undefined {
   return instant === undefined || !UUID.test(id) ? undefined : { at: instant, id };
 }
 
-export const AUDIT_OUTCOMES: readonly AuditOutcome[] = ['allowed', 'denied', 'failed'];
+export const AUDIT_OUTCOMES: readonly AuditOutcome[] = ['started', 'allowed', 'denied', 'failed'];
 
 /** The parameter names, in the order the builder writes them. */
 export const AUDIT_PARAMS = [
   'entity',
   'actor',
   'outcome',
+  'request',
   'since',
   'until',
   'changes',
+  'unfinished',
   'before',
 ] as const;
 
@@ -56,14 +59,22 @@ export const AUDIT_PARAMS = [
  * every parameter it reads named beside it.
  */
 export const auditUrlFix = (path: string): string =>
-  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (allowed|denied|failed), since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, before; drop every other parameter`;
+  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (started|allowed|denied|failed), request, since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, unfinished=1, before; drop every other parameter`;
 
 type AuditParam = (typeof AUDIT_PARAMS)[number];
 
 /** What a URL may ask of the trail: `AuditQuery` minus the actor's tenant and the page size. */
 export type AuditRequest = Pick<
   AuditQuery,
-  'entity' | 'actorId' | 'outcome' | 'since' | 'until' | 'changes' | 'before'
+  | 'entity'
+  | 'actorId'
+  | 'outcome'
+  | 'requestId'
+  | 'since'
+  | 'until'
+  | 'changes'
+  | 'unfinished'
+  | 'before'
 >;
 
 const isParam = (key: string): key is AuditParam =>
@@ -105,8 +116,12 @@ export function auditRequestOf(url: URL): AuditRequest {
           utcFormInstantOf(last) ??
           refuse(asked, 'is neither an ISO-8601 instant with an offset nor a YYYY-MM-DD date');
         break;
+      case 'request':
+        out.requestId = last;
+        break;
       case 'changes':
-        out.changes = last === '1' || refuse(asked, 'takes 1, or is left out');
+      case 'unfinished':
+        out[key] = last === '1' || refuse(asked, 'takes 1, or is left out');
         break;
       case 'before':
         out.before =
@@ -123,9 +138,11 @@ export function auditHref(path: string, request: AuditRequest): string {
   if (request.entity !== undefined) query.set('entity', request.entity);
   if (request.actorId !== undefined) query.set('actor', request.actorId);
   if (request.outcome !== undefined) query.set('outcome', request.outcome);
+  if (request.requestId !== undefined) query.set('request', request.requestId);
   if (request.since !== undefined) query.set('since', request.since);
   if (request.until !== undefined) query.set('until', request.until);
   if (request.changes === true) query.set('changes', '1');
+  if (request.unfinished === true) query.set('unfinished', '1');
   if (request.before !== undefined) query.set('before', historyCursorText(request.before));
   const search = query.toString();
   return search === '' ? path : `${path}?${search}`;

@@ -202,15 +202,21 @@
         "entity": "Entidad",
         "actor": "Actor",
         "outcome": "Resultado",
+        "request": "Petición",
         "since": "Desde",
         "until": "Antes de",
-        "changes": "Solo cambios y rechazos"
+        "changes": "Solo cambios y rechazos",
+        "unfinished": "Solo iniciados y sin terminar"
       },
       "outcome": {
+        "started": "Iniciado",
+        "unfinished": "Iniciado, sin final registrado: sigue en curso o se detuvo",
         "allowed": "Permitido",
         "denied": "Denegado",
         "failed": "Fallido"
       },
+      "request": "Petición {id}",
+      "write-failed": "La escritura falló y no se guardó nada.",
       "older": "Entradas anteriores"
     },
     "brand": {
@@ -361,6 +367,7 @@
       "impersonate": "Actuar como otra cuenta"
     },
     "policy": {
+      "none-declared": "la página no declara ningún permiso para leerla",
       "all-granted": "se conceden todos los permisos necesarios",
       "granted": "la lista de concesiones incluye este permiso",
       "missing": "no hay ninguna política registrada para este permiso",
@@ -426,7 +433,8 @@
         "all": "Se ejecuta sobre todas las filas de esta lista.",
         "count": "Se ejecuta sobre {count} filas."
       },
-      "matching": "Se ejecutó una vez sobre todas las filas coincidentes"
+      "matching": "Se ejecutó una vez sobre todas las filas coincidentes",
+      "fact-withheld": "Una regla lee un dato del operador que un lote en cola no lleva."
     },
     "x_jobs": {
       "title": "Ejecuciones de tareas",

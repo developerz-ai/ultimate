@@ -4,7 +4,7 @@
 
 import type { JSX } from '@solidjs/web';
 import { REDACTED } from '@ultimat3/core';
-import { t } from '@ultimat3/i18n';
+import { t, useI18n } from '@ultimat3/i18n';
 import { Button, Card, DataTable, ErrorState, Link } from '@ultimat3/ui';
 import { AdminActions, ConfirmationField, DELETE_OPERATION, OPERATION_FIELD } from './actions';
 import styles from './admin.module.scss';
@@ -60,6 +60,37 @@ export const operationLabel = (entry: AuditEntry): string =>
 
 const shown = (masked: ReadonlySet<string>, field: string, value: unknown): string =>
   value === undefined ? '' : masked.has(field) ? REDACTED : valueText(value);
+
+/** A reason in words, or as it is: a policy rule's name, or what an app's own entry gives for one. */
+export const reasonText = (reason: string): string => (useI18n().has(reason) ? t(reason) : reason);
+
+/** An id two entries can be told apart by at a glance: its end, for the start of one is the time. */
+const idEnd = (id: string): string => (id.length > 12 ? `…${id.slice(-8)}` : id);
+
+/**
+ * How it came out, why, and in which request: the entries of one call name the same one. A start
+ * that nothing ended is said in words, for it is the one line of a call that stopped.
+ */
+export function AuditVerdict(props: {
+  readonly entry: AuditEntry;
+  /** Where every entry of its request is, for a viewer who may read the trail. */
+  readonly requestHref?: string;
+}): JSX.Element {
+  const { entry } = props;
+  const outcome = entry.unfinished === true ? 'unfinished' : entry.outcome;
+  const request = t('admin.audit.request', { id: idEnd(entry.requestId) });
+  return (
+    <>
+      <span data-outcome={entry.outcome}>{t(`admin.audit.outcome.${outcome}`)}</span>{' '}
+      <span>{reasonText(entry.reason)}</span>{' '}
+      {props.requestHref === undefined ? (
+        <span>{request}</span>
+      ) : (
+        <a href={props.requestHref}>{request}</a>
+      )}
+    </>
+  );
+}
 
 /**
  * One entry's diff: field, before struck out, after inserted. Masked fields say only that. The log
@@ -191,10 +222,7 @@ export function AdminDetail<Row extends AdminRow>(props: AdminDetailProps<Row>):
             {props.audit.map((entry) => (
               <li>
                 <code>{entry.at}</code> <span>{entry.actor.id}</span>{' '}
-                <span>{operationLabel(entry)}</span>{' '}
-                <span data-outcome={entry.outcome}>
-                  {t(`admin.audit.outcome.${entry.outcome}`)}
-                </span>
+                <span>{operationLabel(entry)}</span> <AuditVerdict entry={entry} />
                 <AuditDiff diff={entry.diff} masked={maskedFieldsOf(props.resource)} />
               </li>
             ))}

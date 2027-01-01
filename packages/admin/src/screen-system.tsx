@@ -10,7 +10,7 @@ import styles from './admin.module.scss';
 import { type AuditEntry, type AuditQuery, auditCursorOf, auditEntryMatches } from './audit';
 import { AUDIT_OUTCOMES, type AuditRequest, auditHref, auditRequestOf } from './audit-request';
 import { canOperate } from './crud';
-import { AuditDiff, operationLabel } from './detail';
+import { AuditDiff, AuditVerdict, operationLabel } from './detail';
 import { rowPath } from './row-path';
 import { maskedFieldsOf } from './row-projection';
 import { type AdminScreen, guardedScreen } from './screen-frame';
@@ -54,6 +54,9 @@ function AuditFilter(props: {
             />
           )}
         </Field>
+        <Field label={t('admin.audit.filter.request')}>
+          {(own) => <Input id={own.id} name="request" value={asked.requestId ?? ''} />}
+        </Field>
         <Field label={t('admin.audit.filter.since')}>
           {(own) => (
             <Input
@@ -81,6 +84,12 @@ function AuditFilter(props: {
           value="1"
           checked={asked.changes === true}
           label={t('admin.audit.filter.changes')}
+        />
+        <Checkbox
+          name="unfinished"
+          value="1"
+          checked={asked.unfinished === true}
+          label={t('admin.audit.filter.unfinished')}
         />
         <div class={styles['actions']}>
           <Button type="submit" variant="secondary">
@@ -150,9 +159,10 @@ export function auditScreen(app: AdminApp, route: AdminRoute): AdminScreen {
                   <span>{operationLabel(entry)}</span>{' '}
                   <span class={styles['mono']}>{entry.entity}</span>{' '}
                   {href === null ? null : <a href={href}>{entry.entityId}</a>}{' '}
-                  <span data-outcome={entry.outcome}>
-                    {t(`admin.audit.outcome.${entry.outcome}`)}
-                  </span>
+                  <AuditVerdict
+                    entry={entry}
+                    requestHref={auditHref(here, { requestId: entry.requestId })}
+                  />
                   <AuditDiff
                     diff={entry.diff}
                     masked={resource === undefined ? new Set() : maskedFieldsOf(resource)}

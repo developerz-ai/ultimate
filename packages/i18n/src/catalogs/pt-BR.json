@@ -202,15 +202,21 @@
         "entity": "Entidade",
         "actor": "Ator",
         "outcome": "Resultado",
+        "request": "Requisição",
         "since": "De",
         "until": "Antes de",
-        "changes": "Só alterações e recusas"
+        "changes": "Só alterações e recusas",
+        "unfinished": "Só iniciados e não terminados"
       },
       "outcome": {
+        "started": "Iniciado",
+        "unfinished": "Iniciado, sem fim registrado: ainda está em execução ou parou",
         "allowed": "Permitido",
         "denied": "Negado",
         "failed": "Falhou"
       },
+      "request": "Requisição {id}",
+      "write-failed": "A gravação falhou e nada foi salvo.",
       "older": "Registros mais antigos"
     },
     "brand": {
@@ -361,6 +367,7 @@
       "impersonate": "Agir como outra conta"
     },
     "policy": {
+      "none-declared": "a página não declara nenhuma permissão para lê-la",
       "all-granted": "todas as permissões necessárias foram concedidas",
       "granted": "a lista de concessões contém esta permissão",
       "missing": "nenhuma política está registrada para esta permissão",
@@ -426,7 +433,8 @@
         "all": "Executa em todas as linhas desta lista.",
         "count": "Executa em {count} linhas."
       },
-      "matching": "Executou uma vez sobre todas as linhas correspondentes"
+      "matching": "Executou uma vez sobre todas as linhas correspondentes",
+      "fact-withheld": "Uma regra lê um dado do operador que um lote na fila não carrega."
     },
     "x_jobs": {
       "title": "Execuções de jobs",

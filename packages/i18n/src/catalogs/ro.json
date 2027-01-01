@@ -204,15 +204,21 @@
         "entity": "Entitate",
         "actor": "Actor",
         "outcome": "Rezultat",
+        "request": "Cerere",
         "since": "De la",
         "until": "Înainte de",
-        "changes": "Doar modificări și refuzuri"
+        "changes": "Doar modificări și refuzuri",
+        "unfinished": "Doar cele începute și neterminate"
       },
       "outcome": {
+        "started": "Început",
+        "unfinished": "Început, fără sfârșit înregistrat: încă rulează sau s-a oprit",
         "allowed": "Permis",
         "denied": "Refuzat",
         "failed": "Eșuat"
       },
+      "request": "Cererea {id}",
+      "write-failed": "Scrierea a eșuat și nu s-a salvat nimic.",
       "older": "Intrări mai vechi"
     },
     "brand": {
@@ -363,6 +369,7 @@
       "impersonate": "Acționează ca alt cont"
     },
     "policy": {
+      "none-declared": "pagina nu declară nicio permisiune de citire",
       "all-granted": "toate permisiunile necesare sunt acordate",
       "granted": "lista de acordări conține această permisiune",
       "missing": "nicio politică nu este înregistrată pentru această permisiune",
@@ -428,7 +435,8 @@
         "all": "Rulează pe toate rândurile din această listă.",
         "count": "Rulează pe {count} rânduri."
       },
-      "matching": "A rulat o dată pe toate rândurile potrivite"
+      "matching": "A rulat o dată pe toate rândurile potrivite",
+      "fact-withheld": "O regulă citește un fapt despre operator pe care un lot din coadă nu îl poartă."
     },
     "x_jobs": {
       "title": "Rulări de joburi",
