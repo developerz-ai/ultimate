@@ -2,7 +2,7 @@
 // button — policy, the action's `when`, its handler — and is audited on its own, and the answer
 // counts what happened honestly: done, refused, failed, queued, and how many rows remain.
 
-import { finiteCount } from '@ultimat3/core';
+import { failureFields, finiteCount, logger, reportError } from '@ultimat3/core';
 import { expectedQueryLoop } from '@ultimat3/db';
 import { adminPermissionForAction, decideAction } from './action-gate';
 import { invokeRowAction } from './action-row';
@@ -12,6 +12,7 @@ import { queueBatch } from './batch-queue';
 import { type CrudCtx, decideOperation } from './crud';
 import { type AdminListRequest, listWhere } from './list-scope';
 import { ADMIN_DESTROY, CONFIRMATION_REQUIRED_REASON, confirmationToken } from './permissions';
+import { refusalOf } from './refusal';
 import type { AdminAction, AdminFilter } from './registry';
 import { rowId } from './registry';
 import { type AdminResource, repoOf } from './resource';
@@ -49,11 +50,22 @@ export type BatchSelection =
 
 export type BatchRowOutcome = 'done' | 'refused' | 'failed';
 
+/** What a row's handler refused with, in the words its error has for whoever asked. */
+export interface BatchRowError {
+  readonly code: string;
+  readonly title: string;
+  /** Absent, as `fix` is, on a row the queue ran: a job's output is kept, and a cause may hold a code. */
+  readonly cause?: string;
+  readonly fix?: string;
+}
+
 export interface BatchRow {
   readonly id: string;
   readonly outcome: BatchRowOutcome;
   /** An i18n key: the gate's reason for a refusal, the failure's for a throw. */
   readonly reason: string;
+  /** On a `failed` row whose handler refused it. A fault has none: it is logged, and nobody's to read. */
+  readonly error?: BatchRowError;
 }
 
 export interface AdminBatchResult {
@@ -367,12 +379,26 @@ export async function runBatchRow(input: BatchRowsInput, id: string): Promise<Ba
       outcome: result.kind === 'invalid' ? 'failed' : 'refused',
       reason: result.kind === 'invalid' ? result.audit.reason : result.decision.reason,
     };
-  } catch {
-    // The gate already wrote the `failed` entry and re-threw. Nothing is read off the thrown
-    // value: a batch reports a count and a key, and the next row is still owed its turn.
-    return { id, outcome: 'failed', reason: ROW_FAILED_REASON };
+  } catch (error) {
+    // The gate already wrote the `failed` entry and re-threw, and the next row is still owed its
+    // turn. So this is the last that sees the error: what it says is told if it is a refusal.
+    const row = { id, outcome: 'failed', reason: ROW_FAILED_REASON } as const;
+    const refusal = refusalOf(error);
+    if (refusal !== null) {
+      const { code, title, cause, fix } = refusal.shown;
+      return { ...row, error: { code, title, cause, fix } };
+    }
+    logger.error(ADMIN_BATCH_ROW_FAULT, { action: action.name, row: id, ...failureFields(error) });
+    reportError(error, {
+      source: 'http',
+      scope: { requestId: ctx.requestId, operation: `admin.action ${action.name}` },
+    });
+    return row;
   }
 }
+
+/** Logged for a row whose handler broke, as against one it refused: the batch goes on without it. */
+export const ADMIN_BATCH_ROW_FAULT = 'admin.batch.row_fault';
 
 /**
  * Rows in order, one at a time: a handler is the app's, and nothing says it is safe to race.

@@ -6,6 +6,7 @@
 // issues, the same form under the words the action refused with, a 409 for a row its `when`
 // excludes, a 403 for a refusal, and an honest count of what a batch did.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, ErrorState, Link } from '@ultimat3/ui';
 import { AdminActionForm } from './action-form';
@@ -22,10 +23,17 @@ import { invokeRowAction } from './action-row';
 import { BATCH_OPERATION, OPERATION_FIELD } from './actions';
 import type { AdminApp } from './admin';
 import styles from './admin.module.scss';
-import { type AdminBatchResult, type BatchSelection, batchPlan, runAdminBatch } from './batch';
+import {
+  type AdminBatchResult,
+  type BatchRowError,
+  type BatchSelection,
+  batchPlan,
+  runAdminBatch,
+} from './batch';
 import { BATCH_IDS_FIELD, BATCH_SELECTION_FIELD } from './batch-bar';
 import { batchEnqueue } from './batch-job';
 import { posted } from './control-text';
+import { reasonText } from './detail';
 import { AdminFilterInvalidError } from './errors';
 import { pageRequestOf } from './list-request';
 import { findRow } from './list-scope';
@@ -192,6 +200,20 @@ export async function rowActionWrite(
   return refused(app, request, resource.titleKey, result.decision);
 }
 
+/** What one row was refused with, in the error's own words. */
+function RowError(props: { readonly error: BatchRowError | undefined }): JSX.Element | null {
+  const { error } = props;
+  if (error === undefined) return null;
+  return (
+    <>
+      <p class={styles['note']}>
+        <code>{error.code}</code> {error.title}: {error.cause}
+      </p>
+      <p class={styles['note']}>{error.fix}</p>
+    </>
+  );
+}
+
 /** What a batch result page says, outcome by outcome. */
 function batchResult(
   app: AdminApp,
@@ -230,7 +252,8 @@ function batchResult(
           {result.rows.map((row) => (
             <li>
               <a href={rowHref(app, resource, row.id)}>{row.id}</a>{' '}
-              <span data-outcome={row.outcome}>{t(row.reason)}</span>
+              <span data-outcome={row.outcome}>{reasonText(row.reason)}</span>
+              <RowError error={row.error} />
             </li>
           ))}
         </ul>

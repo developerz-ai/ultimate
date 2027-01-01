@@ -18,7 +18,7 @@ export interface AdminRefusal {
  * `null` for what the host answers better: a fault (a 5xx whose cause is nobody's to read), a caller
  * who is not signed in (401, the app's sign-in page) and one who left (499).
  */
-function refusalOf(thrown: unknown): AdminRefusal | null {
+export function refusalOf(thrown: unknown): AdminRefusal | null {
   const { code, title, cause, fix, docs, status } = toProblem(thrown);
   if (status === 401 || status === 499 || (status >= 500 && !hasPublicCause(code))) return null;
   return {

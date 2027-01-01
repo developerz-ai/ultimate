@@ -73,6 +73,7 @@ export {
   type AdminBatchResult,
   type BatchEnqueue,
   type BatchRow,
+  type BatchRowError,
   type BatchRowOutcome,
   type BatchSelection,
   batchPlan,
