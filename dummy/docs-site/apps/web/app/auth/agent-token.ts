@@ -3,8 +3,9 @@
 // environment. Under `x dev` alone, `dev-agent.<role>` is also an agent holding that declared role,
 // so a local client can call the app's tools before the app issues keys. It FAILS CLOSED: a process
 // naming no environment is production, where that token is refused like any unknown one.
-import { type Auth, apiKeyResolver } from '@ultimat3/auth';
+import { type Auth, apiKeyResolver, directGrants } from '@ultimat3/auth';
 import { type Actor, agentActor, peerAddressClass, tryResolveEnvironment } from '@ultimat3/core';
+import { expandRoles } from '@ultimat3/policy';
 import { DEMO_ORG_ID } from '../../shared/demo-org';
 import { roles } from '../../shared/roles';
 import { appAuth } from './auth';
@@ -55,7 +56,11 @@ const localClient = (facts: CallerFacts | undefined): boolean =>
 
 /** The resolver, over an environment and an `Auth` — so its test chooses both. */
 export const agentTokenResolver = (options: AgentTokenOptions) => {
-  const keys = apiKeyResolver(() => options.auth().adapter);
+  // A key is cut to what its owner may do, and here that is mostly their roles: unexpanded, a key
+  // an admin issues to an agent lists every tool and is refused by each.
+  const keys = apiKeyResolver(() => options.auth().adapter, {
+    grantsOf: (owner) => [...directGrants(owner), ...expandRoles(owner.roles)],
+  });
   return async (token: string, facts?: CallerFacts): Promise<AgentCaller | null> => {
     if (!token.startsWith(DEV_AGENT_TOKEN_PREFIX)) return await keys(token);
     const environment = tryResolveEnvironment({ env: options.env, fallback: 'production' });

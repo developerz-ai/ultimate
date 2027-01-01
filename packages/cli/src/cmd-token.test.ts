@@ -149,6 +149,40 @@ describe('unit · x token create', () => {
     }
   });
 
+  test('--user takes the address a person knows, and the token acts in their org', async () => {
+    const { adapter, opened, command } = fixture();
+    await adapter.createUser({
+      id: 'ada',
+      email: 'ada@example.com',
+      passwordHash: null,
+      orgId: 'org-1',
+      roles: [],
+      createdAt: clock.now(),
+    });
+    const ownerOf = async (...argv: string[]) => {
+      const result = await command.run(
+        ctxFor(appRoot(), ['token', 'create', '--scopes', 'a:b', ...argv]),
+      );
+      const { record } = await verifyApiKey(
+        adapter,
+        (result.data as { token: string }).token,
+        clock,
+      );
+      return { userId: record.userId, orgId: record.orgId };
+    };
+    const mine = { userId: 'ada', orgId: 'org-1' };
+    expect(await ownerOf('--user', ' Ada@Example.com')).toEqual(mine);
+    expect(await ownerOf('--user', 'ada')).toEqual(mine);
+    expect(await ownerOf('--org', 'org-2')).toEqual({ userId: null, orgId: 'org-2' });
+    // An address is looked up, so a wrong one is refused here and stores nothing.
+    const before = (await adapter.listApiKeys('ada')).length;
+    await expect(ownerOf('--user', 'nobody@example.com')).rejects.toBeUltimateError(
+      'X_CLI_BAD_FLAG',
+    );
+    expect((await adapter.listApiKeys('ada')).length).toBe(before);
+    expect(opened.closed).toBe(opened.count);
+  });
+
   test('refuses no scopes, a wildcard, a bad env label and a bad --days before opening a store', async () => {
     const { opened, command } = fixture();
     const root = appRoot();

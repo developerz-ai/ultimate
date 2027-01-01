@@ -25,6 +25,26 @@ unitTest('an issued API key is an agent of its org, in every environment', async
   expect(await resolve(`${issued.plaintext}x`)).toBeNull();
 });
 
+unitTest('a key a person owns does what their role allows, and no more than it names', async () => {
+  const auth = memoryAuth();
+  const own = async (id: string, role: string): Promise<readonly string[] | undefined> => {
+    await auth().adapter.createUser({
+      id,
+      email: `${id}@example.com`,
+      passwordHash: null,
+      orgId: DEMO_ORG_ID,
+      roles: [role],
+      createdAt: new Date(0),
+    });
+    const scopes = ['dashboard:read', 'admin:read'];
+    const issued = issueApiKey({ env: 'dev', scopes, userId: id, orgId: DEMO_ORG_ID });
+    await auth().adapter.putApiKey(issued.record);
+    return (await agentTokenResolver({ env: {}, auth })(issued.plaintext))?.actor.scopes;
+  };
+  expect(await own('ada', 'admin')).toEqual(['dashboard:read', 'admin:read']);
+  expect(await own('lin', 'member')).toEqual(['dashboard:read']);
+});
+
 /** A local, non-browser client: what `x dev`'s own MCP clients are. */
 const LOCAL = { origin: null, address: '127.0.0.1' };
 
