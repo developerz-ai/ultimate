@@ -16,7 +16,7 @@ import { armRowSecurity } from './row-security-boot';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
 /** Roles and session names are server-wide: a run beside this one, on any machine, has others. */
-const BOUND = `x_doctor_listen_${crypto.randomUUID().slice(0, 8)}`;
+const BOUND = `x_doctor_listen_${crypto.randomUUID().replaceAll('-', '')}`;
 /** Nobody else on that server may log in as it meanwhile. */
 const PASSWORD = crypto.randomUUID();
 /** Straight to the server, whatever `DATABASE_POOLER` this run was started with. */
@@ -26,16 +26,18 @@ setDefaultTimeout(30_000);
 describe.skipIf(url === '')('live · x doctor · LISTEN sessions', () => {
   const roots: string[] = [];
   let admin: PostgresClient;
+  /** Only what this run created is its to drop. */
+  let made = false;
   beforeAll(async () => {
     admin = postgresClient({ url, role: 'migrate', env: DIRECT, profile: { max: 1 } });
-    await admin.execute(raw(`drop role if exists ${BOUND}`));
     await admin.execute(
       raw(`create role ${BOUND} login password '${PASSWORD}' nosuperuser nobypassrls`),
     );
+    made = true;
   });
   afterAll(async () => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
-    await admin.execute(raw(`drop role if exists ${BOUND}`));
+    if (made) await admin.execute(raw(`drop role ${BOUND}`));
     await admin.close();
   });
 
@@ -85,7 +87,10 @@ describe.skipIf(url === '')('live · x doctor · LISTEN sessions', () => {
     try {
       // The watch's own, before the wake: the one session below is then shared, not the wake's alone.
       expect(await sessions()).toBe(rowSecurity ? 1 : 0);
-      if (role === 'worker') wake = startWorkerWake(db());
+      if (role === 'worker') {
+        wake = startWorkerWake(db());
+        expect(wake).not.toBeNull();
+      }
       // Proven once a notification has crossed it, so its channels are up. A bounded wait on the wire.
       const deadline = performance.now() + 10_000;
       while (wake !== null && !wake.live()) {
