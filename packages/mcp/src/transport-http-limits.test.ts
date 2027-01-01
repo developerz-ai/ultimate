@@ -256,24 +256,30 @@ describe('mcpHttpRoute.handle: a split call is metered by its door', () => {
       },
       { authorization: 'Bearer t' },
     );
-  const statuses = async (calls: readonly Request[]): Promise<readonly number[]> => {
+  /** The status of each call, and `ok` where a tool's result is in it: a refusal is a 200 as well. */
+  const answers = async (calls: readonly Request[]): Promise<readonly string[]> => {
     const route = routeOf();
-    const out: number[] = [];
-    for (const call of calls) out.push((await route.handle(call)).status);
+    const out: string[] = [];
+    for (const call of calls) {
+      const response = await route.handle(call);
+      const body = response.status === 200 ? await response.json() : undefined;
+      const ok = body?.result !== undefined && body.result.isError !== true;
+      out.push(`${response.status}${ok ? ' ok' : ''}`);
+    }
     return out;
   };
 
   test('a read of a catalog tool spends the reads, and leaves the writes alone', async () => {
     const reads = Array.from({ length: 5 }, () => through('read_resource', 'github.search'));
     expect(
-      await statuses([
+      await answers([
         ...reads,
         through('read_resource', 'whoami', 'hub'),
         through('write_resource', 'github.create'),
         through('delete_resource', 'github.delete'),
         through('write_resource', 'github.create'),
       ]),
-    ).toEqual([200, 200, 200, 200, 200, 429, 200, 200, 429]);
+    ).toEqual([...reads.map(() => '200 ok'), '429', '200 ok', '200 ok', '429']);
   });
 
   test('the read door is no cheap way to a write: it runs none', async () => {

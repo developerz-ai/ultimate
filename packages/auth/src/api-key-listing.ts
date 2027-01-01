@@ -174,12 +174,15 @@ export async function deleteEndedApiKeys(
 }
 
 /** The in-memory twin of the Postgres adapter's `where`: the ids one batch takes. */
-export const endedApiKeyIds = (
+export function endedApiKeyIds(
   keys: Iterable<AuthApiKeyRecord>,
   before: Date,
   limit: number,
-): readonly string[] =>
-  [...keys]
-    .filter((key) => [key.revokedAt, key.expiresAt].some((at) => at !== null && at < before))
-    .slice(0, limit)
-    .map((key) => key.id);
+): readonly string[] {
+  const ids: string[] = [];
+  for (const key of keys) {
+    if (ids.length >= limit) break;
+    if ([key.revokedAt, key.expiresAt].some((at) => at !== null && at < before)) ids.push(key.id);
+  }
+  return ids;
+}

@@ -92,6 +92,7 @@ describe.each(ADAPTERS)('deleteEndedApiKeys on %s', (_name, make) => {
     // Refused in the words a revoked key is, so nobody learns which it was.
     const gone = await refusal(verifyApiKey(auth.adapter, keys.revokedOld.plaintext, clock));
     const ended = await refusal(verifyApiKey(auth.adapter, keys.revokedNew.plaintext, clock));
+    expect(gone).toStartWith('X_API_KEY_INVALID: ');
     expect(gone).toBe(ended);
     expect(await revokeApiKey(auth.adapter, keys.revokedOld.id, clock)).toBe(false);
   });

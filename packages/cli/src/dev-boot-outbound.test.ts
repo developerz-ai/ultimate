@@ -29,6 +29,11 @@ async function proxyOf(url: string): Promise<OutboundInit['proxy']> {
   return seen[0]?.proxy;
 }
 
+/** A runtime's first lines: the proxy in force while its module loads. */
+const SEEN =
+  "import { ambientProxyFor } from '@ultimat3/core/outbound';\n" +
+  `globalThis.devEgressSeen = ambientProxyFor('${TARGET}');\n`;
+
 /** An app in a folder no run had, since a module is loaded once; `runtime` is its `runtime.ts`. */
 async function app(kind: string, runtime: string): Promise<string> {
   const name = `${kind}-${crypto.randomUUID()}`;
@@ -64,12 +69,7 @@ describe('unit · x dev installs the app-wide egress proxy', () => {
   test(
     'declared, the app sends through it from its first module on; stopped, it is gone',
     async () => {
-      const root = await app(
-        'egress',
-        "import { ambientProxyFor } from '@ultimat3/core/outbound';\n" +
-          `globalThis.devEgressSeen = ambientProxyFor('${TARGET}');\n` +
-          'export const runtime = {};\n',
-      );
+      const root = await app('egress', `${SEEN}export const runtime = {};\n`);
       const lines: string[] = [];
       const untee = teeLogLines((line) => lines.push(line));
       const server = await boot(root).finally(untee);
@@ -93,13 +93,22 @@ describe('unit · x dev installs the app-wide egress proxy', () => {
   test(
     'a boot that fails leaves none behind',
     async () => {
-      const root = await app('broken', "throw new TypeError('the runtime does not load');\n");
-      const failed = await boot(root).then(
-        () => expect.unreachable('an app runtime that throws refuses the boot'),
-        (error: unknown) => error,
+      const root = await app(
+        'broken',
+        `${SEEN}throw new TypeError('the runtime does not load');\n`,
       );
-      expect(String(failed)).toContain('runtime');
-      expect(ambientProxyFor(TARGET)).toBeUndefined();
+      try {
+        const failed = await boot(root).then(
+          () => expect.unreachable('an app runtime that throws refuses the boot'),
+          (error: unknown) => error,
+        );
+        expect(String(failed)).toContain('runtime');
+        // It was installed when the runtime threw, so what is gone is what this boot put there.
+        expect(Reflect.get(globalThis, 'devEgressSeen')).toBe(PROXY);
+        expect(ambientProxyFor(TARGET)).toBeUndefined();
+      } finally {
+        Reflect.deleteProperty(globalThis, 'devEgressSeen');
+      }
     },
     TIMEOUT_MS,
   );
