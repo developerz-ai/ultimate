@@ -50,7 +50,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **Sibling nested scopes take turns** (`TxState.children`; savepoints are a stack) under a deadline
   (`sibling-turn.ts`, `siblingWaitMs`, `X_DB_SIBLING_SCOPE_TIMEOUT`). A nested
   `isolation`/`readOnly`/`deferrable`/foreign `client` is `X_INVARIANT`; another tenant than the
-  root's: `X_DB_TENANT_CHANGED` under row security, said once without.
+  root's is logged once a place (`sayTenantChange`); 34 throws it.
 - **`close()` is BOUNDED by the driver's own `{ timeout }` in SECONDS** (`X_DB_DRAIN_TIMEOUT`). Full rule: `docs/history/db.md`.
 - **`dbClientInstalled()` reads `installed`, a flag only `setDbClient` writes**, never `ambient`, which
   the lazy default also fills: one `db()` statement in a unit test must not flip entity's

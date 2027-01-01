@@ -137,8 +137,8 @@ export interface AuditLog {
    * runs `run` as it is.
    *
    * It carries no other actor. With row security on, a transaction knows one tenant, the one it was
-   * opened for: `run` opening another tenant's inside is refused (`X_DB_TENANT_CHANGED`), and a bare
-   * statement as another tenant is judged as the first. Nor does it keep anything of a call that
+   * opened for: as another tenant, `run` has its inserts refused and its updates match no row, in a
+   * transaction of their own too (`X_DB_TENANT_CHANGED`). Nor does it keep anything of a call that
    * throws, such as the request for an approval it refuses with. An action that needs either
    * declares `savesAsItGoes`.
    */

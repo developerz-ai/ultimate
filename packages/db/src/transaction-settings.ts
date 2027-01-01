@@ -6,7 +6,7 @@
 import { logger, tryUseContext } from '@ultimat3/core';
 import type { LocalSettings } from './local-settings';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
-import { TENANT_CHANGED_FIX, tenantChanged } from './transaction-errors';
+import { tenantChanged } from './transaction-errors';
 
 type SettingsProvider = () => LocalSettings | undefined;
 
@@ -58,30 +58,63 @@ export function scopeTenant(settings = transactionSettings()): ScopeTenant {
   return { armed: false, tenant: org === undefined || org === null ? undefined : String(org) };
 }
 
-let said = false;
+/** Places already told. They are places in code, so there are only so many. */
+const told = new Set<string>();
+
+/** A frame of the runtime's, or of the framework's as an app has it installed. */
+const NOT_THE_APPS = /\((?:node|bun):|\/node_modules\/@ultimat3\//;
 
 /**
- * Refuse a nested scope opened for another tenant than its root's BEGIN named. That BEGIN is the one
- * time row security is told, so in the nested scope an insert is refused by the server and an update
- * matches no row, which reads as done. A scope that names no tenant asks for nobody's rows, and runs
- * in the one around it. Without row security nothing is wrong yet: said once, and refused from the
- * next major on.
+ * Who called `opener`, innermost first: `app/run-as.ts:12:3 < app/orgs.ts:41:9`. Three frames, as the
+ * engine drops the one of a call that is only returned: a helper's line would stand for all its callers.
  */
-export function refuseTenantChange(root: ScopeTenant): void {
+function placeUnder(opener: (...args: never[]) => unknown): string {
+  const holder: { stack?: string } = {};
+  Error.captureStackTrace(holder, opener);
+  const frames = (holder.stack ?? '').split('\n').filter((line) => !NOT_THE_APPS.test(line));
+  const places = frames.flatMap((line) => /([^\s(]+:\d+:\d+)\)?$/.exec(line)?.[1] ?? []);
+  const home = `${process.cwd()}/`;
+  return places.length === 0
+    ? 'unknown'
+    : places
+        .slice(0, 3)
+        .map((place) => place.replace(home, ''))
+        .join(' < ');
+}
+
+/**
+ * Say of a nested scope that it is opened for another tenant than its root's BEGIN named, once for
+ * each place that opens one. A scope that names no tenant asks for nobody's rows, and runs in the
+ * one around it. An error with row security on, where such a scope does not do what it says; without
+ * it nothing is wrong yet. It runs either way: 34.0.0 throws what is logged here.
+ *
+ * Postgres is never told the new tenant instead. The setting is the connection's, so a statement of
+ * the outer scope that runs beside this one would be judged by it, and read another tenant's rows.
+ */
+export function sayTenantChange(root: ScopeTenant, opener: (...args: never[]) => unknown): void {
   const own = scopeTenant();
   if (own.tenant === undefined || own.tenant === root.tenant) return;
-  if (own.armed && root.armed) throw tenantChanged(root.tenant !== undefined);
-  if (said) return;
-  said = true;
-  logger.warn('db.transaction.tenant_changed', {
-    code: 'X_DB_TENANT_CHANGED',
-    cause:
-      'a transaction was opened for one tenant inside one opened for another, or for none: with row security on it is refused, and 34.0.0 refuses it without',
-    fix: TENANT_CHANGED_FIX,
+  const at = placeUnder(opener);
+  if (told.has(at)) return;
+  told.add(at);
+  const outer =
+    root.tenant === undefined
+      ? 'no tenant'
+      : root.tenant === EVERY_TENANT
+        ? EVERY_TENANT
+        : 'one tenant';
+  const one = outer === 'one tenant' ? 'another tenant' : 'one tenant';
+  const inner = own.tenant === EVERY_TENANT ? EVERY_TENANT : one;
+  const { code, cause, fix } = tenantChanged(outer, inner);
+  logger[own.armed ? 'error' : 'warn']('db.transaction.tenant_changed', {
+    code,
+    outer,
+    inner,
+    at,
+    cause,
+    fix,
   });
 }
 
-/** Test seam: it is said again. */
-export const resetTenantNotices = (): void => {
-  said = false;
-};
+/** Test seam: every place is told again. */
+export const resetTenantNotices = (): void => told.clear();

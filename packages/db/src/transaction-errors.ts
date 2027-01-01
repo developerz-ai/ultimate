@@ -79,16 +79,14 @@ export const commitUnknown = (sourceError: unknown): DbError =>
     sourceError,
   });
 
-export const TENANT_CHANGED_FIX =
-  "await withTransaction(audit); await withTransaction(tenantWork)   # one after the other, each opened under its own actor: a tenant's transaction is the outermost one";
-
 /**
- * A nested scope for another tenant. Terminal: the same call finds the same transaction open around
- * it. Neither tenant is named: the cause reaches logs and a monitor, and the code says enough.
+ * A nested scope for another tenant, each side by its kind: an id in a cause would reach logs and a
+ * monitor. Logged in 33.x and thrown from 34.0.0 on. Terminal: the same call finds the same
+ * transaction open around it.
  */
-export const tenantChanged = (outerHasTenant: boolean): DbError =>
+export const tenantChanged = (outer: string, inner: string): DbError =>
   new DbError({
     code: 'X_DB_TENANT_CHANGED',
-    cause: `a transaction was opened for one tenant inside one opened for ${outerHasTenant ? 'another' : 'none'}. A nested scope is a SAVEPOINT, and row security was told its tenant once, at the outermost BEGIN: in here an insert would be refused and an update would match no row`,
-    fix: TENANT_CHANGED_FIX,
+    cause: `a transaction for ${inner} was opened inside one opened for ${outer}. Postgres is told whose rows it may touch once, at the outermost BEGIN, so with row security on it still judges by the outer one in here: an insert for another tenant is refused, and a read or an update does not find its rows. 34.0.0 refuses it, with and without row security`,
+    fix: "await withTransaction(audit); await withTransaction(tenantWork)   # one after the other, each opened under its own actor: a tenant's transaction is the outermost one",
   });

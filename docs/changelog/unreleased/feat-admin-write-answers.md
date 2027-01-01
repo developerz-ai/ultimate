@@ -7,9 +7,12 @@
 
 ### Changed
 
-- `@ultimat3/db`: with row security on, a transaction opened for another tenant inside one that is open is refused with `X_DB_TENANT_CHANGED`. Its inserts were refused by Postgres and its updates matched no row, silently. Without row security it runs as before and logs `db.transaction.tenant_changed` once; 34.0.0 refuses it ([Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading)).
 - `@ultimat3/admin`: an action's input that is `.sensitive()`, or named like a credential, is a password box.
 - `@ultimat3/admin`: `x_admin_audit` gets a nullable `start_id` and two indexes. Migrate before the new pods start.
+
+### Deprecated
+
+- `@ultimat3/db`: a transaction opened for another tenant inside one that is open. It runs as before, and `db.transaction.tenant_changed` says so once for each place: at `error` with row security on, where its inserts are refused by Postgres and its updates match no row, and at `warn` without. 34.0.0 refuses it with `X_DB_TENANT_CHANGED` ([Upgrading](https://github.com/developerz-ai/ultimate/wiki/Upgrading)).
 
 ### Fixed
 

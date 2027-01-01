@@ -26,8 +26,8 @@ import {
 import { beginStatement, type DbTx, type TransactionOptions } from './transaction-options';
 import { newRevision, noteStatement, type Revision, revise } from './transaction-revision';
 import {
-  refuseTenantChange,
   type ScopeTenant,
+  sayTenantChange,
   scopeTenant,
   transactionSettings,
 } from './transaction-settings';
@@ -187,7 +187,7 @@ async function runNested<T>(
 ): Promise<T> {
   refuseIfFinished(outer.tx.id, outer.outcome.value);
   refuseAbandoned(outer.completing);
-  refuseTenantChange(outer.tenant);
+  sayTenantChange(outer.tenant, withTransaction);
   // Held to the end of this function, on every exit: the next sibling's SAVEPOINT is sent only
   // after this scope's RELEASE or ROLLBACK TO has been answered. Under a deadline, because a body
   // awaiting a sibling queued behind it is a cycle (`sibling-turn.ts`).

@@ -1,10 +1,10 @@
 // What made `savesAsItGoes` necessary, on a real Postgres with row security on (embedded PGlite): a
-// staff action over an org's rows. Inside the admin's own transaction Postgres knows no tenant, or
-// another one, so the org's transaction is refused by name; with the action saving as it goes it is
-// the outermost one, and its rows, its entry and the call's own two are all there.
+// staff action over an org's rows. Inside the admin's own transaction Postgres knows no tenant, so
+// the org's update matches no row and reads as done; with the action saving as it goes the org's
+// transaction is the outermost one, and its rows, its entry and the call's own two are all there.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { ctxOf, runWithContext, userActor, withChildContext } from '@ultimat3/core';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { ctxOf, logger, runWithContext, userActor, withChildContext } from '@ultimat3/core';
 import {
   db,
   enableRowSecuritySql,
@@ -108,11 +108,20 @@ const trail = async (requestId: string) =>
     .map((entry) => [entry.operation, entry.outcome, entry.reason]);
 
 describe('contract · a staff action over another tenant’s rows, row security on', () => {
-  test('as one unit with its entry it is refused by name, where it said done and changed nothing', async () => {
-    await expect(press(suspendOne(A), 'r-unit')).rejects.toBeUltimateError('X_DB_TENANT_CHANGED');
+  test('as one unit with its entry it changes nothing and reads as done, and the log says why', async () => {
+    const error = spyOn(logger, 'error').mockImplementation(() => undefined);
+    try {
+      await press(suspendOne(A), 'r-unit');
+      expect(error.mock.calls).toMatchObject([
+        ['db.transaction.tenant_changed', { code: 'X_DB_TENANT_CHANGED', outer: 'no tenant' }],
+      ]);
+    } finally {
+      error.mockRestore();
+    }
     expect(await suspended(A)).toBe(false);
     expect(await trail('r-unit')).toEqual([
-      ['org.suspend_from_console', 'failed', 'admin.error.action-failed'],
+      ['org.suspend', 'allowed', 'changed 0'],
+      ['org.suspend_from_console', 'allowed', 'admin.policy.all-granted'],
     ]);
   });
 

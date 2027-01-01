@@ -1,7 +1,7 @@
 // A nested scope is a SAVEPOINT in the transaction the outermost BEGIN opened, and that BEGIN told
-// row security whose rows it may touch. So a scope opened for another tenant inside it is refused,
-// by name: its inserts were refused by the server and its updates matched no row, silently. Without
-// row security the same code works today, so there it is said once and refused by the next major.
+// row security whose rows it may touch. So a scope opened for another tenant inside it does not do
+// what it says: that is an error in the log, by place, and a warning where row security is off. It
+// runs as it always did; the next major refuses it with the code the line has.
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ctxOf, logger, runWithContext, serviceActor, userActor } from '@ultimat3/core';
@@ -40,43 +40,74 @@ afterEach(() => {
   setTransactionSettings(undefined);
 });
 
-/** A scope for `inner` inside one for `outer`; what it answered, and what was sent. */
+interface Said {
+  readonly level: 'warn' | 'error';
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+/** Every line about it that `work` wrote, whichever level. */
+async function said(work: () => Promise<unknown>): Promise<readonly Said[]> {
+  const spies = [spyOn(logger, 'warn'), spyOn(logger, 'error')] as const;
+  try {
+    await work();
+    return spies.flatMap((spy, at) =>
+      spy.mock.calls
+        .filter(([message]) => message === 'db.transaction.tenant_changed')
+        .map(
+          ([, fields]) => ({ level: at === 0 ? 'warn' : 'error', fields: fields ?? {} }) as const,
+        ),
+    );
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+/** A scope for `inner` inside one for `outer`; what it answered, what was sent and what was said. */
 async function nested(outer: Who, inner: Who) {
   const client = recordingClient();
-  const answer = await as(outer, () =>
-    withTransaction(
-      () => as(inner, () => withTransaction(async () => 'ran')).catch((error: unknown) => error),
-      { client },
-    ),
-  );
-  return { answer, sent: client.texts };
+  let answer: unknown;
+  const lines = await said(async () => {
+    answer = await as(outer, () =>
+      withTransaction(() => as(inner, () => withTransaction(async () => 'ran')), { client }),
+    );
+  });
+  return { answer, lines, savepoints: client.texts.filter((text) => text.includes('SAVEPOINT')) };
 }
+
+const CHANGES = [
+  ['none, then a tenant', STAFF, A, 'no tenant', 'one tenant'],
+  ['one tenant, then another', A, B, 'one tenant', 'another tenant'],
+  ['a tenant, then every tenant', A, CROSS, 'one tenant', 'every tenant'],
+  ['every tenant, then one', CROSS, B, 'every tenant', 'one tenant'],
+] as const;
 
 describe('with row security on', () => {
   beforeEach(armed);
 
-  test.each([
-    ['none, then a tenant', STAFF, A],
-    ['one tenant, then another', A, B],
-    ['a tenant, then every tenant', A, CROSS],
-    ['every tenant, then one', CROSS, B],
-  ])('%s: the nested scope is refused before its SAVEPOINT', async (_name, outer, inner) => {
-    const { answer, sent } = await nested(outer, inner);
-    expect(answer).toBeUltimateError('X_DB_TENANT_CHANGED');
-    expect(sent.join('\n')).not.toContain('SAVEPOINT');
-    // The outer scope is untouched: its caller may go on, and commit.
-    expect(sent.at(-1)).toBe('COMMIT');
-  });
+  test.each(CHANGES)(
+    '%s: it runs, and is an error in the log',
+    async (_n, outer, inner, from, to) => {
+      const { answer, lines, savepoints } = await nested(outer, inner);
+      expect(answer).toBe('ran');
+      expect(savepoints).toHaveLength(2);
+      expect(lines).toMatchObject([
+        {
+          level: 'error',
+          fields: { code: 'X_DB_TENANT_CHANGED', outer: from, inner: to },
+        },
+      ]);
+    },
+  );
 
-  test('the refusal says what to do and names no tenant', async () => {
-    const { answer } = await nested(A, B);
-    const text = JSON.stringify({
-      cause: (answer as { cause: string }).cause,
-      fix: (answer as { fix: string }).fix,
-    });
-    expect(text).toContain('withTransaction');
-    expect(text).not.toContain('org-a');
-    expect(text).not.toContain('org-b');
+  test('the line says where, what goes wrong and what to do, and names no tenant', async () => {
+    const [line] = (await nested(A, B)).lines;
+    expect(String(line?.fields['at'])).toMatch(
+      /packages\/db\/src\/transaction-tenant\.test\.ts:\d+/,
+    );
+    expect(String(line?.fields['cause'])).toContain('34.0.0 refuses it');
+    expect(String(line?.fields['fix'])).toContain('withTransaction');
+    expect(JSON.stringify(line)).not.toContain('org-a');
+    expect(JSON.stringify(line)).not.toContain('org-b');
   });
 
   test.each([
@@ -84,56 +115,42 @@ describe('with row security on', () => {
     ['none at all', STAFF, STAFF],
     // It asks for nobody's rows: what it may see is the scope's around it, as it always was.
     ['a scope that names no tenant, inside one that does', A, STAFF],
-  ])('%s: it is a savepoint, as before', async (_name, outer, inner) => {
-    const { answer, sent } = await nested(outer, inner);
+  ])('%s: a savepoint, and nothing to say', async (_name, outer, inner) => {
+    const { answer, lines, savepoints } = await nested(outer, inner);
     expect(answer).toBe('ran');
-    expect(sent.filter((text) => text.includes('SAVEPOINT'))).toHaveLength(2);
+    expect(savepoints).toHaveLength(2);
+    expect(lines).toEqual([]);
   });
 
   test('another setting of the app’s own provider is no tenant', async () => {
     setTransactionSettings(() => ({ 'app.user': asking.id, 'x.tenant': 'org-a' }));
-    expect((await nested(A, B)).answer).toBe('ran');
+    expect((await nested(A, B)).lines).toEqual([]);
   });
 
   test('a scope inside the nested one is judged against the root, which alone was told', async () => {
-    const client = recordingClient();
-    const answer = await as(A, () =>
-      withTransaction(
-        () =>
-          as(STAFF, () =>
-            withTransaction(() =>
-              as(A, () => withTransaction(async () => 'ran')).catch((error: unknown) => error),
-            ),
-          ),
-        { client },
+    const back = (): Promise<unknown> => as(A, () => withTransaction(async () => 'ran'));
+    const lines = await said(() =>
+      as(A, () =>
+        withTransaction(() => as(STAFF, () => withTransaction(back)), {
+          client: recordingClient(),
+        }),
       ),
     );
-    expect(answer).toBe('ran');
+    expect(lines).toEqual([]);
   });
 });
 
 describe('without row security', () => {
-  const said = async (work: () => Promise<unknown>) => {
-    const warn = spyOn(logger, 'warn');
-    try {
-      await work();
-      return warn.mock.calls.filter(([message]) => message === 'db.transaction.tenant_changed');
-    } finally {
-      warn.mockRestore();
-    }
-  };
-
-  test('it runs as it did, and is said once, with what the next major does', async () => {
-    const lines = await said(async () => {
-      expect((await nested(STAFF, A)).answer).toBe('ran');
-      expect((await nested(A, B)).answer).toBe('ran');
-    });
-    expect(lines).toHaveLength(1);
-    const fields = lines[0]?.[1];
-    expect(fields).toMatchObject({ code: 'X_DB_TENANT_CHANGED' });
-    expect(String(fields?.['cause'])).toContain('34.0.0 refuses it');
-    expect(JSON.stringify(fields)).not.toContain('org-a');
-  });
+  test.each(CHANGES.filter(([, outer, inner]) => outer !== CROSS && inner !== CROSS))(
+    '%s: it runs, and is a warning',
+    async (_name, outer, inner, from, to) => {
+      const { answer, lines } = await nested(outer, inner);
+      expect(answer).toBe('ran');
+      expect(lines).toMatchObject([
+        { level: 'warn', fields: { code: 'X_DB_TENANT_CHANGED', outer: from, inner: to } },
+      ]);
+    },
+  );
 
   test('nothing is said of the same tenant, of none, or of a scope outside any request', async () => {
     const lines = await said(async () => {
@@ -146,4 +163,22 @@ describe('without row security', () => {
     });
     expect(lines).toEqual([]);
   });
+});
+
+test('it is said once for each place, two callers of one helper apart', async () => {
+  const inTransaction = (): Promise<unknown> => withTransaction(async () => 'ran');
+  const one = async (): Promise<unknown> => await inTransaction();
+  const two = async (): Promise<unknown> => await inTransaction();
+  const lines = await said(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await as(A, () =>
+        withTransaction(() => as(B, async () => [await one(), await two()]), {
+          client: recordingClient(),
+        }),
+      );
+    }
+  });
+  const places = lines.map((line) => String(line.fields['at']));
+  expect(places).toHaveLength(2);
+  expect(new Set(places).size).toBe(2);
 });

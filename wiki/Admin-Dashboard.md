@@ -140,7 +140,8 @@ On the trail each entry links to the others of its request. A `started` with not
 the call is still running, or it stopped. `/admin/audit?unfinished=1` lists those.
 
 With [row security](Policies-And-Authz#the-databases-own-guard--row-security-as-of-2026-11-06) on, a tenant's transaction has to be the
-outermost one, its actor installed before it: inside another it is refused, `X_DB_TENANT_CHANGED`. The
+outermost one, its actor installed before it: inside the admin's, its inserts are refused by Postgres and
+its updates match no row, which the log says once for each place, `X_DB_TENANT_CHANGED`. The
 [README](https://github.com/developerz-ai/ultimate/blob/main/packages/admin/README.md) has such an
 action whole.
 

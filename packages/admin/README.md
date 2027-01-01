@@ -281,7 +281,8 @@ it wrote, as the actor it was called for, commits together with the entry, and a
 That is all it promises. Four handlers need something else, and say so with `savesAsItGoes: true`:
 
 - one that writes as another tenant. With row security on, a transaction knows one tenant, so the
-  tenant's has to be the outermost: inside the admin's it is refused, `X_DB_TENANT_CHANGED`
+  tenant's has to be the outermost: inside the admin's, its inserts are refused by Postgres and its
+  updates match no row. The log says so once for each place, `X_DB_TENANT_CHANGED`
 - one that calls a service with transactions of its own, each of which has to stand
 - one that goes through a list of which some may refuse
 - one whose refusal leaves something behind, such as the request for a second person's approval
