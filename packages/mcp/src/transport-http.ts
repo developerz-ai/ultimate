@@ -20,7 +20,7 @@
 //     refuse what a human would be allowed.
 
 import type { Actor, Clock } from '@ultimat3/core';
-import { finiteCount, readWithinLimit, systemClock } from '@ultimat3/core';
+import { finiteCount, fixFor, readWithinLimit, systemClock } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts, RateLimitStore } from '@ultimat3/http';
 import { memoryRateLimitStore, requestFacts, toBucket } from '@ultimat3/http';
 import { McpBodyTooLargeError } from './errors-transport';
@@ -209,7 +209,7 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     limit: unauthenticated,
     windowMs: MCP_RATE_LIMIT_WINDOW_MS,
   });
-  const failures = failureMeter(store, failureBucket, clock);
+  const failures = failureMeter(store, failureBucket, clock, server.errorAudience);
 
   const path = input.path ?? '/mcp';
   const oauth = input.oauth;
@@ -314,11 +314,12 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
           limit: bodyLimitBytes,
           over: read.over,
         });
+        const fix = fixFor(refusal, server.errorAudience);
         return json(
-          errorResponse(null, INVALID_REQUEST, refusalMessage(refusal), {
+          errorResponse(null, INVALID_REQUEST, refusalMessage({ cause: refusal.cause, fix }), {
             code: refusal.code,
             cause: refusal.cause,
-            fix: refusal.fix,
+            fix,
             docs: refusal.docs,
             limit: bodyLimitBytes,
           }),
@@ -356,7 +357,12 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
         clock.now().getTime(),
       );
       if (!decision.allowed) {
-        return throttled(verbClass, bucket.capacity, decision.retryAfterSeconds);
+        return throttled(
+          verbClass,
+          bucket.capacity,
+          decision.retryAfterSeconds,
+          server.errorAudience,
+        );
       }
 
       const caller: McpCaller = {

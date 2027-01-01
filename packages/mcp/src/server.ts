@@ -3,6 +3,7 @@
 // and an already-resolved caller, and returns a response or `null` for a notification.
 // Both transports (http, stdio) and every test drive this one function.
 
+import type { ErrorAudience } from '@ultimat3/core';
 import { finiteCount, fixFor, spellFix } from '@ultimat3/core';
 import { outcomeForResult } from './audit';
 import type { McpAuditor } from './audit-hook';
@@ -276,6 +277,11 @@ export class McpServer {
   /** The meta surface when THIS caller is served it, else `undefined`. */
   private metaFor(caller: McpCaller): MetaSurface | undefined {
     return metaServed(this.meta, caller);
+  }
+
+  /** Whose `fix:` this server's refusals carry: the HTTP route's, before dispatch, as well. */
+  get errorAudience(): ErrorAudience {
+    return this.voice.errorAudience;
   }
 
   /** Rate-limit class of a body without executing it — see `classifyBody`. */

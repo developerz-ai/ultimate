@@ -4,9 +4,22 @@
 import { describe, expect, test } from 'bun:test';
 import { agentActor, frozenClock } from '@ultimat3/core';
 import { memoryRateLimitStore } from '@ultimat3/http';
+import type { AnyMcpTool } from './registry';
 import { textResult } from './registry';
 import { mcpServer } from './server';
 import { DEFAULT_MCP_BODY_LIMIT_BYTES, MCP_RATE_LIMITS, mcpHttpRoute } from './transport-http';
+
+// `destructive` is what puts a tool in the write bucket (`ToolRegistry.verbClass`), so the
+// rate-limit suites below need one: `echo` is metered as the cheap read chatter it is.
+const wipe: AnyMcpTool = {
+  name: 'wipe',
+  description: 'mutates',
+  destructive: true,
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  async handle() {
+    return textResult('ok');
+  },
+};
 
 const server = mcpServer({
   tools: [
@@ -18,17 +31,7 @@ const server = mcpServer({
         return textResult('ok');
       },
     },
-    {
-      // `destructive` is what puts a tool in the write bucket (`ToolRegistry.verbClass`), so the
-      // rate-limit suite below needs one: `echo` is metered as the cheap read chatter it is.
-      name: 'wipe',
-      description: 'mutates',
-      destructive: true,
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      async handle() {
-        return textResult('ok');
-      },
-    },
+    wipe,
   ],
 });
 
@@ -210,6 +213,152 @@ describe('mcpHttpRoute.handle: the declared limits are the enforced ones', () =>
 
     const route = mcpHttpRoute({ ...agent('a4'), rateLimitStore: store });
     expect((await route.handle(toolCall({ authorization: 'Bearer t' }))).status).toBe(200);
+  });
+});
+
+/**
+ * A per-caller `catalog:` is not in the boot registry, and metering runs before anything asks for it.
+ * Read through the registry alone, every connector read was an unknown name and spent the 20 writes.
+ */
+describe('mcpHttpRoute.handle: a split call is metered by its door', () => {
+  const catalogServer = mcpServer({
+    surface: 'meta-split',
+    groups: { hub: { description: 'Hub', tools: ['whoami'] } },
+    tools: [{ ...wipe, name: 'whoami', destructive: false }],
+    catalog: async () => ({
+      tools: [
+        { ...wipe, name: 'github.search', destructive: false },
+        { ...wipe, name: 'github.create', effect: 'write' },
+        { ...wipe, name: 'github.delete', effect: 'delete' },
+      ],
+      groups: {
+        github: {
+          description: 'GitHub',
+          tools: ['github.search', 'github.create', 'github.delete'],
+        },
+      },
+    }),
+  });
+  const routeOf = () =>
+    mcpHttpRoute({
+      server: catalogServer,
+      resolveToken: () => ({ actor: agentActor({ id: 'a5' }), scopes: new Set() }),
+      clock: frozenClock(1_700_000_000_000),
+      rateLimits: { read: 5, write: 2 },
+    });
+  const through = (door: string, action: string, resource = 'github') =>
+    request(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: door, arguments: { resource, action } },
+      },
+      { authorization: 'Bearer t' },
+    );
+  const statuses = async (calls: readonly Request[]): Promise<readonly number[]> => {
+    const route = routeOf();
+    const out: number[] = [];
+    for (const call of calls) out.push((await route.handle(call)).status);
+    return out;
+  };
+
+  test('a read of a catalog tool spends the reads, and leaves the writes alone', async () => {
+    const reads = Array.from({ length: 5 }, () => through('read_resource', 'github.search'));
+    expect(
+      await statuses([
+        ...reads,
+        through('read_resource', 'whoami', 'hub'),
+        through('write_resource', 'github.create'),
+        through('delete_resource', 'github.delete'),
+        through('write_resource', 'github.create'),
+      ]),
+    ).toEqual([200, 200, 200, 200, 200, 429, 200, 200, 429]);
+  });
+
+  test('the read door is no cheap way to a write: it runs none', async () => {
+    const answer = await (await routeOf().handle(through('read_resource', 'github.create'))).json();
+    expect(answer.result.isError).toBe(true);
+    expect(answer.result.content[0].text).toStartWith('X_MCP_WRONG_TOOL: ');
+  });
+
+  test('a name that is no door of this server stays a write, as any unknown tool', () => {
+    const named = (name: string) => ({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: { resource: 'hub', action: 'whoami' } },
+    });
+    const one = mcpServer({
+      surface: 'meta',
+      groups: { hub: { description: 'Hub', tools: ['whoami'] } },
+      tools: [{ ...wipe, name: 'whoami', destructive: false }],
+    });
+    expect(catalogServer.classify(named('read_resource'))).toBe('read');
+    expect(one.classify({ ...named('read_resource'), params: { name: 'read_resource' } })).toBe(
+      'write',
+    );
+    expect(server.classify(named('read_resource'))).toBe('write');
+    expect(catalogServer.classify(named('write_resource'))).toBe('read');
+    expect(catalogServer.classify(named('github.search'))).toBe('write');
+  });
+});
+
+/** What a refusal tells a REMOTE caller to do has to be something a remote caller can do. */
+describe('mcpHttpRoute.handle: whose fix a refusal before dispatch carries', () => {
+  const routeFor = (errorAudience: 'caller' | 'developer') =>
+    mcpHttpRoute({
+      server: mcpServer({ tools: [wipe], errorAudience }),
+      resolveToken: (token) =>
+        token === 't' ? { actor: agentActor({ id: 'a6' }), scopes: new Set() } : null,
+      clock: frozenClock(1_700_000_000_000),
+      rateLimits: { read: 1, write: 1, unauthenticated: 1 },
+      bodyLimitBytes: 1024,
+    });
+  const wiping = (token = 't', pad = '') =>
+    request(
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wipe', arguments: {}, pad } },
+      { authorization: `Bearer ${token}` },
+    );
+  const KNOBS = /defineAppMcp|mcpHttpRoute|rateLimits|bodyLimitBytes/;
+
+  test('the 429 of an app tells the agent to wait, and for how long', async () => {
+    const route = routeFor('caller');
+    await route.handle(wiping());
+    const refused = await route.handle(wiping());
+    expect(refused.status).toBe(429);
+    const payload = await refused.json();
+    expect(payload.code).toBe('X_MCP_RATE_LIMITED');
+    expect(payload.fix).toBe(
+      'wait 60s, as the Retry-After header says, then send the same call again; each caller may send 1 write a minute',
+    );
+    expect(refused.headers.get('retry-after')).toBe('60');
+  });
+
+  test('a stranger who spent the failed sign-ins is told to wait, then to send a token', async () => {
+    const route = routeFor('caller');
+    const from = { address: '203.0.113.7' };
+    await route.handle(wiping('wrong'), from);
+    const payload = await (await route.handle(wiping('wrong'), from)).json();
+    expect(payload.code).toBe('X_MCP_RATE_LIMITED');
+    expect(payload.fix).toBe('wait 60s, then send a request with a valid bearer token');
+  });
+
+  test('the 413 of an app tells the agent to send less', async () => {
+    const refused = await routeFor('caller').handle(wiping('t', 'x'.repeat(2048)));
+    expect(refused.status).toBe(413);
+    const { error } = await refused.json();
+    expect(error.data.fix).toStartWith('send less in one request, at most 1024 bytes');
+    expect(error.message).toContain(error.data.fix);
+    expect(JSON.stringify(error)).not.toMatch(KNOBS);
+  });
+
+  test('a developer is still told which number to raise', async () => {
+    const route = routeFor('developer');
+    await route.handle(wiping());
+    expect((await (await route.handle(wiping())).json()).fix).toMatch(KNOBS);
+    const over = await route.handle(wiping('t', 'x'.repeat(2048)));
+    expect((await over.json()).error.data.fix).toMatch(KNOBS);
   });
 });
 
