@@ -1,10 +1,10 @@
 // Single responsibility: `expect(stubbed).toHaveBeenCalledWith(input)` on a `stub()` — the expected
 // input parsed by the primitive's own input schema first, so an assertion no call could ever have
 // matched is a coded refusal, not a red that reads like a missing call. Every other receiver (a
-// `mock()`, a `spyOn`) is handed to bun's own matcher unchanged: one name, one meaning.
+// `mock()`, a `spyOn`) is judged as bun's own matcher judges it: one name, one meaning.
 
 import { expect } from 'bun:test';
-import { renderCauseValue } from '@ultimat3/core';
+import { isJsonObject, renderCauseValue } from '@ultimat3/core';
 import type { MatcherResult } from './matcher-result';
 import { TestExpectedInputInvalidError } from './stub-errors';
 import type { Stub } from './stub-script';
@@ -26,6 +26,7 @@ const builtin = slots[ORIGINAL] as Builtin;
 
 interface MatcherContext {
   readonly isNot: boolean;
+  equals(received: unknown, expected: unknown): boolean;
 }
 
 /** The expected input as the stubbed body would have received it — or a coded refusal. */
@@ -55,13 +56,30 @@ function delegated(context: MatcherContext, received: unknown, args: unknown[]):
   }
 }
 
+/** The arguments of each call of a `mock()` or a `spyOn`; `undefined` for a value that is neither. */
+function callsOf(received: unknown): readonly (readonly unknown[])[] | undefined {
+  if (typeof received !== 'function' || !('mock' in received)) return undefined;
+  const { mock } = received;
+  return isJsonObject(mock) && Array.isArray(mock['calls']) ? mock['calls'] : undefined;
+}
+
 const isStub = (value: unknown): value is Stub<unknown, unknown> =>
   stubInputSchema(value) !== undefined;
 
 expect.extend({
   toHaveBeenCalledWith(received: unknown, ...args: unknown[]): MatcherResult {
     const context = this as unknown as MatcherContext;
-    if (!isStub(received)) return delegated(context, received, args);
+    if (!isStub(received)) {
+      // Asked of bun only where the assertion fails, for its words: each `expect` in here is one more
+      // for `expect.assertions`. `matcher-called-with.test.ts` holds the two to the same verdict.
+      const pass = callsOf(received)?.some(
+        (call) =>
+          call.length === args.length && args.every((arg, at) => context.equals(call[at], arg)),
+      );
+      return pass === undefined || pass === context.isNot
+        ? delegated(context, received, args)
+        : { pass, message: () => 'bun toHaveBeenCalledWith' };
+    }
     const expected = parsed(received, args[0]);
     const inputs = received.calls.map((call) => call.input);
     return {
