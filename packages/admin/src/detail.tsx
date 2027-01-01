@@ -70,24 +70,16 @@ const idEnd = (id: string): string => (id.length > 12 ? `…${id.slice(-8)}` : i
 /**
  * How it came out, why, and in which request: the entries of one call name the same one. A start
  * that nothing ended is said in words, for it is the one line of a call that stopped.
+ * `requestHref` is where every entry of its request is, for a viewer who may read the trail.
  */
-export function AuditVerdict(props: {
-  readonly entry: AuditEntry;
-  /** Where every entry of its request is, for a viewer who may read the trail. */
-  readonly requestHref?: string;
-}): JSX.Element {
-  const { entry } = props;
+export function auditVerdict(entry: AuditEntry, requestHref?: string): JSX.Element {
   const outcome = entry.unfinished === true ? 'unfinished' : entry.outcome;
   const request = t('admin.audit.request', { id: idEnd(entry.requestId) });
   return (
     <>
       <span data-outcome={entry.outcome}>{t(`admin.audit.outcome.${outcome}`)}</span>{' '}
       <span>{reasonText(entry.reason)}</span>{' '}
-      {props.requestHref === undefined ? (
-        <span>{request}</span>
-      ) : (
-        <a href={props.requestHref}>{request}</a>
-      )}
+      {requestHref === undefined ? <span>{request}</span> : <a href={requestHref}>{request}</a>}
     </>
   );
 }
@@ -222,7 +214,7 @@ export function AdminDetail<Row extends AdminRow>(props: AdminDetailProps<Row>):
             {props.audit.map((entry) => (
               <li>
                 <code>{entry.at}</code> <span>{entry.actor.id}</span>{' '}
-                <span>{operationLabel(entry)}</span> <AuditVerdict entry={entry} />
+                <span>{operationLabel(entry)}</span> {auditVerdict(entry)}
                 <AuditDiff diff={entry.diff} masked={maskedFieldsOf(props.resource)} />
               </li>
             ))}

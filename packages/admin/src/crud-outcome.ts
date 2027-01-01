@@ -76,10 +76,11 @@ export type AuditedEntry = Pick<
  *
  * The `failed` entry is written OUTSIDE, after the rollback — inside, it would be rolled back with
  * the write it reports. One that cannot be written is logged and counted (`appendEnd`) and replaces
- * nothing: the error may be a refusal a person has to read. Nothing about the thrown value is rendered (a `catch` binding holds
- * whatever an app threw, and `String()` of a prototype-less object throws from inside the block
- * that owes the auditor its entry); the caller gets it UNCHANGED, and an audit reason is a key —
- * one `reasons.failed` may pick by asking the TOTAL `isUltimateError` for a code, nothing more.
+ * nothing: the error may be a refusal a person has to read. Nothing about the thrown value is
+ * rendered (a `catch` binding holds whatever an app threw, and `String()` of a prototype-less object
+ * throws from inside the block that owes the auditor its entry); the caller gets it UNCHANGED, and an
+ * audit reason is a key — one `reasons.failed` may pick by asking the TOTAL `isUltimateError` for a
+ * code, nothing more.
  */
 export async function atomicallyAudited<T>(
   audit: AuditLog,
