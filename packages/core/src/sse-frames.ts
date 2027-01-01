@@ -10,28 +10,6 @@ export interface SseFrame {
   readonly dates?: string;
 }
 
-const BOUNDARY = /\r?\n\r?\n/;
-
-/** What one event says, or nothing: a keep-alive comment or a bare `event:` has no `data:` line. */
-function frameOf(block: string): SseFrame | undefined {
-  let event = 'message';
-  let dates: string | undefined;
-  const data: string[] = [];
-  for (const line of block.split(/\r?\n/)) {
-    // A `:` line is a comment — the server's keep-alive.
-    if (line.startsWith(':')) continue;
-    if (line.startsWith('event:')) event = line.slice(6).trim();
-    else if (line.startsWith('dates:')) dates = line.slice(6).trim();
-    else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-  }
-  if (data.length === 0) return undefined;
-  const text = data.join('\n');
-  return dates === undefined ? { event, data: text } : { event, data: text, dates };
-}
-
-const framesOf = (blocks: readonly string[]): SseFrame[] =>
-  blocks.map(frameOf).filter((frame): frame is SseFrame => frame !== undefined);
-
 /**
  * Splits a growing buffer into complete frames; the incomplete tail is handed back. A frame with
  * no `data:` line (a keep-alive comment, a bare `event:`) is no frame. A whole body read at once
@@ -41,11 +19,29 @@ export function takeFrames(buffer: string): {
   readonly frames: SseFrame[];
   readonly rest: string;
 } {
-  const blocks = buffer.split(BOUNDARY);
+  const frames: SseFrame[] = [];
+  const blocks = buffer.split(/\r?\n\r?\n/);
   const rest = blocks.pop() ?? '';
-  return { frames: framesOf(blocks), rest };
+  for (const block of blocks) {
+    let event = 'message';
+    let dates: string | undefined;
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      // A `:` line is a comment — the server's keep-alive.
+      if (line.startsWith(':')) continue;
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('dates:')) dates = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (data.length > 0) {
+      const text = data.join('\n');
+      frames.push(dates === undefined ? { event, data: text } : { event, data: text, dates });
+    }
+  }
+  return { frames, rest };
 }
 
+const BOUNDARY = /\r?\n\r?\n/g;
 /** The longest boundary, less one: what of a piece may be the start of a boundary the next one ends. */
 const STRADDLE = 3;
 /** The start of a boundary at the end of what is held: no part of the event, if the rest follows. */
@@ -85,22 +81,24 @@ export function sseFrameReader(maxChars: number): SseFrameReader {
     },
     push(text) {
       if (over) return [];
-      if (!BOUNDARY.test(`${edge}${text}`)) {
+      if (`${edge}${text}`.search(BOUNDARY) === -1) {
         hold(text);
         return [];
       }
-      const blocks = `${open.join('')}${text}`.split(BOUNDARY);
-      const rest = blocks.pop() ?? '';
-      const tooLong = blocks.findIndex((block) => block.length > maxChars);
-      if (tooLong !== -1) {
-        stop();
-        return framesOf(blocks.slice(0, tooLong));
+      const held = `${open.join('')}${text}`;
+      let from = 0;
+      for (const { 0: blank, index } of held.matchAll(BOUNDARY)) {
+        if (index - from > maxChars) {
+          stop();
+          return takeFrames(held.slice(0, from)).frames;
+        }
+        from = index + blank.length;
       }
       open = [];
       length = 0;
       edge = '';
-      hold(rest);
-      return framesOf(blocks);
+      hold(held.slice(from));
+      return takeFrames(held.slice(0, from)).frames;
     },
   };
 }

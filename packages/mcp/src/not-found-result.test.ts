@@ -324,7 +324,7 @@ describe('what the answer says', () => {
         notFound,
         tenant: membership,
         catalog: async (caller) => {
-          if (fails) throw new TypeError('the connections cannot be read');
+          if (fails) return Promise.reject(new TypeError('the connections cannot be read'));
           const mine = [read('quote'), ...(holds ? [read('wages', ADMIN)] : [])];
           return { tools: caller.tenant === undefined ? mine : [] };
         },
