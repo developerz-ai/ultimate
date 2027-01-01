@@ -215,6 +215,25 @@ with \`X_DB_DRIFT\`, and that is the fix it names.
 has run (\`x merge-driver install\`). After the merge run \`bunx x manifest\`. A conflict that remains
 (\`git diff --name-only --diff-filter=U\`) is a real one: both branches changed the same existing line.
 
+## 🌍 Online
+
+Any host that builds a Dockerfile runs this app: \`docker/Dockerfile\` is one image for every role.
+Commit what \`bun run setup\` wrote first — the lockfile, the migration, the manifest.
+
+| You have | Read |
+|---|---|
+| a GitHub repository and no server | one file, one click, then every push deploys: \`bunx x docs "deploy to render"\` |
+| a box with Docker | \`bunx x env init --production\`, \`bunx x build --target docker\`, \`bunx x deploy\` |
+| a cluster, or another host | [Deploy recipes](https://github.com/developerz-ai/ultimate/wiki/Deploy-Recipes), [\`docker/README.md\`](docker/README.md) |
+
+Then \`bunx x deploy verify --url https://<host>\` says whether that address serves this build. The
+build id is the manifest's: after a push that changed no route, action, job or schema it is the same one,
+so which commit is live is the host's own page to say.
+
+**Your AI client can use it.** The app serves its actions as tools at \`https://<host>/mcp\`: describe
+one with \`mcp: { expose: true, description: '…' }\`, issue a key with \`bunx x token create\` where the
+app runs, and give the client both. Step by step: \`bunx x docs "connect an AI client"\`.
+
 ## 🗺 Layout
 
 | Path | Holds |

@@ -234,6 +234,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       heavy: ${{ steps.classify.outputs.heavy }}
+      deploys: ${{ steps.classify.outputs.deploys }}
       scaffold: ${{ steps.classify.outputs.scaffold }}
     steps:
       # Depth 2: a pull request checks out its merge commit, whose first parent is the base tip.
@@ -1445,9 +1446,15 @@ jobs:
   # the `.env.production` it reads. `docker/deploy-proof/compose.sh` scaffolds on this tree's
   # packages, runs `x env init --production`, `x build --target docker` and `x deploy`, and asserts
   # `/readyz` and `/` answer 200. Every push: about 2 minutes (measured 2026-11-03, a warm daemon).
+  #
+  # Then the same scaffold by the other path the docs give: `render.sh` takes the `render.yaml` off
+  # wiki/Deploy-To-Render.md, builds the committed files and runs them as that file says, down to an
+  # MCP client using the app with its owner's key. Here and not in a job of its own: it starts from
+  # the app and the image layers the first step made. `deploys` and not `heavy`: an edit to a page the
+  # step executes starts this job, and no other.
   compose-deploy:
     needs: [tested, changes]
-    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.heavy != 'false' }}
+    if: ${{ !cancelled() && needs.tested.outputs.tested != 'true' && needs.changes.outputs.deploys != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1456,7 +1463,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: x env init, x build --target docker, x deploy, on a fresh scaffold
-        run: bash docker/deploy-proof/compose.sh
+        env:
+          WORK: ${{ runner.temp }}/deploy-proof
+        run: mkdir -p "$WORK" && bash docker/deploy-proof/compose.sh
+      - name: the wiki's render.yaml, run as the host would run it
+        env:
+          WORK: ${{ runner.temp }}/deploy-proof
+        run: bash docker/deploy-proof/render.sh
 
   # Does a stranger's first hour work on a Mac? `scaffold-smoke`'s first pass on `macos-latest`,
   # free on a public repo: `x new`, this tree's packages, then the scaffold's own `bun run setup`

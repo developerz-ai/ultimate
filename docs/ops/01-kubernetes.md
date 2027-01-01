@@ -195,7 +195,7 @@ chart derives this (`_helpers.tpl`); a hand-written manifest set does not, so pu
 role's own env and never in the shared `configmap.yml` — one `PORT` for both roles is the bug.
 
 **The start command is the app image's own.** An app image — the one `x new` writes and
-`x build --target docker` builds — is `ENTRYPOINT ["bun", "apps/web/server.ts"]` with no `CMD`, and
+`x build --target docker` builds — is `CMD ["bun", "apps/web/server.ts"]` behind its base's own entrypoint, and
 that file calls `runRole` from `@ultimat3/cli/serve`, which reads `ROLE`. Neither the chart nor
 [`docker-compose.prod.yml`](../../docker/docker-compose.prod.yml) sets a `command`, and neither
 needs one. (`docker/Dockerfile` in this repository is the framework's **CLI** image — `/app/x` and

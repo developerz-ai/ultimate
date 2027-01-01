@@ -16,7 +16,7 @@ export const tokenSpec: CommandSpec = {
   name: 'token',
   summary: 'MCP and API tokens: issue one with exact scopes, list them by owner, revoke one',
   usage:
-    'x token create --scopes <a,b> [--name <label>] [--user <id>] [--org <id>] [--env dev|stage|prod] [--days n] · x token list --owner <id> · x token revoke <id> [--json]',
+    'x token create --scopes <a,b> [--name <label>] [--user <id|address>] [--org <id>] [--env dev|stage|prod] [--days n] · x token list --owner <id> · x token revoke <id> [--json]',
   requiresApp: true,
   // No default: `create` WRITES a credential, and a bare `x token` must not.
   subcommands: [...TOKEN_SUBCOMMANDS],
@@ -36,10 +36,16 @@ export const tokenSpec: CommandSpec = {
     {
       name: 'user',
       type: 'string',
-      summary: 'the user the token belongs to: its scopes are cut to what that user may do',
+      summary:
+        'the user the token belongs to, by id or address: at each use its scopes are cut to what that user may do then',
       subcommands: ['create'],
     },
-    { name: 'org', type: 'string', summary: 'the org the token acts in', subcommands: ['create'] },
+    {
+      name: 'org',
+      type: 'string',
+      summary: "the org the token acts in (default: the --user's own)",
+      subcommands: ['create'],
+    },
     {
       name: 'env',
       type: 'string',

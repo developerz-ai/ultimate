@@ -85,4 +85,9 @@ RUN mkdir -p /app/.x && chown -R 1000:1000 /app/.x
 USER 1000:1000
 # apps/web/server.ts reads ROLE and PORT and nothing else. `migrate` applies the migrations and
 # exits; every other role serves until SIGTERM.
-ENTRYPOINT ["bun", "apps/web/server.ts"]
+#
+# CMD, never ENTRYPOINT: a platform's release or one-off command has to REPLACE this line. Some
+# platforms replace an image's entrypoint with that command and some hand it over as arguments —
+# which this entry reads none of, so "migrate" served ROLE=web forever and applied nothing. The base
+# image's own entrypoint runs whatever it is given with `exec`, so bun is still PID 1.
+CMD ["bun", "apps/web/server.ts"]
