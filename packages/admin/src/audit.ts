@@ -18,7 +18,11 @@ export interface AuditFieldDiff {
   readonly after: unknown;
 }
 
-export type AuditOutcome = 'allowed' | 'denied' | 'failed';
+/**
+ * `started` is written only for an action that saves as it goes (`AdminAction.savesAsItGoes`),
+ * before its handler begins; `allowed` or `failed` then says how that call ended.
+ */
+export type AuditOutcome = 'started' | 'allowed' | 'denied' | 'failed';
 
 export interface AuditEntry {
   readonly id: string;
@@ -41,9 +45,20 @@ export interface AuditEntry {
   /** i18n key or policy rule name explaining the outcome. */
   readonly reason: string;
   readonly diff: readonly AuditFieldDiff[];
+  /** The `started` entry of the call this one is the end of. */
+  readonly startId?: string;
+  /**
+   * On a `started` entry that no entry ends: the call is still running, or it stopped before its
+   * end was written. Found by the log when it is read, so an entry `append` answers never has it.
+   */
+  readonly unfinished?: true;
 }
 
 export interface AuditDraft {
+  /**
+   * The call's own, the same on every entry it leaves. An action that writes an entry for each thing
+   * it changed passes `ctx.requestId`, and the trail shows them together.
+   */
   readonly requestId: string;
   /**
    * Who acted. In the drafts a `defineAdmin({ audit })` log is handed, the declared fields and never
@@ -59,6 +74,8 @@ export interface AuditDraft {
   readonly outcome: AuditOutcome;
   readonly reason: string;
   readonly diff?: readonly AuditFieldDiff[];
+  /** `AuditEntry.startId`. The admin's to set: an entry of an app's own ends no call. */
+  readonly startId?: string;
 }
 
 /** A position in the trail: the entry a page ended on. Entries are ordered `at` then `id`. */
@@ -84,6 +101,10 @@ export interface AuditQuery {
   readonly changes?: boolean;
   /** Only entries with this outcome: what was refused is `denied`, what threw is `failed`. */
   readonly outcome?: AuditOutcome;
+  /** Only the entries of one request: a call's start, what it changed, and its end. */
+  readonly requestId?: string;
+  /** Only `started` entries with no end (`AuditEntry.unfinished`). */
+  readonly unfinished?: boolean;
   /**
    * Only entries at or after this instant: ISO-8601 with an offset, or a bare `YYYY-MM-DD` as that
    * day's first instant in UTC. Anything else is `X_ADMIN_FILTER_INVALID` — no store invents a zone.
@@ -94,6 +115,12 @@ export interface AuditQuery {
 }
 
 export interface AuditLog {
+  /**
+   * Write one entry. Inside an open transaction it joins it: the entry is there when that commits,
+   * and gone when it rolls back. Outside one it is committed when this resolves. That holds wherever
+   * it is called from, a handler that saves as it goes included: one entry for each thing it changed,
+   * appended in the transaction of that change, is there exactly if the change is.
+   */
   append(draft: AuditDraft): Promise<AuditEntry>;
   /**
    * Newest first, at most `limit` (`AUDIT_PAGE_MAX` at the outside). A copy — the log cannot be
@@ -104,9 +131,16 @@ export interface AuditLog {
    */
   entries(query?: AuditQuery): Promise<readonly AuditEntry[]>;
   /**
-   * Run a write and its entry as ONE unit where the store can: a durable log opens a transaction,
-   * so a row never changes without its entry and an entry never names a write that rolled back.
-   * The memory log has nothing to join and runs `run` as it is.
+   * Run a write and its entry as ONE unit where the store can. The promise is this much: what `run`
+   * writes, as the actor it was called for, commits together with the entry it appends, and a throw
+   * undoes both. A durable log opens a transaction for it; the memory log has nothing to join and
+   * runs `run` as it is.
+   *
+   * It carries no other actor. With row security on, a transaction knows one tenant, the one it was
+   * opened for: `run` opening another tenant's inside is refused (`X_DB_TENANT_CHANGED`), and a bare
+   * statement as another tenant is judged as the first. Nor does it keep anything of a call that
+   * throws, such as the request for an approval it refuses with. An action that needs either
+   * declares `savesAsItGoes`.
    */
   atomic<T>(run: () => Promise<T>): Promise<T>;
   /** `memory`, `postgres`, or an app's own word. What the manifest records about this admin. */
@@ -192,6 +226,8 @@ export const auditEntryMatches = (entry: AuditEntry, query: AuditQuery): boolean
   (query.actorId === undefined || entry.actor.id === query.actorId) &&
   (query.orgId === undefined || entry.actor.orgId === query.orgId) &&
   (query.outcome === undefined || entry.outcome === query.outcome) &&
+  (query.requestId === undefined || entry.requestId === query.requestId) &&
+  (query.unfinished !== true || (entry.outcome === 'started' && entry.unfinished === true)) &&
   (query.since === undefined || Date.parse(entry.at) >= Date.parse(query.since)) &&
   (query.until === undefined || Date.parse(entry.at) < Date.parse(query.until)) &&
   (query.changes !== true || !isAllowedRead(entry));
@@ -224,6 +260,7 @@ export function auditEntry(draft: AuditDraft, id: string, at: Date): AuditEntry 
     outcome: draft.outcome,
     reason: draft.reason,
     diff: draft.diff ?? [],
+    ...(draft.startId === undefined ? {} : { startId: draft.startId }),
   };
 }
 
@@ -262,7 +299,13 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
           : at >= 0
             ? log.slice(0, at)
             : log.filter((entry) => newestFirst(before, entry) < 0);
+      const ended = new Set(log.map((entry) => entry.startId));
       return older
+        .map((entry) =>
+          entry.outcome !== 'started' || ended.has(entry.id)
+            ? entry
+            : { ...entry, unfinished: true as const },
+        )
         .filter((entry) => auditEntryMatches(entry, query))
         .reverse()
         .slice(0, limit);

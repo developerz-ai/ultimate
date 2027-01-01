@@ -47,7 +47,11 @@ export const withoutFacts = (log: AuditLog): AuditLog => ({
 
 export interface WatchedAudit {
   readonly log: AuditLog;
-  /** The first entry the log refused, once there is one. */
+  /**
+   * The first entry the log refused, once there is one. Never the end of a call that saves as it
+   * goes: what it did stays done, and its row must not run again for want of a line. Its next row
+   * does not begin where its start cannot be written, which stops a run with no record as well.
+   */
   lost(): { readonly error: unknown } | undefined;
 }
 
@@ -68,7 +72,7 @@ export const watched = (log: AuditLog): WatchedAudit => {
         try {
           return await log.append(draft);
         } catch (error) {
-          lost ??= { error };
+          if (draft.startId === undefined) lost ??= { error };
           throw error;
         }
       },

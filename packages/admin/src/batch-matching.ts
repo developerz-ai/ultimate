@@ -4,7 +4,7 @@
 
 import type { AdminDecision } from './authz';
 import type { CrudCtx } from './crud';
-import { atomicallyAudited } from './crud-outcome';
+import { auditedFor } from './crud-outcome';
 import { type AdminListRequest, listWhere } from './list-scope';
 import { ADMIN_DESTROY, CONFIRMATION_REQUIRED_REASON, confirmationToken } from './permissions';
 import type { AdminAction, AdminActionCtx, AdminMatchingResult } from './registry';
@@ -60,9 +60,8 @@ export async function runMatching(args: MatchingInput): Promise<MatchingAnswer> 
   };
   // The set-based write and its one entry commit together or not at all — a `matching` verb that
   // rides the ambient transaction is rolled back with an entry that could not be written, and the
-  // log says `failed` (`atomicallyAudited`). It used to append AFTER the call, outside any `try`:
-  // a sink that threw left a committed write with no entry at all.
-  const { value: result } = await atomicallyAudited(
+  // log says `failed`. Or, for an action that saves as it goes, its start and its end.
+  const { value: result } = await auditedFor(action)(
     ctx.audit,
     {
       requestId: ctx.requestId,

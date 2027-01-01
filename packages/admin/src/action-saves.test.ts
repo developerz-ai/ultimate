@@ -1,0 +1,189 @@
+// An action that saves as it goes (`savesAsItGoes`): each of its entries stands by itself. `started`
+// is in the trail before the handler begins, or the handler does not run; its end is written after,
+// and an end that cannot be written changes nothing of what the handler answered. The log here keeps
+// what a transaction would; `audit-atomic.contract` runs the same on a real Postgres.
+
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { collectMetrics, logger, UltimateError } from '@ultimat3/core';
+import { invokeAdminAction } from './action-gate';
+import { type AuditDraft, type AuditLog, type AuditOutcome, memoryAuditLog } from './audit';
+import { AUDIT_END_LOST, AUDIT_ENDS_LOST_TOTAL } from './audit-end';
+import { watched } from './audit-seam';
+import { staticAuthz } from './authz';
+import type { AdminAction } from './registry';
+
+const sinkDown = () =>
+  new UltimateError({ code: 'X_ADMIN_INVALID', cause: 'sink down', fix: 'x doctor' });
+/** What a second person's approval is asked with: its code is in the cause, and nowhere else. */
+const needsApproval = () =>
+  new UltimateError({ code: 'X_FORBIDDEN', cause: 'approve with code 4711', fix: 'x doctor' });
+
+const happened: string[] = [];
+const broken = new Set<AuditOutcome>();
+let inside = false;
+
+/** A memory log that says what was written when, and refuses the outcomes in `broken`. */
+const journal = (): AuditLog => {
+  const inner = memoryAuditLog();
+  return {
+    kind: 'journal',
+    entries: (query) => inner.entries(query),
+    async append(draft: AuditDraft) {
+      happened.push(`${draft.outcome}${inside ? ' in a unit' : ''}`);
+      if (broken.has(draft.outcome)) throw sinkDown();
+      return inner.append(draft);
+    },
+    async atomic(run) {
+      inside = true;
+      try {
+        return await run();
+      } finally {
+        inside = false;
+      }
+    },
+  };
+};
+
+const run = (log: AuditLog, handle: () => Promise<unknown>, over: Partial<AdminAction> = {}) =>
+  invokeAdminAction({
+    action: {
+      name: 'org.suspend',
+      permission: 'orgs:write',
+      entity: 'orgs',
+      savesAsItGoes: true,
+      handle: async () => {
+        happened.push(`handler${inside ? ' in a unit' : ''}`);
+        return handle();
+      },
+      ...over,
+    },
+    input: { id: 'org-1' },
+    subject: { entity: 'orgs', id: 'org-1' },
+    actor: { id: 'u-op', roles: ['ops'] },
+    authz: staticAuthz(['admin:write', 'orgs:write']),
+    audit: log,
+    requestId: 'r-1',
+  });
+
+/** How many ends of `outcome` a scrape of this process would say were lost. */
+const counted = (outcome: string): number => {
+  const metric = collectMetrics().metrics.find((m) => m.descriptor.name === AUDIT_ENDS_LOST_TOTAL);
+  const point = metric?.points.find((each) => each.attributes['outcome'] === outcome);
+  return point !== undefined && 'value' in point ? point.value : 0;
+};
+
+/** What was logged as a lost end while `work` ran, and by how much the counter rose. */
+async function lostEnds(work: () => Promise<unknown>) {
+  const error = spyOn(logger, 'error').mockImplementation(() => undefined);
+  const before = { allowed: counted('allowed'), failed: counted('failed') };
+  try {
+    await work();
+    return {
+      lines: error.mock.calls.filter(([message]) => message === AUDIT_END_LOST),
+      allowed: counted('allowed') - before.allowed,
+      failed: counted('failed') - before.failed,
+    };
+  } finally {
+    error.mockRestore();
+  }
+}
+
+afterEach(() => {
+  happened.length = 0;
+  broken.clear();
+});
+
+describe('unit · an action that saves as it goes', () => {
+  test('is in the trail before it begins, and ends there: no entry and no handler in a unit', async () => {
+    const log = journal();
+    const result = await run(log, async () => 'answer');
+    expect(happened).toEqual(['started', 'handler', 'allowed']);
+    expect(result).toMatchObject({ ok: true, value: 'answer', audit: { outcome: 'allowed' } });
+    const [end, start] = await log.entries();
+    expect(start).toMatchObject({ outcome: 'started', entityId: 'org-1', requestId: 'r-1' });
+    expect(end?.startId).toBe(start?.id ?? 'no start');
+    expect(start?.unfinished).toBeUndefined();
+  });
+
+  test('a refusal reaches the caller as it was thrown, and the trail says how the call ended', async () => {
+    const log = journal();
+    const refusal = needsApproval();
+    await expect(run(log, () => Promise.reject(refusal))).rejects.toBe(refusal);
+    expect(happened).toEqual(['started', 'handler', 'failed']);
+    expect((await log.entries())[0]).toMatchObject({
+      outcome: 'failed',
+      reason: 'admin.error.action-failed',
+    });
+  });
+
+  test('does not run where its start cannot be written', async () => {
+    broken.add('started');
+    await expect(run(journal(), async () => 'answer')).rejects.toBeUltimateError('X_ADMIN_INVALID');
+    expect(happened).toEqual(['started']);
+  });
+
+  test('an end that cannot be written is logged and counted, and the answer stands', async () => {
+    broken.add('allowed');
+    const log = journal();
+    const lost = await lostEnds(async () => {
+      const result = await run(log, async () => 'answer');
+      // The entry it can answer with: the call's own start.
+      expect(result).toMatchObject({ ok: true, value: 'answer', audit: { outcome: 'started' } });
+    });
+    expect(lost).toMatchObject({ allowed: 1, failed: 0 });
+    expect(lost.lines).toHaveLength(1);
+    expect(lost.lines[0]?.[1]).toMatchObject({
+      operation: 'org.suspend',
+      outcome: 'allowed',
+      requestId: 'r-1',
+    });
+    expect((await log.entries())[0]).toMatchObject({ outcome: 'started', unfinished: true });
+  });
+
+  test('nor does it replace the refusal, which holds the code a second person needs', async () => {
+    broken.add('failed');
+    const refusal = needsApproval();
+    const lost = await lostEnds(() =>
+      expect(run(journal(), () => Promise.reject(refusal))).rejects.toBe(refusal),
+    );
+    expect(lost).toMatchObject({ allowed: 0, failed: 1 });
+  });
+
+  test('on a worker a lost start stops the chunk, and a lost end does not run the row again', async () => {
+    broken.add('allowed');
+    const ended = watched(journal());
+    await lostEnds(() => run(ended.log, async () => 'answer'));
+    expect(ended.lost()).toBeUndefined();
+    broken.clear();
+    broken.add('started');
+    const begun = watched(journal());
+    await run(begun.log, async () => 'answer').catch(() => undefined);
+    expect(begun.lost()).toBeDefined();
+  });
+});
+
+describe('unit · an action that does not say so is one unit with its entry', () => {
+  test('its handler and its entry are, and there is no start', async () => {
+    await run(journal(), async () => 'answer', { savesAsItGoes: false });
+    expect(happened).toEqual(['handler in a unit', 'allowed in a unit']);
+  });
+
+  test('its refusal outlives an entry that cannot be written too', async () => {
+    broken.add('failed');
+    const refusal = needsApproval();
+    const lost = await lostEnds(() =>
+      expect(run(journal(), () => Promise.reject(refusal), { savesAsItGoes: false })).rejects.toBe(
+        refusal,
+      ),
+    );
+    expect(lost).toMatchObject({ failed: 1 });
+  });
+
+  test('and its `allowed` entry still takes the write back with it', async () => {
+    broken.add('allowed');
+    await expect(
+      run(journal(), async () => 'answer', { savesAsItGoes: false }),
+    ).rejects.toBeUltimateError('X_ADMIN_INVALID');
+    expect(happened).toEqual(['handler in a unit', 'allowed in a unit', 'failed']);
+  });
+});

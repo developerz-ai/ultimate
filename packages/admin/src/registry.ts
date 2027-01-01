@@ -382,6 +382,22 @@ export interface AdminAction<Input = Readonly<Record<string, unknown>>, Output =
     readonly ctx: AdminActionCtx;
   }) => Promise<AdminMatchingResult>;
   /**
+   * What the handler saved stays saved, whatever comes after it. For one that writes in another
+   * tenant's transaction, calls a service that opens its own, works through a list of which some may
+   * refuse, or refuses with something it has to keep (a request for a second person's approval).
+   *
+   * Absent, the handler and its entry are one unit: a throw undoes what it wrote (`AuditLog.atomic`).
+   * With it, no transaction is opened around the handler. The trail has `started` before it begins,
+   * or it does not run; then `allowed` or `failed`. A start with no end is a call that stopped, or is
+   * still running, and the trail says so. An end that cannot be written is logged and counted, and
+   * the handler's own answer stands.
+   *
+   * The admin then records the call, and the handler what it changed: each change and an entry of its
+   * own, with `ctx.requestId`, in ONE transaction. Without them a list that was half done is a
+   * `failed` in the trail, and nothing says which half.
+   */
+  readonly savesAsItGoes?: boolean;
+  /**
    * Where the browser goes when the action is done, and where its form's Cancel leads: an address of
    * this admin, rooted at its `basePath` as a page's `path` is (`/orgs?org=<id>`, never
    * `/admin/orgs`). `id` is the row's, `null` for an app-wide action; `output` is what the handler

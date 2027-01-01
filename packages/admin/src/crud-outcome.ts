@@ -10,6 +10,7 @@ import {
   type AuditLog,
   deniedDraft,
 } from './audit';
+import { appendEnd } from './audit-end';
 import type { AdminDecision } from './authz';
 import type { CrudCtx, CrudResult } from './crud';
 import type { AdminOperation } from './permissions';
@@ -74,7 +75,8 @@ export type AuditedEntry = Pick<
  * say `failed` for an action that had committed, and an operator re-ran it.
  *
  * The `failed` entry is written OUTSIDE, after the rollback — inside, it would be rolled back with
- * the write it reports. Nothing about the thrown value is rendered (a `catch` binding holds
+ * the write it reports. One that cannot be written is logged and counted (`appendEnd`) and replaces
+ * nothing: the error may be a refusal a person has to read. Nothing about the thrown value is rendered (a `catch` binding holds
  * whatever an app threw, and `String()` of a prototype-less object throws from inside the block
  * that owes the auditor its entry); the caller gets it UNCHANGED, and an audit reason is a key —
  * one `reasons.failed` may pick by asking the TOTAL `isUltimateError` for a code, nothing more.
@@ -110,11 +112,52 @@ export async function atomicallyAudited<T>(
     });
   } catch (error) {
     const reason = typeof reasons.failed === 'string' ? reasons.failed : reasons.failed(error);
-    const failed = await audit.append({ ...entry, entityId, outcome: 'failed', reason, diff: [] });
-    failedWith?.(failed);
+    const failed = await appendEnd(audit, { ...entry, entityId, outcome: 'failed', reason });
+    if (failed !== undefined) failedWith?.(failed);
     throw error;
   }
 }
+
+/**
+ * The same for an action that saves as it goes: no transaction around it, and each entry by itself.
+ * `started` comes first, and a call that cannot be recorded does not begin. Afterwards nothing can be
+ * undone, so its end is written if it can be and the handler's own answer stands either way: an error
+ * page for a done write has people send it again, and a refusal may hold the code an approval needs.
+ */
+export const auditedAsItGoes: typeof atomicallyAudited = async (
+  audit,
+  entry,
+  reasons,
+  entityId,
+  write,
+  written,
+) => {
+  const started = await audit.append({
+    ...entry,
+    entityId,
+    outcome: 'started',
+    reason: reasons.allowed,
+    diff: [],
+  });
+  const startId = started.id;
+  let value: Awaited<ReturnType<typeof write>>;
+  try {
+    value = await write();
+  } catch (error) {
+    const reason = typeof reasons.failed === 'string' ? reasons.failed : reasons.failed(error);
+    await appendEnd(audit, { ...entry, entityId, outcome: 'failed', reason, startId });
+    throw error;
+  }
+  const end = { ...entry, ...written(value), outcome: 'allowed', startId } as const;
+  const ended = await appendEnd(audit, { ...end, reason: reasons.allowed });
+  return { value, audit: ended ?? started };
+};
+
+/** How `action` is recorded: one unit with its entry, or its start and its end each on its own. */
+export const auditedFor = (action: {
+  readonly savesAsItGoes?: boolean;
+}): typeof atomicallyAudited =>
+  action.savesAsItGoes === true ? auditedAsItGoes : atomicallyAudited;
 
 /** A repo WRITE of one CRUD operation, through `atomicallyAudited`. */
 export function auditedWrite<T>(

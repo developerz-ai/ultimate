@@ -27,15 +27,17 @@ const SUBJECT = 'postgresAuditLog';
 export const SQL_ADMIN_AUDIT_INSERT = `
 insert into x_admin_audit (
   id, at, request_id, actor_id, actor_roles, org_id,
-  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class
+  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class, start_id
 ) values (
   $1::uuid, $2::timestamptz, $3, $4, $5::jsonb, $6,
-  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15
+  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::uuid
 )
 `;
 
-const COLUMNS =
-  'id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff';
+/** A `started` entry that no entry names as its start. One probe of the start index an entry. */
+const UNFINISHED = `(outcome = 'started' and not exists (select 1 from ${ADMIN_AUDIT_TABLE} ended where ended.start_id = entry.id))`;
+
+const COLUMNS = `id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff, start_id, ${UNFINISHED} as unfinished`;
 
 function retentionClass(actor: AuditDraft['actor']): 'human' | 'machine' | null {
   const kind = actor.onBehalfOf?.actorKind ?? actor.kind;
@@ -59,6 +61,8 @@ interface AuditRow {
   readonly outcome: string;
   readonly reason: string;
   readonly diff: unknown;
+  readonly start_id: string | null;
+  readonly unfinished: boolean;
 }
 
 /** A `jsonb` column, whichever way the driver hands it back: parsed, or as its text. */
@@ -71,7 +75,7 @@ const parsed = (value: unknown): unknown => {
   }
 };
 
-const OUTCOMES: readonly AuditOutcome[] = ['allowed', 'denied', 'failed'];
+const OUTCOMES: readonly AuditOutcome[] = ['started', 'allowed', 'denied', 'failed'];
 
 const entryOf = (row: AuditRow): AuditEntry => {
   const roles = parsed(row.actor_roles);
@@ -94,6 +98,8 @@ const entryOf = (row: AuditRow): AuditEntry => {
     outcome,
     reason: row.reason,
     diff: Array.isArray(diff) ? (diff as readonly AuditFieldDiff[]) : [],
+    ...(row.start_id === null ? {} : { startId: row.start_id }),
+    ...(row.unfinished ? { unfinished: true as const } : {}),
   };
 };
 
@@ -114,6 +120,8 @@ function selectFor(query: AuditQuery, limit: number): { text: string; values: un
   if (query.actorId !== undefined) where.push(`actor_id = ${bind(query.actorId)}`);
   if (query.orgId !== undefined) where.push(`org_id = ${bind(query.orgId)}`);
   if (query.outcome !== undefined) where.push(`outcome = ${bind(query.outcome)}`);
+  if (query.requestId !== undefined) where.push(`request_id = ${bind(query.requestId)}`);
+  if (query.unfinished === true) where.push(UNFINISHED);
   // Normalised by `auditWindow` before this runs: an ISO instant, never a bare local time.
   if (query.since !== undefined) where.push(`at >= ${bind(query.since)}::timestamptz`);
   if (query.until !== undefined) where.push(`at < ${bind(query.until)}::timestamptz`);
@@ -128,7 +136,7 @@ function selectFor(query: AuditQuery, limit: number): { text: string; values: un
   }
   const filter = where.length === 0 ? '' : ` where ${where.join(' and ')}`;
   return {
-    text: `select ${COLUMNS} from ${ADMIN_AUDIT_TABLE}${filter} order by at desc, id desc limit ${bind(limit)}`,
+    text: `select ${COLUMNS} from ${ADMIN_AUDIT_TABLE} entry${filter} order by at desc, id desc limit ${bind(limit)}`,
     values,
   };
 }
@@ -194,6 +202,7 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
             // second throws on — after the write it describes has already happened.
             jsonText(entry.diff),
             retentionClass(draft.actor),
+            entry.startId ?? null,
           ],
         });
       }
