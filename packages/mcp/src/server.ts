@@ -12,6 +12,8 @@ import { McpProtocolError, McpScopeDeniedError, TOOL_UNKNOWN_FIX } from './error
 import { callerLeft } from './failure-report';
 import { metaCall } from './meta-call';
 import { META_UNKNOWN_FIX } from './meta-errors';
+import type { McpAddress } from './meta-host';
+import { McpUnreachedError } from './meta-host';
 import type { MetaResource } from './meta-surface';
 import { MetaSurface } from './meta-surface';
 import { promptListEntry, promptsGet, visiblePrompts } from './prompts-get';
@@ -37,9 +39,8 @@ import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
-import { catalogRefusal, viewOf } from './server-catalog';
+import { catalogRefusal, listedTools, metaServed, viewOf } from './server-catalog';
 import type { McpServerInput } from './server-input';
-import { listedTools, metaServed } from './server-list';
 import { resourcesList, resourcesRead } from './server-resources';
 import type { McpServerVoice } from './server-voice';
 import {
@@ -51,8 +52,6 @@ import {
 import { assertTenant, listTenantsTool, tenantStep } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
 import { admitted, thrownResponse, transferToolError } from './tool-thrown';
-import type { McpAddress } from './unreached';
-import { McpUnreachedError } from './unreached';
 import { inputRequiredFor } from './url-elicitation';
 import type { JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpWire, ServerInfo } from './wire';
 import {

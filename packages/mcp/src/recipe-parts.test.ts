@@ -7,8 +7,7 @@ import { agentActor, ctxOf, runWithContext } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import { defineAppMcp } from './app-tools';
 import { recipeFromMarkdown } from './recipe-markdown';
-import { partsOf } from './recipe-parts';
-import { MAX_INLINE_CHARS, rankRecipes } from './recipe-search';
+import { MAX_INLINE_CHARS, partsOf, rankRecipes } from './recipe-search';
 import type { McpRecipe } from './recipes';
 import type { DocsToolOptions } from './recipes-tool';
 

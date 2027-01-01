@@ -6,12 +6,11 @@
 import { renderCatalog } from './meta-catalog-render';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaHost } from './meta-host';
-import { notLocated, resolveAddressed } from './meta-host';
+import { nearestAddresses, notLocated, resolveAddressed } from './meta-host';
 import { splitCall } from './meta-split-call';
 import { DESCRIBE_RESOURCE, LIST_RESOURCES, type MetaSurface } from './meta-surface';
 import type { McpCaller } from './registry';
 import { jsonResult, textResult } from './registry';
-import { nearestAddresses } from './unreached';
 import { validateArgs } from './validate-args';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, METHOD_NOT_FOUND, resultResponse } from './wire';

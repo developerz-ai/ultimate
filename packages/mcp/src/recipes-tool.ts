@@ -7,8 +7,15 @@
  */
 
 import { FRAMEWORK_CODE, renderCauseValue, UltimateError } from '@ultimat3/core';
-import { nearestPart, partAt, partsOf } from './recipe-parts';
-import { MAX_INLINE_CHARS, MAX_QUERY_LENGTH, matchingParts, rankRecipes } from './recipe-search';
+import {
+  MAX_INLINE_CHARS,
+  MAX_QUERY_LENGTH,
+  matchingParts,
+  nearestPart,
+  partAt,
+  partsOf,
+  rankRecipes,
+} from './recipe-search';
 import type { RecipeTarget } from './recipe-target';
 import type { McpRecipe } from './recipes';
 import {
