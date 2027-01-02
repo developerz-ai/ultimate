@@ -21,8 +21,8 @@ import type { ListBudget, RemoteToolList } from './remote-list';
 import { listRemoteTools } from './remote-list';
 import type { Listener } from './remote-listen';
 import { openListener } from './remote-listen';
-import { fetchUntilAnswered } from './remote-stream';
 import {
+  fetchUntilAnswered,
   modernRequest,
   parseJson,
   readNotifications,
