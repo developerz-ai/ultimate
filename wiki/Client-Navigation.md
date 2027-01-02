@@ -187,6 +187,10 @@ dropped without it:
 Only fields the visitor changed are kept. Kept in `sessionStorage`, for this tab; a sign-out empties
 it. Never kept: a password, a card number, a one-time code, a file, a hidden field (its value is
 compared as a digest), a field or a whole form with `autocomplete="off"`, a form an island draws.
+Where `autocomplete` has to say what a field is for (`name`, `email`) and its text should still be
+forgotten, the word is `data-x-draft="off"`, on the field, or on its form for every field that does
+not say `data-x-draft="on"` itself (`As of 2027-01`). It is the router's word alone: a field that
+`native.echo` names is still sent back by the server.
 
 **A form whose hidden fields change with every render gets its text back from the server**: an id
 minted for the row, or a version after a stale-version refusal. Name the fields in
@@ -326,6 +330,7 @@ sha256 hashed from that string (`page-speculation.ts`), so the enforced policy n
 | a full load for this link or form | `data-x-reload` |
 | soft on click, never fetched early | `data-x-no-prefetch` |
 | a full load for every link to a page, from anywhere | `navigation: 'document'` on its route |
+| a field whose text the router does not put back after a refusal | `data-x-draft="off"` on it, or on its form, where a field can say `on` for itself |
 | an element that survives navigations | `data-x-persist="<stable id>"` on it, in both pages |
 
 ## Modals: a page over a page
@@ -364,6 +369,7 @@ path; the router writes the hash.
 | a hash naming anything else — a page that is not `'modal'`, a 404, a redirect, another principal's page, `#//host` | **just the page**: the hash is dropped in place. Never followed, loaded, or shown as an error |
 | a full load of `/runs/new` itself, scripting off, `data-x-reload` | the whole page, as before — the server renders one document for both |
 | a link to the page on screen that is itself a `'modal'` route | that page, swapped in as usual |
+| the form of a `'modal'` route that is on screen as a whole page, sent and answered with another `'modal'` route | that route as a page, in the place of the form (`As of 2027-01`): there is no page to stand over but the form that was just sent |
 
 **Why the route, and not the link (axiom 1).** Presentation is a property of the page: a create
 form is a modal wherever it is reached from, and the one place that can say so for EVERY way of

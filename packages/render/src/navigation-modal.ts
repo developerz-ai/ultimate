@@ -67,6 +67,8 @@ export interface ModalController {
    * `present`; closing it before then aborts the request (the controller's `abandon`).
    */
   loading(url: string): boolean;
+  /** The page on screen is a modal route itself, shown whole, with no modal over it. */
+  whole(): boolean;
   /** A newer navigation took over: the frame is no longer this request's to abort. */
   release(): void;
   /** The request ended without `present`: a frame with no content goes, an open modal is idle. */
@@ -265,6 +267,8 @@ export function modalController(
     return open;
   };
 
+  const isModal = (one: Document): boolean => metaOf(one, NAVIGATION_PRESENTATION_META) === 'modal';
+
   const loading = (url: string): boolean => {
     const named = parseModalRoutes(metaOf(doc, NAVIGATION_MODALS_META));
     if (named === undefined || !declaresModal(url, named.routes)) return false;
@@ -356,7 +360,7 @@ export function modalController(
     presentationOf: (next, landed, facts) =>
       presentation({
         ...facts,
-        modalPage: next !== null && metaOf(next, NAVIGATION_PRESENTATION_META) === 'modal',
+        modalPage: next !== null && isModal(next),
         modalOpen: openAt !== undefined,
         landed: withoutFragment(landed),
         rendered: rendered(),
@@ -372,6 +376,7 @@ export function modalController(
           }),
     present,
     loading,
+    whole: () => openAt === undefined && isModal(doc),
     release() {
       pending = false;
     },
