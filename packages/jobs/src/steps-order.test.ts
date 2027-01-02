@@ -30,6 +30,18 @@ test('each completed step gets an instant of its own, and the same one when it i
   expect([order.stamp('first', 500), order.stamp('third', 90)]).toEqual([100, 102]);
 });
 
+test('a step begins later than each that was over by then, whatever the clock says', () => {
+  const order = stepOrder(new AbortController().signal);
+  const record = (name: string, status: 'completed' | 'failed' | 'waiting', startedAt: number) =>
+    ({ runId: 'r', name, status, startedAt, attempts: 1 }) as const;
+  // By a worker whose clock is ahead of this one's; the wait is not over.
+  order.recorded([record('a', 'completed', 100), record('b', 'failed', 90)]);
+  order.recorded([record('c', 'waiting', 500)]);
+  expect([order.starts(40), order.starts(40), order.starts(300)]).toEqual([101, 101, 300]);
+  order.ended(300);
+  expect(order.starts(300)).toBe(301);
+});
+
 test('a later answer waits for the record before it, and both come in order', async () => {
   const { order, said, answered } = behind();
   order.landed('second');

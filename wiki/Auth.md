@@ -177,12 +177,25 @@ the delete — a throw on an end event fails the revocation and leaves the sessi
 both — and answers its release. With `postgresAuthAdapter()` and `memoryAuthAdapter()` a password change, a
 disable and an added authenticator end the sessions in their own write and say so right after it: a throw fails the
 first two, whose sessions are over all the same, and calling again tells the listener again. A session stored in
-that very moment is announced after the commit, as `ended`. In a transaction of yours a listener is told before
-the COMMIT, as ever: what it writes with `db()` is undone by a rollback, what it does elsewhere is not.
-A rotation announces after minting the new session and before
-deleting the old: a throwing `rotated` cleanup listener is reported through the core log sink
-without session ids or credentials, and the rotation still succeeds, returning the replacement and
-deleting the old id. Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
+that very moment is announced after the commit, as `ended`. In a transaction of yours all of these, and a
+rotation, are said once it has committed (`As of 2027-01`), in the order they were written, and a rollback says
+nothing: a listener that throws there cannot fail the call, and is told again instead. That holds for a wrapper of
+`postgresAuthAdapter()` too; an adapter that writes by itself is told of at once. `revokeSession` and the other
+revocations still tell before they delete, inside a transaction as well.
+A rotation announces once the new session stands and the old id is deleted (`As of 2027-01`; through 33.5 it was
+ahead of the delete), and of two at once only the one that stands does. One person's events are told one after the
+other within one process. Across servers, and for a revocation made inside a transaction, nothing orders them.
+**A listener that does not answer ends no session late by more than five seconds**, the wait for the events before it
+included (a renewal waits that long for each): then the session ends without it, as if it had answered, and
+`auth.session.listener_slow` is in the log with the event and the listener's place in the order. Every other listener
+is still told. A call that ends many sessions, one after the other, waits for a slow one once and not for each. What it is still doing goes on, and may end after the person's next event was told. If it fails then, no call
+fails with it: it is told again, up to six times within half a minute, and only where it still fails is
+`auth.session.listener_failed` in the log (a `rotated` one is not told again: its orphans go at the next sign-out).
+Alert on both lines: what it was to clean up may be left where it never answers, goes on failing, or the process ends
+meanwhile, and `revokeUserSessions(auth, userId, reason)` tells it once more. Before the five seconds are over, a throw does what is
+said above. A throwing `rotated` cleanup listener is reported through
+the core log sink without session ids or credentials, and the rotation still succeeds, returning the replacement.
+Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`
 `{ userId, sessionId }` (`logout`, `revokeSession`, an expired or disabled session met at
 `authenticate`), `ended-for-user` `{ userId, keepSessionId }` (`revokeOtherSessions`,

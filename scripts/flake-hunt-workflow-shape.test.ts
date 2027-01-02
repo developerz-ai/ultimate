@@ -13,10 +13,11 @@ interface Step {
   readonly uses?: string;
   readonly run?: string;
   readonly shell?: string;
+  readonly with?: Readonly<Record<string, unknown>>;
 }
 
 interface Job {
-  readonly needs?: string;
+  readonly needs?: string | readonly string[];
   readonly if?: string;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly strategy?: { readonly matrix?: Readonly<Record<string, readonly unknown[]>> };
@@ -33,6 +34,7 @@ const text = await Bun.file(`${repoRoot()}/.github/workflows/flake-hunt.yml`).te
 const workflow = Bun.YAML.parse(text) as Workflow;
 const round = workflow.jobs?.['round'];
 const file = workflow.jobs?.['file'];
+const replay = workflow.jobs?.['replay'];
 /** GitHub's expression for "after a red job too", spelt once: its `${` is not a template. */
 const NOT_CANCELLED = ['$', '{{ !cancelled() }}'].join('');
 const hunt = round?.steps?.find((step) => step.run?.includes('scripts/flake-hunt.ts run'));
@@ -67,7 +69,7 @@ describe('unit · a red round stays red and reaches the filing job', () => {
   test('the round document is uploaded and filed after a red round too', () => {
     const upload = round?.steps?.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
     expect(upload?.if).toBe(NOT_CANCELLED);
-    expect(file?.needs).toBe('round');
+    expect(file?.needs).toEqual(['round', 'replay']);
     expect(file?.if).toBe(NOT_CANCELLED);
     expect(file?.steps?.some((step) => step.run?.includes('scripts/flake-hunt.ts file'))).toBe(
       true,
@@ -75,10 +77,35 @@ describe('unit · a red round stays red and reaches the filing job', () => {
   });
 });
 
+describe('unit · the seeds of the open issues are replayed once the rounds are in', () => {
+  test('after red rounds too, and on main alone: a branch answers no issue about main', () => {
+    expect(replay?.needs).toBe('round');
+    expect(replay?.if).toContain('!cancelled()');
+    expect(replay?.if).toContain("github.ref == 'refs/heads/main'");
+  });
+
+  test('with no issue open nothing is checked out, installed or started', () => {
+    const [first, ...rest] = replay?.steps ?? [];
+    expect(first?.run).toContain('gh issue list --label flake-hunt --state open');
+    expect(rest.length).toBeGreaterThan(0);
+    for (const step of rest) expect(step.if).toContain("steps.open.outputs.count != '0'");
+  });
+
+  test('its document reaches the filing job under the pattern that job downloads', () => {
+    const upload = replay?.steps?.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(upload?.with?.['name']).toMatch(/^flake-hunt-/);
+    const download = file?.steps?.find((step) =>
+      step.uses?.startsWith('actions/download-artifact@'),
+    );
+    expect(download?.with?.['pattern']).toBe('flake-hunt-*');
+  });
+});
+
 describe('unit · least privilege', () => {
   test('read-only at the top; issues: write on the filing job alone', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(round?.permissions).toBeUndefined();
+    expect(replay?.permissions).toEqual({ contents: 'read', issues: 'read' });
     expect(file?.permissions).toEqual({ contents: 'read', issues: 'write' });
   });
 });

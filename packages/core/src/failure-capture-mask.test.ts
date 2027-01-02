@@ -2,6 +2,7 @@
 // listed, and a value an app's `redactValues()` pattern matches never survives into the bundle.
 
 import { expect, test } from 'bun:test';
+import { UltimateError } from './errors';
 import { captureValue } from './failure-capture-mask';
 import { REDACTED, redactValues } from './logger';
 
@@ -102,3 +103,59 @@ test('what JSON cannot hold is still a bundle: a bigint, an invalid Date, bytes'
     body: '[1000000 bytes]',
   });
 });
+
+test('what cannot be read is named in its place, and what is beside it is kept', () => {
+  const view = new DataView(new ArrayBuffer(8));
+  // Transferred, its length is no longer there to read: `byteLength` throws.
+  structuredClone(view.buffer, { transfer: [view.buffer] });
+  const captured = captureValue({
+    view,
+    lazy: {
+      get row(): never {
+        throw new UltimateError({
+          code: 'X_ENVELOPE_FIXTURE',
+          cause: 'it is closed',
+          fix: 'retry',
+        });
+      },
+      id: 7,
+    },
+    revoked: [Object.freeze({ id: 8 }), revokedProxy()],
+    password: 'hunter2',
+  });
+  expect(captured).toEqual({
+    value: {
+      view: 'a value that cannot be read',
+      lazy: { row: 'a value that cannot be read', id: 7 },
+      revoked: [{ id: 8 }, 'a value that cannot be read'],
+      password: REDACTED,
+    },
+    masked: ['password'],
+  });
+});
+
+test('an item of a list that cannot be read is that item, and the rest of the list is kept', () => {
+  const items = Object.defineProperty([0, { id: 7, password: 'hunter2' }, 9], 0, {
+    enumerable: true,
+    // Not JSON, so the read throws.
+    get: (): unknown => JSON.parse('closed'),
+  });
+  expect(captureValue({ items })).toEqual({
+    value: { items: ['a value that cannot be read', { id: 7, password: REDACTED }, 9] },
+    masked: ['items[].password'],
+  });
+});
+
+// The copy is masked, and `JSON.stringify` asks a `toJSON` it finds there for what to write instead.
+test('a `toJSON` of a record’s own does not put back what was masked', () => {
+  const raw = { name: 'ada', password: 'hunter2' };
+  const { value, masked } = captureValue({ user: { ...raw, toJSON: () => raw } });
+  expect(JSON.parse(JSON.stringify(value))).toEqual({ user: { name: 'ada', password: REDACTED } });
+  expect(masked).toEqual(['user.password']);
+});
+
+function revokedProxy(): object {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}

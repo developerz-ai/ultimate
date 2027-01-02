@@ -30,7 +30,7 @@ import { verifyFloor } from './scaffold-verify-floor';
  * config as out of date on every `bun run lint`. A formatter is a build input: a floating range
  * is a `lint` step whose verdict depends on the day the app was installed.
  */
-const BIOME_VERSION = '2.6.11';
+const BIOME_VERSION = '2.6.12';
 
 /**
  * Pinned EXACTLY, to the version the framework is gated on (`scaffold-repo.test.ts` holds it to the
@@ -59,7 +59,7 @@ export const TYPESCRIPT_VERSION = '^7.0.2';
  * names, and a scaffold that installed an older runtime than the compiler targets drifted as a
  * buried literal (1.9.14 beside the repository's 1.9.15). `scaffold-repo.test.ts` holds it equal to the root manifest's.
  */
-export const SOLID_VERSION = '2.0.5';
+export const SOLID_VERSION = '2.0.6';
 
 // `engines.bun` is `REQUIRED_BUN`, the floor the SHIPPED `x` enforces
 // (`packages/cli/src/app-root.ts`), and not a second literal. It was one: `>=1.3.0`, a whole minor

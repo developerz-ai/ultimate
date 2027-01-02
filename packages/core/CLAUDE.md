@@ -24,7 +24,7 @@ change to every package. A row or rule marked `†` has its full text in
 | Files | < 200 LOC, 500 hard ceiling, one responsibility, `kebab-case.ts`, test beside source |
 | Type claims | `type-pins.ts`, never a `.test.ts` — `tsconfig.json` excludes tests |
 
-Deliberate cycle (safe — nothing referenced at module evaluation): `errors.ts ⇄ error-codes.ts`. No
+Deliberate cycle (nothing referenced at module evaluation): `errors.ts ⇄ error-codes.ts`. No
 top-level `UltimateError` use in `error-codes.ts`.
 
 ## Invariants
@@ -56,6 +56,7 @@ top-level `UltimateError` use in `error-codes.ts`.
 | which deploy this is | `environment.ts` (`ULTIMATE_ENV`) | the twin of `ROLE`; never a second env var |
 | every env name the framework reads | `framework-env.ts` (`FRAMEWORK_ENV`) | a literal env read missing from it is red: `bun run scripts/framework-env.ts` (`X_FRAMEWORK_ENV_UNREGISTERED`) |
 | one-home helpers | `store-mode` `html-escape` `cookie` `fnv1a` `pg-executor` `deprecation` `aws-sigv4` `der` | never copied (`X_HELPER_COPY`). Rows here: `docs/history/core.md` |
+| where a pid means something | `pid-numbering.ts` (`./adapter`) | compared before another's pid is asked for |
 | an X.509 certificate's public key | `der.ts` (`x509Spki(der)`) | the ONE DER walk to the `subjectPublicKeyInfo` Web Crypto imports: auth's SAML key and mail's SNS key both read it; trailing bytes refused |
 | the ONE keyed hash | `hmac.ts` (`hmac(alg, key, data, encoding?)`) | `bun run keyed-hasher` (`X_KEYED_HASHER`) † |
 | this process's job | `roles.ts` (`ROLE`) | |
@@ -94,7 +95,7 @@ top-level `UltimateError` use in `error-codes.ts`.
 | may a caller read this 5xx `cause`? | `public-cause.ts` (`hasPublicCause`) | one table for http, mcp, ai. written by `defineError({ publicCause })` and http's `registerProblemMeta` — `registerPublicCause` is never an app's door |
 | which `meta` keys a document carries | `problem-meta-declared.ts` | the app table + `metaKeyRefusal`; on `./page` through `defineError` |
 | is this field a credential? | `logger-redact.ts` (`isRedactedKey`) | exact keys + `CREDENTIAL_NAME`; a bare `token` suffix is NOT one (`idempotencyToken`, `maxTokens`). Log line, monitor envelope and `action`'s audit ask it; verdict memoised per key, 4,096, cleared by `redactKeys` |
-| is this VALUE a credential? | `redact-values.ts` (`redactedValue`, `redactedScalar`) | app matchers screened at registration (`X_REDACT_PATTERN_UNSAFE`). Structured walks apply them to strings and numeric text after key and `Secret` masking. Optional `when(text, path)` sees the input path; standalone messages, Sentry exception text and span error text use `[]`. Ships no pattern |
+| is this VALUE a credential? | `redact-values.ts` (`redactedValue`, `redactedScalar`) | app matchers, screened (`X_REDACT_PATTERN_UNSAFE`), on strings and numeric text after key and `Secret` masking. `when(text, path)`: path `[]` is a message, Sentry or span error text. `kind: 'text'` leaves numbers alone. Ships no pattern |
 | a value that must not be printed | `secret.ts` | redacted by VALUE; `revealSecret()` is the one, greppable, way out |
 | an `Intl` formatter cache, and the screen in front of it | `intl-cache.ts` | refuse a non-tag (`X_LOCALE_INVALID`), key canonically, bound the cache — one file † |
 | the text direction of a locale | `locale-direction.ts` (`directionOf`, `isRtl`, `Direction`) | import from here, never `@ultimat3/i18n`; here so `@ultimat3/ui` skips the i18n barrel |
@@ -208,5 +209,5 @@ matchers) from the cwd.
 
 Gotchas (`exactOptionalPropertyTypes`, `Ctx`'s index signature, registry resets, `onShutdown`'s unregister, cursor-secret restore): [`docs/history/core.md`](../../docs/history/core.md#moved-out-2026-11-03-plan-101-wave-3-the-claudemd-ceiling).
 
-Why each rule is shaped so: [`docs/history/core.md`](../../docs/history/core.md).
+Why each rule is shaped so: the same file.
 - `drain-deadline.ts` also owns `WORKER_RETIRE_DEFAULT_MS` and `workerRetireIssue`.

@@ -108,6 +108,33 @@ describe('runTutorials', () => {
     );
   });
 
+  // The gate's own last line goes to stdout and its steps to stderr, which is read after it: the last
+  // three lines were steps that passed, and nobody could tell what had been different.
+  test('the line that came in place of the one the page shows is named, wherever it stands', () => {
+    const told = (shown: readonly string[], ...output: readonly string[]) => {
+      const page = ['```bash', 'bun run verify', '```', '```text', ...shown, '```'].join('\n');
+      const step = tutorialSteps('wiki/T.md', page)[0];
+      if (step === undefined) return expect.unreachable('the fixture has one bash fence');
+      const last = ['✓ seo 0.1s', '✓ policy 0.1s', '✓ manifest 0.5s'];
+      return divergence(step, { code: 0, output: [...output, ...last].join('\n'), cwd: '/' });
+    };
+    const shown = '✓ 20 of 21 steps passed in …ms';
+    const warned = '✓ 20 of 21 steps passed in 84ms — with 1 warning(s): live';
+    expect(told([shown], warned)).toEndWith(`printed ${warned}`);
+    const fewer = '✓ 19 of 21 steps passed in 84ms — 2 skipped: e2e, roadmap';
+    // Three of its words, and before it.
+    expect(told([shown], '✓ 3 steps passed', fewer)).toEndWith(`printed ${fewer}`);
+    const tail = 'printed ✓ seo 0.1s | ✓ policy 0.1s | ✓ manifest 0.5s';
+    expect(told([shown], '✓ steps written')).toEndWith(tail);
+    // A word is one word however often it comes.
+    expect(told(['✓ steps passed'], '✓ steps steps')).toEndWith(tail);
+    // The line the page shows as well is not the one that came in the other's place.
+    const other = '✓ 18 of 21 steps passed in 84ms';
+    expect(
+      told([shown, '✓ 19 of 21 steps passed in …ms'], '✓ 20 of 21 steps passed in 9ms', other),
+    ).toEndWith(`printed ${other}`);
+  });
+
   test('a credential the run printed is in no part of what is said about it', () => {
     const URL = 'postgres://app:hunter2-x@db/app';
     const fence = '```bash\nx db status\n```\n';

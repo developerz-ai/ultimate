@@ -1,6 +1,6 @@
 // `x doctor`'s processes fact, pure: how many processes a production container of each role runs
 // here (`resolveProcessCount`, and the clamp that bound it), the connections one container holds
-// (Σ child pool shares + one LISTEN session per worker process), and the two warnings a production
+// (Σ child pool shares + the LISTEN session of each process that keeps one), and the two warnings a production
 // host owes: no CPU budget declared, and N > 1 with `net.ipv4.tcp_migrate_req` off.
 
 import type { Environment, Role } from '@ultimat3/core';
@@ -15,7 +15,10 @@ export interface RoleProcesses {
   readonly resolved: ProcessCount | { readonly refused: Finding };
   /** The container's pool: `DATABASE_POOL_MAX`, else the role's profile (worker: slots + reserve). */
   readonly pool: number;
-  /** LISTEN sessions per process: the worker's queue wake holds one outside the pool. */
+  /**
+   * LISTEN sessions per process, outside the pool: a worker has one, and with row security every role,
+   * unless a transaction pooler is in the path.
+   */
   readonly listen: 0 | 1;
 }
 

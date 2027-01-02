@@ -36,6 +36,19 @@ const subjectBlind = (): TotpReplayGuard => {
   return { claim: (_subject, step, at) => inner.claim('everyone', step, at) };
 };
 
+/** The pair as two claims: the first is spent where the second turns out to have been. */
+const oneByOne = (): TotpReplayGuard => {
+  const { claim } = memoryTotpReplayGuard();
+  return {
+    claim,
+    claimBoth: async (subject, steps, at) => {
+      const spent: number[] = [];
+      for (const step of steps) if (!(await claim(subject, step, at))) spent.push(step);
+      return spent;
+    },
+  };
+};
+
 const check = (name: string) => {
   const found = TOTP_REPLAY_GUARD_CHECKS.find((each) => each.name.includes(name));
   if (found === undefined) return expect.unreachable(`no conformance check named ${name}`);
@@ -53,6 +66,12 @@ describe(testName('unit', 'a guard that breaks the contract fails conformance'),
     const isolation = check('spent per subject');
     await expect(isolation.run(subjectBlind())).rejects.toThrow();
     await isolation.run(memoryTotpReplayGuard());
+  });
+
+  test('a pair claimed one after the other', async () => {
+    const pair = check('claimed together');
+    await expect(pair.run(oneByOne())).rejects.toThrow();
+    await pair.run(memoryTotpReplayGuard());
   });
 
   test('every check has a name of its own', () => {

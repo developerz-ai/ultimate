@@ -149,7 +149,8 @@ export const nodePredicate = (entityName: string, node: unknown, depth = 1): Pre
     const members = node[group];
     if (!Array.isArray(members))
       throw predicateNodeInvalid(entityName, `\`${group}\` is not a list`);
-    const planned = members.map((each: unknown) => nodePredicate(entityName, each, depth + 1));
+    // `from`, here and for a hop's: `map` skips a hole, and a member nobody judged is no predicate.
+    const planned = Array.from(members, (each) => nodePredicate(entityName, each, depth + 1));
     return { column: group === 'or' ? OR_PROPERTY : AND_PROPERTY, op: group, value: planned };
   }
   if (hop !== undefined) return hopPredicate(entityName, hop, node[hop], node['where'], depth);
@@ -179,7 +180,7 @@ const hopPredicate = (
   const value: ViaValue = {
     entity,
     target,
-    where: where.map((each: unknown) => nodePredicate(entity, each, depth + 1)),
+    where: Array.from(where, (each) => nodePredicate(entity, each, depth + 1)),
   };
   if (op === 'none') assertDefined(entityName, value.where);
   return { column, op, value };

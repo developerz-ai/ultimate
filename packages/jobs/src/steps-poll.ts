@@ -24,7 +24,7 @@ export function pollStep(core: RunnerCore): PollStep {
     const record = {
       runId: core.runId,
       name,
-      startedAt: existing?.startedAt ?? at,
+      startedAt: existing?.startedAt ?? core.starts(),
       attempts: (existing?.attempts ?? 0) + 1,
     };
     if ('answer' in polled) {

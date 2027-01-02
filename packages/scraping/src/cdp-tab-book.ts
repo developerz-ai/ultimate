@@ -26,9 +26,9 @@ export interface TabBook {
   /** The site opened `id`, told the moment it did. */
   opened(id: string, opener: string): void;
   closed(id: string): void;
-  /** What `page` opened since its last trigger and nobody took, in the order it did. None is closed. */
-  openedBy(page: CdpPageLike): readonly SiteTab[];
-  /** The tab a frame is in, or the first tab for a frame nobody knows. */
+  /** What `page` opened after `since` and nobody took, in the order it did. None is closed. */
+  openedBy(page: CdpPageLike, since: number): readonly SiteTab[];
+  /** The tab a frame is in, one just closed as well, or the first tab for a frame nobody knows. */
   tabOf(frameId: unknown): SiteTab;
   /** Brings the tab forward, when another may be in front of it. */
   toFront(page: CdpPageLike): Promise<void>;
@@ -62,14 +62,21 @@ export async function targetIdOf(page: CdpPageLike): Promise<string | undefined>
   }
 }
 
+/** How many closed tabs are remembered. A file and the library's word of one follow it by moments. */
+export const MAX_CLOSED_TABS = 32;
+
 interface OpenTab extends SiteTab {
+  opener: SiteTab | undefined;
+  born: number;
   page: CdpPageLike | undefined;
+  /** The target's, once it is known. */
+  id: string | undefined;
   readonly load: (page: CdpPageLike | undefined) => void;
 }
 
 const tabFrom = (opener: SiteTab | undefined, born: number): OpenTab => {
   const { promise: loaded, resolve: load } = Promise.withResolvers<CdpPageLike | undefined>();
-  return { opener, born, page: undefined, loaded, load, taken: false };
+  return { opener, born, page: undefined, id: undefined, loaded, load, taken: false };
 };
 
 export function tabBook(first: CdpPageLike): TabBook {
@@ -82,11 +89,12 @@ export function tabBook(first: CdpPageLike): TabBook {
   root.taken = true;
   root.page = first;
   root.load(first);
-  /** Those the site opened and that are open, by target id. */
-  const tabs = new Map<string, OpenTab>();
-  /** The ids of the closed: the library may still tell of one. */
-  const closed = new Set<string>();
-  const markOf = (page: CdpPageLike): number => marks.get(page) ?? 0;
+  /** Those the site opened and that are open, and which of them a page of the library's is. */
+  const open = new Set<OpenTab>();
+  const tabOfPage = new WeakMap<CdpPageLike, OpenTab>([[first, root]]);
+  const byId = new Map<string, OpenTab>();
+  /** The last that closed: what one opened, and a file of it, is not the first tab's for that. */
+  const closed = new Map<string, OpenTab>();
   const moved = (): void => {
     front = undefined;
     moves += 1;
@@ -95,57 +103,88 @@ export function tabBook(first: CdpPageLike): TabBook {
     count += 1;
     return count;
   };
-  const add = (id: string, opener: SiteTab, born: number): OpenTab => {
-    const tab = tabFrom(opener, born);
-    tabs.set(id, tab);
-    return tab;
+  const name = (tab: OpenTab, id: string): void => {
+    tab.id = id;
+    byId.set(id, tab);
+  };
+  const close = (tab: OpenTab): void => {
+    if (!open.delete(tab)) return;
+    tab.load(undefined);
+    moved();
+    if (tab.id === undefined) return;
+    byId.delete(tab.id);
+    closed.set(tab.id, tab);
+    for (const oldest of closed.keys()) {
+      if (closed.size <= MAX_CLOSED_TABS) break;
+      closed.delete(oldest);
+    }
   };
   const tabOf = (id: unknown): SiteTab =>
-    (typeof id === 'string' ? tabs.get(id) : undefined) ??
-    [root, ...tabs.values()].find((tab) =>
-      tab.page?.frames().some((frame) => idOf(frame) === id),
-    ) ??
+    (typeof id === 'string' ? (byId.get(id) ?? closed.get(id)) : undefined) ??
+    [root, ...open].find((tab) => tab.page?.frames().some((frame) => idOf(frame) === id)) ??
     root;
-  /** A browser that tells of no tab has it known from here on, in the order the library told them. */
-  const told = async (
-    page: CdpPageLike,
-    arrived: number,
-    opener: Promise<SiteTab | undefined>,
-  ): Promise<SiteTab | undefined> => {
-    // Both before the look, and nothing awaited after it: the browser may tell of the tab meanwhile.
-    const [from, id] = await Promise.all([opener, targetIdOf(page)]);
-    if (id !== undefined && closed.has(id)) return undefined;
-    const tab =
-      (id === undefined ? undefined : tabs.get(id)) ??
-      add(id ?? `told ${String(arrived)}`, from ?? root, arrived);
-    tab.page = page;
-    tab.load(page);
-    return tab;
+  /** `tab` holds the place of `page` since the library told of it; the browser may have told too. */
+  const identify = async (page: CdpPageLike, tab: OpenTab): Promise<void> => {
+    const id = await targetIdOf(page);
+    const known = id === undefined ? undefined : (byId.get(id) ?? closed.get(id));
+    if (known === undefined) {
+      if (id !== undefined) name(tab, id);
+      // Closed while it was asked who it is: its name is all there is to keep.
+      if (!open.has(tab)) {
+        open.add(tab);
+        close(tab);
+        return;
+      }
+      tab.page = page;
+      tab.load(page);
+      return;
+    }
+    // One tab, and the browser's word of it is the older. Of its end, the library's may be.
+    const isClosed = !open.delete(tab);
+    tab.load(undefined);
+    tabOfPage.set(page, known);
+    for (const each of open) if (each.opener === tab) each.opener = known;
+    if (isClosed) close(known);
+    if (!open.has(known)) return;
+    known.page = page;
+    known.load(page);
   };
   // From the moment there is a page: a tab may open its own before the run takes it.
-  const listen = (page: CdpPageLike, tab: Promise<SiteTab | undefined>): void => {
+  const listen = (page: CdpPageLike): void => {
     page.on('popup', (payload) => {
       const popup = asPage(payload);
-      if (popup !== undefined) listen(popup, told(popup, tick(), tab));
+      if (popup === undefined) return;
+      // All of it before anything is awaited. A browser that tells of no tab has the order they
+      // came in from here, and the one that is in front.
+      moved();
+      const tab = tabFrom(tabOfPage.get(page), tick());
+      open.add(tab);
+      tabOfPage.set(popup, tab);
+      popup.on('close', () => close(tabOfPage.get(popup) ?? tab));
+      listen(popup);
+      void identify(popup, tab);
     });
   };
-  listen(first, Promise.resolve(root));
+  listen(first);
   return {
     tick,
     mark: (page) => void marks.set(page, tick()),
-    markOf,
+    markOf: (page) => marks.get(page) ?? 0,
     opened(id, opener): void {
-      if (!tabs.has(id)) add(id, tabOf(opener), tick());
+      if (!byId.has(id)) {
+        const tab = tabFrom(tabOf(opener), tick());
+        name(tab, id);
+        open.add(tab);
+      }
       moved();
     },
     closed(id): void {
-      tabs.get(id)?.load(undefined);
-      closed.add(id);
-      if (tabs.delete(id)) moved();
+      const tab = byId.get(id);
+      if (tab !== undefined) close(tab);
     },
-    openedBy: (page) =>
-      [...tabs.values()]
-        .filter((tab) => !tab.taken && tab.opener?.page === page && tab.born > markOf(page))
+    openedBy: (page, since) =>
+      [...open]
+        .filter((tab) => !tab.taken && tab.opener?.page === page && tab.born > since)
         .sort((a, b) => a.born - b.born),
     tabOf,
     async toFront(page): Promise<void> {

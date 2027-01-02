@@ -60,13 +60,16 @@ export class ErrorUndeclaredError extends UltimateError {
 export class ActionErrorsInvalidError extends UltimateError {
   static readonly code = 'X_ACTION_ERRORS_INVALID';
   override readonly name = 'ActionErrorsInvalidError';
-  constructor(owner: string, listed: unknown, why: string) {
+  /** `fix`: for a list that is not `errors:` itself and takes other codes. */
+  constructor(owner: string, listed: unknown, why: string, fix?: string) {
     const shown = renderCauseValue(listed);
     const code = typeof listed === 'string' && FRAMEWORK_CODE.test(listed) ? listed : '<CODE>';
     super({
       code: ActionErrorsInvalidError.code,
       cause: `errors: in ${owner} lists ${shown}, which ${why}`,
-      fix: `defineError({ code: '${code}', title, status: 4xx, cause, fix })   # import it where ${owner} is declared, list its .code once; x errors explain ${code} --json`,
+      fix:
+        fix ??
+        `defineError({ code: '${code}', title, status: 4xx, cause, fix })   # import it where ${owner} is declared, list its .code once; x errors explain ${code} --json`,
       meta: { owner, listed: shown },
     });
   }

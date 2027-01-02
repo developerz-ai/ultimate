@@ -150,6 +150,9 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **A new password, a disable and an authenticator end the sessions IN their write** (`endingSessions`): it raises
   `x_users.session_epoch`, and a session behind it (no stamp: 0) is none to any reader. No lock, no sweep. An app's
   adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
+- **Session events of a transaction wait for its COMMIT** (`tellOf`; `watched` asks the write, never the adapter); a
+  revocation tells first. One person's are told one at a time (`inTurn`), and `rotated` after the claim, by its winner.
+  No listener is awaited but through `told`: past `TURN_MS` the session ends without its answer.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †
@@ -174,7 +177,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`mfaSatisfied` says nothing was owed then**, never that a code was shown: `proveSecondFactor` asks.
 - **A TOTP secret that decodes to zero bytes is NO key** (`X_MFA_SECRET_INVALID`), and the secret
   never reaches `cause:`/`fix:`. †
-- **`TotpReplayGuard` is one atomic `claim(subject, step, at)`**; a rejection is none. **`memoryTotpReplayGuard`'s
+- **`TotpReplayGuard` is one atomic `claim(subject, step, at)`** (`claimBoth`: two or neither, never two `claim`s with the
+  current phone's first); a rejection is none. **`memoryTotpReplayGuard`'s
   eviction ORDER is the guarantee.** Full rule: `docs/history/auth.md`.
 - **Passkeys are verified by hand** (`passkey-*.ts`, `cbor.ts`, `cose-key.ts`): UV required, exact
   origin, compare-and-set counter, single-use challenges. †
@@ -195,7 +199,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `policy-bridge.ts` | the one funnel: identity → `Actor`, all four `ActorKind`s |
 | `session.ts` | two expiries, rotation, revocation, the cookie |
 | `adapter.ts` | the seam; `builtin-adapter.ts` (Postgres, rows in `builtin-adapter-rows.ts`, keys in `api-key-postgres.ts`) + `memory-adapter.ts` |
-| `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: `MAX_USERS_BY_IDS`, no duplicates, first-appearance order; the member, else bounded `findUserById` |
+| `users-by-ids.ts` | `findUsersByIds(adapter, ids)`: bounded, no duplicates, first-appearance order |
 | `session-user.ts` | token → admitted session + its user: one join when the adapter has `getSessionWithUser`, else two reads |
 | `tables.ts` (`./schema`) | every auth table the boot applies — `AUTH_TABLES`, the limiter and TOTP DDL, and `authorization-server-schema.ts` re-exported. `x_auth_lockouts` renders through db's `tableDdl`. A LEAF: it imports nothing else but `@ultimat3/db` (`schema-subpath.test.ts`), so `FRAMEWORK_SCHEMA` keeps the barrel off `ROLE=migrate` (`MIGRATE_CEILING`). Also on `.` |
 | `adapter-subpath.ts` | `@ultimat3/auth/adapter`: the `authLimiter`/`totpReplay`/`authServerStore` port types, their installers and resets, and `installKdfGate` |
@@ -222,11 +226,11 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `directory.ts` | `describeUser` (allow-list projection), `listOrgUsers`, external-id lookup |
 | `privileges.ts` | `updatePrivileges` — the grant, the rotation, the sessions a changed password ends |
 | `oauth-cookie.ts` | the handshake's server-side codec: seal, open, secret, TTL |
-| `oauth-handshake-cookie.ts` | the handshake as a cookie — the sign-in routes' own name and seal, plus the one-release legacy read |
+| `oauth-handshake-cookie.ts` | the handshake as a cookie: the sign-in routes' own name and seal |
 | `sign-in-callback-path.ts` | the callback pattern: default or `callbackPath`, validated; mount, `redirect_uri`, provider segment |
 | `oauth-exchange.ts` | `oauthCredentials` + the one POST to the token endpoint |
 | `id-token.ts` | id token → claims this handshake may believe |
-| `*-fixture.ts` | test-only, off `index.ts`: `id-token-` (JWT builder), `auth-` (KDF params, password, catcher, `adapterWith`), `oauth-login-` (adapter, clock, profile), `live-database-` (a database, gates) |
+| `*-fixture.ts` | test-only, off `index.ts` |
 | `oauth-profile.ts` | claims or userinfo → one `OAuthProfile`; `userinfoBody`, the one userinfo reader |
 | `oauth-grant-context.ts` | `resolveGrants`' second argument: tokens, every id-token claim, a lazy subject-checked `userinfo()` |
 | `oauth-login.ts` / `oauth-link-rules.ts` | profile → account link → session (`completeOAuthLogin`); what an issuer with no `emailDomains` may link |
@@ -234,15 +238,15 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `errors.ts` | the codes this package owns and borrows, their titles, the one `registerErrorCodes()` call, `AuthError`, and every non-OAuth factory |
 | `oauth-errors.ts` | the OAuth refusals more than one OAuth module raises, and `restartAt`. A refusal with one thrower lives beside it |
 | `oauth-route.ts` | `oauthLogin(auth)`, the OAuth policy over the sign-in route core |
-| `oidc-discovery.ts` / `oidc-login.ts` / `oidc-dev-idp.ts` / `oidc-dev-store.ts` | one issuer discovered once on first use; `oidcLogin`, the wiring over `oauthLogin` (legs mountable before discovery; a pre-leg refusal is `oauthLoginRefusal`); the in-process dev/test issuer (ES256, PKCE-bound codes); its capped, expiring memory |
-| `oidc-dev-idp-caller.ts` | the dev issuer's authorize leg answers this machine alone: relay header, non-loopback `caller.ip` (`AuthRouteCaller`, passed by the mount), foreign `Host` → 403 `X_FORBIDDEN` |
+| `oidc-discovery.ts` / `oidc-login.ts` / `oidc-dev-idp.ts` / `oidc-dev-store.ts` | one issuer discovered once on first use; `oidcLogin`, the wiring over `oauthLogin`; the in-process dev/test issuer; its capped, expiring memory |
+| `oidc-dev-idp-caller.ts` | the dev issuer's authorize leg answers this machine alone, else 403 `X_FORBIDDEN` |
 | `sign-out.ts` | `signOutHeaders({ session? })` — the expired session cookie plus `Clear-Site-Data: "cache", "storage"` (`SIGN_OUT_CLEAR_SITE_DATA`), never `"cookies"`. Secure contexts only |
 | `subject-target.ts` | `authSubjectTarget({ executor, user })`: the identity tables as a `defineSubject({ targets })` entry, structural. Export = `AUTH_SUBJECT_COLUMNS` (never `password_hash`, `mfa_secret`, a recovery digest); erase = api keys, pending verifications, then the user (sessions, accounts cascade). |
 | `passkey-login.ts` / `passkey-step-up.ts` / `passkey-evidence.ts` | the factories; the offline re-check. `passkey-verify.ts`, `passkey-assertion.ts`: every check; `*-postgres`/`*-memory` the store; `soft-authenticator.ts` (`./soft-authenticator`) the WebCrypto one tests sign with |
 | `client-scope.ts` | `clientScopeOf(actor)`, the OPAQUE id for `<meta name="ultimate-scope">`: keyed SHA-256 (`SESSION_SECRET`, else a per-process key and one warning) over kind, id, impersonator; `''` anonymous |
 | `identity-provider*.ts` | SSO port, `signInWithIdentity`, OIDC adapter, route core, state cookie, status table |
 | `saml-*.ts` | SAML adapter: strict XML reader, exc-c14n, XML-DSig, response checks, metadata, AuthnRequest |
-| `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the in-process test IdP and signer, SHIPPED: every SAML test signs with it. Never on `.` |
+| `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the test IdP and signer, SHIPPED. Never on `.` |
 | `mfa-enrolment.ts` / `totp-enrolment.ts` | `requiredFor` and whom it holds back; one set, and removed |
 | `second-factor.ts` | a metered guess |
 

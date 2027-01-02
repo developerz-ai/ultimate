@@ -235,7 +235,8 @@ never skips a level.
 
 `NavList` and `BottomNav` mark the current link by ONE rule, `currentOf(items, href)`: the
 longest href that is the page or a whole-segment ancestor of it wins, so `/runs/7` marks `/runs`,
-never `/`. The safe area is `t.safe-area-inset(block-end | block-start | inline)` and
+never `/`. In an island a new `currentHref` moves the mark and opens the group that holds it; no link is
+drawn again, so the one just pressed keeps its focus. The safe area is `t.safe-area-inset(block-end | block-start | inline)` and
 `@include t.safe-area-padding($edge, $base)` from `@ultimat3/ui/tokens`; the page opts in with
 `viewport-fit=cover`.
 
@@ -274,7 +275,11 @@ table — and every series has a dash and a marker as well as a colour (`chart-1
 | `StatTile` / `Meter` / `Sparkline` | a KPI with its delta (`goodWhen` says which way is good), `trend`, `of`, `href`, `loading`; a bar against a max with a `target` tick; a signed mini line with `area`, where `null` is a gap | the KPI row |
 
 **Three facts, three marks.** A negative value hangs below a drawn zero line, `null` draws nothing
-and reads `ui.chart.none` in the table, and zero is a 2px stub. Never zero-fill a gap. A series
+and reads `ui.chart.none` in the table, and zero is a 2px stub. Never zero-fill a gap. A segment of a
+stacked bar is at least 2px too, taken from the tall ones: one failure on a thousand done is seen, and
+the stack still ends where its sum does. A stack too short to give each of its segments 2px is shared out
+equally among them, and is 2px tall itself at least, as one bar of its sum is: shorter, it would read as
+less than a zero. A series
 whose `values` length differs from `keys`, an `at` that is not strictly ascending and unsorted
 `thresholds` are `X_UI_INVALID_VALUE`. A series' `tone` replaces its slot colour; its dash and
 marker stay. `deltaOf(current, baseline, { absoluteBelow })` is a signed difference from zero or

@@ -1441,6 +1441,7 @@ a `null` also matches the NULL rows, which `col = null` never does).
 | ambient | a memory-store write inside `memoryTransactor().run` that names no `tx` joins it, as one inside `withTransaction` does |
 | nested | a nested commit hands its undos **and its effects** up: an `onCommit` effect runs once the root commits, and never after the root rolls back |
 | ended | a write after the root ended — a promise `work` forgot to await — is `X_DB_TRANSACTION_CLOSED`, as a statement on a finished Postgres transaction is |
+| rolled back | takes back what a nested `run` or a lock's callback still running inside it wrote, at once; from then on a write in the one that rolled back or in any inside it, and the end of one still running, are `X_DB_TRANSACTION_CLOSED`, and a key locked in it is anybody's. One still running when a scope around it committed belongs to the scope outside that one, and if it then fails, that scope may not commit on Postgres: see the table below |
 | locks | a row or key lock taken with no `tx` inside a memory transaction is a savepoint of it, held to the root's end |
 | observers | `entity.row` and the action's cache bust wait for the root commit, and see nothing of a rollback |
 
@@ -1452,6 +1453,7 @@ a `null` also matches the NULL rows, which `col = null` never does).
 | refuses a duplicate under a partial unique (`where:`, a unique invariant on a soft-deleting table) or a `lower(col)` key | both rows are stored | `X_DB_UNIQUE_VIOLATION`. The predicate is judged per row; NULL is not TRUE, so such a row is not in the index |
 | `onDelete: 'cascade'` / `'set null'` on a hard delete; no `onDelete` refuses it | the children stay as they were | the children go, or lose the key; `X_DB_FOREIGN_KEY_VIOLATION` from a key with no action, checked per level after that level's cascades. A child with two keys into one parent, one cascading, is never refused; Postgres decides it by the order the keys were created in |
 | refuses every statement after a failed one in a transaction, and its commit | the rest is kept | `X_DB_STATEMENT_FAILED` (`25P02`), then `X_DB_TRANSACTION_ABORTED`. A nested `run` or a lock's callback is a savepoint |
+| refuses the commit of a scope in which a nested one failed after the one around it had committed | the nested one's rows are undone alone | `X_DB_TRANSACTION_ABORTED` |
 
 `'warn'` writes one `log.record` line per constraint, `entity.memory.parity`, with the cause and the
 fix; a key further down a cascade that refuses the whole delete is the one named. The next major defaults to `'strict'`. Not judged in either: a unique on other SQL (said once per

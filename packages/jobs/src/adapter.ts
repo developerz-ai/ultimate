@@ -19,6 +19,7 @@ export type {
   QueueDemand,
   QueueStats,
   SettleBy,
+  StepAlong,
 } from './driver';
 export { installJobDriver, resetJobDriver } from './driver';
 export {
@@ -39,4 +40,4 @@ export { countedBatch, purgeBatching, purgeInBatches } from './purge-batches';
 export type { DefaultRetry } from './retry-default';
 export { installDefaultRetry, resetDefaultRetry } from './retry-default';
 export { fireThroughDriver } from './scheduler-state';
-export type { StepStore } from './steps-store';
+export type { StepFence, StepStore } from './steps-store';

@@ -18,7 +18,7 @@ export interface ListenProof {
   readonly channel: string;
   /** What the session on `channel` calls when a notification arrives. */
   heard(): void;
-  /** One question at a time: the caller asks again only once it has the answer. */
+  /** One question at a time: one asked before the last has its answer makes that one `unsent`. */
   ask(): Promise<ListenVerdict>;
 }
 
@@ -27,22 +27,23 @@ export function listenProof(
   schedule: Scheduler,
 ): ListenProof {
   const alive = `x_alive_${crypto.randomUUID().replaceAll('-', '')}`;
-  let heard = (): void => undefined;
+  const nobody = (): void => undefined;
+  let answer: (verdict: ListenVerdict) => void = nobody;
   return {
     channel: alive,
-    heard: () => heard(),
-    ask: () =>
-      new Promise((resolve) => {
+    // Whichever question it answers, one that was sent late among them: it came in now, on the
+    // session that is asked about.
+    heard: () => answer('heard'),
+    ask: () => {
+      answer('unsent');
+      return new Promise((resolve) => {
         let sent = false;
-        const answer = (verdict: ListenVerdict): void => {
-          heard = () => undefined;
+        const cancel = schedule(() => answer(sent ? 'silent' : 'unsent'), PROOF_MS);
+        answer = (verdict) => {
+          answer = nobody;
           cancel();
           resolve(verdict);
         };
-        const cancel = schedule(() => answer(sent ? 'silent' : 'unsent'), PROOF_MS);
-        // Whichever question it answers, one that was sent late among them: it came in now, on the
-        // session that is asked about.
-        heard = () => answer('heard');
         // The command, as `announceSchemaChange` sends it: `pg_notify` is a function, whose EXECUTE a
         // role may lack, and its refusal is no verdict, so a dead session stayed dead. Spliced
         // unquoted, for it binds nothing: the name is made above, of letters, digits and `_`.
@@ -54,6 +55,7 @@ export function listenProof(
             logger.debug('db.listen.proof_unsent', { error: renderThrowable(error) });
           },
         );
-      }),
+      });
+    },
   };
 }

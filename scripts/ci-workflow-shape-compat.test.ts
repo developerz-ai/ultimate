@@ -82,7 +82,8 @@ describe('unit · compat.yml · a red part reaches the filing job', () => {
     expect(upload?.if).toBe(NOT_CANCELLED);
     expect(text(upload?.with?.['name'])).toContain(expr('github.run_attempt'));
     expect(file.needs).toBe('cell');
-    expect(file.if).toBe(NOT_CANCELLED);
+    // From `main` alone: what a branch dispatch finds is no word on `main`'s issues.
+    expect(file.if).toBe(expr("!cancelled() && github.ref == 'refs/heads/main'"));
     expect(file.steps?.some((step) => step.run?.includes('scripts/compat.ts file'))).toBe(true);
   });
 });

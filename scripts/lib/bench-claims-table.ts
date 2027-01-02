@@ -37,15 +37,38 @@ export interface BenchClaim {
   readonly pattern: RegExp;
 }
 
-/** The first-hour figures, on the claims page and on `wiki/Compared.md` — one JSON, two pages. */
-const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
+/**
+ * The box a result was measured on, whole: a runner that grew to eight cores under the prose of a
+ * 4-core one is another box, whatever its processor. `before` is what the claims page says up to it.
+ * The name ends at the memory behind it, for it may hold a comma of its own: `(Haswell, no TSX)`.
+ */
+const boxClaims = (what: string, file: string, before: string): readonly BenchClaim[] => [
   {
-    label: 'the processor the first hour ran on',
-    file: RESULTS_FIRST_HOUR,
+    label: `the processor ${what} ran on`,
+    file,
     path: 'box.cpu',
     format: 'cpu',
-    pattern: /`ubuntu-latest` runner \(4-core ([^,]+), 16 GB/,
+    pattern: new RegExp(`${before}\\d+-core (.+?), \\d+ GB`),
   },
+  {
+    label: `the cores ${what} ran on`,
+    file,
+    path: 'box.cores',
+    format: 'plain',
+    pattern: new RegExp(`${before}(\\d+)-core .+?, \\d+ GB`),
+  },
+  {
+    label: `the memory ${what} ran in, in GB`,
+    file,
+    path: 'box.memoryGb',
+    format: 'plain',
+    pattern: new RegExp(`${before}\\d+-core .+?, (\\d+) GB`),
+  },
+];
+
+/** The first-hour figures, on the claims page and on `wiki/Compared.md` — one JSON, two pages. */
+const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
+  ...boxClaims('the first hour', RESULTS_FIRST_HOUR, '`ubuntu-latest` runner \\('),
   {
     label: 'the release measured',
     file: RESULTS_FIRST_HOUR,
@@ -139,13 +162,7 @@ const FIRST_HOUR_CLAIMS: readonly BenchClaim[] = [
 
 /** `http-hello` against the first-hour scaffold: `/` and one typed read, on both pages. */
 const HTTP_CLAIMS: readonly BenchClaim[] = [
-  {
-    label: 'the processor the requests ran on',
-    file: RESULTS_HTTP_HOME,
-    path: 'box.cpu',
-    format: 'cpu',
-    pattern: /\/http-hello\.ts\), on a 4-core ([^,]+), 16 GB/,
-  },
+  ...boxClaims('the requests', RESULTS_HTTP_HOME, '/http-hello\\.ts\\), on a '),
   {
     label: "/'s median requests per second",
     file: RESULTS_HTTP_HOME,

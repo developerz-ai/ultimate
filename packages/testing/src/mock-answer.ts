@@ -9,12 +9,15 @@ import { warnTest } from './test-warning';
 /** What `fetch` follows by itself; a 300 or a 304 is an answer. */
 const FOLLOWED: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-/** The caller's own signal: `init`'s wins over a `Request`'s, and `init`'s `null` means none. */
+/**
+ * The caller's own signal: `init`'s wins over a `Request`'s, and `init`'s `null` means none. One that is
+ * `undefined` is not given, as in `fetch(request, { signal: options.signal })`: the `Request`'s stands.
+ */
 export const signalOf = (
   input: RequestInfo | URL,
   init: RequestInit | undefined,
 ): AbortSignal | undefined => {
-  if (init !== undefined && 'signal' in init) return init.signal ?? undefined;
+  if (init?.signal !== undefined) return init.signal ?? undefined;
   return input instanceof Request ? input.signal : undefined;
 };
 

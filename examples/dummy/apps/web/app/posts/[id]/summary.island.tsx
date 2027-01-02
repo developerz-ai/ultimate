@@ -40,7 +40,7 @@ export function mount(el: HTMLElement, props: SummaryProps): () => void {
       usable(false);
       output.textContent = '';
       status.textContent = props.writingLabel;
-      void read({ postId: props.postId, orgId: props.orgId }, output).then(
+      void read({ postId: props.postId, orgId: props.orgId }, output, listening.signal).then(
         (summary) => {
           // The answer that satisfied `output` replaces the raw tokens: they were the model's text,
           // this is the value the schema accepted.
@@ -59,9 +59,13 @@ export function mount(el: HTMLElement, props: SummaryProps): () => void {
   return dispose;
 }
 
-/** Appends each token as it lands; resolves the validated summary. */
-async function read(input: SummarizeInput, output: HTMLElement): Promise<string> {
-  const stream = browserClient.summarize.stream(input);
+/** Appends each token as it lands; resolves the validated summary. Ends with the island: nobody reads on. */
+async function read(
+  input: SummarizeInput,
+  output: HTMLElement,
+  signal: AbortSignal,
+): Promise<string> {
+  const stream = browserClient.summarize.stream(input, { signal });
   for (;;) {
     const step = await stream.next();
     if (step.done === true) return step.value.summary;

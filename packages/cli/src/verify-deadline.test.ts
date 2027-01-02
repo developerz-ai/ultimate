@@ -30,6 +30,17 @@ const goneSoon = async (pids: readonly number[]): Promise<boolean> => {
   return false;
 };
 
+/** What each process runs at this moment, '' for one that ended. */
+const argvOf = (pids: readonly number[]): Promise<readonly string[]> =>
+  Promise.all(
+    pids.map(async (pid) => {
+      const raw = await Bun.file(`/proc/${String(pid)}/cmdline`)
+        .text()
+        .catch(() => '');
+      return raw.split('\0').join(' ').trim();
+    }),
+  );
+
 /** A spawned child shows its parent's environment until it execs, so the tag appears shortly after. */
 const taggedSoon = async (read: () => Promise<readonly number[]>): Promise<readonly number[]> => {
   let pids = await read();
@@ -164,11 +175,15 @@ describe('guardStep', () => {
       cwd: process.cwd(),
     });
     let listed: readonly number[] = [];
-    for (let i = 0; i < 100 && listed.length < 3; i += 1) {
+    let sleepers = 0;
+    for (let i = 0; i < 200 && sleepers < 2; i += 1) {
       // real-clock: the shell forks its two sleepers on its own time, after its own spawn returned
       await Bun.sleep(20);
       listed = await tagged(tag);
+      // A forked sleeper carries the shell's tag AND its argv until it execs, so a count is too early.
+      sleepers = (await argvOf(listed)).filter((command) => command === 'sleep 20').length;
     }
+    expect(sleepers).toBe(2);
     expect(listed.length).toBeGreaterThanOrEqual(3);
     const expiry = await guard.expire();
     expect(expiry.killed.length).toBeGreaterThanOrEqual(3);
