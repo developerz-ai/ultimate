@@ -142,8 +142,11 @@ describe('unit · newestSourceMtime', () => {
     const spy = spyOn(files, 'readdir');
     try {
       expect(await newestSourceMtime(asked)).toBeDefined();
-      const listed = spy.mock.calls.map(([dir]) => String(dir)).filter((dir) => dir.includes('ui'));
       const real = realpathSync(root);
+      // From the root on: what the system names a temporary folder may hold `ui` itself.
+      const listed = spy.mock.calls
+        .map(([dir]) => String(dir))
+        .filter((dir) => dir.replace(real, '').includes('ui'));
       expect(listed.filter((dir) => !dir.includes('node_modules')).sort()).toEqual([
         join(real, 'packages/ui'),
         join(real, 'packages/ui/src'),

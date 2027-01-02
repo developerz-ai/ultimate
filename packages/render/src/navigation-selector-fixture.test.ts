@@ -17,7 +17,33 @@ test('a tag, an attribute, a list of both and `*` are read', () => {
   expect(doc.querySelector('dialog')?.querySelectorAll('*')).toHaveLength(2);
 });
 
-test('a descendant, a child, a class, an id or a pseudo-class is refused, never read as its first part', () => {
-  for (const selector of ['dialog h1', 'dialog > h1', 'h1.a', '#title', 'h1:first-child'])
+test('a quoted value may hold any sign of a selector', () => {
+  const value = 'a,b ~= :not([src])]';
+  const doc = new FakeDocument([], [h('p', { title: value }, 'Said')]);
+  expect(doc.querySelector(`[title="${value}"]`)?.textContent).toBe('Said');
+  expect(doc.querySelector('[title=":not([src])"]')).toBeNull();
+});
+
+test('`:not([src])` is every element without one', () => {
+  const doc = new FakeDocument([], [h('script', { src: '/a.js' }), h('script', { id: 'inline' })]);
+  const inline = doc.querySelectorAll('script:not([src])').map((el) => el.getAttribute('id'));
+  expect(inline).toEqual(['inline']);
+});
+
+test('any other is refused, never read as its first part, on an element with nothing in it too', () => {
+  for (const selector of [
+    'dialog h1',
+    'dialog > h1',
+    'h1.a',
+    '#title',
+    'h1:first-child',
+    'h1,',
+    ',h1',
+    '',
+    '[id="x]',
+    '[id=x"]',
+  ]) {
     expect(() => page().querySelector(selector)).toThrow('the fake DOM cannot read');
+    expect(() => h('div', {}).querySelectorAll(selector)).toThrow('the fake DOM cannot read');
+  }
 });
