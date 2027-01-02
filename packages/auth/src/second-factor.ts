@@ -114,6 +114,9 @@ export async function proveSecondFactor(
 export const sameFactor = (one: string | null, other: string | null): boolean =>
   one === null || other === null ? one === other : timingSafeEqual(one, other);
 
+/** Whether two reads of an account found the same one, in everything an app's rule may look at. */
+export const sameAccount = (one: AuthUser, other: AuthUser): boolean => Bun.deepEquals(one, other);
+
 /** Whether the account has an authenticator, said to the type as well. */
 export const hasAuthenticator = (
   user: AuthUser,

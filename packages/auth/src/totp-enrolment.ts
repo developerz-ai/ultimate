@@ -7,7 +7,7 @@ import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthSession, AuthUser, SessionSwap } from './adapter';
 import { insistedOn, noteOpened, standsAfter, tellOf, watched } from './after-commit';
 import type { Auth, LoginResult } from './auth';
-import { type AuthError, sessionUnknown } from './errors';
+import { AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
 import { actorOf, owesFactor } from './mfa-enrolment';
 import { sealedTotpSecret } from './mfa-secret';
@@ -18,6 +18,7 @@ import {
   presentedAs,
   proveSecondFactor,
   recoveryHashOf,
+  sameAccount,
   sameFactor,
 } from './second-factor';
 import {
@@ -168,14 +169,18 @@ interface FactorChange {
   readonly session: AuthSession;
   readonly next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>;
   readonly spends: string | undefined;
-  /** The app's rule asks for an authenticator, and after this there is none. */
+  /** The app's rule about `user` once this is written: it asks for an authenticator, and then there is none. */
   readonly owes?: boolean;
 }
+
+/** How often the rule is asked again about an account that changed meanwhile, before it is written as it stands. */
+const JUDGED_AGAIN = 3;
 
 /** The write, and what `login()` answers for the session that goes on over it. `null` as `notStored` has it. */
 async function carriedOn(
   auth: Auth,
   { user, session, next, spends, owes = false }: FactorChange,
+  again = JUDGED_AGAIN,
 ): Promise<LoginResult | null> {
   const { adapter } = auth;
   assertOneStep(adapter);
@@ -183,21 +188,26 @@ async function carriedOn(
   if (!isLive(auth, session)) throw sessionUnknown();
   // Stored by the write below and by nothing else. Satisfied as a sign-in says it: nothing is owed.
   const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: !owes }));
+  // The rule was asked before the write, which a failure of it leaves undone. So the write is held to the very
+  // account it was asked about: a role may have come meanwhile. With a secret nothing is asked.
+  const ruled = next.mfaSecret === null && auth.mfa.requiredFor !== undefined;
+  const judged = ruled && again > 0 ? user : undefined;
   // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
   // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
-  const goesOn: SessionSwap = { from: session.id, to: issued.session, spends };
+  const goesOn: SessionSwap = { from: session.id, to: issued.session, spends, judged };
   const { answer: stored, held } = await watched(() =>
     unlessBrokenOff(() => adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn)),
   );
   if (stored === null) {
-    const refusal = await notStored(
+    const why = await notStored(auth, { user, next, spends, judged });
+    if (why === null) return null;
+    if (why instanceof AuthError) throw why;
+    const now = { user: why, session, next, spends };
+    return await carriedOn(
       auth,
-      user,
-      spends,
-      next.mfaSecret === null ? 'remove' : 'replace',
+      { ...now, owes: await owesFactor(auth.mfa, { ...why, ...next }) },
+      again - 1,
     );
-    if (refusal === null) return null;
-    throw refusal;
   }
   // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
   standsAfter(user.id, null);
@@ -208,10 +218,11 @@ async function carriedOn(
   const [userId, from] = [user.id, session.id];
   await insistedOn({ kind: 'ended-for-user', userId, keepSessionId: from }, held);
   await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
+  // The same decision for the actor. An adapter that does not know `judged` writes over an account that changed:
+  // then the rule is asked about what was written, as it is on the next request.
+  const asJudged = !ruled || sameAccount(stored, { ...user, ...next });
   return {
-    // Asked of the row as it was written: a role may have come while the write waited for its turn. A rule
-    // that fails here fails on every request of theirs, and the caller's transaction takes the write back.
-    actor: actorOf(stored, issued.session, await owesFactor(auth.mfa, stored)),
+    actor: actorOf(stored, issued.session, asJudged ? owes : await owesFactor(auth.mfa, stored)),
     session: issued.session,
     token: issued.token,
     // By the clock now: a listener may have taken its time.
@@ -245,14 +256,14 @@ async function unlessBrokenOff<T>(write: () => Promise<T>): Promise<T> {
 /**
  * Why the write found nothing to write over: another authenticator, a code used since, a session ended since.
  * `null` where the one it was to replace was taken off: there is no current code to ask for any more, and the
- * next code of the new phone is judged as a first authenticator's is.
+ * next code of the new phone is judged as a first authenticator's is. The account as it is now, where it is no
+ * longer the one that was `judged`, and nothing else stands in the way.
  */
 async function notStored(
   { adapter }: Auth,
-  read: AuthUser,
-  spends: string | undefined,
-  change: FactorChangeKind,
-): Promise<AuthError | null> {
+  { user: read, next, spends, judged }: Omit<FactorChange, 'session'> & Pick<SessionSwap, 'judged'>,
+): Promise<AuthError | AuthUser | null> {
+  const change: FactorChangeKind = next.mfaSecret === null ? 'remove' : 'replace';
   const now = await adapter.findUserById(read.id);
   if (now === null) return sessionUnknown();
   if (now.mfaSecret === null && read.mfaSecret !== null) {
@@ -260,9 +271,8 @@ async function notStored(
     return change === 'remove' ? sessionUnknown() : null;
   }
   if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken', change);
-  return spends !== undefined && !holdsCode(now, spends)
-    ? currentCodeOwed('rejected', change)
-    : sessionUnknown();
+  if (spends !== undefined && !holdsCode(now, spends)) return currentCodeOwed('rejected', change);
+  return judged === undefined || sameAccount(now, judged) ? sessionUnknown() : now;
 }
 
 /** Neither clock has run out: a request in flight may carry a session that ended since it was let in. */

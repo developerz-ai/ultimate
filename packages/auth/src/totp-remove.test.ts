@@ -2,8 +2,10 @@
 // in use, and the session that showed it goes on: clearing the secret by hand ends that one with the others.
 
 import { describe, expect, test } from 'bun:test';
+import type { AuthAdapter } from './adapter';
 import { authenticate } from './auth';
 import { adapterWith, caught } from './auth-fixture';
+import { AuthError } from './errors';
 import { totpStep } from './mfa';
 import { owesMfaEnrolment } from './mfa-enrolment';
 import { AWAY, beforeFactorWrite, factorWorld, HOME } from './second-factor-fixture';
@@ -168,5 +170,52 @@ describe('removeTotpEnrolment', () => {
       expect(owesMfaEnrolment(actor)).toBe(true);
       expect(actor.roles).toEqual([]);
     }
+    // One decision for both: the session says that something is owed, as it is stored and as it is answered.
+    expect(done.session.mfaSatisfied).toBe(false);
+    expect((await adapter.getSession(done.session.id))?.mfaSatisfied).toBe(false);
+  });
+
+  test('an adapter that writes either way answers an actor that is held back all the same', async () => {
+    const { auth, adapter, id, mine, here } = await enrolledWorld((user) =>
+      user.roles.includes('admin'),
+    );
+    const older: AuthAdapter = adapterWith(adapter, {
+      replaceSecondFactor: async (
+        ...[userId, expected, next, goesOn]: Parameters<
+          Required<AuthAdapter>['replaceSecondFactor']
+        >
+      ) => {
+        await adapter.updateUser(id, { roles: ['admin'] });
+        const { judged: _unknown, ...swap } = unwrap(goesOn ?? null);
+        return unwrap(adapter.replaceSecondFactor ?? null).call(
+          adapter,
+          userId,
+          expected,
+          next,
+          swap,
+        );
+      },
+    });
+    const removing = { actor: here.actor, currentCode: mine.code(), ip: HOME };
+    const done = unwrap(await removeTotpEnrolment({ ...auth, adapter: older }, removing));
+    expect(owesMfaEnrolment(done.actor)).toBe(true);
+    expect(done.actor.roles).toEqual([]);
+  });
+
+  test('a rule that fails on the account as it is written leaves everything as it was', async () => {
+    const away = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const { auth, adapter, id, mine, here, stored, remove } = await enrolledWorld((user) => {
+      if (user.roles.includes('admin')) throw away;
+      return false;
+    });
+    const before = await stored();
+    beforeFactorWrite(adapter, () => adapter.updateUser(id, { roles: ['admin'] }));
+    expect(await caught(() => remove(mine.code()))).toBe(away);
+    expect(await stored()).toEqual({ ...before, roles: ['admin'] });
+    expect((await adapter.listSessions(id)).map((session) => session.id)).toEqual([
+      here.session.id,
+    ]);
+    await adapter.updateUser(id, { roles: ['owner'] });
+    expect((await authenticate(auth, here.token)).id).toBe(id);
   });
 });

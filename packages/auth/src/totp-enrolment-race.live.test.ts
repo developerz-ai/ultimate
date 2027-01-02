@@ -6,7 +6,7 @@
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type DbTx, type PostgresClient, withTransaction } from '@ultimat3/db';
+import { type DbTx, type PostgresClient, sql, withTransaction } from '@ultimat3/db';
 import type { AuthAdapter } from './adapter';
 import { type Auth, authenticate, defineAuth, type LoginResult, login } from './auth';
 import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
@@ -25,6 +25,7 @@ import {
   untilBlocked,
 } from './live-database-fixture';
 import { enrolTotp, totpCode, totpStep } from './mfa';
+import { owesMfaEnrolment } from './mfa-enrolment';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
@@ -144,6 +145,42 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     expect((await authenticate(free, kept)).roles).toEqual(['owner']);
     expect(await refusal(authenticate(free, token))).toBe('X_UNAUTHENTICATED');
     expect((await signIn(free)).actor.id).toBe(id);
+  });
+
+  // The rule is asked before the write, which is held to the row it was asked about, to the millisecond a row is read at.
+  test('taken off while a role comes, the rule is asked about the row that is written', async () => {
+    const code = totpCode(SECRET, totpStep(auth.clock.now()));
+    const { actor: signedIn } = await signIn();
+    const first = await confirmTotpEnrolment(auth, { actor: signedIn, secret: SECRET, code });
+    const { actor, recoveryCodes } = first ?? expect.unreachable('the code was right');
+    await signing.execute(
+      sql`update x_users set email_verified_at = '2026-01-02T03:04:05.678999Z' where id = ${id}`,
+    );
+    const asked: string[] = [];
+    const ruled = (during: () => Promise<unknown>): Auth => {
+      const own = postgresAuthAdapter(signing);
+      beforeFactorWrite(own, during);
+      return defineAuth({
+        adapter: own,
+        password: { params: FAST_PARAMS },
+        mfa: {
+          requiredFor: ({ roles }) => {
+            asked.push(roles.join());
+            return roles.includes('admin');
+          },
+        },
+      });
+    };
+    const promoted = ruled(() => adapter.updateUser(id, { roles: ['admin'] }));
+    const done = await removeTotpEnrolment(promoted, {
+      actor,
+      currentCode: recoveryCodes[0] ?? '',
+    });
+    const { session, actor: held } = done ?? expect.unreachable('there was one to take off');
+    expect(asked).toEqual(['owner', 'admin']);
+    expect(owesMfaEnrolment(held)).toBe(true);
+    expect((await adapter.getSession(session.id))?.mfaSatisfied).toBe(false);
+    expect(await adapter.findUserById(id)).toMatchObject({ mfaSecret: null, roles: ['admin'] });
   });
 
   test('one whose session is written after the enrolment is asked for the code', async () => {
