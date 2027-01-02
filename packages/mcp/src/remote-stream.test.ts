@@ -158,4 +158,13 @@ describe('an event stream left open after the answer', () => {
     // A deadline is refused with the same code and the same `failure`.
     expect(String(over)).toContain('X_OUTBOUND_TOO_LARGE');
   });
+
+  test('the cap counts what the server sent: a line that ends in CR LF has both', async () => {
+    // 1,800 characters with one end each, 2,700 as they are sent.
+    pieces = ({ id }) => [':\r\n'.repeat(900), frame(answerTo(id)).replaceAll('\n', '\r\n')];
+    const over = await client({ maxBytes: 2_500 })
+      .callTool('write', {})
+      .catch((error: unknown) => error);
+    expect(String(over)).toContain('X_OUTBOUND_TOO_LARGE');
+  });
 });

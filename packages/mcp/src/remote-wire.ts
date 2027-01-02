@@ -9,7 +9,7 @@ import { defaultServerInfo, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION } fr
 
 /** Each frame's data of a whole SSE body, parsed: core's frame reader, the last frame unterminated. */
 const sseData = (text: string): readonly unknown[] =>
-  takeFrames(`${text}\n\n`).frames.map((frame) => parseJson(frame.data));
+  takeFrames(`${text.replaceAll(/\r\n?/g, '\n')}\n\n`).frames.map((frame) => parseJson(frame.data));
 
 export const isEventStream = (contentType: string | null): boolean =>
   contentType?.toLowerCase().startsWith('text/event-stream') === true;
@@ -162,29 +162,16 @@ function blockText(block: Record<string, unknown>): string {
   return text === undefined ? head : `${head}\n${text}`;
 }
 
+/** In UTF-8 no part of a letter, and JSON writes both escaped: each ends a line of an event stream. */
 const LINE_FEED = 0x0a;
 const RETURN = 0x0d;
 
-/**
- * Each piece with every line ended by one LF, which is what the frame reader knows. An event stream may end
- * them in CR, or in both, and a piece may end between the two. Nothing else is touched: in UTF-8 these bytes
- * are no part of a letter, and JSON writes them escaped.
- */
-function lineFeeds(): (piece: Uint8Array) => Uint8Array {
-  let returned = false;
-  return (piece) => {
-    if (!returned && !piece.includes(RETURN)) return piece;
-    const out = new Uint8Array(piece.length);
-    let length = 0;
-    for (const byte of piece) {
-      const second = returned && byte === LINE_FEED;
-      returned = byte === RETURN;
-      if (second) continue;
-      out[length] = returned ? LINE_FEED : byte;
-      length += 1;
-    }
-    return out.subarray(0, length);
-  };
+/** Behind the line that starts at `from`, or the end of `piece` where it goes on in the next one. */
+function lineEnd(piece: Uint8Array, from: number): number {
+  for (let at = from; at < piece.length; at += 1) {
+    if (piece[at] === LINE_FEED || piece[at] === RETURN) return at + 1;
+  }
+  return piece.length;
 }
 
 /** The platform's own, looked up at the call: a sealed test network replaces it. */
@@ -193,22 +180,27 @@ const platformFetch: OutboundFetch = (url, init) =>
 
 /**
  * `body` up to the line that completes the answer to `id`; the rest is cancelled at the server. Not up to the
- * piece: what stands in one with the answer would count towards `maxBytes`, by how the wire cut it.
+ * piece: what stands in one with the answer would count towards `maxBytes`, by how the wire cut it. What goes on
+ * is as it was sent, since that is what `maxBytes` counts; only the frame reader is handed each line's end as LF.
  */
 function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   // No cap of its own: whoever reads what comes out of here holds all of it to `maxBytes`.
   const reader = sseFrameReader(Number.MAX_SAFE_INTEGER);
-  const ended = lineFeeds();
+  let returned = false;
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
-      transform(written, controller) {
-        const piece = ended(written);
+      transform(piece, controller) {
         for (let end = 0; end < piece.length; ) {
           const from = end;
-          end = piece.indexOf(LINE_FEED, from) + 1 || piece.length;
+          end = lineEnd(piece, from);
+          // The LF of a CR LF, in one piece with it or not: the line ended at the CR.
+          const second = returned && piece[from] === LINE_FEED;
+          returned = piece[end - 1] === RETURN;
+          if (second) continue;
           const line = decoder.decode(piece.subarray(from, end), { stream: true });
-          if (!reader.push(line).some(({ data }) => isAnswerTo(parseJson(data), id))) continue;
+          const frames = reader.push(line.replace('\r', '\n'));
+          if (!frames.some(({ data }) => isAnswerTo(parseJson(data), id))) continue;
           controller.enqueue(piece.subarray(0, end));
           controller.terminate();
           return;
