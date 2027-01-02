@@ -20,6 +20,7 @@ import {
   McpRemoteAuthRequiredError,
   McpRemoteListTooLargeError,
   McpRemoteRefusedError,
+  unansweredReason,
 } from './remote-errors';
 import { paramHeaderValues } from './remote-headers';
 import type { ListBudget, RemoteToolList } from './remote-list';
@@ -27,6 +28,7 @@ import { listRemoteTools } from './remote-list';
 import type { Listener } from './remote-listen';
 import { openListener } from './remote-listen';
 import {
+  fetchUntilAnswered,
   modernRequest,
   parseJson,
   readNotifications,
@@ -130,7 +132,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
           maxBytes: cap,
           ...(signal === undefined ? {} : { signal }),
         },
-        options.fetch === undefined ? {} : { fetch: options.fetch },
+        { fetch: fetchUntilAnswered(options.fetch, body['id']) },
       );
     } catch (error) {
       if (!isUltimateError(error)) throw error;
@@ -151,11 +153,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
           });
         }
       }
-      const reason =
-        error.code === 'X_OUTBOUND_TOO_LARGE'
-          ? `answered past the client's byte cap (${error.code})`
-          : `was not reachable (${error.code})`;
-      throw refused(reason, 'transport', undefined, error);
+      throw refused(unansweredReason(error.code), 'transport', undefined, error);
     }
     // A token is wanted, or the one sent is no longer good: never an era to fall back from.
     if (answer.status === 401) {

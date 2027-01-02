@@ -18,6 +18,16 @@ import { HEADER_MISMATCH } from './wire';
  */
 export type McpRemoteFailure = 'transport' | 'status' | 'rpc' | 'malformed';
 
+/** Why no answer could be read, by the code `outbound()` gave up with. */
+export function unansweredReason(code: string): string {
+  if (code === 'X_OUTBOUND_TOO_LARGE') return `answered past the client's byte cap (${code})`;
+  // Sent, as far as anybody here knows: "not reachable" told an agent that a write had not happened.
+  if (code === 'X_OUTBOUND_TIMEOUT' || code === 'X_TIMEOUT') {
+    return `gave no answer in time (${code}), so what it was asked for may have run`;
+  }
+  return `was not reachable (${code})`;
+}
+
 export class McpRemoteRefusedError extends UltimateError {
   constructor(input: {
     readonly server: string;

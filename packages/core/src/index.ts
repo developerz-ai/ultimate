@@ -238,6 +238,7 @@ export type {
   PwaVapidConfig,
 } from './config-pwa';
 export { isSameOriginPath, PWA_PUSH_FIX, pushWired } from './config-pwa';
+export { upgradeSectionFor } from './config-removed';
 export type {
   SeoConfig,
   SeoConfigInput,

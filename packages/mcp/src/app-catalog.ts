@@ -134,10 +134,15 @@ export const SET_WEIGHT = 12;
  */
 export const KEPT_SETS_MAX_ENTRIES = 40_000;
 
+/** A group with each of its fields there, so that a new one cannot be left out below. */
+type WholeGroup = {
+  readonly [K in keyof Required<McpResourceGroup>]: McpResourceGroup[K];
+};
+
 /** What a catalog answered, copied: its tools, and its groups in their order. */
 interface Answered {
   readonly tools: readonly McpRuntimeTool[];
-  readonly groups: readonly (readonly [name: string, group: Required<McpResourceGroup>])[];
+  readonly groups: readonly (readonly [name: string, group: WholeGroup])[];
 }
 
 interface KeptSet extends Answered {
@@ -207,12 +212,10 @@ function within(max: number, sets: readonly KeptSet[]): readonly KeptSet[] {
 
 /** How each field of a group is compared. One entry a field, so a new one cannot be left out. */
 const SAME_FIELD: {
-  readonly [K in keyof Required<McpResourceGroup>]: (
-    a: Required<McpResourceGroup>,
-    b: McpResourceGroup,
-  ) => boolean;
+  readonly [K in keyof WholeGroup]: (a: WholeGroup, b: McpResourceGroup) => boolean;
 } = {
   description: (a, b) => a.description === b.description,
+  note: (a, b) => a.note === b.note,
   tools: (a, b) => Array.isArray(b.tools) && sameItems(a.tools, b.tools),
 };
 const SAME_FIELDS = Object.values(SAME_FIELD);
@@ -246,13 +249,14 @@ function copyOf(answer: McpRuntimeCatalog): Answered | undefined {
   if (!isRecord(answer) || !Array.isArray(answer.tools)) return undefined;
   const groups = groupsOf(answer.groups);
   if (groups === undefined) return undefined;
-  const copied: [string, Required<McpResourceGroup>][] = [];
+  const copied: [string, WholeGroup][] = [];
   for (const [name, group] of groups) {
     if (!isRecord(group) || typeof group.description !== 'string') return undefined;
     if (!Array.isArray(group.tools) || group.tools.some((tool) => typeof tool !== 'string')) {
       return undefined;
     }
-    copied.push([name, { description: group.description, tools: [...group.tools] }]);
+    const { description, note, tools } = group;
+    copied.push([name, { description, note, tools: [...tools] }]);
   }
   return { tools: [...answer.tools], groups: copied };
 }

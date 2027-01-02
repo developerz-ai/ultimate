@@ -1,0 +1,3 @@
+### Fixed
+
+- `@ultimat3/core`: the `fix:` of `X_CONFIG_INVALID` for a deleted `app.config.ts` key now ends with `. Upgrading <removedIn>: <URL>` naming that major's section of the wiki's Upgrading page (`REMOVED_CONFIG_KEYS`, `packages/core/src/config-removed.ts`), so an agent holding an old snippet opens the right walkthrough instead of searching for it; the delete-the-line and replacement text, the cause and the meta are unchanged, and a test refuses a `removedIn` whose section the page does not carry (issue #2301).

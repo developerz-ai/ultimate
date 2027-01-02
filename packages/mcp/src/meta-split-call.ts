@@ -25,7 +25,8 @@ import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
 import { previewResult } from './result-json';
-import { admitted } from './tool-thrown';
+import { isUnread } from './runtime-schema';
+import { admitted, lateFault } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { resultResponse } from './wire';
 
@@ -49,7 +50,7 @@ export interface SplitRequest {
  * `tenantStep` strips `tenant.arg` before any door reads the call, so the value it resolved is said
  * again under it. Every refusal here that spells a call takes its arguments through this.
  */
-const withTenant = (
+export const withTenant = (
   args: ToolArgs,
   arg: string | undefined,
   tenant: string | undefined,
@@ -80,6 +81,8 @@ export async function splitCall(
   // `assertEffects` refused an undeclared write at boot, so `effectOf` answers for a served tool.
   const effect = effectOf(tool) ?? 'delete';
   const useTool = toolForEffect(effect);
+  const hooked = meta.split?.stricter !== undefined;
+  const misdirected = name === DELETE_RESOURCE ? effect === 'read' && !hooked : useTool !== name;
   const wrongTool = (use: string, demanded = false): JsonRpcResponse =>
     // Visibility already passed, and the effect is what `list_resources` shows this caller: the
     // refusal names nothing the catalog did not.
@@ -93,11 +96,14 @@ export async function splitCall(
         useTool: use,
         demanded,
         fields: withTenant(fieldsOf(meta.split, use, args), host.tools.tenantArg, caller.tenant),
-        leaves: use === DELETE_RESOURCE ? [] : flagsIn(params, tool),
+        leaves: use === DELETE_RESOURCE || isUnread(tool.inputSchema) ? [] : flagsIn(params, tool),
       }),
       caller,
     );
-  const hooked = meta.split?.stricter !== undefined;
+  // Before its schema is asked for: the call is not for this tool, whatever that one takes.
+  if (misdirected) return wrongTool(useTool);
+  const late = await lateFault(tool, caller);
+  if (late !== undefined) return host.refuse(id, action, late.thrown, caller);
   /** The call as both hooks are asked about it. */
   const asking = (valid: ToolArgs): McpSplitCall => ({
     caller,
@@ -117,7 +123,6 @@ export async function splitCall(
     }
   };
   if (name !== DELETE_RESOURCE) {
-    if (useTool !== name) return wrongTool(useTool);
     const resolved = resolveAddressed(host, tool, params, caller);
     if (!hooked || resolved.kind !== 'ok') return host.dispatch(id, action, resolved, caller);
     // The hook is asked only about a call that would otherwise run: in scope, valid, admitted.
@@ -131,7 +136,6 @@ export async function splitCall(
   }
   // The stricter door: a delete's own, a write's whenever it is sent here, and a read's only when
   // the app demands it for this call — a read nobody gated has one door, `read_resource`.
-  if (effect === 'read' && !hooked) return wrongTool(useTool);
   const lifted = liftToolArgs(args, params, tool);
   const resolved = resolveAddressed(host, tool, lifted.params, caller);
   if (resolved.kind !== 'ok') return host.dispatch(id, action, resolved, caller);
