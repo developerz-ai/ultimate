@@ -4,9 +4,10 @@
 
 import type { Role } from '@ultimat3/core';
 import { ROLES, resolveEnvironment } from '@ultimat3/core';
-import { POOL_PROFILES, POOLER_ENV, postgresClient, sql } from '@ultimat3/db';
+import { POOL_PROFILES, POOLER_ENV, sql } from '@ultimat3/db';
 import { loadAppConfig } from './app-config-load';
 import { loadAppRuntime } from './app-runtime';
+import { doctorClient } from './doctor-client';
 import type { ProcessesFact, RoleProcesses } from './doctor-processes';
 import { findingFrom } from './output';
 import { rowSecurityDeclared } from './row-security-boot';
@@ -98,21 +99,15 @@ export async function processesFact(sources: ProcessesSources): Promise<Processe
   };
 }
 
-/** `max_connections` over one connection (the pool fills to max on first use); none on any failure. */
+/** `max_connections`; none on any failure. */
 export async function maxConnectionsOf(
   url: string | undefined,
   env: Env,
 ): Promise<number | undefined> {
   if (url === undefined || url.trim() === '') return undefined;
-  let client: ReturnType<typeof postgresClient> | undefined;
+  let client: ReturnType<typeof doctorClient> | undefined;
   try {
-    client = postgresClient({
-      url,
-      role: 'web',
-      env,
-      applicationName: 'x-doctor',
-      profile: { max: 1 },
-    });
+    client = doctorClient(url, env, 'web');
     const rows = await client.query<{ readonly setting: string }>(
       sql`select setting from pg_settings where name = 'max_connections'`,
     );
