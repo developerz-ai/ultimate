@@ -63,9 +63,9 @@ Server-side only, like both other drivers: nothing an island imports reaches it.
 
 Every call on a disk `defineStorage` resolves is a `storage.<verb>` event on `@ultimat3/core`'s instrumentation bus (`put`, `get`, `stat`, `copy`, `delete`, `list`; `{ disk, key, bytes?, durationMs, error? }`), and each change its `multipart` capability makes to an upload session is `storage.multipart` with `op` `create` · `part` · `complete` · `abort` (signing a part URL and listing parts are not events) inside a `storage.<verb>` client span. `disk()` hands out that instrumented view, so it is not `===` the driver you declared — compare `.name`. A driver you hold directly reports nothing. A method patched in a test — assigned on the disk, or `spyOn(driver, 'put')` on the driver you declared — runs on the next call and is still reported. `spyOn(disk, …)` does nothing: Bun's `spyOn` never writes through a Proxy (as of bun 1.4.4), so spy on the driver.
 
-`region` is what requests are signed for; unset, that is `auto`. An endpoint that expects another
-region refuses the first write, list or delete with `X_CONFIG_INVALID`, and the fix names the
-`S3_REGION` to set.
+`region` is what requests are signed for. R2 uses `auto` when no region is configured. A gateway
+that expects another region refuses the first write, list or delete with `X_CONFIG_INVALID`, and
+the fix names the `S3_REGION` to set.
 
 `copy(from, to)` is on the contract so a promotion is not a download-and-reupload:
 `promoteAttachment` used to `get()` the whole object into the app and `put()` it back, a gigabyte
@@ -85,7 +85,9 @@ literals: a key in `app.config.ts` is a key in git. Missing ones throw `X_ENV_MI
 Endpoint, region and session token resolve ONCE for both transports, as Bun reads them: the
 option, then `S3_ENDPOINT`/`AWS_ENDPOINT`, `S3_REGION`/`AWS_REGION`,
 `S3_SESSION_TOKEN`/`AWS_SESSION_TOKEN` (or the one `sessionTokenEnv` names), from
-`s3Driver({ env })` or `process.env`. With `forcePathStyle: false` both transports address
+`s3Driver({ env })` or `process.env`. When no region is configured, both transports infer it from a
+legacy AWS regional host such as `s3-eu-west-2.amazonaws.com`.
+With `forcePathStyle: false` both transports address
 `<bucket>.<endpoint host>` — or the endpoint as given when its host already starts with
 `<bucket>.` (`https://media.acct.r2.cloudflarestorage.com`), never the bucket twice.
 `s3Driver({ fetch, clock })` inject the signed path's transport and its clock (tests; default the

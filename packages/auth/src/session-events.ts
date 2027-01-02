@@ -17,14 +17,15 @@
 // One person's events are told one at a time, in their order (`inTurn`), within one process.
 //
 // Nobody waits for a listener longer than `TURN_MS`: the session ends without its answer. What it is still doing
-// then goes on, and may end after the next event of the same person was told.
+// then goes on, and may end after the next event of the same person was told. Where it fails then, it is told again
+// (`AGAIN`): no call is left to fail, and nobody else comes back for a push device on a session that is over.
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
 
-import { asyncContext, logger } from '@ultimat3/core';
-import { liveTxConnection } from '@ultimat3/db';
+import { asyncContext, logger, retry, runToCompletion } from '@ultimat3/core';
+import { liveTxConnection, outsideTransaction } from '@ultimat3/db';
 import type { SessionStore } from './adapter';
 
 /**
@@ -157,6 +158,9 @@ const reportFailed = (event: SessionEvent, listenerIndex: number): void =>
         : 'Listener failed after the session it was told of had ended without it',
   });
 
+/** For a listener whose store was away: half a minute, 1, 2, 4, 8 and 16 seconds apart at most. */
+const AGAIN = { attempts: 6, base: 1_000, max: 30_000, jitter: 'equal' } as const;
+
 /** One listener told, and its answer while there is time. After that it works on by itself, and the log says so. */
 async function told(
   listener: SessionEventListener,
@@ -166,7 +170,9 @@ async function told(
   listSessionIds?: () => Promise<readonly string[]>,
 ): Promise<void> {
   const slow = SWEEP.get();
-  const answer = listSessionIds === undefined ? listener(event) : listener(event, listSessionIds);
+  const tell = (): void | Promise<void> =>
+    listSessionIds === undefined ? listener(event) : listener(event, listSessionIds);
+  const answer = tell();
   if ((await Promise.race([answer, slow?.has(listener) === true ? LATE : late])) !== LATE) return;
   slow?.add(listener);
   logger.warn('auth.session.listener_slow', {
@@ -175,8 +181,14 @@ async function told(
     ...('userId' in event ? { userId: event.userId } : {}),
   });
   void Promise.resolve(answer)
-    .catch(() => reportFailed(event, listenerIndex))
-    .finally(() => slow?.delete(listener));
+    .finally(() => slow?.delete(listener))
+    .catch(async (failed: unknown) => {
+      // A device moved again this late could follow its session past the event that ended it.
+      if (event.kind === 'rotated') throw failed;
+      // Neither the caller's transaction nor its request is there any more.
+      await outsideTransaction(() => runToCompletion(() => retry(async () => tell(), AGAIN)));
+    })
+    .catch(() => reportFailed(event, listenerIndex));
 }
 
 /**

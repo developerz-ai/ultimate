@@ -151,25 +151,75 @@ describe('a listener that never answers', () => {
     expect((await adapter.listSessions('bob')).map((row) => row.id)).toEqual([his.session.id]);
   });
 
-  test('and fails when nobody waits any more has that in the log, without its words', async () => {
-    const { auth } = await setup();
-    const own = await createSession(auth.sessions, { userId: 'alice' });
-    const { promise, reject } = Promise.withResolvers<void>();
-    releases.push(onSessionEvent(() => promise));
-    await afterTheWait(() => revokeSession(auth.sessions, own.session.id));
-    const lines: string[] = [];
-    const releaseLogSink = installLogSink((line) => lines.push(line));
-    try {
-      reject(authWriteFailed('deleteSession', 'push-token-123'));
-      await promise.catch(() => undefined);
-      await Promise.resolve();
-    } finally {
-      releaseLogSink();
+  describe('and fails when nobody waits any more', () => {
+    /** One that answers `event` late, with a failure, and from then on as `next` says. Its tellings, and the log. */
+    async function lateFailure(
+      end: (auth: Auth, token: string) => Promise<unknown>,
+      next: (telling: number) => void,
+    ): Promise<{ readonly told: readonly SessionEvent[]; readonly failed: readonly string[] }> {
+      const { auth } = await setup();
+      const own = await createSession(auth.sessions, { userId: 'alice' });
+      const first = Promise.withResolvers<void>();
+      const told: SessionEvent[] = [];
+      releases.push(
+        onSessionEvent(async (event) => {
+          told.push(event);
+          if (told.length === 1) return await first.promise;
+          next(told.length);
+        }),
+      );
+      await afterTheWait(() => end(auth, own.token));
+      const lines: string[] = [];
+      const releaseLogSink = installLogSink((line) => lines.push(line));
+      jest.useFakeTimers();
+      try {
+        first.reject(authWriteFailed('deleteSession', 'push-token-123'));
+        for (let second = 0; second < 40; second += 1) {
+          for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+          jest.advanceTimersByTime(1_000);
+        }
+      } finally {
+        jest.useRealTimers();
+        releaseLogSink();
+      }
+      return { told, failed: lines.filter((line) => line.includes('listener_failed')) };
     }
-    expect(lines.map((line) => JSON.parse(line))).toMatchObject([
-      { msg: 'auth.session.listener_failed', event: 'ended', listenerIndex: 0 },
-    ]);
-    expect(lines.join()).not.toContain('push-token-123');
+    const fails = (): never => {
+      throw authWriteFailed('deleteSession', 'push-token-123');
+    };
+
+    test('is told again until it is done: no push device stays on a session that is over', async () => {
+      const { told, failed } = await lateFailure(
+        (auth, token) => logout(auth, token),
+        (telling) => {
+          if (telling < 4) fails();
+        },
+      );
+      expect(told.map((event) => event.kind)).toEqual(['ended', 'ended', 'ended', 'ended']);
+      expect(new Set(told).size).toBe(1);
+      expect(failed).toEqual([]);
+    });
+
+    test('has it in the log where it goes on failing for half a minute, without its words', async () => {
+      const { told, failed } = await lateFailure(
+        (auth) => revokeUserSessions(auth, 'alice', 'test'),
+        fails,
+      );
+      expect(told).toHaveLength(7);
+      expect(failed.map((line) => JSON.parse(line))).toMatchObject([
+        { msg: 'auth.session.listener_failed', event: 'ended-for-user', listenerIndex: 0 },
+      ]);
+      expect(failed.join()).not.toContain('push-token-123');
+    });
+
+    test('is not told again of a rotation, which an event after it may have overtaken', async () => {
+      const { told, failed } = await lateFailure(async (auth) => {
+        const session = await auth.adapter.listSessions('alice');
+        for (const one of session) await rotateSession(auth.sessions, one);
+      }, fails);
+      expect(told.map((event) => event.kind)).toEqual(['rotated']);
+      expect(failed).toHaveLength(1);
+    });
   });
 
   test('no more than a renewal the store never answers, which is before it in the turn', async () => {

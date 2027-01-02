@@ -176,6 +176,8 @@ const SPELLINGS: readonly (readonly [written: string, char: string])[] = [
   // A style, and `CSS.escape()`: up to six digits, and a blank that ends them.
   ['\\27 ', "'"],
   ['\\e9 ', 'é'],
+  ['\\e9\n', 'é'],
+  ['\\e9\r\n', 'é'],
   ['\\0000E9', 'é'],
   ['\\1F511 ', '🔑'],
   ['\\b ', '\v'],

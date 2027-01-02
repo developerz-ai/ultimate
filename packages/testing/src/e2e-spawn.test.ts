@@ -296,14 +296,28 @@ describe('unit · the readiness probe asks every address localhost may be', () =
     expect(seen).toEqual([`localhost:${String(port)}/readyz`]);
   });
 
+  /** The app on one address and a stranger on the other. The port the system gives is free on the first alone. */
+  const onBoth = (app: string, other: string): number => {
+    for (let tries = 0; tries < 20; tries += 1) {
+      const port = answer(app, 0, 200);
+      try {
+        answer(other, port, 503);
+        return port;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EADDRINUSE'))
+          throw error;
+      }
+    }
+    return expect.unreachable('twenty ports, and each was taken on the other address');
+  };
+
   // Red on any dual-stack machine with a probe that dials the name: it takes the first answer.
   test.skipIf(noV6)('whichever address the app is on, the other one never hides it', async () => {
     for (const [app, other] of [
       [V4, V6],
       [V6, V4],
     ] as const) {
-      const port = answer(app, 0, 200);
-      answer(other, port, 503);
+      const port = onBoth(app, other);
       expect({ app, ready: await answersReady(port) }).toEqual({ app, ready: true });
     }
   });

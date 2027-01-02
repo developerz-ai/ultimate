@@ -203,7 +203,10 @@ function inStyle(layer: Layer, at: number): readonly Said[] {
   }
   const end = one(layer, digits.to, isBlank);
   const to = end === undefined || end.text === '' ? digits.to : end.to;
-  return [{ text: String.fromCodePoint(point), to, cut: digits.cut }];
+  // The line end of a Windows file is one blank.
+  const next = end?.text === '\r' ? layer.at(to) : undefined;
+  const past = next?.text === '\n' ? next.to : to;
+  return [{ text: String.fromCodePoint(point), to: past, cut: digits.cut }];
 }
 
 /** What is behind a `\`, as JSON and JavaScript read it, and then as a style does. */

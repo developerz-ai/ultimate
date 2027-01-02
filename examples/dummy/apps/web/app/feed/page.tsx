@@ -72,7 +72,9 @@ export const config = defineRoute({
   // the scripts of a page that was left no longer run in the next one. Raised 275kb → 275.2kb.
   // measured: 282,173 B (2027-01-01, the same way; main: 281,696) — why: Solid 2.0.6 +405 B, and the client
   // router +72 B: a visit still on its way when the page is left is given up. Raised 275.2kb → 275.6kb.
-  budget: { js: '275.6kb' },
+  // measured: 282,231 B (2027-01-02, the same way, both merged) — why: +58 B, the dialog's: one closed by the
+  // first Escape after a load tells its owner at once. Raised 275.6kb → 275.7kb.
+  budget: { js: '275.7kb' },
   meta: ({ t }) => ({ title: t('app.feed.metaTitle'), robots: { index: false } }),
 });
 

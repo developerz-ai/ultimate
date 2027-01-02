@@ -1,7 +1,7 @@
 // The memory driver's lock on its own: the queue, the reentrancy and the bound. The bound takes a
 // parameter so this file does not wait out the 5 s every caller gets.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { MEMORY_LOCK_WAIT_MS, memoryLocks } from './memory-lock';
 import { memoryTransactor } from './memory-transactor';
@@ -95,13 +95,23 @@ describe('unit · memoryLocks', () => {
       await release.promise;
       order.push('holder done');
     });
-    await locks.run('k', undefined, async () => undefined).catch(() => undefined);
-    const newcomer = locks.run('k', undefined, async () => {
-      order.push('newcomer ran');
-    });
-    await tick();
-    release.resolve();
-    await Promise.all([holder, newcomer]);
+    // The bound is the newcomer's as well: on a clock that runs by itself it gave up too, on a slow machine.
+    jest.useFakeTimers();
+    try {
+      const waiter = locks.run('k', undefined, async () => undefined).catch(() => 'gave up');
+      jest.advanceTimersByTime(20);
+      expect(await waiter).toBe('gave up');
+      const newcomer = locks.run('k', undefined, async () => {
+        order.push('newcomer ran');
+      });
+      jest.advanceTimersByTime(19);
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      expect(order).toEqual([]);
+      release.resolve();
+      await Promise.all([holder, newcomer]);
+    } finally {
+      jest.useRealTimers();
+    }
     expect(order).toEqual(['holder done', 'newcomer ran']);
   });
 

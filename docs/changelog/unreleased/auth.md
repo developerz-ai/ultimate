@@ -15,8 +15,9 @@
 - `@ultimat3/auth`: an `onSessionEvent` listener that has not answered after five seconds is waited for no longer, and
   the session ends without it, with `auth.session.listener_slow` in the log. It held back the sign-out, the revocation
   or the password change for as long as it took, for good where it never answered. What it still does may end after the
-  next event of the same person, and a failure of it then is `auth.session.listener_failed` and fails no call. One that
-  throws before that fails the call, as it did.
+  next event of the same person. A failure of it then fails no call: it is told again for half a minute, so a push
+  device does not stay on a session that is over, and `auth.session.listener_failed` is in the log where it still
+  fails. One that throws before the five seconds are over fails the call of a revocation, as it did.
 
 ### Fixed
 

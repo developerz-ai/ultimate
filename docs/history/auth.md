@@ -769,7 +769,8 @@ many told is the safe side there, and the retry needs the session still to be th
   listener that never answers would keep a person from signing out. One deadline holds for the turn and for the event's
   own listeners (`timed`, `told`): only the turn had one at first, and a listener that hung on the sign-out itself kept
   the session for good. Who was late is not waited for again until they answer, or a sweep of a thousand sessions would
-  wait five seconds for each. And it is one process's order: across two servers
+  wait five seconds for each. One that fails after the session went without it is told again (`AGAIN`): with no call
+  left to fail, a push device stayed on a session that was over until its person's next sign-out. And it is one process's order: across two servers
   the same overlap is there still, as it is between a subscribe and a sign-out (`push-session.ts`).
 - **`rotated` is told by the renewal that claimed the old session, after the claim.** Told before, the device could
   follow the one of two that was then refused, and go with it. The one that lost takes its session back and tells

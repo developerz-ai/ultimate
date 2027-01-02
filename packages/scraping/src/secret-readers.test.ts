@@ -51,7 +51,7 @@ const READERS: Readonly<Record<string, (text: string) => string>> = {
   // CSS has one more than a script, and it is the last to read: what it is made of is no escape.
   style: (text) =>
     text.replace(
-      /\\(?:([\da-fA-F]{1,6})[ \t\n\r\f]?|(\n)|([^\da-fA-F]))/g,
+      /\\(?:([\da-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\n)|([^\da-fA-F]))/g,
       (_whole, digits?: string, lineEnd?: string, char = '') =>
         digits === undefined ? (lineEnd === undefined ? char : '') : ofHex(digits),
     ),
