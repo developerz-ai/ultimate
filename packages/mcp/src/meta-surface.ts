@@ -158,6 +158,13 @@ export interface DescribedAction extends Omit<MetaAction, 'params'> {
   readonly inputSchema: JsonSchema;
 }
 
+/** One resource of a `describe_resource`, and the actions of it that are asked for. */
+export interface SelectedResource {
+  readonly name: string;
+  readonly group: McpResourceGroup;
+  readonly tools: readonly AnyMcpTool[];
+}
+
 export interface DescribedResource extends Omit<MetaResource, 'actions'> {
   readonly note?: string;
   readonly actions: readonly DescribedAction[];
@@ -350,38 +357,30 @@ export class MetaSurface {
   }
 
   /**
-   * `describe_resource`: the full schemas, of every action or of `only` these, or the FIRST name
-   * this caller cannot see there. Absent and hidden are one answer, exactly as they are for a tool.
+   * What `describe_resource` is asked for: every action of these resources or `only` some, or the FIRST
+   * name this caller cannot see there. Absent and hidden are one answer, exactly as they are for a tool.
    */
-  describe(
+  select(
     names: readonly string[],
     caller: McpCaller,
     only: readonly string[] = [],
   ):
-    | { readonly ok: true; readonly resources: readonly DescribedResource[] }
+    | { readonly ok: true; readonly selected: readonly SelectedResource[] }
     | { readonly ok: false; readonly kind: 'resource' | 'action'; readonly name: string } {
-    const resources: DescribedResource[] = [];
+    const selected: SelectedResource[] = [];
     const wanted = new Set(only);
     for (const name of new Set(names)) {
       // A `Map`, so a name like `__proto__` or `constructor` is just a missing key.
       const group = this.#groups.get(name);
       const actions = group === undefined ? [] : this.#visibleActions(group, caller);
       if (group === undefined || actions.length === 0) return { ok: false, kind: 'resource', name };
-      const shown =
+      const tools =
         only.length === 0 ? actions : actions.filter((tool) => wanted.delete(tool.name));
-      if (shown.length === 0) continue;
-      resources.push({
-        name,
-        description: group.description,
-        ...(group.note === undefined ? {} : { note: group.note }),
-        actions: shown.map(
-          (tool): DescribedAction => ({ ...headOf(tool), inputSchema: schemaOf(tool) }),
-        ),
-      });
+      if (tools.length > 0) selected.push({ name, group, tools });
     }
     const [missing] = wanted;
     return missing === undefined
-      ? { ok: true, resources }
+      ? { ok: true, selected }
       : { ok: false, kind: 'action', name: missing };
   }
 
@@ -397,20 +396,12 @@ export class MetaSurface {
     return tool;
   }
 
-  /** The tools `listResources` lists, or `describe` answers for these names, whose schema is given late. */
-  late(caller: McpCaller, names?: readonly string[], only: readonly string[] = []) {
-    const groups =
-      names === undefined
-        ? this.#groups.entries().map(([, group]) => group)
-        : names.flatMap((name) => this.#groups.get(name) ?? []);
-    return groups
-      .flatMap((group) => group.tools.flatMap((name) => this.#tools.get(name) ?? []))
-      .filter(
-        (tool) =>
-          tool.schemaReady !== undefined &&
-          (only.length === 0 || only.includes(tool.name)) &&
-          visibleToCaller(tool, caller),
-      );
+  /** The tools `listResources` lists whose schema is given late. */
+  late(caller: McpCaller): readonly AnyMcpTool[] {
+    return this.#groups
+      .entries()
+      .flatMap(([, group]) => group.tools.flatMap((name) => this.#tools.get(name) ?? []))
+      .filter((tool) => tool.schemaReady !== undefined && visibleToCaller(tool, caller));
   }
 
   #visibleActions(group: McpResourceGroup, caller: McpCaller): readonly AnyMcpTool[] {
@@ -420,6 +411,17 @@ export class MetaSurface {
       .filter((tool): tool is AnyMcpTool => tool !== undefined && visibleToCaller(tool, caller));
   }
 }
+
+/** The full schemas of what was selected, each already there (`schemasReady`). */
+export const describedOf = (selected: readonly SelectedResource[]): readonly DescribedResource[] =>
+  selected.map(({ name, group, tools }) => ({
+    name,
+    description: group.description,
+    ...(group.note === undefined ? {} : { note: group.note }),
+    actions: tools.map(
+      (tool): DescribedAction => ({ ...headOf(tool), inputSchema: schemaOf(tool) }),
+    ),
+  }));
 
 /** The schema a meta call is validated against: the list whitelist when one is declared. */
 export function schemaOf(tool: AnyMcpTool): JsonSchema {

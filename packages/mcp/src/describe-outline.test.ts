@@ -69,6 +69,30 @@ describe('describeMaxChars', () => {
     for (const name of names) expect(outline).toContain(`"${name}"`);
   });
 
+  test('with too many for their names alone, it says how many there are and where they are named', async () => {
+    const outline = await describing({ resources: ['github'] }, { describeMaxChars: 1_000 });
+    expect(outline.length).toBeLessThanOrEqual(1_000);
+    const { next, resources } = JSON.parse(outline);
+    expect(resources).toEqual([{ name: 'github', actions: 200 }]);
+    expect(next).toContain('list_resources');
+    expect(next).toContain('describe_resource({"resources":["github"],"actions":');
+  });
+
+  test('the next call has the argument a server keeps for the tenant', async () => {
+    const tenant = {
+      arg: 'org',
+      resolve: () => agentActor({ id: 'a1', orgId: 'o1' }),
+      list: () => [],
+    };
+    const outline = await describing(
+      { org: 'acme', resources: ['github'] },
+      { describeMaxChars: CAP, tenant },
+    );
+    expect(JSON.parse(outline).next).toContain(
+      'describe_resource({"org":"acme","resources":["github"],"actions":',
+    );
+  });
+
   test('a call that names its actions is never cut, nor one under it, nor any without the option', async () => {
     const some = await describing({ resources: ['github'], actions: names.slice(0, 120) });
     expect(some.length).toBeGreaterThan(CAP);
@@ -101,6 +125,8 @@ test('the note of a resource comes with every description of it, and never in th
     await describing({ resources: ['github'] }, { ...input, describeMaxChars: CAP }),
   ).toContain(note);
   for (const catalogDetail of ['full', 'compact'] as const) {
-    expect(await asking('list_resources', {}, { ...input, catalogDetail })).not.toContain(note);
+    const listing = await asking('list_resources', {}, { ...input, catalogDetail });
+    expect(listing).toContain('github.tool_7');
+    expect(listing).not.toContain(note);
   }
 });

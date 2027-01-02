@@ -89,10 +89,21 @@ describe('a schema given as a function', () => {
     expect(asked).toEqual(['notes.read']);
     const described = await call(server, 'describe_resource', { resources: ['notes'] });
     expect(said(described).split('required')).toHaveLength(3);
-    await Promise.all(
-      [1, 2].map(() => call(server, 'describe_resource', { resources: ['notes'] })),
-    );
+    await call(server, 'describe_resource', { resources: ['notes'] });
     expect(asked).toEqual(['notes.read', 'notes.write']);
+  });
+
+  test('is asked for once by two that need it at the same time', async () => {
+    const answer = Promise.withResolvers<unknown>();
+    const { asked, tools } = notes(() => answer.promise);
+    const server = serving(tools);
+    const both = [1, 2].map(() => call(server, 'describe_resource', { resources: ['notes'] }));
+    // Each has come as far as the loader, which has not answered yet.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...asked].sort()).toEqual(['notes.read', 'notes.write']);
+    answer.resolve(NOTE);
+    for (const described of await Promise.all(both)) expect(said(described)).toContain('required');
+    expect(asked).toHaveLength(2);
   });
 
   test('may be read from somewhere: a full listing and tools/list wait, and show what it takes', async () => {
@@ -135,6 +146,24 @@ describe('a schema given as a function', () => {
     }
   });
 
+  test('that throws hides no answer the call has without it', async () => {
+    const { asked, tools } = notes(() => JSON.parse('{'));
+    const server = serving(tools);
+    const wrongDoor = { resource: 'notes', action: 'notes.write', params: { id: '7' } };
+    expect(said(await call(server, 'read_resource', wrongDoor))).toContain('X_MCP_WRONG_TOOL');
+    expect(said(await call(server, 'delete_resource', read({ id: '7' })))).toContain(
+      'X_MCP_WRONG_TOOL',
+    );
+    asked.length = 0;
+    const missing = await call(server, 'describe_resource', { resources: ['notes', 'nothing'] });
+    expect(said(missing)).toContain('resource not found: nothing');
+    const nobody: McpCaller = { ...ada, actor: agentActor({ id: 'eve', orgId: 'acme' }) };
+    expect(said(await call(server, 'read_resource', read({ id: '7' }), nobody))).toContain(
+      'X_FORBIDDEN',
+    );
+    expect(asked).toEqual([]);
+  });
+
   test('that failed is asked again by the next call', async () => {
     let away = true;
     const { asked, tools } = notes(() => (away ? JSON.parse('{') : NOTE));
@@ -154,9 +183,24 @@ describe('a schema given as a function', () => {
     const { tools } = notes((name) =>
       name === 'notes.write' ? NOTE : { ...NOTE, properties: { org: { type: 'string' } } },
     );
-    const server = serving(tools, { tenant });
+    const more = [...tools];
+    const server = serving(more, { tenant });
     const args = { org: 'acme', id: '7' };
     expect(said(await call(server, 'notes.read', args))).toContain('X_MCP_TENANT_INVALID');
     expect(said(await call(server, 'notes.write', args))).toContain('ran');
+    // Read once, it is held to it at each call, and refuses no other tool of a catalog that changes.
+    more.push(
+      runtimeTool({
+        name: 'notes.count',
+        description: 'Counts them.',
+        inputSchema: { type: 'object' },
+        permission: 'note:read',
+        scope: 'notes',
+        destructive: false,
+        run: () => 0,
+      }),
+    );
+    expect(said(await call(server, 'notes.write', args))).toContain('ran');
+    expect(said(await call(server, 'notes.read', args))).toContain('X_MCP_TENANT_INVALID');
   });
 });

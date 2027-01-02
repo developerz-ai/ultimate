@@ -172,8 +172,9 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    */
   readonly catalogDetail?: McpCatalogDetail;
   /**
-   * The longest `describe_resource` may answer, in characters, where the call names no `actions`:
-   * past it, names and first lines, and how to read the schema of some. Default: no limit.
+   * Past this many characters a `describe_resource` that names no `actions` answers an outline: names
+   * and first lines, the names alone or how many there are, the first that fits, and how to read the
+   * schema of some. Default: no limit.
    */
   readonly describeMaxChars?: number;
   /**

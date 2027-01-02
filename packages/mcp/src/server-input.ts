@@ -30,9 +30,10 @@ export interface McpServerInput {
    */
   readonly catalogDetail?: McpCatalogDetail | undefined;
   /**
-   * The longest answer of `describe_resource` in characters, for a call that names no `actions`. Past
-   * it each action is its name, its tags and the first line of its description, with the call that
-   * reads the full schema of some. Default: no limit. Needs a surface that can be `'meta'`.
+   * Past this many characters a `describe_resource` that names no `actions` answers an outline: each
+   * action's name, tags and first line, or no line, or only how many there are, the first that fits,
+   * with the call that reads the full schema of some. Default: no limit. Needs a surface that can be
+   * `'meta'`.
    */
   readonly describeMaxChars?: number | undefined;
   /**

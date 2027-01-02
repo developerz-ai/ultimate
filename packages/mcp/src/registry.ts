@@ -295,7 +295,10 @@ export type ToolResolution =
       readonly tool?: AnyMcpTool;
     };
 
-/** Schemas asked for at once: each may be a query of the app's, and a resource may have hundreds. */
+/**
+ * Schemas one request asks for at once: each may be a query of the app's, and a resource may have
+ * hundreds. Not shared with other requests, so one that hangs holds up its own alone.
+ */
 const SCHEMAS_AT_ONCE = 4;
 
 /** The late schemas of `tools`, each asked for. */
@@ -306,21 +309,6 @@ export async function schemasReady(tools: readonly AnyMcpTool[]): Promise<void> 
     for (const tool of late) await tool.schemaReady?.();
   };
   await Promise.all(Array.from({ length: SCHEMAS_AT_ONCE }, lane));
-}
-
-/** What asking for the late schema of a tool about to be called threw. A caller the gates refuse asks for none. */
-export async function lateFault(
-  tool: AnyMcpTool | undefined,
-  caller: McpCaller,
-): Promise<{ readonly thrown: unknown } | undefined> {
-  if (tool?.schemaReady === undefined || !visibleToCaller(tool, caller)) return undefined;
-  if (tool.scope !== undefined && !caller.scopes.has(tool.scope)) return undefined;
-  try {
-    await tool.schemaReady();
-    return undefined;
-  } catch (thrown) {
-    return { thrown };
-  }
 }
 
 /** Test-only probe: what every layer ever wrote down. It climbs with a set's own size, once a set. */

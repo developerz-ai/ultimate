@@ -33,7 +33,7 @@ import type {
   ToolListEntry,
   ToolResolution,
 } from './registry';
-import { lateFault, ToolRegistry } from './registry';
+import { ToolRegistry } from './registry';
 import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
@@ -45,7 +45,7 @@ import type { McpServerVoice } from './server-voice';
 import { instructionsFor, invalidArgsResult, protocolRefusal, screenCatalog } from './server-voice';
 import { assertTenant, listTenantsTool, tenantStep } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
-import { admitted, thrownResponse, transferToolError } from './tool-thrown';
+import { admitted, lateFault, thrownResponse, transferToolError } from './tool-thrown';
 import { inputRequiredFor } from './url-elicitation';
 import type { JsonRpcId, JsonRpcRequest, JsonRpcResponse, McpWire, ServerInfo } from './wire';
 import {

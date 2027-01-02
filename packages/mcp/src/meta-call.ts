@@ -3,14 +3,15 @@
 // `server.ts` for the size ceiling only — it holds no gate of its own: every call it runs goes back
 // through the server's `resolve` → `dispatch`, the flat path.
 
-import { outlineOf, renderCatalog } from './meta-catalog-render';
+import { OUTLINES, outlineOf, renderCatalog } from './meta-catalog-render';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaHost } from './meta-host';
 import { nearestAddresses, notLocated, resolveAddressed } from './meta-host';
-import { splitCall } from './meta-split-call';
-import { DESCRIBE_RESOURCE, LIST_RESOURCES, type MetaSurface } from './meta-surface';
+import { splitCall, withTenant } from './meta-split-call';
+import { DESCRIBE_RESOURCE, describedOf, LIST_RESOURCES, type MetaSurface } from './meta-surface';
 import type { AnyMcpTool, McpCaller, McpToolResult } from './registry';
-import { jsonResult, lateFault, schemasReady, textResult } from './registry';
+import { jsonResult, schemasReady, textResult } from './registry';
+import { lateFault } from './tool-thrown';
 import { validateArgs } from './validate-args';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, METHOD_NOT_FOUND, resultResponse } from './wire';
@@ -67,14 +68,12 @@ export async function metaCall(
   if (name === DESCRIBE_RESOURCE) {
     const names = args.value['resources'] as readonly string[];
     const only = args.value['actions'] as readonly string[] | undefined;
-    const late = await refusedLate(meta.late(caller, names, only));
-    if (late !== undefined) return late;
-    const described = meta.describe(names, caller, only);
-    if (!described.ok) {
+    const chosen = meta.select(names, caller, only);
+    if (!chosen.ok) {
       const asked =
-        described.kind === 'action'
-          ? { resource: names[0] ?? '', action: described.name }
-          : { resource: described.name };
+        chosen.kind === 'action'
+          ? { resource: names[0] ?? '', action: chosen.name }
+          : { resource: chosen.name };
       const unreached = host.unreached(id, name, caller, () =>
         nearestAddresses(meta.listResources(caller), asked),
       );
@@ -84,22 +83,22 @@ export async function metaCall(
       return errorResponse(
         id,
         METHOD_NOT_FOUND,
-        `${described.kind} not found: ${described.name} — ${META_UNKNOWN_FIX}`,
+        `${chosen.kind} not found: ${chosen.name} — ${META_UNKNOWN_FIX}`,
       );
     }
+    const late = await refusedLate(chosen.selected.flatMap(({ tools }) => tools));
+    if (late !== undefined) return late;
     host.audit.toolCall({ tool: name, outcome: 'ok', caller });
-    const { resources } = described;
-    const whole = jsonResult({ resources });
-    const isCut =
-      describeMaxChars !== undefined &&
-      (only ?? []).length === 0 &&
-      lengthOf(whole) > describeMaxChars;
-    if (!isCut) return resultResponse(id, whole);
-    const outline = jsonResult(outlineOf(resources));
-    return resultResponse(
-      id,
-      lengthOf(outline) > describeMaxChars ? jsonResult(outlineOf(resources, 'names')) : outline,
-    );
+    const resources = describedOf(chosen.selected);
+    let answer = jsonResult({ resources });
+    if (describeMaxChars !== undefined && (only ?? []).length === 0) {
+      const sent = withTenant({}, host.tools.tenantArg, caller.tenant);
+      for (const detail of OUTLINES) {
+        if (lengthOf(answer) <= describeMaxChars) break;
+        answer = jsonResult(outlineOf(resources, detail, sent));
+      }
+    }
+    return resultResponse(id, answer);
   }
   if (surface === 'meta-split')
     return splitCall(host, meta, { id, name, caller, signal, args: args.value });

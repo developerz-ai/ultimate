@@ -206,7 +206,10 @@ function merge(boot: CatalogBoot, resolved: McpResolvedCatalog): CatalogView {
       throw new McpCatalogToolDuplicateError({ name: tool.name, kind: 'tool', first });
     }
     tools.register(tool);
-    if (boot.tenantArg !== undefined) refused(() => assertArgFree(boot.tenantArg ?? '', tool));
+    // A late one at each call (`argHeld`): here it would refuse the whole catalog, once it has been read.
+    if (boot.tenantArg !== undefined && tool.schemaReady === undefined) {
+      refused(() => assertArgFree(boot.tenantArg ?? '', tool));
+    }
   }
   return { tools, meta: metaOf(boot, { ...resolved, tools: held }) };
 }

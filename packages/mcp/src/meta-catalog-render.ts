@@ -139,20 +139,33 @@ function sharedScope(actions: readonly MetaAction[]): string | undefined {
   return actions.every((action) => action.scope === first) ? first : undefined;
 }
 
+/** What an outline says of each action, the most first. `count`: how many a resource has, and none of them. */
+export const OUTLINES = ['lines', 'names', 'count'] as const;
+
 /**
  * `describe_resource` where the whole answer would pass the app's `describeMaxChars`: every action by
- * name, tags and the first line of its description, and the call that reads a schema. `names`: no line.
+ * name, tags and the first line of its description, and the call that reads a schema. `sent`: what
+ * else that call has to carry.
  */
 export function outlineOf(
   resources: readonly DescribedResource[],
-  detail: 'lines' | 'names' = 'lines',
+  detail: (typeof OUTLINES)[number],
+  sent: Readonly<Record<string, unknown>>,
 ) {
   const named = JSON.stringify({
+    ...sent,
     resources: resources.map(({ name }) => name),
     actions: ['<name>', '<name>'],
   });
+  const read = `Read those you need: describe_resource(${named})`;
+  if (detail === 'count') {
+    return {
+      next: `There are too many actions to name in one answer, and list_resources names them. ${read}`,
+      resources: resources.map(({ name, actions }) => ({ name, actions: actions.length })),
+    };
+  }
   return {
-    next: `The schemas are left out, since all of them are too long for one answer. Read those you need: describe_resource(${named})`,
+    next: `The schemas are left out, since all of them are too long for one answer. ${read}`,
     resources: resources.map(({ actions, ...resource }) => ({
       ...resource,
       actions: actions.map(({ inputSchema: _schema, description, ...head }) => ({
