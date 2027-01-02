@@ -167,4 +167,16 @@ describe('an event stream left open after the answer', () => {
       .catch((error: unknown) => error);
     expect(String(over)).toContain('X_OUTBOUND_TOO_LARGE');
   });
+
+  test('the line that completes the answer counts whole, its LF too', async () => {
+    const sent = (id: number) => frame(answerTo(id)).replaceAll('\n', '\r\n');
+    pieces = ({ id }) => [sent(id)];
+    const call = (maxBytes: number) =>
+      client({ maxBytes })
+        .callTool('write', {})
+        .then(({ text }) => text, String);
+    // The id of the first call of a client is 1.
+    expect(await call(sent(1).length)).toBe('done');
+    expect(await call(sent(1).length - 1)).toContain('X_OUTBOUND_TOO_LARGE');
+  });
 });

@@ -199,8 +199,10 @@ function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableSt
           returned = piece[end - 1] === RETURN;
           if (second) continue;
           const line = decoder.decode(piece.subarray(from, end), { stream: true });
-          const frames = reader.push(line.replace('\r', '\n'));
+          const frames = reader.push(line.replaceAll('\r', '\n'));
           if (!frames.some(({ data }) => isAnswerTo(parseJson(data), id))) continue;
+          // Its last line is whole with the LF after the CR, where the two came in one piece.
+          if (returned && piece[end] === LINE_FEED) end += 1;
           controller.enqueue(piece.subarray(0, end));
           controller.terminate();
           return;
