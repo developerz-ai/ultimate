@@ -262,19 +262,24 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
     SETUP_MS,
   );
 
-  // Last: the second server goes on asking for its turn after this is over, and finds nothing to do.
   test(
     'of two servers that boot at once one builds it, small or large, and neither fails',
     async () => {
-      const boots = () =>
-        Promise.all([prepareAdminAuditRetention(app), prepareAdminAuditRetention(other)]);
-      await other.execute(raw(seed(10)));
-      await boots();
-      expect(await valid()).toBe(true);
-      await other.execute(raw(`drop index ${ADMIN_AUDIT_RETENTION_INDEX}`));
-      await other.execute(raw(seed(60_000)));
-      await boots();
-      expect(await becomes(true)).toBe(true);
+      // Servers of its own, gone at the end: the second goes on asking for its turn after this is
+      // over, and would build in the middle of whichever test comes next.
+      const servers = [connect('retention-first'), connect('retention-second')];
+      const boots = () => Promise.all(servers.map((server) => prepareAdminAuditRetention(server)));
+      try {
+        await other.execute(raw(seed(10)));
+        await boots();
+        expect(await valid()).toBe(true);
+        await other.execute(raw(`drop index ${ADMIN_AUDIT_RETENTION_INDEX}`));
+        await other.execute(raw(seed(60_000)));
+        await boots();
+        expect(await becomes(true)).toBe(true);
+      } finally {
+        await Promise.all(servers.map((server) => server.close()));
+      }
     },
     SETUP_MS,
   );
