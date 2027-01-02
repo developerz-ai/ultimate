@@ -11,11 +11,12 @@ describe('unit · the client a probe asks with', () => {
     await client.close();
   });
 
+  // By the factory's name alone, so an import of it under another one is found too.
   test('no probe opens a pool of its own', async () => {
     const own: string[] = [];
     for await (const file of new Glob('doctor*.ts').scan({ cwd: import.meta.dir })) {
       if (/\.test\.ts$|-fixture\.ts$/.test(file) || file === 'doctor-client.ts') continue;
-      if ((await Bun.file(`${import.meta.dir}/${file}`).text()).includes('postgresClient(')) {
+      if ((await Bun.file(`${import.meta.dir}/${file}`).text()).includes('postgresClient')) {
         own.push(file);
       }
     }

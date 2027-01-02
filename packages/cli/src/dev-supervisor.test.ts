@@ -88,13 +88,13 @@ describe('unit · freeDevPort picks a free PAIR', () => {
     }
   });
 
-  // A try, never a promise: one lost before it is bound is asked for again, as in `superviseDev`.
+  // Both held at once. A try, never a promise: one lost before it is bound is asked for again.
   test('a real call answers a port whose neighbour binds', async () => {
     const port = await bindFreePorts(() => {
       const picked = freeDevPort();
-      for (const each of [picked, picked + 1]) {
-        Bun.serve({ hostname: 'localhost', port: each, fetch: () => new Response() }).stop(true);
-      }
+      const at = { hostname: 'localhost', fetch: () => new Response() };
+      using _dev = Bun.serve({ ...at, port: picked });
+      using _neighbour = Bun.serve({ ...at, port: picked + 1 });
       return picked;
     });
     expect(port).toBeGreaterThan(0);

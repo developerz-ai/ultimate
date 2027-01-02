@@ -72,9 +72,17 @@ describe('toHaveBeenCalledWith on a mock', () => {
     const differ: string[] = [];
     const compare = (calls: readonly (readonly unknown[])[], expected: readonly unknown[]) => {
       const fn = called(...calls);
-      const theirs = refusal(() => bun?.call(expect(fn), ...expected));
-      const ours = refusal(() => expect(fn).toHaveBeenCalledWith(...expected));
-      if (ours !== theirs) differ.push(Bun.inspect({ calls, expected, ours, theirs }));
+      // Both ways: one that wrongly refuses is put right by asking Bun, and under `not` it passes.
+      const theirs = [
+        refusal(() => bun?.call(expect(fn), ...expected)),
+        refusal(() => bun?.call(expect(fn).not, ...expected)),
+      ];
+      const ours = [
+        refusal(() => expect(fn).toHaveBeenCalledWith(...expected)),
+        refusal(() => expect(fn).not.toHaveBeenCalledWith(...expected)),
+      ];
+      if (!Bun.deepEquals(ours, theirs))
+        differ.push(Bun.inspect({ calls, expected, ours, theirs }));
     };
     for (const given of values) {
       for (const wanted of values) {
