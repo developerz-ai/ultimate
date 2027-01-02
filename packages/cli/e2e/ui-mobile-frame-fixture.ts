@@ -22,7 +22,9 @@ import {
   ConfirmDialog,
   DataTable,
   Drawer,
+  Button,
   NavList,
+  PageHeader,
   PullToRefresh,
   setSolidRuntime,
   Toaster,
@@ -105,11 +107,23 @@ const Linked = () => {
     </AppShell>
   );
 };
+// Three that fit a narrow screen one under another, and one label longer than such a screen is wide.
+const Headed = () => (
+  <PageHeader
+    title="Redenumește calculatorul"
+    actions={[
+      <Button>Exportă</Button>,
+      <Button>Adaugă un calculator</Button>,
+      <Button>Sincronizeazătoatecalculatoareledinbiroulprincipal</Button>,
+      <a id="plain" href="#a">Sincronizeazătoatecalculatoareledinbiroulprincipal</a>,
+    ]}
+  />
+);
 const Both = () => <><Selectable />{saying('Saved')}</>;
 
 export function mount(el: HTMLElement): void {
   setSolidRuntime({ createContext, useContext, createSignal, createMemo, createEffect, onCleanup, createRoot, getOwner, runWithOwner, untrack });
-  const Page = { '/table': Selectable, '/keys': Keyed, '/linked': Linked, '/toast': Noted, '/both': Both }[location.pathname];
+  const Page = { '/table': Selectable, '/keys': Keyed, '/linked': Linked, '/toast': Noted, '/both': Both, '/headed': Headed }[location.pathname];
   if (Page !== undefined) {
     render(() => <Page />, el);
     return;
