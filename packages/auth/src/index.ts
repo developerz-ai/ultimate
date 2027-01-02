@@ -500,8 +500,12 @@ export {
   randomToken,
   sha256Hex,
 } from './tokens';
-export type { ConfirmedTotpEnrolment, ConfirmTotpEnrolmentInput } from './totp-enrolment';
-export { confirmTotpEnrolment } from './totp-enrolment';
+export type {
+  ConfirmedTotpEnrolment,
+  ConfirmTotpEnrolmentInput,
+  RemoveTotpEnrolmentInput,
+} from './totp-enrolment';
+export { confirmTotpEnrolment, RECENT_SIGN_IN_MS, removeTotpEnrolment } from './totp-enrolment';
 export { findUsersByIds, MAX_USERS_BY_IDS } from './users-by-ids';
 export type { VerificationsPurgeOptions, VerificationsPurgeTarget } from './verification-purge';
 export { VERIFICATION_RETENTION_MS, verificationsPurgeTarget } from './verification-purge';

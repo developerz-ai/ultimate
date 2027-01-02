@@ -27,7 +27,7 @@ import { endedApiKeyIds, pageOrgApiKeys } from './api-key-listing';
 import { apiKeyName } from './display-name';
 import { authUniqueViolation } from './errors';
 import { memoryPasskeyStore } from './passkey-memory';
-import { holdsCode, sameFactor } from './second-factor';
+import { holdsCode, sameAccount, sameFactor } from './second-factor';
 import { distinctUserIds } from './users-by-ids';
 
 const withoutUnproven = ({ unprovenEmail: _moved, ...account }: AuthAccount): AuthAccount =>
@@ -239,6 +239,7 @@ export class MemoryAuthAdapter implements AuthAdapter {
     if (user === undefined || !sameFactor(user.mfaSecret, expected)) return null;
     if (goesOn !== undefined && this.#sessions.get(goesOn.from)?.userId !== userId) return null;
     if (goesOn?.spends !== undefined && !holdsCode(user, goesOn.spends)) return null;
+    if (goesOn?.judged !== undefined && !sameAccount(user, goesOn.judged)) return null;
     // `id text primary key`: a `Map.set` over somebody else's session would sign them out.
     const taken = goesOn && this.#sessions.get(goesOn.to.id);
     if (taken !== undefined && taken.userId !== userId) {

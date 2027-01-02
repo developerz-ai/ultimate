@@ -39,16 +39,18 @@ export type Guess = 'proven' | 'rejected' | 'spent';
  * recovery code consumed by the adapter, each in one atomic step, so two requests carrying one code cannot
  * both pass, on any replica.
  *
- * `newStep` is a replacement's alone, the step of the code its new phone shows: spent here as well, and a recovery
- * code is left for the write to take (`SessionSwap.spends`). No option: `completeMfa` hands on what it was given.
+ * `change` is given where the guess is for a change of the factor itself: a recovery code is then left for the write
+ * to take (`SessionSwap.spends`). Its `newStep` is a replacement's, the step of the code the new phone shows: spent
+ * here as well. No option: `completeMfa` hands on what it was given.
  */
 export async function proveSecondFactor(
   auth: Auth,
   user: AuthUser & { readonly mfaSecret: string },
   code: string,
   options: GuessOptions,
-  newStep?: number,
+  change?: { readonly newStep?: number },
 ): Promise<Guess> {
+  const newStep = change?.newStep;
   // Before anything is reserved: a stored value that is not sealed is the deployment's fault,
   // not a guess, and it is refused (`X_MFA_SECRET_UNSEALED`) rather than read.
   const secret = await openTotpSecret(user.mfaSecret, options);
@@ -96,6 +98,8 @@ export async function proveSecondFactor(
     // A guess that is none of the account's codes spends no step: `newStep` is claimed for whoever has one.
     if (!holdsCode(user, hash)) return 'rejected';
     if (newStep !== undefined) return (await claimed(newStep)) ? 'proven' : 'spent';
+    // A change of the factor itself takes the recovery code with its write.
+    if (change !== undefined) return 'proven';
     const taken = await asked(() => auth.adapter.consumeRecoveryCode(user.id, hash));
     return taken === true ? 'proven' : 'rejected';
   };
@@ -109,6 +113,9 @@ export async function proveSecondFactor(
 /** Whether two reads of an account found the same authenticator stored, `null` being none. */
 export const sameFactor = (one: string | null, other: string | null): boolean =>
   one === null || other === null ? one === other : timingSafeEqual(one, other);
+
+/** Whether two reads of an account found the same one, in everything an app's rule may look at. */
+export const sameAccount = (one: AuthUser, other: AuthUser): boolean => Bun.deepEquals(one, other);
 
 /** Whether the account has an authenticator, said to the type as well. */
 export const hasAuthenticator = (
