@@ -1,4 +1,5 @@
-// The bar of a page header on a narrow screen, as its stylesheet has it.
+// The bar of a page header on a narrow screen, as its stylesheet has it. In Chrome, at 320px:
+// `packages/cli/e2e/ui-mobile-frame.e2e.test.ts`.
 
 import { expect, test } from 'bun:test';
 

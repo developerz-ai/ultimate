@@ -14,32 +14,43 @@ import {
 
 afterEach(stopRouter);
 
-/** A page of a list, as a modal route answers it: a way on, a way to another route, a form. */
-const listed = (title: string) => {
+/**
+ * A page of a list, as a modal route answers it: a way on, a way to another route, and a form that
+ * posts to the page it is on, one to the first page whatever page it is on. `said`: what came of it.
+ */
+const listed = (title: string, said = '') => {
   const form = h('form', { id: 'pick', method: 'post' }) as FakeForm;
   form.fields = [['id', '7']];
+  const first = h('form', { id: 'pick-first', method: 'post', action: '/m' }) as FakeForm;
+  first.fields = [['id', '7']];
   return new FakeDocument(
     routerHead(title, [h('meta', { name: 'ultimate-presentation', content: 'modal' })]),
     [
       h('main', {}, [
         h('h1', {}, title),
+        h('p', { id: 'said' }, said),
         h('a', { id: 'next', href: '?page=2' }, 'next'),
         h('a', { id: 'other', href: '/m/other' }, 'other'),
         h('a', { id: 'away', href: '/b' }, 'away'),
         form,
+        first,
       ]),
     ],
   );
 };
 
-/** The modal open at `/m`, scrolled as far as the link that leads on. */
-async function opened() {
+/** The modal open at `/m`, scrolled as far as the link that leads on. `refused` answers its forms. */
+async function opened(
+  refused: () => Response = () => htmlAnswer('modal:M', listed('Ways', 'Taken'), { status: 422 }),
+) {
+  let came = '';
   const { win, doc } = tab(
     {
-      '/m': (init) =>
-        init?.method === 'POST'
-          ? htmlAnswer('modal:M', listed('Ways'), { status: 422 })
-          : htmlAnswer('modal:M', listed('Ways')),
+      '/m': (init) => {
+        if (init?.method !== 'POST') return htmlAnswer('modal:M', listed('Ways', came));
+        came = 'Taken';
+        return refused();
+      },
       '/m/other': () => htmlAnswer('modal:O', listed('Other ways')),
       '/b': () => htmlAnswer('page:B', page('B')),
     },
@@ -72,10 +83,56 @@ describe('the next page inside a modal', () => {
     expect(said()).toEqual(['B']);
   });
 
-  test('a refused form is no next page: it stays where it is read, and nothing is said', async () => {
-    const { win, doc, dialog, said } = await opened();
-    fire(win, 'submit', doc.getElementById('pick'), { submitter: null });
+  test('the focus is at its top too, not on a control that may stand below the fold', async () => {
+    const { win, doc, dialog } = await opened();
+    doc.getElementById('next')?.focus();
+    click(win, 'next');
     await settle();
-    expect({ said: said(), top: dialog.scrollTop }).toEqual({ said: [''], top: 400 });
+    expect(doc.activeElement === dialog).toBe(true);
+  });
+
+  const sent = async (at: Awaited<ReturnType<typeof opened>>, id: string) => {
+    at.dialog.scrollTop = 400;
+    fire(at.win, 'submit', at.doc.getElementById(id), { submitter: null });
+    await settle();
+    return {
+      shown: at.doc.getElementById('said')?.textContent,
+      said: at.said(),
+      top: at.dialog.scrollTop,
+      hash: new URL(at.win.location.href).hash,
+    };
+  };
+
+  test('a refused form is no next page: it stays where it is read, and nothing is said', async () => {
+    expect(await sent(await opened(), 'pick')).toEqual({
+      shown: 'Taken',
+      said: [''],
+      top: 400,
+      hash: '#/m',
+    });
+  });
+
+  test('nor is one refused at another address: it stands at the page of its form', async () => {
+    const at = await opened();
+    click(at.win, 'next');
+    await settle();
+    expect(await sent(at, 'pick-first')).toEqual({
+      shown: 'Taken',
+      // Of the page before the form was sent.
+      said: ['Ways'],
+      top: 400,
+      hash: '#/m?page=2',
+    });
+  });
+
+  test("nor is the page a form is sent back to, which differs by the answer's own id", async () => {
+    const back = () =>
+      new Response(null, { status: 204, headers: { 'x-ultimate-location': '/m?x_answer=k' } });
+    expect(await sent(await opened(back), 'pick')).toEqual({
+      shown: 'Taken',
+      said: [''],
+      top: 400,
+      hash: '#/m?x_answer=k',
+    });
   });
 });

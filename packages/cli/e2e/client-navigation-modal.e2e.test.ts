@@ -356,6 +356,7 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       expect(await read(`${DIALOG}.querySelector("[aria-live]").textContent`)).toBe(
         'New run, step 3',
       );
+      expect(await read(`document.activeElement === ${DIALOG}`)).toBe(true);
     },
     TIMEOUT_MS,
   );

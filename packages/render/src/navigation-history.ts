@@ -5,7 +5,7 @@
  * controller and nothing else.
  */
 
-import { isJsonObject } from '@ultimat3/core/page';
+import { ACTION_ANSWER_PARAM, isJsonObject } from '@ultimat3/core/page';
 import { decodeSegment } from './decode-segment';
 
 /** The router's own slot in `history.state`, beside whatever an app keeps there. */
@@ -23,6 +23,14 @@ export interface EntryState {
 export type HistoryMode = 'push' | 'replace' | 'none' | undefined;
 
 export const withoutFragment = (url: string): string => url.split('#')[0] ?? url;
+
+/** The page at `url`: no fragment, and not the id every answer adds (`@ultimat3/action`'s). */
+export const pageUrl = (url: string, base: string): string => {
+  const at = new URL(url, base);
+  at.searchParams.delete(ACTION_ANSWER_PARAM);
+  at.hash = '';
+  return at.href;
+};
 
 /** The router's entry in a `history.state`, or `undefined` for an entry an app pushed. */
 export const entryOf = (state: unknown): EntryState | undefined => {

@@ -291,6 +291,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
           break;
       }
       if (next === null) return;
+      // A refused POST stands at the page of its form.
+      const address = answer.status < 400 ? landed : (options.page ?? landed);
       // A page answered while a modal is open: the modal goes, and so does its history entry.
       const leave = shown === 'page' ? modal.leaveFor(options.history, landed) : undefined;
       const history = leave === undefined ? options.history : leave === 'back' ? 'none' : leave;
@@ -320,8 +322,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         if (shown === 'modal') {
           presented = mine;
           onScreen = () => presented === mine && modal.address !== undefined;
-          await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
-          arrived(landed);
+          await modal.present(whole, addressOf(address), landed, modalHistory(method, history));
+          arrived(address);
           return;
         }
         if (leave === 'back') {
@@ -346,7 +348,6 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             if (hold === undefined) live.textContent = '';
             swapped.body.append(live);
             rendered = withoutFragment(landed);
-            const address = answer.status < 400 ? landed : (options.page ?? landed);
             place = withoutFragment(address);
             recordEntry(win, address, rendered, history);
             // Inside the swap, so a view transition's "after" frame is already where the page lands.

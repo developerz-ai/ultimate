@@ -12,7 +12,7 @@
 
 import { disposeIslands } from './island-dispose';
 import { metaOf } from './navigation-fetch';
-import { entryOf, STATE_KEY, withoutFragment } from './navigation-history';
+import { entryOf, pageUrl, STATE_KEY, withoutFragment } from './navigation-history';
 import {
   bodyOf,
   createModal,
@@ -308,8 +308,8 @@ export function modalController(
     const open = dialog ?? raise(parseModalRoutes(metaOf(doc, NAVIGATION_MODALS_META)));
     keepText();
     disposeIslands(open);
-    // Another page where one was read. A refused form keeps its address, and its place.
-    const turned = openAt !== undefined && openAt !== at;
+    // Another page where one was read: a refused form stands at its own, and keeps its place there.
+    const turned = openAt !== undefined && pageUrl(openAt, landed) !== pageUrl(at, landed);
     dialog = open;
     openAt = at;
     leaving = false;
@@ -323,9 +323,9 @@ export function modalController(
     markIdle(open);
     label(open, next.title);
     doc.title = next.title;
-    if (moveFocus || doc.activeElement?.isConnected !== true) focusInto(open);
+    if (turned) open.scrollTop = 0;
+    if (moveFocus || doc.activeElement?.isConnected !== true) focusInto(open, turned);
     if (turned) {
-      open.scrollTop = 0;
       // In here, since a screen reader is kept inside; emptied, and filled after the scripts, as a page's.
       live.textContent = '';
       open.append(live);
