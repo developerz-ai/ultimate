@@ -1,0 +1,124 @@
+// Taking an authenticator off: `removeTotpEnrolment`. As much is asked as for a replacement, a code of the one
+// in use, and the session that showed it goes on: clearing the secret by hand ends that one with the others.
+
+import { describe, expect, test } from 'bun:test';
+import { authenticate } from './auth';
+import { caught } from './auth-fixture';
+import { owesMfaEnrolment } from './mfa-enrolment';
+import { AWAY, beforeFactorWrite, factorWorld, HOME } from './second-factor-fixture';
+import { onSessionEvent, type SessionEvent } from './session-events';
+import { removeTotpEnrolment } from './totp-enrolment';
+
+const unwrap = <T>(value: T | null): T => value ?? expect.unreachable('there was one to change');
+
+/** An owner whose authenticator is set, signed in, with its recovery codes at hand. */
+async function enrolledWorld(...rule: Parameters<typeof factorWorld>) {
+  const world = await factorWorld(...rule);
+  const mine = world.phone();
+  const first = await world.enter(HOME);
+  const here = unwrap(await world.confirm(first.actor, mine));
+  // The window of the first code is over: the next one is another.
+  world.clock.advance(60_000);
+  const stored = async () => unwrap(await world.adapter.findUserById(world.id));
+  const remove = (currentCode: string, actor = here.actor) =>
+    removeTotpEnrolment(world.auth, { actor, currentCode, ip: HOME });
+  return { ...world, mine, here, stored, remove };
+}
+
+describe('removeTotpEnrolment', () => {
+  test('takes the authenticator and its codes, and this session goes on under a new id', async () => {
+    const { auth, adapter, id, enter, mine, here, stored, remove } = await enrolledWorld();
+    const done = unwrap(await remove(mine.code()));
+    expect(await stored()).toMatchObject({ mfaSecret: null, recoveryCodeHashes: [] });
+    expect(done.cookie).toContain(done.token);
+    expect(done.actor.roles).toEqual(['owner']);
+    expect((await authenticate(auth, done.token)).roles).toEqual(['owner']);
+    expect((await caught(() => authenticate(auth, here.token)))?.code).toBe('X_UNAUTHENTICATED');
+    expect((await adapter.listSessions(id)).map((session) => session.id)).toEqual([
+      done.session.id,
+    ]);
+    // Its end is the one it had: taking a factor off buys no time.
+    expect(done.session.absoluteExpiresAt).toEqual(here.session.absoluteExpiresAt);
+    expect((await enter(AWAY)).actor.roles).toEqual(['owner']);
+  });
+
+  test('every other session of the account is over, and that is said before this one is renamed', async () => {
+    const { auth, adapter, clock, id, mine, here, remove } = await enrolledWorld();
+    const other = { ...here.session, id: 'elsewhere', createdAt: clock.now() };
+    await adapter.createSession(other);
+    const heard: SessionEvent[] = [];
+    const stop = onSessionEvent((event) => {
+      heard.push(event);
+    });
+    const done = unwrap(await remove(mine.code()));
+    stop();
+    expect((await adapter.listSessions(id)).map((session) => session.id)).toEqual([
+      done.session.id,
+    ]);
+    expect(heard.map(({ kind }) => kind)).toEqual(['ended-for-user', 'rotated']);
+    expect(heard.at(-1)).toMatchObject({ from: here.session.id, to: done.session.id });
+    expect((await authenticate(auth, done.token)).id).toBe(id);
+  });
+
+  test('without its code, or with a wrong or spent one, nothing changes', async () => {
+    const { auth, mine, here, stored, remove } = await enrolledWorld();
+    const before = await stored();
+    const wrong = mine.code() === '000000' ? '111111' : '000000';
+    for (const currentCode of ['', '   ', wrong, mine.code(-2), 'aaaa-bbbb']) {
+      const refused = await caught(() => remove(currentCode));
+      expect(refused?.code).toBe('X_MFA_REQUIRED');
+      expect(refused?.fix).toContain('removeTotpEnrolment(');
+      expect(refused?.meta?.['field']).toBe('currentCode');
+    }
+    expect(await stored()).toEqual(before);
+    expect((await authenticate(auth, here.token)).roles).toEqual(['owner']);
+  });
+
+  test('the phone is lost: a recovery code does, and is not gone where the write fails', async () => {
+    const { adapter, here, stored, remove } = await enrolledWorld();
+    const [code = ''] = here.recoveryCodes;
+    const failed = new Error('the connection is gone');
+    beforeFactorWrite(adapter, () => Promise.reject(failed));
+    expect(await remove(code).catch((thrown: unknown) => thrown)).toBe(failed);
+    expect((await stored()).recoveryCodeHashes).toHaveLength(10);
+    unwrap(await remove(code.toLowerCase()));
+    expect((await stored()).mfaSecret).toBeNull();
+  });
+
+  test('of two at once one takes it off, and the other is told there is none', async () => {
+    const { adapter, mine, here, stored, remove } = await enrolledWorld();
+    const [code = ''] = here.recoveryCodes;
+    beforeFactorWrite(adapter, () => remove(code));
+    expect((await caught(() => remove(mine.code())))?.code).toBe('X_MFA_REQUIRED');
+    expect((await stored()).mfaSecret).toBeNull();
+    expect(await adapter.listSessions(here.actor.id)).toHaveLength(1);
+  });
+
+  test('an account with no authenticator is left as it is', async () => {
+    const world = await factorWorld();
+    const { actor, token } = await world.enter(HOME);
+    expect(await removeTotpEnrolment(world.auth, { actor, currentCode: '000000' })).toBeNull();
+    expect((await authenticate(world.auth, token)).id).toBe(world.id);
+  });
+
+  test('somebody with no session of their own takes nothing off: a key, or one impersonating them', async () => {
+    const { adapter, id, mine, here, stored, remove } = await enrolledWorld();
+    const { sessionId: _none, ...keyed } = here.actor;
+    const operator = { actorId: 'support-1', actorKind: 'user' } as const;
+    for (const actor of [keyed, { ...here.actor, onBehalfOf: operator }]) {
+      expect((await caught(() => remove(mine.code(), actor)))?.code).toBe('X_UNAUTHENTICATED');
+    }
+    expect((await stored()).mfaSecret).not.toBeNull();
+    expect(await adapter.listSessions(id)).toHaveLength(1);
+  });
+
+  test('somebody the rule names is held back from then on, in the answer and in the next request', async () => {
+    const { auth, mine, remove } = await enrolledWorld(() => true);
+    const done = unwrap(await remove(mine.code()));
+    for (const actor of [done.actor, await authenticate(auth, done.token)]) {
+      expect(owesMfaEnrolment(actor)).toBe(true);
+      expect(actor.roles).toEqual([]);
+    }
+    expect(done.session.mfaSatisfied).toBe(false);
+  });
+});

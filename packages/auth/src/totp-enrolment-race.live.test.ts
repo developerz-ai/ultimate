@@ -27,7 +27,11 @@ import { enrolTotp, totpCode, totpStep } from './mfa';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
-import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
+import {
+  type ConfirmedTotpEnrolment,
+  confirmTotpEnrolment,
+  removeTotpEnrolment,
+} from './totp-enrolment';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
 
@@ -96,6 +100,35 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     );
     expect(await signInBeside(open)).toBe('X_UNAUTHENTICATED');
     expect(await live()).toEqual([]);
+  });
+
+  // In the app's own transaction, as its audit row wants it. Cleared by hand there, this session went too.
+  test('taken off again, the one that asked goes on, and a recovery code goes with the write', async () => {
+    const code = totpCode(SECRET, totpStep(auth.clock.now()));
+    const first = await confirmTotpEnrolment(auth, {
+      actor: (await signIn()).actor,
+      secret: SECRET,
+      code,
+    });
+    const { actor, recoveryCodes, token } = first ?? expect.unreachable('the code was right');
+    const free: Auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
+    const done = await withTransaction(
+      (tx) =>
+        removeTotpEnrolment(
+          { ...free, adapter: postgresAuthAdapter(tx) },
+          { actor, currentCode: recoveryCodes[0] ?? '' },
+        ),
+      { client: enrolling },
+    );
+    const { session, token: kept } = done ?? expect.unreachable('there was one to take off');
+    expect(await adapter.findUserById(id)).toMatchObject({
+      mfaSecret: null,
+      recoveryCodeHashes: [],
+    });
+    expect(await live()).toEqual([session.id]);
+    expect((await authenticate(free, kept)).roles).toEqual(['owner']);
+    expect(await refusal(authenticate(free, token))).toBe('X_UNAUTHENTICATED');
+    expect((await signIn(free)).actor.id).toBe(id);
   });
 
   test('one whose session is written after the enrolment is asked for the code', async () => {

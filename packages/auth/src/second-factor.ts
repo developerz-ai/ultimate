@@ -39,16 +39,18 @@ export type Guess = 'proven' | 'rejected' | 'spent';
  * recovery code consumed by the adapter, each in one atomic step, so two requests carrying one code cannot
  * both pass, on any replica.
  *
- * `newStep` is a replacement's alone, the step of the code its new phone shows: spent here as well, and a recovery
- * code is left for the write to take (`SessionSwap.spends`). No option: `completeMfa` hands on what it was given.
+ * `change` is given where the guess is for a change of the factor itself: a recovery code is then left for the write
+ * to take (`SessionSwap.spends`). Its `newStep` is a replacement's, the step of the code the new phone shows: spent
+ * here as well. No option: `completeMfa` hands on what it was given.
  */
 export async function proveSecondFactor(
   auth: Auth,
   user: AuthUser & { readonly mfaSecret: string },
   code: string,
   options: GuessOptions,
-  newStep?: number,
+  change?: { readonly newStep?: number },
 ): Promise<Guess> {
+  const newStep = change?.newStep;
   // Before anything is reserved: a stored value that is not sealed is the deployment's fault,
   // not a guess, and it is refused (`X_MFA_SECRET_UNSEALED`) rather than read.
   const secret = await openTotpSecret(user.mfaSecret, options);
@@ -87,7 +89,7 @@ export async function proveSecondFactor(
     if (!holdsCode(user, hash)) return 'rejected';
     spent = await newSpent();
     const taken =
-      newStep !== undefined || (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
+      change !== undefined || (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
     if (!taken) return 'rejected';
   }
   if (spent) {
