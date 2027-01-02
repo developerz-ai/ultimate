@@ -1,7 +1,7 @@
 // When `goto` is done, over the fake wire `cdp-shot-driver.test.ts` uses: at the load of the page it
 // asked for. The same wait in a real Chrome is `e2e/cdp-shot-navigation.e2e.test.ts`.
 import { describe, expect, spyOn, test } from 'bun:test';
-import { type Answer, attach, DROPPED, evaluating, opened } from './cdp-shot-wire-fixture';
+import { type Answer, attach, DROPPED, evaluating, opened, refusal } from './cdp-shot-wire-fixture';
 
 const HOME = 'http://localhost:3000';
 
@@ -32,6 +32,52 @@ const over = async (going: Promise<unknown>): Promise<boolean> => {
   await Bun.sleep(0);
   return (await Promise.race([going, Bun.sleep(0).then(() => open)])) !== open;
 };
+
+describe('unit · a wait across a navigation', () => {
+  const REPLACED = 'Inspected target navigated or closed';
+  const found = JSON.stringify([{ tag: 'p', attrs: [['id', 'old']], text: 'old', visible: true }]);
+
+  /** A page whose first questions are refused as `first` says, and whose tab is `there` or not. */
+  const replaced = (first: readonly string[], there = true) => {
+    const refusals = [...first];
+    return opened((call) => {
+      if (call.method === 'Target.getTargetInfo') {
+        return there ? { targetInfo: {} } : refusal('Session with given id not found.');
+      }
+      const said = call.method === 'Runtime.evaluate' ? refusals.shift() : undefined;
+      return said === undefined ? evaluating(() => found)(call) : refusal(said);
+    });
+  };
+  const asked = ({ wire }: Awaited<ReturnType<typeof replaced>>) =>
+    wire.methods().filter((method) => method === 'Runtime.evaluate').length;
+
+  // A click that leads on, then the wait for what is there: the question met the page on its way.
+  test.each([
+    REPLACED,
+    'Execution context was destroyed.',
+    'Cannot find context with specified id',
+  ])('a question refused as "%s" is asked again on the page that came', async (said) => {
+    const session = await replaced([said]);
+    const element = await session.page.waitFor('#old', { state: 'attached' });
+    expect(element.tag).toBe('p');
+    expect(asked(session)).toBe(2);
+  });
+
+  test('a closed tab says the same, and is refused at once', async () => {
+    const session = await replaced([REPLACED], false);
+    const error = await session.page.waitFor('#old').catch((thrown: unknown) => thrown);
+    expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
+    expect(String(error)).toContain(REPLACED);
+    expect(asked(session)).toBe(1);
+  });
+
+  test('any other refusal is no navigation', async () => {
+    const session = await replaced(['Internal error']);
+    const error = await session.page.waitFor('#old').catch((thrown: unknown) => thrown);
+    expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
+    expect(asked(session)).toBe(1);
+  });
+});
 
 describe('unit · navigation', () => {
   test('goto waits for the load of its document and reads back where the page landed', async () => {

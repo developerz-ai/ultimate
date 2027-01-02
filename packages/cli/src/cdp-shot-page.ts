@@ -6,7 +6,7 @@
 // in-page `.click()` skips `pointerdown`, which is what a dialog's backdrop listens to.
 import { assert, finiteCount, hostDecision } from '@ultimat3/core';
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
-import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, CdpTimeoutError, navigatedAway } from '@ultimat3/scraping/cdp';
 import type {
   ElementSnapshot,
   ShotCapture,
@@ -80,6 +80,12 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
   const query = async (selector: string): Promise<readonly ElementSnapshot[]> =>
     parseSnapshots(await evaluate(snapshotExpression(selector)));
 
+  const isOpen = (): Promise<boolean> =>
+    send('Target.getTargetInfo').then(
+      () => true,
+      () => false,
+    );
+
   const ready = (
     selector: string,
     options: WaitOptions | undefined,
@@ -92,8 +98,15 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       clock: init.clock,
       url: () => current,
       snapshot: async () => {
-        await before?.();
-        return (await query(selector))[0];
+        try {
+          await before?.();
+          return (await query(selector))[0];
+        } catch (error) {
+          // The page was replaced under the question: not there yet, and the next one is asked of the
+          // page that came. A closed tab says the same, and answers nothing any more.
+          if (!navigatedAway(error) || !(await isOpen())) throw error;
+          return undefined;
+        }
       },
     });
 

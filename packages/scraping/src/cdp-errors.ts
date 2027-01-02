@@ -95,6 +95,23 @@ export class CdpCallFailedError extends UltimateError {
   }
 }
 
+/**
+ * What Chrome answers a `Runtime.evaluate` that was in flight when the document committed (#774):
+ * the call is refused at the protocol level, not thrown in the page. The same first text is also
+ * what a CLOSED tab answers, so whoever asks again asks for the target first.
+ */
+const NAVIGATED_AWAY = [
+  'Inspected target navigated or closed',
+  'Execution context was destroyed',
+  'Cannot find context with specified id',
+  // A tree node's DOM id from the document that was just replaced (`DOM.resolveNode`).
+  'No node with given id found',
+] as const;
+
+/** A call refused because the document it addressed is gone: "not this document", not a failure. */
+export const navigatedAway = (error: unknown): error is CdpCallFailedError =>
+  error instanceof CdpCallFailedError && NAVIGATED_AWAY.some((text) => error.cause.includes(text));
+
 /** How a call's target went away: its session detached, its target was destroyed, or it crashed. */
 export type CdpTargetGone = 'detached' | 'destroyed' | 'crashed';
 
