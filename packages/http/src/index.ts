@@ -167,7 +167,11 @@ export type { RateLimitDeclaration } from './rate-limit-config';
 export { DEFAULT_RATE_LIMIT, resolveRateLimitConfig, toBucket } from './rate-limit-config';
 export { rateLimited, rateLimitInvalid } from './rate-limit-errors';
 export { publishRateLimit, rateLimitHeaders } from './rate-limit-headers';
-export { assertInstalledRateLimitScope, installedRateLimitStore } from './rate-limit-installed';
+export {
+  assertInstalledRateLimitScope,
+  installedRateLimitStore,
+  liveRateLimitStore,
+} from './rate-limit-installed';
 export type { RateLimitPeek } from './rate-limit-peek';
 export { rateLimitPeek, refilledTokens } from './rate-limit-peek';
 export type { PostgresRateLimitStore, PostgresRateLimitStoreOptions } from './rate-limit-postgres';
