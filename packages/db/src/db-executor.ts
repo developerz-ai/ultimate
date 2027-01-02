@@ -18,7 +18,10 @@ import type { SqlFragment } from './sql';
  */
 export function dbExecutor(client: () => DbClient = db): PgExecutor {
   return {
-    query: (text, values, options) =>
-      client().query({ text, values, ...options } satisfies SqlFragment),
+    query: (text, values, options) => {
+      const signal = options?.signal;
+      const fragment: SqlFragment = { text, values, ...(signal === undefined ? {} : { signal }) };
+      return client().query(fragment);
+    },
   };
 }

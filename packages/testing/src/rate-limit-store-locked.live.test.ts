@@ -16,15 +16,17 @@ const bucket = { capacity: 100, refillPerSecond: 0.001 };
 const plain = (text: string) => ({ text, values: [] });
 
 describe.skipIf(url === '')(testName('live', 'the rate-limit store, its table locked'), () => {
-  let admin: PostgresClient;
-  let app: PostgresClient;
-  let lock: DbConnection;
+  let admin: PostgresClient | undefined;
+  let app: PostgresClient | undefined;
+  let hasSchema = false;
+  let lock: DbConnection | undefined;
   let releaseLogSink: (() => void) | undefined;
 
   beforeAll(async () => {
     releaseLogSink = installLogSink(() => undefined);
     admin = postgresClient({ url, role: 'web', profile: { max: 2 }, env: {} });
     await admin.execute(plain(`create schema ${SCHEMA}`));
+    hasSchema = true;
     const own = new URL(url);
     own.searchParams.set('options', `-c search_path=${SCHEMA}`);
     app = postgresClient({
@@ -44,31 +46,54 @@ describe.skipIf(url === '')(testName('live', 'the rate-limit store, its table lo
 
   afterAll(async () => {
     if (url === '') return;
-    await lock.execute(plain('rollback'));
-    lock.release();
-    await app.close();
-    await admin.execute(plain(`drop schema ${SCHEMA} cascade`));
-    await admin.close();
-    releaseLogSink?.();
+    // Whatever of it the set-up came to: one that failed half way leaves no schema and no lock.
+    try {
+      await lock?.execute(plain('rollback'));
+      lock?.release();
+      await app?.close();
+      if (hasSchema) await admin?.execute(plain(`drop schema ${SCHEMA} cascade`));
+    } finally {
+      await admin?.close();
+      releaseLogSink?.();
+    }
   });
 
-  test('a take and a peek given up leave no statement behind, and the pool answers', async () => {
-    const store = postgresRateLimitStore({ executor: dbExecutor(() => app), deadlineMs: 50 });
-    // More than the pool holds, one after the other, as requests that come while the lock is held.
-    for (let request = 0; request < CONNECTIONS * 2; request += 1) {
-      expect((await store.take('k', bucket, 1, 1_000)).allowed).toBe(true);
-      expect((await store.peek('k', bucket, 1_000)).remaining).toBeLessThan(bucket.capacity);
-    }
-    expect(await app.query(plain('select 1 as one'))).toEqual([{ one: 1 }]);
-    // The cancel is on its way for a round trip, so the server is asked until it has arrived.
-    let waiting = -1;
-    for (let attempt = 0; attempt < 500 && waiting !== 0; attempt += 1) {
-      const row = await admin.one<{ n: number }>({
+  /** Until the server says that `count` statements wait for the lock: each came there, or is gone. */
+  const waitFor = async (client: PostgresClient, count: number): Promise<void> => {
+    for (let waiting = -1; waiting !== count; ) {
+      const row = await client.one<{ n: number }>({
         text: "select count(*)::int as n from pg_locks where not granted and relation = $1::regclass and locktype = 'relation'",
         values: [`${SCHEMA}.x_rate_limit`],
       });
       waiting = row?.n ?? -1;
     }
-    expect(waiting).toBe(0);
+  };
+
+  test('a take and a peek given up leave no statement behind, and the pool answers', async () => {
+    if (admin === undefined || app === undefined) return expect.unreachable('no pools');
+    const [watching, pool] = [admin, app];
+    let giveUp: () => void = () => undefined;
+    const store = postgresRateLimitStore({
+      executor: dbExecutor(() => pool),
+      // The deadline passes when the test says so: once the statement waits at the server.
+      schedule: (fire) => {
+        giveUp = fire;
+        return () => undefined;
+      },
+    });
+    const givenUp = async <T>(asking: Promise<T>): Promise<T> => {
+      await waitFor(watching, 1);
+      giveUp();
+      const answer = await asking;
+      await waitFor(watching, 0);
+      return answer;
+    };
+    // More than the pool holds, one after the other, as requests that come while the lock is held.
+    for (let request = 0; request < CONNECTIONS * 2; request += 1) {
+      expect((await givenUp(store.take('k', bucket, 1, 1_000))).allowed).toBe(true);
+      const { remaining } = await givenUp(store.peek('k', bucket, 1_000));
+      expect(remaining).toBeLessThan(bucket.capacity);
+    }
+    expect(await pool.query(plain('select 1 as one'))).toEqual([{ one: 1 }]);
   });
 });

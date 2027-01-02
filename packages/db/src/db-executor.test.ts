@@ -42,6 +42,15 @@ describe('dbExecutor', () => {
     expect(client.statements).toEqual([{ text: 'select $1::int as id', values: [1] }]);
   });
 
+  test('what else an options object holds is not part of the statement', async () => {
+    const client = recordingClient();
+    setDbClient(client);
+    const { signal } = new AbortController();
+    const options = { signal, text: 'drop table notes', values: ['theirs'] };
+    await dbExecutor().query('select $1', ['mine'], options);
+    expect(client.statements).toEqual([{ text: 'select $1', values: ['mine'] }]);
+  });
+
   test("hands on a statement's signal, the one thing beside them", async () => {
     const seen: unknown[] = [];
     const inner = recordingClient();

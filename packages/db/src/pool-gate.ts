@@ -156,6 +156,8 @@ export function poolGate(max: number, schedule: Scheduler = unrefSchedule): Pool
           disarmTimer?.();
           leaving?.signal.removeEventListener('abort', onAbort);
         };
+        // Fired before it was listened to, here or while the pool it asked first was replaced.
+        if (leaving?.signal.aborted === true) onAbort();
       });
     },
     leave() {

@@ -249,8 +249,9 @@ and one `insert … on conflict` per take (a peek is one `select`), so N replica
 `scope: 'shared'` was a declaration nothing in the framework could satisfy while `x new` scaffolded
 `replicas: 2`. `executor` is a `PgExecutor` — anything speaking `query(text, values)`, which is one
 line over the client the boot already opened; **never `Bun.sql`**, whose `.query` is `undefined`.
-Take `dbExecutor()`: a statement given up after `deadlineMs` (250 ms) is cancelled through it, where
-one that ignores `query`'s third argument, `{ signal }`, leaves it on its connection.
+Take `dbExecutor(baseClient)`, as below: a statement given up after `deadlineMs` (250 ms) is cancelled through it, where
+one that ignores `query`'s third argument, `{ signal }`, leaves it on its connection. So does a bare
+`dbExecutor()` inside a transaction, whose connection hears no signal.
 
 ```ts
 // apps/web/runtime.ts — only when the boot's own default is not the one you want

@@ -146,6 +146,29 @@ describe("a statement's own signal", () => {
     expect(sent).toEqual([]);
   });
 
+  test('aborted before the call, it does not wait for a connection either', async () => {
+    const sent = installHeldSql();
+    const pool = postgresClient({
+      url: 'postgres://app@127.0.0.1:5432/x',
+      role: 'web',
+      // No limit to the wait: a statement that queued would be here until the slot came.
+      profile: { max: 1, acquireTimeoutMs: 0 },
+      env: {},
+    });
+    const first = pool.query(sql`select 1`);
+    const reason = givenUp();
+    const refused: unknown[] = [];
+    const writing = pool.execute(taking(AbortSignal.abort(reason))).catch((error: unknown) => {
+      refused.push(error);
+    });
+    await settled();
+    expect(refused).toEqual([reason]);
+    sent[0]?.answer([]);
+    await first;
+    await writing;
+    expect(sent.map(({ text }) => text)).toEqual(['select 1']);
+  });
+
   test('is not heard on a pin: that would abort the transaction around it', async () => {
     const sent = installHeldSql();
     const controller = new AbortController();
