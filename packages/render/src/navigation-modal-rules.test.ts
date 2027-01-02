@@ -80,6 +80,12 @@ describe('presentation', () => {
     expect(presentation(facts({ method: 'POST', status: 422, modalOpen: false }))).toBe('page');
   });
 
+  test('what the form of a modal route shown whole leads to is a page, in the place of the form', () => {
+    const answered = facts({ landed: 'https://app.test/runs/7' });
+    expect(presentation(answered)).toBe('modal');
+    expect(presentation({ ...answered, takesPage: true })).toBe('page');
+  });
+
   test('an answer for another principal or build is never shown in a modal', () => {
     expect(presentation(facts({ method: 'POST', modalOpen: true, movesTab: true }))).toBe('page');
   });
