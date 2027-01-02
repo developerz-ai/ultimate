@@ -103,6 +103,9 @@ export interface McpClient {
   close(): void;
 }
 
+/** A call on its way: its id, and the session it went out in, which a sibling may replace meanwhile. */
+type Sent = { id?: number; session?: Readonly<Record<string, string>> };
+
 const DEFAULT_DEADLINE_MS = 30_000;
 const DEFAULT_LISTEN_MS = 300_000;
 const MODERN = MCP_MODERN_VERSIONS[0];
@@ -253,11 +256,11 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: { id?: number },
+    sent?: Sent,
     budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     const id = state.next++;
-    if (sent !== undefined) sent.id = id;
+    if (sent !== undefined) Object.assign(sent, { id, session: state.legacy });
     let body: Record<string, unknown>;
     let headers: Record<string, string>;
     if (state.era === 'legacy') {
@@ -394,7 +397,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: { id?: number },
+    sent?: Sent,
     budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     listen();
@@ -458,7 +461,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     },
     async callTool(tool, args, callOptions = {}) {
       const { signal } = callOptions;
-      const sent: { id?: number } = {};
+      const sent: Sent = {};
       // As JSON once, for every send and for the headers: a value that writes itself (`toJSON`) is
       // mirrored as written, and what the caller changes meanwhile is in neither.
       const written = JSON.stringify({ name: tool, arguments: args });
@@ -472,22 +475,21 @@ export function mcpClient(options: McpClientOptions): McpClient {
           options.onToolsChanged?.();
         }
         // Only an abort that interrupted a request already sent is news to the server.
-        if (signal?.aborted === true && state.era === 'legacy' && sent.id !== undefined) {
-          cancelled(tool, sent.id);
-        }
+        if (signal?.aborted === true && state.era === 'legacy') cancelled(tool, sent);
         throw error;
       }
     },
   };
 
   /** Legacy servers hear a cancellation as a notification; best effort, and said so in the log. */
-  function cancelled(tool: string, requestId: number): void {
+  function cancelled(tool: string, { id: requestId, session }: Sent): void {
+    if (requestId === undefined) return;
     const notice = {
       jsonrpc: '2.0',
       method: 'notifications/cancelled',
       params: { requestId },
     };
-    post(notice, { ...state.legacy }, undefined).catch((error: unknown) => {
+    post(notice, { ...session }, undefined).catch((error: unknown) => {
       (tryUseContext()?.logger ?? logger).warn('mcp.remote.cancel_unsent', {
         server: options.name,
         tool,

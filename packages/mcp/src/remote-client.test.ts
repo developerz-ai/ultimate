@@ -324,7 +324,8 @@ describe('the call itself', () => {
 describe('era negotiation and request ids', () => {
   /** A 2025-era server that counts its handshakes; `onCall` decides each session-bound call. */
   const legacyPeer = (onCall?: (id: number, method: string) => Promise<Response> | undefined) => {
-    const seen = { initialize: 0, notices: [] as unknown[] };
+    /** `cancellations` counts each one that arrives, `notices` holds those the server took. */
+    const seen = { initialize: 0, cancellations: 0, notices: [] as unknown[] };
     const fetch = async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as {
         id?: number;
@@ -332,7 +333,10 @@ describe('era negotiation and request ids', () => {
         params?: unknown;
       };
       const refused = versionRefusal(init);
-      if (body.method === 'notifications/cancelled' && !refused) seen.notices.push(body.params);
+      if (body.method === 'notifications/cancelled') {
+        seen.cancellations += 1;
+        if (refused === undefined) seen.notices.push(body.params);
+      }
       if (body.method === 'initialize') {
         seen.initialize += 1;
         return Response.json(
@@ -399,7 +403,7 @@ describe('era negotiation and request ids', () => {
     await peer.callTool('quick', {}, { signal: controller.signal });
     controller.abort();
     for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
-    expect(seen.notices).toEqual([]);
+    expect(seen.cancellations).toBe(0);
   });
 
   test('a 429 on the first request is retried as modern, never latches legacy', async () => {

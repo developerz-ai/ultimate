@@ -13,7 +13,11 @@ const NEWEST = MCP_LEGACY_VERSIONS[0];
 type Body = { readonly id?: number; readonly method: string };
 
 /** A legacy server that answers `initialize` with `version()` and knows no other. */
-const peer = (version: () => unknown, onCall?: (body: Body) => Response | undefined) => {
+const peer = (
+  version: () => unknown,
+  onCall?: (body: Body) => Response | Promise<Response> | undefined,
+  hasSessions = true,
+) => {
   /** Each request after the handshake began: what it asked, the version it named, its session. */
   const sent: string[] = [];
   let sessions = 0;
@@ -30,9 +34,10 @@ const peer = (version: () => unknown, onCall?: (body: Body) => Response | undefi
     if (body.method === 'initialize') {
       sessions += 1;
       const told = version();
-      return answer(told === undefined ? {} : { protocolVersion: told }, {
-        'mcp-session-id': `s${String(sessions)}`,
-      });
+      return answer(
+        told === undefined ? {} : { protocolVersion: told },
+        hasSessions ? { 'mcp-session-id': `s${String(sessions)}` } : {},
+      );
     }
     const known = version();
     const refused = versionRefusal(init, [typeof known === 'string' ? known : NEWEST]);
@@ -75,6 +80,11 @@ describe('the revision a legacy server answered', () => {
       await client.callTool('slow', {}, { signal: leaving.signal }).catch(() => undefined);
       for (let turn = 0; turn < 20 && sent.length < 6; turn += 1) await Promise.resolve();
       client.close();
+      // Nothing is asked before the server was told that the handshake is over.
+      expect(sent.slice(0, 2)).toEqual([
+        'initialize - -',
+        `notifications/initialized ${version} s1`,
+      ]);
       expect(sent.toSorted()).toEqual(
         [
           'initialize - -',
@@ -87,6 +97,62 @@ describe('the revision a legacy server answered', () => {
       );
     },
   );
+
+  test('is named to a server that opens no session', async () => {
+    const { fetch, sent } = peer(() => '2025-06-18', undefined, false);
+    await mcpClient({ name: 'old', url: URL, dial: 'named', fetch }).listTools();
+    expect(sent).toEqual([
+      'initialize - -',
+      'notifications/initialized 2025-06-18 -',
+      'tools/list 2025-06-18 -',
+    ]);
+  });
+
+  test('a cancellation goes to the session its call was sent in', async () => {
+    const leaving = new AbortController();
+    const { promise: reopened, resolve: open } = Promise.withResolvers<void>();
+    let version = '2025-06-18';
+    let forgets = false;
+    const { fetch, sent } = peer(
+      () => version,
+      (body) => {
+        if (body.method === 'tools/call') {
+          return reopened.then(() => {
+            leaving.abort();
+            throw leaving.signal.reason;
+          });
+        }
+        if (!forgets) return undefined;
+        forgets = false;
+        return new Response('no such session', { status: 404 });
+      },
+    );
+    const client = mcpClient({
+      name: 'old',
+      url: URL,
+      dial: 'named',
+      fetch: async (url, init) => {
+        const answer = await fetch(url, init);
+        if (answer.status === 404) version = '2025-11-25';
+        return answer;
+      },
+    });
+    await client.listTools();
+    const slow = client.callTool('slow', {}, { signal: leaving.signal }).catch(() => undefined);
+    for (let turn = 0; turn < 20 && !sent.at(-1)?.startsWith('tools/call'); turn += 1) {
+      await Promise.resolve();
+    }
+    // A sibling finds the session gone and opens another, while the slow call is still out.
+    forgets = true;
+    await client.listTools();
+    expect(sent.at(-1)).toBe('tools/list 2025-11-25 s2');
+    open();
+    await slow;
+    for (let turn = 0; turn < 20 && !sent.at(-1)?.includes('cancelled'); turn += 1) {
+      await Promise.resolve();
+    }
+    expect(sent.at(-1)).toBe('notifications/cancelled 2025-06-18 s1');
+  });
 
   test('a session opened again names what the server answers by then', async () => {
     let version = '2025-06-18';
