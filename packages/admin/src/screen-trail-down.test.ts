@@ -3,7 +3,7 @@
 // it. What the write itself was refused with is answered as if the entry had been written.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, defineError, runWithContext, userActor } from '@ultimat3/core';
+import { ctxOf, defineError, isJsonObject, runWithContext, userActor } from '@ultimat3/core';
 import {
   clearRegistry,
   database,
@@ -16,7 +16,7 @@ import {
 import { t } from '@ultimat3/schema';
 import type { AdminApp } from './admin';
 import { type AuditLog, memoryAuditLog } from './audit';
-import { type AdminAuthz, staticAuthz } from './authz';
+import { type AdminAuthz, adminDenied, staticAuthz } from './authz';
 import { adminRepoFor } from './repo-entity';
 import type { AdminRouteResponse } from './screen-frame';
 
@@ -45,8 +45,8 @@ const full = new FullError();
 /** A log that takes no entry. */
 const down: AuditLog = { ...memoryAuditLog(), append: () => Promise.reject(full) };
 
-/** Another person saves first, between the admin's read and its write. */
-let overtaken = false;
+/** Another person saves first, or deletes the row, between the admin's read and its write. */
+let overtaken: boolean | 'deleted' = false;
 const admins = (authz: AdminAuthz, audit: AuditLog): AdminApp =>
   defineAdmin({
     basePath: '/trail',
@@ -60,7 +60,12 @@ const admins = (authz: AdminAuthz, audit: AuditLog): AdminApp =>
           ...stored,
           update: async (id, patch) => {
             if (overtaken) await db.notes.update(id, { title: 'Theirs', lockVersion: 0 });
-            return stored.update(id, patch);
+            if (overtaken !== 'deleted') return stored.update(id, patch);
+            // As a driver whose update found the version gone answers, whatever became of the row.
+            const lost = stored.update(id, { ...patch, lockVersion: -1 }).catch((error) => error);
+            const error = await lost;
+            await db.notes.delete(id);
+            throw error;
           },
         },
       },
@@ -108,6 +113,8 @@ const ask = (
       };
     },
   );
+
+const titleOf = (row: unknown): unknown => (isJsonObject(row) ? row['title'] : undefined);
 
 const READS = ['admin:read', `${ENTITY}:read`];
 const WRITES = [...READS, 'admin:write', `${ENTITY}:write`];
@@ -161,5 +168,42 @@ describe('unit · the trail takes no entry', () => {
       pages.push(same.replaceAll(/field-\w+/g, 'FIELD'));
     }
     expect(pages[1]).toBe(pages[0]);
+  });
+
+  // The rule is asked of the row that is drawn, and not of the one that was there before the race.
+  test('their save took the row out of reach: refused, and nothing of it is drawn', async () => {
+    const grants = staticAuthz(WRITES);
+    const authz: AdminAuthz = {
+      decide: (asked) =>
+        asked.permission === `${ENTITY}:write` && titleOf(asked.subject?.row) === 'Theirs'
+          ? adminDenied(asked.permission, 'admin.policy.not-granted')
+          : grants.decide(asked),
+    };
+    for (const audit of [memoryAuditLog(), down]) {
+      overtaken = false;
+      id = String((await db.notes.insert({ title: 'Payroll' })).id);
+      const admin = admins(authz, audit);
+      const shown = await ask(admin, edit(), null);
+      const version = /name="_version" value="([^"]*)"/.exec(shown.html)?.[1] ?? '';
+      overtaken = true;
+      const { answer, html } = await ask(admin, edit(), { title: 'Mine', _version: version });
+      expect(answer).toMatchObject({ kind: 'document', status: 403 });
+      expect(html).not.toContain('Theirs');
+      expect(html).not.toContain('name="_version"');
+    }
+  });
+
+  test('a row deleted in the race is missing, and no form offers to save it again', async () => {
+    for (const audit of [memoryAuditLog(), down]) {
+      overtaken = false;
+      id = String((await db.notes.insert({ title: 'Payroll' })).id);
+      const admin = admins(staticAuthz(WRITES), audit);
+      const shown = await ask(admin, edit(), null);
+      const version = /name="_version" value="([^"]*)"/.exec(shown.html)?.[1] ?? '';
+      overtaken = 'deleted';
+      const { answer, html } = await ask(admin, edit(), { title: 'Mine', _version: version });
+      expect(answer).toMatchObject({ kind: 'document', status: 404 });
+      expect(html).not.toContain('name="_version"');
+    }
   });
 });

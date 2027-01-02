@@ -435,6 +435,16 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
       const drawn = await form(app, resource, request, 'edit', over, issues, asked, refusal);
       return framed(app, request, resource.titleKey, drawn, status);
     };
+    // What they typed, over the row as it is NOW, under its current version: saving again is a
+    // decision taken with the other edit on screen, not an accident. What they did not touch is
+    // drawn as the other edit left it, for who may change the row that edit left.
+    const overtaken = async (): Promise<AdminRouteResponse> => {
+      const now = await findRow(resource, request.ctx.actor, id);
+      if (now === null) return notFound(app, resource, request);
+      const decision = decideOperation(resource, 'update', request.ctx, id, now);
+      if (!decision.allowed) return refused(app, request, resource.titleKey, decision);
+      return again(now, [ROW_CHANGED_ISSUE], 409);
+    };
     const done = await attempted(request.ctx, (ctx) =>
       adminUpdate<AdminRow>(resource, ctx, id, asked.input, {
         version,
@@ -443,25 +453,17 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
     );
     if ('refusal' in done) {
       const { thrown, status } = done.refusal;
+      // The lock's own word, where the trail could not take the entry `stale` is answered with.
+      if (lostRace(thrown)) return overtaken();
       // The row is drawn for who may change it, as on the way in: a rule may refuse by throwing.
       if (!decideOperation(resource, 'update', request.ctx, id, row).allowed) throw thrown;
-      // The lock's own word, where the trail could not take the entry `stale` is answered with.
-      if (lostRace(thrown)) {
-        const now = (await findRow(resource, request.ctx.actor, id)) ?? row ?? {};
-        return again(now, [ROW_CHANGED_ISSUE], 409);
-      }
       return answering(done.refusal, await again(row ?? {}, [], status, done.refusal));
     }
     const result = done.value;
     if (result.ok) return { kind: 'redirect', location: rowHref(app, resource, id) };
     if (result.kind === 'denied') return refused(app, request, resource.titleKey, result.decision);
     if (result.kind === 'missing') return notFound(app, resource, request);
-    if (result.kind === 'stale') {
-      // What they typed, over the row as it is NOW, under its current version: saving again is a
-      // decision taken with the other edit on screen, not an accident. What they did not touch is
-      // drawn as the other edit left it.
-      return again(result.row, [ROW_CHANGED_ISSUE], 409);
-    }
+    if (result.kind === 'stale') return overtaken();
     return again(row ?? {}, result.issues, 422);
   };
 }

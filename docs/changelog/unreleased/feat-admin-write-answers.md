@@ -26,4 +26,5 @@
 
 ### Security
 
+- `@ultimat3/admin`: an edit that lost a race asks again whether the operator may change the row, on the row the other save left, before it draws that row in the form. One that was moved out of reach is refused, and one that is gone is missing.
 - `@ultimat3/admin`: a refused action form no longer writes a secret input back into the page: one that is `.sensitive()`, or named like a credential, at any depth of it or in the JSON that was typed. JSON is written back as it was read, and what was typed as JSON and is none is not.
