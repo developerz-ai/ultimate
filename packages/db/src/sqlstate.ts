@@ -184,10 +184,13 @@ const comeBackIn = (retryAfterSeconds: number): Outage => ({
 const AWAY = comeBackIn(5);
 /** No connection to be had: one comes free as soon as a statement ends. */
 export const POOL_FULL = comeBackIn(1);
-/** Sent, and no answer: it promises nothing by itself. */
+/** Sent, as far as this process knows, and no answer: it promises nothing by itself. */
 export const LOST: Outage = { meta: { unsent: false } };
 
-/** What Postgres itself says as it goes, comes, or is full. */
+/**
+ * What Postgres itself says as it goes, comes, or is full. Not `53200` (out of memory), though it shares
+ * the code of a full pool: that statement was sent, and the same one may run out again.
+ */
 const SAID: ReadonlyMap<string, Outage> = new Map([
   [SQLSTATE.cannotConnectNow, AWAY],
   [SQLSTATE.tooManyConnections, POOL_FULL],

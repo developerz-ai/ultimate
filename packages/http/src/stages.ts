@@ -91,6 +91,11 @@ export type StagePhase = 'request' | 'terminal' | 'recover' | 'finalize';
 export interface StageDoc {
   readonly name: StageName;
   readonly phase: StagePhase;
+  /**
+   * It looks up what every request looks up again, so a database lost in it is answered "nothing ran"
+   * (`metBeforeWork`). Not `authz`: a policy is the app's, and may have recorded who asked.
+   */
+  readonly beforeWork?: true;
   /** Why the stage sits at this index, read by `pipeline.test.ts` and anyone reading the list. */
   readonly why: string;
 }

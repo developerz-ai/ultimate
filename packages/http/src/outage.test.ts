@@ -28,13 +28,13 @@ const lost = () =>
 const unset = () =>
   new UltimateError({ code: 'X_DB_UNAVAILABLE', cause: 'DATABASE_URL is not set', fix: 'x' });
 
-async function answer(at: 'the session' | 'the handler', error: unknown) {
+async function answer(at: 'the session' | 'the policy' | 'the handler', error: unknown) {
   const pipeline = httpPipeline({
     table: httpRouter([
       {
         method: 'POST',
         path: '/orders',
-        meta: { name: 'orders', auth: 'public' },
+        meta: { name: 'orders', auth: 'public', policy: 'order.create' },
         handler: () => {
           if (at === 'the handler') throw error;
           return textResponse('ok');
@@ -46,6 +46,10 @@ async function answer(at: 'the session' | 'the handler', error: unknown) {
       authenticate: (): Actor | null => {
         if (at === 'the session') throw error;
         return null;
+      },
+      authorize: () => {
+        if (at === 'the policy') throw error;
+        return { allowed: true };
       },
     },
   });
@@ -78,16 +82,33 @@ describe('a database that is away', () => {
     expect(JSON.stringify(body)).not.toContain('10.0.0.7');
   });
 
-  test('in the handler: 503 as well, and no word that nothing ran', async () => {
-    const { status, after, body } = await answer('the handler', away());
-    expect({ status, after }).toEqual({ status: 503, after: '5' });
-    expect(body['fix']).toBe(
-      'send the same request again in 5 s; if it changes something, look first at what it has already done',
-    );
+  // A policy is the app's own code: it may have recorded who asked before the connection went.
+  test.each(['the policy', 'the handler'] as const)(
+    'in %s: 503 as well, and no word that nothing ran',
+    async (at) => {
+      const { status, after, body } = await answer(at, away());
+      expect({ status, after }).toEqual({ status: 503, after: '5' });
+      expect(body).toMatchObject({
+        retry: 'retryable',
+        fix: 'send the same request again in 5 s; if it changes something, look first at what it has already done',
+      });
+    },
+  );
+
+  test('one error object met by two requests tells each of them what is true of it', async () => {
+    const shared = lost();
+    expect((await answer('the session', shared)).status).toBe(503);
+    const { status, after, body } = await answer('the handler', shared);
+    expect({ status, after, retry: body['retry'] }).toEqual({
+      status: 500,
+      after: null,
+      retry: 'terminal',
+    });
   });
 
   test.each([
     ['a statement that may have run', 'the handler', lost],
+    ['one of a policy', 'the policy', lost],
     ['a url that is not set', 'the session', unset],
   ] as const)('%s promises nothing, as before', async (_, at, error) => {
     const { status, after, body } = await answer(at, error());

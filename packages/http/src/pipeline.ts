@@ -69,11 +69,13 @@ export const PIPELINE_STAGES: readonly StageDoc[] = [
   {
     name: 'auth',
     phase: 'request',
+    beforeWork: true,
     why: 'before rate limiting so the limiter keys per actor and per tenant instead of punishing a shared NAT address — and a request that FAILS a required route is refused here, so this stage spends an allowance keyed on the address alone for it: a failed credential is metered, a signed-in caller behind the same address is not',
   },
   {
     name: 'rate-limit',
     phase: 'request',
+    beforeWork: true,
     why: 'before the body is read: a limited request must never make the server allocate its payload',
   },
   {
@@ -193,13 +195,15 @@ export const httpPipeline = (deps: PipelineDeps): Pipeline => {
     request: UltimateRequest,
     ctx: RequestContext,
   ): Promise<Response | undefined> => {
+    let beforeWork = false;
     try {
       for (const stage of requestStages) {
+        beforeWork = stage.beforeWork === true;
         const short = await stage.run(request, ctx);
         if (short !== undefined) return short;
       }
     } catch (error) {
-      throw metBeforeWork(error);
+      throw beforeWork ? metBeforeWork(error) : error;
     }
     if (ctx.response !== undefined || terminal === undefined) return ctx.response;
     return (await terminal.run(request, ctx)) ?? new Response(null, { status: 204 });

@@ -18,6 +18,7 @@ import {
 } from '@ultimat3/core';
 import type { ValidationIssue } from '@ultimat3/schema';
 import { issueRuleFacts, MAX_ISSUES } from '@ultimat3/schema';
+import { type RequestContext, requestBehind } from './context';
 import { retryAfterOf } from './error-log-level';
 import { declaredStatusFor, statusFor } from './error-status';
 import { HTTP_ERROR_TITLES } from './errors';
@@ -25,21 +26,32 @@ import { type ProblemMeta, problemMetaKeysFor, wireMeta } from './problem-meta';
 
 export { retryAfterOf };
 
+/** For a statement that names no delay, having been sent: what an unsent one names (`@ultimat3/db`). */
+const LOST_SECONDS = 5;
+
 /**
  * What a caller is told when the database was away: 503, when to come back, and that nothing ran where
  * this process knows it. `@ultimat3/db` says on the error whether its statement had been sent
- * (`meta.unsent`); what had run before it only the surface can tell (`metBeforeWork`).
+ * (`meta.unsent`); what had run before it only the surface can tell (`metBeforeWork`). That is kept
+ * with the request and never on the error: one object may be thrown at many requests, at any stage.
  */
-const early = new WeakSet<object>();
+const met = new WeakMap<RequestContext, unknown>();
 
-/** Marks `error` as met before the work that was asked for began, and hands it back to be thrown. */
+/**
+ * Notes that the request in scope met `error` before its work began, and hands it back to be thrown.
+ * For a look-up the next request makes again (who is calling, what is left of a limit), and not for
+ * anything an app decides or records: its caller is told that nothing ran.
+ */
 export const metBeforeWork = <E>(error: E): E => {
-  if (typeof error === 'object' && error !== null) early.add(error);
+  const request = requestBehind();
+  if (request !== undefined) met.set(request, error);
   return error;
 };
 
-/** For a statement that names no delay, having been sent: what an unsent one names (`@ultimat3/db`). */
-const LOST_SECONDS = 5;
+const isBeforeWork = (error: unknown): boolean => {
+  const request = requestBehind();
+  return request !== undefined && met.has(request) && met.get(request) === error;
+};
 
 /** `meta.unsent`, read totally, as `retryAfterOf` reads its key: a getter must not take the answer down. */
 function unsentOf(error: unknown): unknown {
@@ -50,12 +62,12 @@ function unsentOf(error: unknown): unknown {
   }
 }
 
-/** The seconds to come back after, or `undefined`: no outage, or one in which something may have run. */
+/** The seconds to come back after, or `undefined`: no outage, or one whose own statement may have run. */
 export function outageDelay(error: unknown): number | undefined {
   const unsent = unsentOf(error);
   if (unsent === true) return retryAfterOf(error);
   // Sent, but before the work began: what was lost is a look at a session or a token.
-  return unsent === false && early.has(error as object) ? LOST_SECONDS : undefined;
+  return unsent === false && isBeforeWork(error) ? LOST_SECONDS : undefined;
 }
 
 /** What a caller does about an outage, or `undefined` for any other error. */
@@ -63,7 +75,7 @@ export function outageFix(error: unknown): string | undefined {
   const seconds = outageDelay(error);
   if (seconds === undefined) return undefined;
   const again = `send the same request again in ${String(seconds)} s`;
-  return early.has(error as object)
+  return isBeforeWork(error)
     ? `nothing ran: ${again}`
     : `${again}; if it changes something, look first at what it has already done`;
 }
@@ -160,7 +172,8 @@ export const factsOf = (error: unknown): ErrorFacts => {
     // throwable the framework did not build: the registry's answer, a docs-site page for a framework code.
     docs: str(error, 'docs') ?? describeErrorCode(code).docs,
     // By the error and not by its code, here alone: `X_DB_UNAVAILABLE` is a wrong url too, and a
-    // write whose answer was lost. Only an outage in which nothing can have run asks to come back.
+    // write whose answer was lost. An outage asks to come back where its own statement was never sent.
+    // In a handler others may have run before that one, and `outageFix` says so.
     status: outageDelay(error) === undefined ? statusFor(code) : 503,
     // Its header restored when Bun dropped it (#773); an empty one is dropped, as `str` does.
     get stack(): string | undefined {

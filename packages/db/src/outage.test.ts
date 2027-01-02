@@ -90,4 +90,10 @@ describe('a statement that was sent promises nothing, and says so', () => {
       expect(error.meta ?? {}).not.toHaveProperty('unsent');
     }
   });
+
+  test('a statement the server had no memory for has the code of a full pool, and not its promise', () => {
+    const error = driverError('select every row', refusal('53200'));
+    expect(error.code).toBe('X_DB_POOL_EXHAUSTED');
+    expect(error.meta).toEqual({ sqlState: '53200' });
+  });
 });
