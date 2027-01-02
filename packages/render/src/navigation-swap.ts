@@ -42,13 +42,17 @@ export function headPlan(
   };
 }
 
+/** The address of a sheet of either document as this one reads it: a parsed page has none of its own. */
+const hrefIn = (doc: Document, link: Element): string =>
+  new URL(link.getAttribute('href') ?? '', doc.baseURI).href;
+
 /** The next document's stylesheets this one has not loaded, as hrefs. */
 export function missingStylesheets(doc: Document, next: Document): readonly string[] {
   const loaded = new Set(
     [...doc.querySelectorAll<HTMLLinkElement>(STYLESHEET)].map((link) => link.href),
   );
   return [...next.querySelectorAll<HTMLLinkElement>(STYLESHEET)]
-    .map((link) => new URL(link.getAttribute('href') ?? '', doc.baseURI).href)
+    .map((link) => hrefIn(doc, link))
     .filter((href) => !loaded.has(href));
 }
 
@@ -219,6 +223,13 @@ function counterpart(el: Element, from: Element, to: Element): Element | null {
   return walked !== undefined && walked.tagName === el.tagName ? walked : null;
 }
 
+/** `name` on `el` as `from` has it: the same value, or none. */
+const level = (el: Element, name: string, from: Element): void => {
+  const value = from.getAttribute(name);
+  if (value === null) el.removeAttribute(name);
+  else el.setAttribute(name, value);
+};
+
 /**
  * A persisted element keeps its node, its state and its islands — and takes the incoming page's
  * word for what it SAYS about the page: the root's attributes, and every descendant's
@@ -242,14 +253,8 @@ export function syncPersisted(kept: Element, incoming: Element): void {
     if (live !== null) pairs.set(live, el);
   }
   for (const [live, next] of pairs) {
-    const current = next?.getAttribute('aria-current') ?? null;
-    if (current === null) live.removeAttribute('aria-current');
-    else live.setAttribute('aria-current', current);
-    const cls = next?.getAttribute('class') ?? null;
-    if (next !== null && next !== undefined) {
-      if (cls === null) live.removeAttribute('class');
-      else live.setAttribute('class', cls);
-    }
+    if (next === null) live.removeAttribute('aria-current');
+    else for (const name of ['aria-current', 'class']) level(live, name, next);
   }
 }
 
@@ -278,11 +283,9 @@ export function swapDocument(
 ): Swapped {
   // Read before the head moves: `next.title` reads the `<title>` element, which the plan adopts.
   const title = next.title;
-  const nextSheets = new Set(
-    [...next.head.querySelectorAll('link')]
-      .filter(isStylesheet)
-      .map((link) => new URL(link.getAttribute('href') ?? '', doc.baseURI).href),
-  );
+  const sheets = (of: Document): HTMLLinkElement[] =>
+    [...of.head.querySelectorAll('link')].filter(isStylesheet);
+  const nextSheets = new Set(sheets(next).map((link) => hrefIn(doc, link)));
   // Inline head scripts by TEXT: one this page already ran (the theme boot, on every document)
   // is not run again; one only the next page has runs once; one only this page had is dropped.
   const inline = (head: HTMLHeadElement): HTMLScriptElement[] =>
@@ -316,19 +319,13 @@ export function swapDocument(
   }
   // Retired only now, after the next page's sheets loaded: the previous page's own, never a
   // sheet a script added (not `owned`), never one both pages link.
-  for (const sheet of [...doc.head.querySelectorAll('link')].filter(isStylesheet)) {
-    const href = new URL(sheet.getAttribute('href') ?? '', doc.baseURI).href;
-    if (retire && owned.has(sheet) && !nextSheets.has(href)) sheet.remove();
-  }
-  for (const sheet of [...doc.head.querySelectorAll('link')].filter(isStylesheet)) {
-    if (nextSheets.has(new URL(sheet.getAttribute('href') ?? '', doc.baseURI).href))
-      owned.add(sheet);
+  for (const sheet of sheets(doc)) {
+    if (nextSheets.has(hrefIn(doc, sheet))) owned.add(sheet);
+    else if (retire && owned.has(sheet)) sheet.remove();
   }
   // `lang` and `dir` are the document's; `data-theme` and the rest belong to this tab's scripts.
   for (const name of ['lang', 'dir']) {
-    const value = next.documentElement.getAttribute(name);
-    if (value === null) doc.documentElement.removeAttribute(name);
-    else doc.documentElement.setAttribute(name, value);
+    level(doc.documentElement, name, next.documentElement);
   }
   doc.title = title;
   return { body, headScripts };
