@@ -547,7 +547,7 @@ It refuses a caller with no sign-in session of their own (an API key, somebody i
 `X_UNAUTHENTICATED`).
 
 **The first authenticator takes a recent sign-in**, or a lifted cookie could add the thief's phone and lock the
-owner out. Within 15 minutes of signing in nothing more is asked. Later it is `X_MFA_REQUIRED`: show a password
+owner out. Within 15 minutes of signing in (`RECENT_SIGN_IN_MS`) nothing more is asked. Later it is `X_MFA_REQUIRED`: show a password
 field and pass it as `currentPassword`, or, for somebody who has no password, send them to sign in and back.
 A wrong password counts with the sign-in's.
 
@@ -564,6 +564,12 @@ In a `repeatable read` transaction of yours the later one is `X_DB_SERIALIZATION
 | lost it, and is signed in | one recovery code |
 | lost it, and is signed out | two recovery codes: one signs them in (`completeMfa`), another replaces the phone. Say so where you show the codes |
 | has neither | not theirs to do alone: you check who they are, then [give the account back](../../wiki/Auth.md#giving-an-account-back) |
+
+**Turning it off is `removeTotpEnrolment(auth, { actor, currentCode, ip })`**, `As of 2027-01`. It asks for the same
+code, clears the secret and the recovery codes, keeps this session (rotated: send `cookie`) and ends every other one,
+in one write. It answers what `login()` does, or `null` where there was no authenticator. Never clear `mfaSecret`
+with `updateUser`, and never after `completeMfa`: that ends the session the page is on, or leaves the others live.
+Somebody `mfa.requiredFor` names is held back again from then on.
 
 Checking a code at sign-in is `completeMfa` (below) — it opens the secret, meters the guess and
 refuses a spent code; an app does not call `verifyTotp` on a stored secret itself.
@@ -1021,8 +1027,8 @@ refusal — except those `adapter.ts` declares with a `?`. Five of them have a f
 `getSessionWithUser(id)` and `findUsersByIds(ids)` (`As of 2026-11`), and
 `findVerification(purpose, identifier, tokenHash)`, `replacePasswordHash(userId, expected, next)`
 and `removeFromOrg(userId, orgId, at)` (`As of 2026-12`).
-Without `replaceSecondFactor(userId, expected, next, goesOn)` (`As of 2026-12`) two calls are
-refused with `X_CONFIG_INVALID`, before a code is spent: `confirmTotpEnrolment`, and `saveTotpSecret` for somebody
+Without `replaceSecondFactor(userId, expected, next, goesOn)` (`As of 2026-12`) three calls are
+refused with `X_CONFIG_INVALID`, before a code is spent: `confirmTotpEnrolment`, `removeTotpEnrolment`, and `saveTotpSecret` for somebody
 `mfa.requiredFor` names who has no authenticator yet.
 `getSessionWithUser(id)` is the session and its user in ONE read,
 `{ session, user | null }` or `null`. `authenticate` uses it when present and makes the two reads
@@ -1051,7 +1057,7 @@ another, and what lands between two is not seen.
 | Member | What it closes |
 |---|---|
 | `replacePasswordHash` | a sign-in that stores a stronger hash writes it only over the hash it checked, so it cannot undo a reset. Never wait for a row somebody holds, answer `false`: the next sign-in stores it (`for no key update skip locked`) |
-| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, and only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Compare as `mfa_secret is not distinct from $1`. **Nobody looks for sessions again after it**, so one being stored at that moment must be over too: hold the account first, in a statement of its own (`select id from x_users where id = $1 for update`, which storing a session waits for by its foreign key), and write in the next one of that `read committed` transaction. `goesOn` is the one session that carries on: only while `goesOn.from` is live and theirs, else write nothing, and store `goesOn.to` in its place as this user's. With `goesOn.spends`, only while the row still holds that recovery code's hash. Sessions kept in another store: end them before the write, never after. A subclass of ours that replaces `deleteSession`, `deleteOtherSessions` or `deleteSessionsForUser` writes this member too (it may call `super`), or its two callers refuse it with `X_CONFIG_INVALID`. A proxy over ours owes the same, and nothing refuses it: from outside it looks like an adapter with a write of its own |
+| `replaceSecondFactor` | the secret, its recovery codes and the **end of every session of the user**, written together or not at all, and only while the row holds the secret that was read, `null` for none: of two people adding one at once the first counts and the other is told. Compare as `mfa_secret is not distinct from $1`. **Nobody looks for sessions again after it**, so one being stored at that moment must be over too: hold the account first, in a statement of its own (`select id from x_users where id = $1 for update`, which storing a session waits for by its foreign key), and write in the next one of that `read committed` transaction. `goesOn` is the one session that carries on: only while `goesOn.from` is live and theirs, else write nothing, and store `goesOn.to` in its place as this user's. With `goesOn.spends`, only while the row still holds that recovery code's hash. With `goesOn.judged` (`As of 2027-01`), only while the row is still that account, every column but the secret: `mfa.requiredFor` was asked about it, and is asked again where it moved. Dates as they are read, `date_trunc('milliseconds', …)`. An adapter that ignores it writes either way, and the answer is held back all the same. Sessions kept in another store: end them before the write, never after. A subclass of ours that replaces `deleteSession`, `deleteOtherSessions` or `deleteSessionsForUser` writes this member too (it may call `super`), or its two callers refuse it with `X_CONFIG_INVALID`. A proxy over ours owes the same, and nothing refuses it: from outside it looks like an adapter with a write of its own |
 | `removeFromOrg` | the membership ends together with the person's own API keys for that org, and for any org they were in before it |
 | `updateUser(id, patch, { orgId })` | the patch is written only while the row is in that org, else `null`: an SSO sign-in and an accepted invite each judged on it what they write |
 

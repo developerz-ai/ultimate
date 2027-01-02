@@ -1,23 +1,24 @@
-// Single responsibility: `confirmTotpEnrolment`, the last step of adding or replacing an authenticator.
-// The first code proves the new phone, a code of the one in use that its owner is asking, and only the
-// session that showed them goes on: every other one was opened with less than this account now asks for.
+// Single responsibility: an account's authenticator set (`confirmTotpEnrolment`) and taken off
+// (`removeTotpEnrolment`) by its owner. A code of the one in use proves who is asking, a first code the new
+// phone, and only the session that showed them goes on: every other one ends with the write.
 
 import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
-import type { AuthAdapter, AuthSession, AuthUser } from './adapter';
+import type { AuthSession, AuthUser, SessionSwap } from './adapter';
 import { insistedOn, noteOpened, standsAfter, tellOf, watched } from './after-commit';
 import type { Auth, LoginResult } from './auth';
-import { type AuthError, sessionUnknown } from './errors';
+import { AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
+import { actorOf, owesFactor } from './mfa-enrolment';
 import { sealedTotpSecret } from './mfa-secret';
 import { provePassword } from './password-proof';
-import { resolveActor } from './policy-bridge';
 import {
   hasAuthenticator,
   holdsCode,
   presentedAs,
   proveSecondFactor,
   recoveryHashOf,
+  sameAccount,
   sameFactor,
 } from './second-factor';
 import {
@@ -27,7 +28,12 @@ import {
   sessionCookie,
   sessionExpiry,
 } from './session';
-import { assertOneStep, currentCodeOwed, freshSignInOwed } from './totp-enrolment-refusals';
+import {
+  assertOneStep,
+  currentCodeOwed,
+  type FactorChangeKind,
+  freshSignInOwed,
+} from './totp-enrolment-refusals';
 
 /**
  * How long a sign-in is recent enough to add the first authenticator on. Long enough to fetch an app and scan
@@ -80,8 +86,7 @@ export async function confirmTotpEnrolment(
   { actor, secret, code, currentCode, currentPassword, ip }: ConfirmTotpEnrolmentInput,
   keys: SealKeySource = {},
 ): Promise<ConfirmedTotpEnrolment | null> {
-  const adapter: AuthAdapter = auth.adapter;
-  assertOneStep(adapter);
+  assertOneStep(auth.adapter);
   const { user, session } = await ownSession(auth, actor);
   const shown = given(currentCode);
   const password = given(currentPassword);
@@ -101,7 +106,7 @@ export async function confirmTotpEnrolment(
   if (hasAuthenticator(user) && shown !== null) {
     // After the new code is checked, so a typo there spends neither the current one nor a recovery code. That
     // one goes with the write, which may still be refused or fail, and the last of them opens nothing twice.
-    const guess = await proveSecondFactor(auth, user, shown, { ...keys, ip }, step);
+    const guess = await proveSecondFactor(auth, user, shown, { ...keys, ip }, { newStep: step });
     if (guess === 'rejected') throw currentCodeOwed('rejected');
     if (guess === 'spent') return null;
   } else {
@@ -111,23 +116,98 @@ export async function confirmTotpEnrolment(
     if ((await auth.totpReplay.claim(user.id, step, now)) !== true) return null;
   }
 
-  // Once more: what it was asked for may have waited its turn, and the write gives this session a new life.
-  if (!isLive(auth, session)) throw sessionUnknown();
   const recovery = generateRecoveryCodes();
   const next = { mfaSecret, recoveryCodeHashes: recovery.hashes };
-  // Stored by the write below and by nothing else.
-  const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: true }));
   const spends = (hasAuthenticator(user) && shown !== null && recoveryHashOf(shown)) || undefined;
+  const done = await carriedOn(auth, { user, session, next, spends });
+  return done && { ...done, recoveryCodes: recovery.codes };
+}
+
+export interface RemoveTotpEnrolmentInput {
+  /** Who is asking, off the request: `ctx.actor`. Never an id a form posted. */
+  readonly actor: Actor;
+  /** The six digits the authenticator shows, or one recovery code where the phone is lost. */
+  readonly currentCode: string;
+  /** The caller's address: a wrong code counts against it, as one at a sign-in does. */
+  readonly ip?: string | null | undefined;
+}
+
+/**
+ * The secret and the recovery codes cleared, this session rotated and every other one of the account ended, in one
+ * step of the adapter's. What it answers is for the session that goes on: send `cookie`, the old one is dead.
+ * `null` for an account that has no authenticator: nothing changed.
+ *
+ * Refused as `confirmTotpEnrolment` refuses a replacement: `X_MFA_REQUIRED` without a code of the authenticator, or
+ * with a wrong or spent one, `X_UNAUTHENTICATED` for a caller with no sign-in session of their own. Somebody
+ * `mfa.requiredFor` names may take theirs off, and is held back like anybody it names who has none
+ * (`owesMfaEnrolment`).
+ */
+export async function removeTotpEnrolment(
+  auth: Auth,
+  { actor, currentCode, ip }: RemoveTotpEnrolmentInput,
+  keys: SealKeySource = {},
+): Promise<LoginResult | null> {
+  const { user, session } = await ownSession(auth, actor);
+  if (!hasAuthenticator(user)) return null;
+  assertOneStep(auth.adapter);
+  const shown = given(currentCode);
+  if (shown === null) throw currentCodeOwed('missing', 'remove');
+  const next = { mfaSecret: null, recoveryCodeHashes: [] };
+  // The app's rule, which may throw: asked before a code is spent.
+  const owes = await owesFactor(auth.mfa, { ...user, ...next });
+  // A recovery code goes with the write, which may still be refused or fail.
+  if ((await proveSecondFactor(auth, user, shown, { ...keys, ip }, {})) !== 'proven') {
+    throw currentCodeOwed('rejected', 'remove');
+  }
+  const spends = recoveryHashOf(shown) ?? undefined;
+  return await carriedOn(auth, { user, session, next, spends, owes });
+}
+
+interface FactorChange {
+  /** The account as this call read it, and the session that proved itself. */
+  readonly user: AuthUser;
+  readonly session: AuthSession;
+  readonly next: Pick<AuthUser, 'mfaSecret' | 'recoveryCodeHashes'>;
+  readonly spends: string | undefined;
+  /** The app's rule about `user` once this is written: it asks for an authenticator, and then there is none. */
+  readonly owes?: boolean;
+}
+
+/** How often the rule is asked again about an account that changed meanwhile, before it is written as it stands. */
+const JUDGED_AGAIN = 3;
+
+/** The write, and what `login()` answers for the session that goes on over it. `null` as `notStored` has it. */
+async function carriedOn(
+  auth: Auth,
+  { user, session, next, spends, owes = false }: FactorChange,
+  again = JUDGED_AGAIN,
+): Promise<LoginResult | null> {
+  const { adapter } = auth;
+  assertOneStep(adapter);
+  // Once more: what it was asked for may have waited its turn, and the write gives this session a new life.
+  if (!isLive(auth, session)) throw sessionUnknown();
+  // Stored by the write below and by nothing else. Satisfied as a sign-in says it: nothing is owed.
+  const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: !owes }));
+  // The rule was asked before the write, which a failure of it leaves undone. So the write is held to the very
+  // account it was asked about: a role may have come meanwhile. With a secret nothing is asked.
+  const ruled = next.mfaSecret === null && auth.mfa.requiredFor !== undefined;
+  const judged = ruled && again > 0 ? user : undefined;
   // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
   // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
-  const goesOn = { from: session.id, to: issued.session, spends };
+  const goesOn: SessionSwap = { from: session.id, to: issued.session, spends, judged };
   const { answer: stored, held } = await watched(() =>
     unlessBrokenOff(() => adapter.replaceSecondFactor(user.id, user.mfaSecret, next, goesOn)),
   );
   if (stored === null) {
-    const refusal = await notStored(auth, user, spends);
-    if (refusal === null) return null;
-    throw refusal;
+    const why = await notStored(auth, { user, next, spends, judged });
+    if (why === null) return null;
+    if (why instanceof AuthError) throw why;
+    const now = { user: why, session, next, spends };
+    return await carriedOn(
+      auth,
+      { ...now, owes: await owesFactor(auth.mfa, { ...why, ...next }) },
+      again - 1,
+    );
   }
   // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
   standsAfter(user.id, null);
@@ -138,15 +218,17 @@ export async function confirmTotpEnrolment(
   const [userId, from] = [user.id, session.id];
   await insistedOn({ kind: 'ended-for-user', userId, keepSessionId: from }, held);
   await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
+  // The same decision for the actor. An adapter that does not know `judged` writes over an account that changed:
+  // then the rule is asked about what was written, as it is on the next request.
+  const asJudged = !ruled || sameAccount(stored, { ...user, ...next });
   return {
-    actor: resolveActor({ kind: 'user', user: stored, session: issued.session }),
+    actor: actorOf(stored, issued.session, asJudged ? owes : await owesFactor(auth.mfa, stored)),
     session: issued.session,
     token: issued.token,
     // By the clock now: a listener may have taken its time.
     cookie: sessionCookie(issued.token, auth.sessions.policy, {
       maxAgeSeconds: remainingMaxAgeSeconds(issued.session, auth.clock.now()),
     }),
-    recoveryCodes: recovery.codes,
   };
 }
 
@@ -174,20 +256,23 @@ async function unlessBrokenOff<T>(write: () => Promise<T>): Promise<T> {
 /**
  * Why the write found nothing to write over: another authenticator, a code used since, a session ended since.
  * `null` where the one it was to replace was taken off: there is no current code to ask for any more, and the
- * next code of the new phone is judged as a first authenticator's is.
+ * next code of the new phone is judged as a first authenticator's is. The account as it is now, where it is no
+ * longer the one that was `judged`, and nothing else stands in the way.
  */
 async function notStored(
   { adapter }: Auth,
-  read: AuthUser,
-  spends: string | undefined,
-): Promise<AuthError | null> {
+  { user: read, next, spends, judged }: Omit<FactorChange, 'session'> & Pick<SessionSwap, 'judged'>,
+): Promise<AuthError | AuthUser | null> {
+  const change: FactorChangeKind = next.mfaSecret === null ? 'remove' : 'replace';
   const now = await adapter.findUserById(read.id);
   if (now === null) return sessionUnknown();
-  if (now.mfaSecret === null && read.mfaSecret !== null) return null;
-  if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken');
-  return spends !== undefined && !holdsCode(now, spends)
-    ? currentCodeOwed('rejected')
-    : sessionUnknown();
+  if (now.mfaSecret === null && read.mfaSecret !== null) {
+    // Taken off by `removeTotpEnrolment`, which ended this session with every other one.
+    return change === 'remove' ? sessionUnknown() : null;
+  }
+  if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken', change);
+  if (spends !== undefined && !holdsCode(now, spends)) return currentCodeOwed('rejected', change);
+  return judged === undefined || sameAccount(now, judged) ? sessionUnknown() : now;
 }
 
 /** Neither clock has run out: a request in flight may carry a session that ended since it was let in. */

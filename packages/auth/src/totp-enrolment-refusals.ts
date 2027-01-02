@@ -1,4 +1,4 @@
-// Single responsibility: what `confirmTotpEnrolment` refuses with. Everything it wants one more proof for is
+// Single responsibility: what `confirmTotpEnrolment` and `removeTotpEnrolment` refuse with. Everything it wants one more proof for is
 // ONE code, `X_MFA_REQUIRED`, and never `X_UNAUTHENTICATED`: that one says the session is over, so a browser is
 // sent to sign in and a page drops what it holds, and this session is alive. `meta.field` is what to ask for.
 
@@ -36,18 +36,26 @@ export function assertOneStep(
 /** One code for all, so a page asks for the field either way; which it was is in the cause. */
 const CODE_OWED = {
   missing:
-    'this account already has an authenticator, and replacing it takes a code of that one: a session may be older than the authenticator, and never have shown one',
+    'this account already has an authenticator, and replacing or removing it takes a code of that one: a session may be older than the authenticator, and never have shown one',
   rejected:
     'this account already has an authenticator, and currentCode is not a code of it, or one already used',
   overtaken:
-    'another authenticator was set on this account while this call was under way, and replacing that one takes a code of it: nothing this call was given was stored',
+    'another authenticator was set on this account while this call was under way, and replacing or removing that one takes a code of it: nothing this call was given was stored',
 } as const;
 
-export const currentCodeOwed = (why: keyof typeof CODE_OWED): AuthError =>
+export type FactorChangeKind = 'replace' | 'remove';
+
+export const currentCodeOwed = (
+  why: keyof typeof CODE_OWED,
+  change: FactorChangeKind = 'replace',
+): AuthError =>
   new AuthError({
     code: 'X_MFA_REQUIRED',
     cause: CODE_OWED[why],
-    fix: 'await confirmTotpEnrolment(auth, { actor, secret, code, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost',
+    fix:
+      change === 'remove'
+        ? 'await removeTotpEnrolment(auth, { actor, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost'
+        : 'await confirmTotpEnrolment(auth, { actor, secret, code, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost',
     callerFix:
       'enter the code your current authenticator app shows now, or one of your recovery codes if you no longer have it',
     meta: { field: 'currentCode' },

@@ -6,11 +6,12 @@
 // Skips unless `TEST_DATABASE_URL` is set. It works in a database of its own, dropped at the end.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { type DbTx, type PostgresClient, withTransaction } from '@ultimat3/db';
+import { type DbTx, type PostgresClient, sql, withTransaction } from '@ultimat3/db';
 import type { AuthAdapter } from './adapter';
 import { type Auth, authenticate, defineAuth, type LoginResult, login } from './auth';
 import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
+import { AuthError } from './errors';
 import {
   gate,
   heldBefore,
@@ -24,10 +25,15 @@ import {
   untilBlocked,
 } from './live-database-fixture';
 import { enrolTotp, totpCode, totpStep } from './mfa';
+import { owesMfaEnrolment } from './mfa-enrolment';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
-import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
+import {
+  type ConfirmedTotpEnrolment,
+  confirmTotpEnrolment,
+  removeTotpEnrolment,
+} from './totp-enrolment';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
 
@@ -96,6 +102,85 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     );
     expect(await signInBeside(open)).toBe('X_UNAUTHENTICATED');
     expect(await live()).toEqual([]);
+  });
+
+  // In the app's own transaction, as its audit row wants it. Cleared by hand there, this session went too.
+  test('taken off again, the one that asked goes on, and a recovery code goes with the write', async () => {
+    const code = totpCode(SECRET, totpStep(auth.clock.now()));
+    const first = await confirmTotpEnrolment(auth, {
+      actor: (await signIn()).actor,
+      secret: SECRET,
+      code,
+    });
+    const { actor, recoveryCodes, token } = first ?? expect.unreachable('the code was right');
+    const free: Auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
+    const removing = (after: () => void) =>
+      withTransaction(
+        async (tx) => {
+          const own = { ...free, adapter: postgresAuthAdapter(tx) };
+          const done = await removeTotpEnrolment(own, {
+            actor,
+            currentCode: recoveryCodes[0] ?? '',
+          });
+          after();
+          return done;
+        },
+        { client: enrolling },
+      );
+    // The app's audit row fails beside it: the code, the phone and the session are as they were.
+    const failed = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const undone = removing(() => {
+      throw failed;
+    });
+    expect(await undone.catch((thrown: unknown) => thrown)).toBe(failed);
+    expect((await adapter.findUserById(id))?.recoveryCodeHashes).toHaveLength(10);
+    expect((await authenticate(free, token)).id).toBe(id);
+    const done = await removing(() => undefined);
+    const { session, token: kept } = done ?? expect.unreachable('there was one to take off');
+    expect(await adapter.findUserById(id)).toMatchObject({
+      mfaSecret: null,
+      recoveryCodeHashes: [],
+    });
+    expect(await live()).toEqual([session.id]);
+    expect((await authenticate(free, kept)).roles).toEqual(['owner']);
+    expect(await refusal(authenticate(free, token))).toBe('X_UNAUTHENTICATED');
+    expect((await signIn(free)).actor.id).toBe(id);
+  });
+
+  // The rule is asked before the write, which is held to the row it was asked about, to the millisecond a row is read at.
+  test('taken off while a role comes, the rule is asked about the row that is written', async () => {
+    const code = totpCode(SECRET, totpStep(auth.clock.now()));
+    const { actor: signedIn } = await signIn();
+    const first = await confirmTotpEnrolment(auth, { actor: signedIn, secret: SECRET, code });
+    const { actor, recoveryCodes } = first ?? expect.unreachable('the code was right');
+    await signing.execute(
+      sql`update x_users set email_verified_at = '2026-01-02T03:04:05.678999Z' where id = ${id}`,
+    );
+    const asked: string[] = [];
+    const ruled = (during: () => Promise<unknown>): Auth => {
+      const own = postgresAuthAdapter(signing);
+      beforeFactorWrite(own, during);
+      return defineAuth({
+        adapter: own,
+        password: { params: FAST_PARAMS },
+        mfa: {
+          requiredFor: ({ roles }) => {
+            asked.push(roles.join());
+            return roles.includes('admin');
+          },
+        },
+      });
+    };
+    const promoted = ruled(() => adapter.updateUser(id, { roles: ['admin'] }));
+    const done = await removeTotpEnrolment(promoted, {
+      actor,
+      currentCode: recoveryCodes[0] ?? '',
+    });
+    const { session, actor: held } = done ?? expect.unreachable('there was one to take off');
+    expect(asked).toEqual(['owner', 'admin']);
+    expect(owesMfaEnrolment(held)).toBe(true);
+    expect((await adapter.getSession(session.id))?.mfaSatisfied).toBe(false);
+    expect(await adapter.findUserById(id)).toMatchObject({ mfaSecret: null, roles: ['admin'] });
   });
 
   test('one whose session is written after the enrolment is asked for the code', async () => {
