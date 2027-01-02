@@ -103,8 +103,8 @@ export interface McpClient {
   close(): void;
 }
 
-/** A call on its way: its id, and the session it went out in, which a sibling may replace meanwhile. */
-type Sent = { id?: number; session?: Readonly<Record<string, string>> };
+/** A call to a legacy server: its id, and the session it went out in, which a sibling may replace meanwhile. */
+type Sent = { legacy?: { id: number; session: Readonly<Record<string, string>> } | undefined };
 
 const DEFAULT_DEADLINE_MS = 30_000;
 const DEFAULT_LISTEN_MS = 300_000;
@@ -260,12 +260,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
     budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     const id = state.next++;
-    if (sent !== undefined) Object.assign(sent, { id, session: state.legacy });
     let body: Record<string, unknown>;
     let headers: Record<string, string>;
     if (state.era === 'legacy') {
       body = { jsonrpc: '2.0', id, method, params };
       headers = { ...state.legacy };
+      if (sent !== undefined) sent.legacy = { id, session: headers };
     } else {
       const { name, arguments: args } = params;
       const marks = method === 'tools/call' ? owed.get(String(name)) : undefined;
@@ -475,19 +475,18 @@ export function mcpClient(options: McpClientOptions): McpClient {
           options.onToolsChanged?.();
         }
         // Only an abort that interrupted a request already sent is news to the server.
-        if (signal?.aborted === true && state.era === 'legacy') cancelled(tool, sent);
+        if (signal?.aborted === true && sent.legacy !== undefined) cancelled(tool, sent.legacy);
         throw error;
       }
     },
   };
 
   /** Legacy servers hear a cancellation as a notification; best effort, and said so in the log. */
-  function cancelled(tool: string, { id: requestId, session }: Sent): void {
-    if (requestId === undefined) return;
+  function cancelled(tool: string, { id, session }: NonNullable<Sent['legacy']>): void {
     const notice = {
       jsonrpc: '2.0',
       method: 'notifications/cancelled',
-      params: { requestId },
+      params: { requestId: id },
     };
     post(notice, { ...session }, undefined).catch((error: unknown) => {
       (tryUseContext()?.logger ?? logger).warn('mcp.remote.cancel_unsent', {

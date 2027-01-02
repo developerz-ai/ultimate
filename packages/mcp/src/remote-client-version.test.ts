@@ -154,6 +154,33 @@ describe('the revision a legacy server answered', () => {
     expect(sent.at(-1)).toBe('notifications/cancelled 2025-06-18 s1');
   });
 
+  test('a call sent before the server turned out to be a legacy one is not cancelled there', async () => {
+    const leaving = new AbortController();
+    const { fetch, sent } = peer(() => '2025-06-18');
+    const held = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+    const client = mcpClient({
+      name: 'old',
+      url: URL,
+      dial: 'named',
+      fetch: async (url, init) => {
+        // A header of the modern revision alone: the call went out before anybody knew.
+        if (new Headers(init.headers).get('mcp-method') !== 'tools/call') return fetch(url, init);
+        arrived.resolve();
+        await held.promise;
+        leaving.abort();
+        throw leaving.signal.reason;
+      },
+    });
+    const slow = client.callTool('slow', {}, { signal: leaving.signal }).catch(() => undefined);
+    await arrived.promise;
+    await client.listTools();
+    held.resolve();
+    await slow;
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(sent.filter((line) => line.includes('cancelled'))).toEqual([]);
+  });
+
   test('a session opened again names what the server answers by then', async () => {
     let version = '2025-06-18';
     let forgets = false;
