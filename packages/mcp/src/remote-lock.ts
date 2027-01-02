@@ -5,7 +5,7 @@
 
 import { stableStringify } from '@ultimat3/action';
 import { canonicalJson, isJsonObject } from '@ultimat3/core';
-import type { RemoteTool } from './remote-client';
+import type { RemoteTool } from './remote-contract';
 import { McpRemoteToolChangedError } from './remote-errors';
 
 export const TOOLS_LOCK_FILE = 'tools.lock.json';
