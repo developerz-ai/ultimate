@@ -3,13 +3,27 @@
 // window is about 15 minutes. One timer per pool walks the statements in flight; none arms its own.
 
 import type { Scheduler } from '@ultimat3/core';
-import { statementUnanswered } from './errors';
+import { type DbError, dbUnavailable } from './errors';
 import { unrefSchedule } from './pool-timer';
+import { LOST } from './sqlstate';
 import { statementExcerpt } from './statement-excerpt';
 
 /** Past `statementTimeoutMs` plus this, the server's own bound had to have answered. */
 export const UNANSWERED_GRACE_MS = 5_000;
 export const SWEEP_INTERVAL_MS = 1_000;
+
+/**
+ * No answer past the role's bound plus the grace, so the server's own bound had to
+ * have answered and the path is dead. As uncertain as a connection closed mid-statement, and the cause
+ * says it. The code is unclassified, not terminal, so a job worker RE-RUNS the attempt, and a write
+ * that landed runs again: at least once, as every job, so idempotent or inside a transaction.
+ */
+export const statementUnanswered = (excerpt: string, boundMs: number): DbError =>
+  dbUnavailable(
+    `no answer within ${boundMs}ms to: ${excerpt} — past the statement bound, so the path is dead and this pool is replaced; if this was an autocommit write it may have landed`,
+    undefined,
+    LOST,
+  );
 
 export interface PoolSweepOptions<Owner> {
   /** `statementTimeoutMs + UNANSWERED_GRACE_MS`. The caller skips the sweep when the role has none. */

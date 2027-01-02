@@ -22,7 +22,7 @@
 import type { Actor, Clock } from '@ultimat3/core';
 import { finiteCount, fixFor, readWithinLimit, systemClock } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts, RateLimitStore } from '@ultimat3/http';
-import { memoryRateLimitStore, requestFacts, toBucket } from '@ultimat3/http';
+import { memoryRateLimitStore, metBeforeWork, requestFacts, toBucket } from '@ultimat3/http';
 import { McpBodyTooLargeError } from './errors-transport';
 import type { McpOAuth } from './oauth-metadata';
 import {
@@ -290,7 +290,13 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
         return refuse('missing-token', bearerChallenge(metadataUrl, false, challengeScopes));
       }
 
-      const resolved = await input.resolveToken(token, facts);
+      let resolved: ResolvedToken | null;
+      try {
+        resolved = await input.resolveToken(token, facts);
+      } catch (error) {
+        // The call has not been read yet: an outage here may tell the agent that nothing ran.
+        throw metBeforeWork(error);
+      }
       if (resolved === null) {
         return refuse('rejected-token', bearerChallenge(metadataUrl, true, challengeScopes));
       }

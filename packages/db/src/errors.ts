@@ -12,7 +12,14 @@ import {
   UltimateError,
 } from '@ultimat3/core';
 import { IDLE_IN_TRANSACTION_FIX, poolerOptionsRefusedFix } from './pooler-fix';
-import { type DbSqlStateCode, SQLSTATE, sqlState, sqlStateCode } from './sqlstate';
+import {
+  type DbSqlStateCode,
+  outageOf,
+  POOL_FULL,
+  SQLSTATE,
+  sqlState,
+  sqlStateCode,
+} from './sqlstate';
 import { statementFailedFix } from './statement-fix';
 
 /**
@@ -168,8 +175,8 @@ registerErrorCodes(
  * (`retry-classification.ts`), where an unclassified code keeps the attempt count. Registering
  * `X_DB_UNAVAILABLE: 'terminal'` — defensible on the client side, since four of its six throw sites
  * are permanent config faults — would therefore dead-letter every in-flight job the moment Postgres
- * fails over, which is the opposite of what that code means to a worker. A code that means two
- * things to two readers stays unclassified until it is two codes.
+ * fails over, which is the opposite of what that code means to a worker. So the code stays
+ * unclassified, and the ERROR says `retryable` where its statement was never sent (`outageOf`).
  */
 export const DB_ERROR_RETRY = {
   // The canonical try-again. Postgres aborted one of two transactions precisely SO one of them can
@@ -179,9 +186,8 @@ export const DB_ERROR_RETRY = {
   // blocker commits or rolls back and the lock is free; nothing about the statement was refused.
   X_DB_LOCK_TIMEOUT: 'retryable',
   // Both halves are "no connection RIGHT NOW": the server's `53300`/`53200` and this pool's own
-  // acquire timeout. A slot frees when an in-flight unit of work finishes. Not `retry-after`, which
-  // is the spelling for a responder that NAMED a time — nothing here carries `retryAfterSeconds`,
-  // and inventing a number for `Retry-After` would be a guess presented as an answer.
+  // acquire timeout. A slot frees when an in-flight unit of work finishes. Not `retry-after`: a job
+  // keeps its own backoff, and the delay on the error's meta (`outageOf`) is for a remote caller.
   X_DB_POOL_EXHAUSTED: 'retryable',
   // Another migrator holds the advisory lock and will let it go when it finishes. This is the one
   // code here a deploy pipeline reads: a `ROLE=migrate` job that exits non-zero on it should come
@@ -212,6 +218,7 @@ export interface DbErrorInit {
   readonly cause: string;
   readonly fix: string;
   readonly meta?: Readonly<Record<string, unknown>> | undefined;
+  readonly retry?: ErrorRetry | undefined;
   readonly sourceError?: unknown;
 }
 
@@ -231,32 +238,25 @@ export class DbError extends UltimateError {
       cause: init.cause,
       fix: init.fix,
       meta: init.meta,
+      retry: init.retry,
       sourceError: init.sourceError,
     });
   }
 }
 
-export const dbUnavailable = (detail: string, sourceError?: unknown): DbError =>
+export const dbUnavailable = (
+  detail: string,
+  sourceError?: unknown,
+  outage = outageOf(sourceError),
+): DbError =>
   new DbError({
     code: 'X_DB_UNAVAILABLE',
-    // The driver's own words ride along when there are any: `ECONNREFUSED 127.0.0.1:5432` is the
-    // half of "cannot reach the database" an operator acts on, and it was dropped on the floor.
+    // With the driver's own words: `ECONNREFUSED 127.0.0.1:5432` is the half an operator acts on.
     cause: sourceError === undefined ? detail : `${detail}: ${renderThrowable(sourceError)}`,
     fix: 'DATABASE_URL=postgres://user@host:5432/database   # a reachable Postgres url — or unset DATABASE_URL, and `x dev` runs its embedded PGlite',
+    ...outage,
     sourceError,
   });
-
-/**
- * No answer past the role's bound plus the grace (`pool-sweep.ts`), so the server's own bound had to
- * have answered and the path is dead. The same uncertainty as a connection closed mid-statement,
- * which is why the cause says it. `X_DB_UNAVAILABLE` is deliberately left out of `DB_ERROR_RETRY`
- * (unclassified, not terminal), so a job worker RE-RUNS the attempt: an autocommit write that landed
- * runs again. At least once, as every job is: the write must be idempotent or inside a transaction.
- */
-export const statementUnanswered = (excerpt: string, boundMs: number): DbError =>
-  dbUnavailable(
-    `no answer within ${boundMs}ms to: ${excerpt} — past the statement bound, so the path is dead and this pool is replaced; if this was an autocommit write it may have landed`,
-  );
 
 /**
  * One `fix:` per classified SQLSTATE, written once. Every one names a command that exists or an
@@ -307,13 +307,12 @@ const UNNAMED_CONSTRAINT = 'the constraint named in cause';
  */
 export const driverError = (statement: string, sourceError: unknown): DbError => {
   const state = sqlState(sourceError);
-  // No SQLSTATE means the failure never reached a server — a refused socket, a closed pool, a
-  // driver that would not load. THAT is unavailability, and it is the only thing that is.
+  // No SQLSTATE: no server answered, a refused socket or a closed pool. THAT is unavailability.
   if (state === undefined) return dbUnavailable(`statement failed: ${statement}`, sourceError);
-  // A state the table does not classify still proves the server answered: it read the statement
-  // and refused it. `X_DB_STATEMENT_FAILED` says so and carries the server's own words, where
-  // `X_DB_UNAVAILABLE` said "set DATABASE_URL" to a developer whose database was fine.
+  // A state the table does not classify still proves the server answered. `X_DB_STATEMENT_FAILED`
+  // carries its words, where `X_DB_UNAVAILABLE` said "set DATABASE_URL" though the database was fine.
   const code = sqlStateCode(sourceError) ?? 'X_DB_STATEMENT_FAILED';
+  const outage = outageOf(sourceError);
   const constraint = stringField(sourceError, 'constraint');
   // The relation the constraint belongs to: a constraint name is unique per table, never per
   // database, so a reader matching one by name must know whose it is.
@@ -338,14 +337,11 @@ export const driverError = (statement: string, sourceError: unknown): DbError =>
   }
   return new DbError({
     code,
-    // The server's SQLSTATE and message FIRST, the statement after: a cause is rendered on one
-    // line and cut when long, and a column list of any width put the one thing an author needs —
-    // `column "host_id" does not exist` — past the cut. The statement is `statementExcerpt`'d by
-    // the caller, so the whole line has a known ceiling.
+    // The server's SQLSTATE and message FIRST: a cause is cut when long, and a wide column list put
+    // `column "host_id" does not exist` past the cut. The caller bounds the statement after it.
     cause: `[SQLSTATE ${state}] ${renderThrowable(sourceError)} — statement: ${statement}`,
-    // A FUNCTION as the replacement, never the string: `String.replace` expands `$&`, `` $` ``,
-    // `$'` and `$$` inside a replacement literal, and a constraint name is the server's, not
-    // ours — `$` is legal in a Postgres identifier, so `posts_$&_key` would splice the matched
+    // A FUNCTION as the replacement, never the string: `String.replace` expands `$&` and its like
+    // inside one, and `$` is legal in a constraint's name: `posts_$&_key` would splice the matched
     // `{constraint}` back into the fix line an author is meant to paste.
     fix:
       state === SQLSTATE.idleInTransactionTimeout
@@ -357,7 +353,9 @@ export const driverError = (statement: string, sourceError: unknown): DbError =>
       sqlState: state,
       ...(constraint === undefined ? {} : { constraint }),
       ...(table === undefined ? {} : { table }),
+      ...outage.meta,
     },
+    retry: outage.retry,
     sourceError,
   });
 };
@@ -392,7 +390,7 @@ export const poolAcquireTimeout = (waitedMs: number, max: number): DbError =>
     code: 'X_DB_POOL_EXHAUSTED',
     cause: `no connection came free within ${waitedMs}ms; every one of the pool's ${max} is in use`,
     fix: SQLSTATE_FIXES.X_DB_POOL_EXHAUSTED,
-    meta: { waitedMs, max },
+    meta: { waitedMs, max, ...POOL_FULL.meta },
   });
 
 /**

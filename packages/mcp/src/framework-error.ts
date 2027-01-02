@@ -15,7 +15,7 @@ import {
   spellFix,
   stringField,
 } from '@ultimat3/core';
-import { statusFor } from '@ultimat3/http';
+import { outageFix, statusFor } from '@ultimat3/http';
 import { screenRecipeLink } from './recipe-links';
 
 export interface FrameworkError {
@@ -55,7 +55,7 @@ export function asFrameworkError(error: unknown): FrameworkError | undefined {
   // agent is told to act on, and an `UltimateError` built them in this process. A foreign object's
   // are remote text.
   const branded = isUltimateError(error);
-  const callerFix = branded ? stringField(error, 'callerFix') : undefined;
+  const callerFix = outageFix(error) ?? (branded ? stringField(error, 'callerFix') : undefined);
   const docs = branded ? stringField(error, 'docs') : undefined;
   return {
     code,

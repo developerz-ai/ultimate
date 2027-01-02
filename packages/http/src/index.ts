@@ -55,7 +55,15 @@ export { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
 export type { Deadline } from './deadline';
 export { resolveTimeoutMs, startDeadline } from './deadline';
 export type { ErrorFacts, ProblemDocument } from './error-facts';
-export { factsOf, problemTypeFor, renderErrorLines, retryAfterOf, toProblem } from './error-facts';
+export {
+  factsOf,
+  metBeforeWork,
+  outageFix,
+  problemTypeFor,
+  renderErrorLines,
+  retryAfterOf,
+  toProblem,
+} from './error-facts';
 /** One rule for what a refusal is to an operator, and the mark an app puts on one it means. */
 export { errorLogLevel, routineRefusal } from './error-log-level';
 export { ERROR_STATUS } from './error-map';
