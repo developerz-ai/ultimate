@@ -193,7 +193,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     const asked = options.hops ?? 0;
     const hops = Number.isSafeInteger(asked) && asked >= 0 ? asked : NAVIGATION_MAX_HOPS;
     const method = options.method ?? 'GET';
-    const { refresh } = options;
+    const { refresh, takesPage } = options;
     // An answer for another principal or build was shown in place (`answerMovesTab`): only real loads.
     if (untrusted && method === 'GET') {
       if (options.fromHash === true) modal.clear();
@@ -212,7 +212,6 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     cancelIntent();
     navigatingTo = withoutFragment(url);
     // A route the document names a modal opens NOW, in the click's own task; the answer fills it.
-    const { takesPage } = options;
     if (method === 'GET' && navigatingTo !== rendered && !takesPage) modal.loading(url);
     if (options.history !== 'none') scroll.save();
     const mark = (): void => doc.documentElement.setAttribute(NAVIGATING_ATTRIBUTE, '');
@@ -472,12 +471,10 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       return run.settled;
     },
     openModal(path) {
-      const address = modalAddress(`#${path}`, win.location.href);
+      const at = win.location.href;
+      const address = modalAddress(`#${path}`, at);
       if (address === null) return Promise.resolve();
-      return navigate(new URL(address, win.location.href).href, {
-        fromHash: true,
-        history: 'push',
-      });
+      return navigate(new URL(address, at).href, { fromHash: true, history: 'push' });
     },
     closeModal: () => modal.close(),
     stop() {
