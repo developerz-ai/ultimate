@@ -179,6 +179,7 @@ describe('a settle that matched no row', () => {
         const execution = await attempt(cancel, new RangeError('stopped'), { attempts });
         const outcome = attempts === 1 ? 'dead-lettered' : 'retried';
         expect(execution).toMatchObject({ outcome, cancelled: true });
+        expect(execution.stopReason).toBe(attempts === 1 ? 'attempts-exhausted' : undefined);
       }
       // Taken by another worker: the row is that one's, and so is the word on how the run ended.
       await attempt((driver) => claimOnce(driver, 'w2'), new RangeError('late'), {

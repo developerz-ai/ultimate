@@ -8,6 +8,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { lruTier } from './lru';
 import type { RedisLike } from './redis';
 import { redisTier } from './redis';
+import { REDIS_BEGIN_SCRIPT } from './redis-fence';
 import { tag } from './tags';
 import { cacheStack } from './tiers';
 import { decodeCacheValue } from './value-codec';
@@ -156,6 +157,25 @@ describe.skipIf(!hasRedis)('live · redis · an entry a bust has overtaken', () 
     for (const key of ['l1', 'l2']) {
       expect((await tierOn(two).get(key, only.tags))?.value).toBe('rows');
     }
+  });
+
+  test('a fill begins what is missing in one script, and takes the rest as they stand', async () => {
+    const client = connect();
+    const key = (which: string): string => `${PREFIX}:g:{begin}:${which}`;
+    await client.send('SET', [key('r:1'), 'theirs', 'PX', '60000']);
+    const watched = [key('r:1'), key('r:2'), key('c')];
+    const args = [String(watched.length), ...watched, 'ours', '120000'];
+    expect(await client.send('EVAL', [REDIS_BEGIN_SCRIPT, ...args])).toEqual([
+      ...['theirs', 'ours', 'ours'],
+    ]);
+    const left = await Promise.all(watched.map((each) => client.send('PTTL', [each])));
+    expect(Number(left[0])).toBeLessThanOrEqual(60_000);
+    expect(Number(left[1])).toBeGreaterThan(100_000);
+    // Held by nobody, one of a thousand rows is begun, kept and answered for as one of one is.
+    const rows = Array.from({ length: 1_000 }, (_, id) => tag('wide', String(id)));
+    const wide = { ttlMs: 60_000, tags: rows };
+    await cacheStack([tierOn(client)]).read('wide', async () => 'rows', wide);
+    expect((await tierOn(connect()).get('wide', rows))?.value).toBe('rows');
   });
 
   test('built after the bust, it is a hit on every server while the generation lives', async () => {

@@ -4,6 +4,12 @@
 /** Characters typed within this many ms of each other are one word. */
 export const TYPEAHEAD_MS = 500;
 
+/**
+ * The keys that move through a list: each ends the word, whether or not there is anywhere to go. Never
+ * any named key: Shift is one, in the middle of a word with a capital.
+ */
+export const ROVES = /^(?:Arrow|Home$|End$)/;
+
 interface TypedKey {
   readonly key: string;
   readonly timeStamp: number;
@@ -14,6 +20,8 @@ export interface TypedWord {
   at(event: TypedKey): string;
   /** The word with this event's character on it. */
   add(event: TypedKey): string;
+  /** The reader went on by another key or the pointer: what comes next begins a word of its own. */
+  end(): void;
 }
 
 export function typedWord(): TypedWord {
@@ -29,6 +37,9 @@ export function typedWord(): TypedWord {
       typed = at(event) + event.key;
       last = event.timeStamp;
       return typed;
+    },
+    end() {
+      typed = '';
     },
   };
 }

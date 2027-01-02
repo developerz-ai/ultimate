@@ -281,6 +281,9 @@ describe('isSameOriginPath — the one predicate for a URL precached as an offli
   test.each([
     '//evil.test/x',
     '/\\evil.test/x',
+    // The host the predicate resolves against is another site's all the same.
+    '//x.invalid/deck',
+    '/\\x.invalid/deck',
     '/\t/evil.test/x',
     '/\n/evil.test/x',
     '/\r/evil.test/x',

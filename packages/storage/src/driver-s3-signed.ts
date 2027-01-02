@@ -59,6 +59,8 @@ export interface S3Refusal {
   readonly code: string;
   readonly message: string;
   readonly statusCode: number;
+  /** How long the object is, where a 416 says it. */
+  readonly objectSize?: number | undefined;
 }
 
 export interface S3SignedRequest {
@@ -112,18 +114,30 @@ const firstSet = (
   return undefined;
 };
 
+// Older Bun versions do not infer these regions. Supply them to both transports, without
+// treating other hyphenated services (such as s3-accelerate) as regional endpoints.
+const AWS_LEGACY_REGIONAL_HOST = /(?:^|\.)s3-([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com$/;
+
+function legacyAwsRegion(endpoint: string | undefined): string | undefined {
+  if (endpoint === undefined || !URL.canParse(endpoint)) return undefined;
+  const host = new URL(endpoint).hostname.replace(/\.$/, '');
+  return AWS_LEGACY_REGIONAL_HOST.exec(host)?.[1];
+}
+
 /**
  * Bun's own defaults, restated so the signed path cannot target another place: an option wins,
  * then `S3_*`, then `AWS_*` — `S3_ENDPOINT`/`AWS_ENDPOINT`, `S3_REGION`/`AWS_REGION`,
  * `S3_SESSION_TOKEN`/`AWS_SESSION_TOKEN` (measured on Bun 1.4.2, and its `S3Options` docs). Read
  * from `options.env ?? process.env`, and `buildClient` hands the result to Bun explicitly, so an
- * injected table governs both transports. A `sessionTokenEnv` names the one variable to read.
+ * injected table governs both transports. Infer legacy AWS regions after configuration, so both
+ * transports sign alike across Bun versions. A `sessionTokenEnv` names the one variable to read.
  */
 export function resolveS3Target(options: S3WireOptions): S3Target {
   const env = options.env ?? process.env;
   const tokenVar = options.sessionTokenEnv;
   const endpoint = options.endpoint ?? firstSet(env, ['S3_ENDPOINT', 'AWS_ENDPOINT']);
-  const region = options.region ?? firstSet(env, ['S3_REGION', 'AWS_REGION']);
+  const region =
+    options.region ?? firstSet(env, ['S3_REGION', 'AWS_REGION']) ?? legacyAwsRegion(endpoint);
   const sessionToken =
     tokenVar === undefined
       ? firstSet(env, ['S3_SESSION_TOKEN', 'AWS_SESSION_TOKEN'])
@@ -171,8 +185,8 @@ const AWS_HOST = /(?:^|\.)s3\.(?:(.+)\.)?amazonaws\.com$/i;
 const REGION = /^[a-z0-9-]{1,64}$/;
 
 /**
- * The region a request is signed for, as `Bun.S3Client` derives it, measured on Bun 1.4.4 so the
- * disk's two transports sign alike: a region set wins; no endpoint is AWS's `us-east-1`; an AWS host
+ * A configured or legacy AWS region is already shared with `Bun.S3Client` by `resolveS3Target`.
+ * Otherwise follow Bun's defaults, measured on Bun 1.4.4: no endpoint is `us-east-1`; an AWS host
  * `s3.<region>.amazonaws.com` is that region, bare `s3.amazonaws.com` is `us-east-1`; any other host
  * is `auto` (R2, a gateway). One deviation: Bun reads `s3.dualstack.<region>` as the whole
  * `dualstack.<region>`, which is no region, and this reads the region.
@@ -243,14 +257,24 @@ export function xmlField(xml: string, name: string): string | undefined {
   return XML_FIELD(name).exec(xml)?.[1]?.trim();
 }
 
+/** The size a 416 gives: in HTTP's `Content-Range`, or in S3's own element, which AWS sends instead. */
+function unsatisfiedSize({ status, headers }: Response, body: string): number | undefined {
+  if (status !== 416) return undefined;
+  const said = headers.get('content-range') ?? xmlField(body, 'ActualObjectSize') ?? '';
+  const size = /^(?:bytes \*\/)?(\d+)$/.exec(said)?.[1];
+  return size === undefined ? undefined : Number(size);
+}
+
 /** A non-2xx answer as the refusal it is. A HEAD-style empty body still has its status. */
 async function refusalOf(response: Response): Promise<S3Refusal> {
   const body = await response.text().catch(() => '');
+  const objectSize = unsatisfiedSize(response, body);
   return {
     name: 'S3Error',
     code: xmlField(body, 'Code') ?? `HTTP${response.status}`,
     message: xmlField(body, 'Message') ?? response.statusText,
     statusCode: response.status,
+    ...(objectSize === undefined ? {} : { objectSize }),
   };
 }
 

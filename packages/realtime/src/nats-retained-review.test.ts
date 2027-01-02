@@ -1,11 +1,17 @@
 // Regression proofs for retained positions across metadata edits, rollout and raw broker expiry.
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { topic } from './channel-decl';
-import { capturePosition, comparePosition, POSITION_RETENTION_MS } from './channel-position';
+import {
+  advancePosition,
+  capturePosition,
+  comparePosition,
+  POSITION_RETENTION_MS,
+} from './channel-position';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
 import { jsCall, kvLast } from './nats-jetstream';
 import { NatsKvSet } from './nats-kv';
+import { STREAM_ANSWER_MS } from './nats-recent';
 import { NatsTransport } from './nats-transport';
 
 function harness(legacySubjects = false) {
@@ -56,6 +62,33 @@ test('retained reads reject a ceiling lowered on the same connection', async () 
     await expect(comparePosition(node, name, position)).rejects.toMatchObject({
       code: 'X_TRANSPORT_PROTOCOL',
     });
+  } finally {
+    await node.close();
+    await client.close();
+  }
+});
+
+// Every event published to a channel moves its position: two `STREAM.INFO` each, for an answer that
+// changes when an operator edits the stream.
+test('the retained bucket is asked about once a second by writes, and by every read', async () => {
+  const { clock, broker, client, node } = harness();
+  try {
+    const name = topic('room');
+    await advancePosition(node, name);
+    const connection = broker.clients.find((one) => one !== client);
+    if (connection === undefined) return expect.unreachable('the node dialled');
+    using requests = spyOn(connection, 'request');
+    const asks = () =>
+      requests.mock.calls.filter(([subject]) => subject.startsWith('$JS.API.STREAM.INFO')).length;
+    for (let event = 0; event < 10; event += 1) await advancePosition(node, name);
+    expect(asks()).toBe(0);
+    await capturePosition(node, name);
+    await capturePosition(node, name);
+    expect(asks()).toBe(2);
+    clock.advance(STREAM_ANSWER_MS);
+    for (let event = 0; event < 10; event += 1) await advancePosition(node, name);
+    // The bucket's own settings, and its age: each once.
+    expect(asks()).toBe(4);
   } finally {
     await node.close();
     await client.close();

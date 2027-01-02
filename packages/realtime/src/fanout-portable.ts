@@ -1,8 +1,11 @@
-// What the in-process bus carries and a NATS server would not: a payload past `max_payload`, and a
-// subject its line protocol cannot spell. The heap has neither limit, so a suite was green on a
-// publish production refuses, misroutes or loses. Said, never refused: one node needs no server.
+// What the in-process bus carries and a NATS server would not: a payload past `max_payload`, a subject
+// its line protocol cannot spell, and a key kept for longer than its bucket keeps any. The heap has no
+// such limit, so a suite was green on what production refuses, misroutes or loses. Said, never refused:
+// one node needs no server.
 
 import { isLocal, logger, renderCauseValue } from '@ultimat3/core';
+import { POSITION_KEY_PREFIX } from './channel-position';
+import { longestTtlMs } from './shared-ttl';
 
 /** nats-server's default `max_payload`. An operator may raise it; nothing here can read that. */
 const NATS_MAX_PAYLOAD = 1_048_576;
@@ -15,6 +18,15 @@ const PAYLOAD_FIX =
 const SUBJECT_FIX =
   "encodeToken(value) from '@ultimat3/realtime/server' around each subject token your data fills";
 
+/** What raises the limit of `key`'s bucket: a position's is its own, whatever the presence TTL says. */
+const roomFor = (key: string, asked: number): string =>
+  key.startsWith(POSITION_KEY_PREFIX)
+    ? `a max_age of ${String(asked)} ms or more on the bucket NATS_RETAINED_KV_BUCKET names`
+    : `presenceTtlMs: ${String(asked)} where the bus is built, and a max_age no lower on a bucket that is there already`;
+
+const ttlFix = (key: string, asked: number, longest: number): string =>
+  `ask for ${String(longest)} ms at most and write the key again before they end, or make the bucket for more: ${roomFor(key, asked)}`;
+
 /** UTF-8 bytes past the limit, measured only when the text is long enough to reach it. */
 function oversize(payload: string): number | undefined {
   if (payload.length * 3 <= NATS_MAX_PAYLOAD) return undefined;
@@ -25,6 +37,21 @@ function oversize(payload: string): number | undefined {
 /** One bus's word on what it carried, each fault once: a fanout publishes thousands of messages. */
 export class PortableBus {
   readonly #said = new Set<string>();
+  readonly #presenceTtlMs: number;
+
+  constructor(presenceTtlMs: number) {
+    this.#presenceTtlMs = presenceTtlMs;
+  }
+
+  /** A write to the shared set. The rule is the one `NatsKvSet` refuses by, of the buckets a boot makes. */
+  checkTtl(key: string, ttlMs: number): void {
+    const longest = longestTtlMs(key, this.#presenceTtlMs);
+    if (ttlMs <= longest) return;
+    this.#say('fake.realtime.ttl', ttlFix(key, ttlMs, longest), () => {
+      const under = renderCauseValue(key);
+      return `the in-process bus keeps ${under} for the ${String(ttlMs)} ms asked: the NATS bucket this boot makes keeps the key for ${String(longest)} ms at most, and refuses the write with X_TRANSPORT_PROTOCOL`;
+    });
+  }
 
   check(subject: string, payload: string): void {
     const bytes = oversize(payload);

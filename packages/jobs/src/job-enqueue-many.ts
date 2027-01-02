@@ -8,6 +8,7 @@ import { refuseAbandoned } from '@ultimat3/db';
 import type { Tx } from '@ultimat3/entity';
 import { nowMs } from './clock';
 import type { EnqueueRequest, EnqueueResult, JobDriver } from './driver';
+import type { StepAlong } from './driver-enqueue';
 import { ambientTraceparent, directRequest, stagedRecord } from './enqueue-record';
 import { signalEnqueued, signalStaged } from './enqueue-signal';
 import { JobEnqueueBatchTooLargeError, OutboxNoTxError } from './errors';
@@ -47,17 +48,18 @@ export function chunked<T>(rows: readonly T[]): readonly (readonly T[])[] {
   return out;
 }
 
-/** One job's requests, a statement a chunk, and the wake behind the last of them. */
+/** One job's requests, a statement a chunk, and the wake behind the last of them. `along` is for one chunk. */
 export async function sendRequests(
   driver: Pick<JobDriver, 'enqueueMany'>,
   requests: readonly EnqueueRequest[],
+  along?: StepAlong,
 ): Promise<readonly EnqueueResult[]> {
   const results: EnqueueResult[] = [];
   for (const chunk of chunked(requests)) {
     // Before EVERY chunk: a direct write is one no transaction guard sees, and a scope abandoned
     // while chunk 3 was in flight must not start chunks 4 to 10.
     refuseAbandoned();
-    results.push(...(await driver.enqueueMany(chunk)));
+    results.push(...(await driver.enqueueMany(chunk, along)));
   }
   const [first] = requests;
   if (first !== undefined) signalEnqueued(first.queue);

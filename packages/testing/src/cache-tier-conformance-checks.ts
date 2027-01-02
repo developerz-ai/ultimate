@@ -135,9 +135,13 @@ export const CACHE_TIER_CHECKS: readonly CacheTierCheck[] = [
         // From this request, where the memo holds it too: a tier that never took it is told here.
         expect((await tier.get(short))?.value).toBe('v');
         expect((await tier.get(long))?.value).toBe('v');
+        // A tier that answers other requests is asked from one: this request's memo may hold the entry
+        // for it, long after the rung below let it go.
+        const shared = await held(long);
         const onThisClock = await pass(500, async () => !(await held(short)));
         expect(await held(short)).toBe(false);
         expect((await tier.get(long))?.value).toBe('v');
+        expect(await held(long)).toBe(shared);
         // Nobody waits ten minutes for a server's: there the short one speaks for it.
         if (!onThisClock) return;
         skip(600_000);

@@ -40,6 +40,9 @@ const TITLE_MAX = 240;
 export const ledgerTitle = (title: string): string =>
   title.length <= TITLE_MAX ? title : `${title.slice(0, TITLE_MAX - 1)}…`;
 
+/** Whether `title` is as long as a cut one: it may be another name's beginning, so it names no one thing. */
+export const mayBeCut = (title: string): boolean => title.length >= TITLE_MAX;
+
 /**
  * A code fence no line of `text` can close: one backtick longer than the longest run it holds,
  * three at least. A fixed four broke on output carrying four, and the rest of the excerpt was

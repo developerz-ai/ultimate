@@ -8,7 +8,10 @@ import type { DevPanel } from './panel';
 export interface RetryTarget {
   readonly runId: string;
   readonly job: string;
-  /** The first failed step: retrying from here replays nothing that already succeeded. */
+  /**
+   * The first step of the run's own that failed, never an undo. The steps before it replay, but for one
+   * the run has undone since: that one runs again, and whatever started after it.
+   */
   readonly fromStep: string;
   readonly attempt: number;
   readonly error: string;
@@ -32,8 +35,12 @@ export interface JobsPanelData {
   readonly backfillsInFlight: number;
 }
 
-const firstFailedStep = (run: JobRunFact): RetryTarget | null => {
-  const step = run.steps.find((candidate) => candidate.status === 'failed');
+/**
+ * `undo` is the prefix a saga's own steps carry. One of them is no target: a retry from it would take the
+ * same step back twice, so the queue refuses it (`X_JOB_NOT_REQUEUEABLE`). `x jobs retry <id>` finishes them.
+ */
+const firstFailedStep = (run: JobRunFact, undo: string): RetryTarget | null => {
+  const step = run.steps.find(({ status, name }) => status === 'failed' && !name.startsWith(undo));
   if (step === undefined) return null;
   return {
     runId: run.id,
@@ -49,7 +56,8 @@ export const jobsPanel: DevPanel<JobsPanelData> = {
   titleKey: 'dev.panel.jobs.title',
   questionKey: 'dev.panel.jobs.question',
   async data(sources, params): Promise<JobsPanelData> {
-    const [queues, jobs, tasks, runs, backfills] = await Promise.all([
+    const [{ COMPENSATE_PREFIX }, queues, jobs, tasks, runs, backfills] = await Promise.all([
+      import('@ultimat3/jobs'),
       sources.queues(),
       sources.jobDefs(),
       sources.tasks(),
@@ -67,7 +75,7 @@ export const jobsPanel: DevPanel<JobsPanelData> = {
       deadLetter: scoped.filter((run) => run.status === 'dead'),
       retryTargets: scoped
         .filter((run) => run.status === 'failed' || run.status === 'dead')
-        .map(firstFailedStep)
+        .map((run) => firstFailedStep(run, COMPENSATE_PREFIX))
         .filter((target): target is RetryTarget => target !== null),
       totalDepth: queues.reduce((sum, queue) => sum + queue.depth, 0),
       backfills,

@@ -59,6 +59,7 @@ A rule marked `†` has its full text in [`docs/history/storage-rules.md`](../..
 | `driver-s3.ts` | the s3 disk: Bun where it can, the signed wire where it cannot |
 | `driver-s3-client.ts` | `S3*Like` + `buildClient`, lazy (import never opens a socket) |
 | `driver-s3-stream.ts` | one object as the provider answers it: `headS3Object`, `streamS3Body`, `readS3Object`, `objectOf` |
+| `driver-s3-refusals.ts` | a refused s3 request, or an answer it cannot use, as the disk's coded error |
 | `driver-s3-signed.ts` | signed requests: Bun's addressing restated, `requireEnv`, `fetch`, refusal as `S3Error` fields |
 | `driver-s3-lock.ts` | the signed PUT's headers; `?retention` / `?legal-hold` |
 | `driver-s3-copy.ts` / `copy-condition.ts` | `copy(…, { ifMatch, ifAbsent })`: a signed CopyObject; what every disk asks of the two keys, `copy(key, key)` included |
@@ -131,7 +132,9 @@ Gotchas:
 - **s3 `put()` with `metadata`/`cacheControl`/`serverSideEncryption`/`retention`/`legalHold` is ONE signed PUT** (core's
   `signAwsRequest`; Bun's `write` takes no header); a plain `put()` stays on Bun.
 - **s3 reads are the signed wire's, never `Bun.S3Client`'s** (`driver-s3-stream.ts`): one HEAD for
-  `stat()` (metadata and cache-control on it), one GET per body with `decompress: false`. Bun inflates
+  `stat()` (metadata and cache-control on it), one GET per body, a range's too, with `decompress: false`: where the
+  object ends is that answer's word, never an earlier HEAD's (`servedWindow`); a HEAD follows only a `416`
+  or a short `206` that gives no size (S3's `416` does), and for the `206` it counts only under the same `ETag`. Bun inflates
   a stored `Content-Encoding`, the uploader's word: 193 bytes read as 128 MiB. An injected `client`
   answers for itself. `driver-s3-coded-body.test.ts`, `driver-s3-stat.test.ts`.
 - **Object Lock: local/memory REFUSE delete/overwrite/copy-onto** (`X_STORAGE_OBJECT_LOCKED`);
@@ -189,7 +192,9 @@ Gotchas:
 - `transformImage()` encodes at exactly `fitDimensions()`'s size, `format` explicit — anything else
   is a layout shift. †
 - Bun's S3 flag is `virtualHostedStyle`; our `forcePathStyle` is its inverse, and in virtual-hosted mode Bun takes the endpoint AS the bucket's host, so `clientTarget` and `s3ObjectUrl` both build that host with one `bucketHost` (`driver-s3-signed.ts`): never the bucket twice.
-- **No `region` signs for `auto`** (R2's; AWS refuses it) — `regionMismatch()` makes it `X_CONFIG_INVALID` naming `S3_REGION`. Full rule: `docs/history/storage.md`.
+- **Legacy AWS regional hosts infer their region on both transports** unless a region is configured.
+  R2 and custom endpoints keep their `auto` fallback; `regionMismatch()` makes a region refusal
+  `X_CONFIG_INVALID` naming `S3_REGION`. See `docs/history/storage.md` for gateway refusals.
 - The signature check runs BEFORE the expiry check. Do not reorder.
 - `timingSafeEqual` is `@ultimat3/core`'s (`signed-url.ts` imports it) — the same
   implementation `@ultimat3/auth` uses, not a second copy. Add new secret comparisons through it.

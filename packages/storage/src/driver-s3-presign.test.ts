@@ -46,7 +46,6 @@ describe('the size-bound presign signs for the region Bun signs for', () => {
     'https://s3.us-west-2.amazonaws.com/',
     'http://127.0.0.1:9000',
     'https://acc.r2.cloudflarestorage.com',
-    'https://s3-eu-west-2.amazonaws.com',
   ]) {
     test(`endpoint ${String(endpoint)}`, async () => {
       const disk = diskAt(endpoint);
@@ -55,6 +54,47 @@ describe('the size-bound presign signs for the region Bun signs for', () => {
       expect(scopeOf(bound)).toBe(scopeOf(bun));
     });
   }
+
+  test.each([
+    ['https://s3-eu-west-2.amazonaws.com', true],
+    ['https://s3-eu-west-2.amazonaws.com.', true],
+    ['https://b.s3-eu-west-2.amazonaws.com', false],
+  ] as const)(
+    'endpoint %s uses the AWS region on both PUT paths',
+    async (endpoint, forcePathStyle) => {
+      const disk = s3Driver({ bucket: 'b', endpoint, forcePathStyle, env: KEYS, clock });
+      const native = await disk.signedUrl(KEY, { method: 'PUT' });
+      const bound = await disk.signedUrl(KEY, { method: 'PUT', contentLength: 10 });
+      for (const url of [native, bound]) {
+        expect(scopeOf(url)).toBe('eu-west-2');
+        expect(new URL(url).hostname).toBe(new URL(endpoint).hostname);
+      }
+      expect(new URL(bound).searchParams.get('X-Amz-SignedHeaders')).toBe('content-length;host');
+    },
+  );
+
+  test('region configuration overrides legacy endpoint inference on both paths', async () => {
+    const endpoint = 'https://s3-eu-west-2.amazonaws.com';
+    const env = { ...KEYS, S3_REGION: 'ap-south-1', AWS_REGION: 'us-west-2' };
+    for (const [options, expected] of [
+      [{ env, region: 'ca-central-1' }, 'ca-central-1'],
+      [{ env }, 'ap-south-1'],
+      [{ env: { ...KEYS, AWS_REGION: 'us-west-2' } }, 'us-west-2'],
+    ] as const) {
+      const disk = s3Driver({ bucket: 'b', endpoint, clock, ...options });
+      expect(scopeOf(await disk.signedUrl(KEY, { method: 'PUT' }))).toBe(expected);
+      expect(scopeOf(await disk.signedUrl(KEY, { method: 'PUT', contentLength: 10 }))).toBe(
+        expected,
+      );
+    }
+  });
+
+  test.each([
+    'https://s3-accelerate.amazonaws.com',
+    'https://s3-eu-west-2.amazonaws.com.example.net',
+  ])('endpoint %s is not a legacy AWS regional hostname', (endpoint) => {
+    expect(signingRegion({ bucket: 'b', endpoint, env: {} })).toBe('auto');
+  });
 
   test('an explicit region wins on both, as it does for Bun', async () => {
     expect(signingRegion({ bucket: 'b', region: 'ca-central-1', env: {} })).toBe('ca-central-1');

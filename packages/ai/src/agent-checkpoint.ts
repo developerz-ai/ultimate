@@ -47,9 +47,11 @@ export function checkpointer<A>(
     });
     span.addEvent('agent.checkpoint', { 'agent.checkpoint.turn': turn });
     // A copy, as the handle already is: the loop sends these messages next and its park names these
-    // calls, so an app that edits what it was shown, say to hide a field, changes neither.
+    // calls, so an app that edits what it was shown, say to hide a field, changes neither. By way of
+    // JSON, as both of those go: a value it leaves out must not fail a run whose tools have acted.
     const appended = messages.slice(messages.length - added);
-    const shown = structuredClone({ run, appended, ...(pending.length === 0 ? {} : { pending }) });
+    const event = { run, appended, ...(pending.length === 0 ? {} : { pending }) };
+    const shown = JSON.parse(JSON.stringify(event)) as typeof event;
     await hook({ turn, transcript, ...shown }, args);
   };
 }

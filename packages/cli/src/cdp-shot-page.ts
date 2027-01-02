@@ -6,7 +6,7 @@
 // in-page `.click()` skips `pointerdown`, which is what a dialog's backdrop listens to.
 import { assert, finiteCount, hostDecision } from '@ultimat3/core';
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
-import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, CdpTimeoutError, navigatedAway } from '@ultimat3/scraping/cdp';
 import type {
   ElementSnapshot,
   ShotCapture,
@@ -72,13 +72,19 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       .result;
     const threw = thrownIn(answer);
     if (threw !== undefined) {
-      throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw });
+      throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw, inPage: true });
     }
     return record(answer?.['result'])?.['value'];
   };
 
   const query = async (selector: string): Promise<readonly ElementSnapshot[]> =>
     parseSnapshots(await evaluate(snapshotExpression(selector)));
+
+  const isOpen = (): Promise<boolean> =>
+    send('Target.getTargetInfo').then(
+      () => true,
+      () => false,
+    );
 
   const ready = (
     selector: string,
@@ -92,8 +98,15 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       clock: init.clock,
       url: () => current,
       snapshot: async () => {
-        await before?.();
-        return (await query(selector))[0];
+        try {
+          await before?.();
+          return (await query(selector))[0];
+        } catch (error) {
+          // The page was replaced under the question: not there yet, and the next one is asked of the
+          // page that came. A closed tab says the same, and answers nothing any more.
+          if (!navigatedAway(error) || !(await isOpen())) throw error;
+          return undefined;
+        }
       },
     });
 
@@ -115,7 +128,13 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       const left = (): number => Math.max(0, timeoutMs - (init.clock.monotonic() - sent));
       const there = await navigated({ connection, sessionId, url, left });
       // Its load may be owed still, to a move within a document that is loading: the document says.
-      const state = await evaluate(completeWithin(left()), left() + REPLY_GRACE_MS);
+      // With the time over (a timer may end a part of a millisecond early) nobody is asked: a page
+      // that hangs cost the grace again, and was reported as that question. One that gave up with
+      // time left lost its browser, and the question says so.
+      const state =
+        there || left() >= 1
+          ? await evaluate(completeWithin(left()), left() + REPLY_GRACE_MS)
+          : undefined;
       if (!there || state !== 'complete') {
         throw new CdpTimeoutError({ method: `Page.navigate to ${url}`, timeoutMs });
       }

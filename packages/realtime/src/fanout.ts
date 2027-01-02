@@ -3,9 +3,10 @@
 // never in a node's heap. Subjects are NATS-shaped (`x.change.posts.org-1`) so the in-process
 // default and the real bus route identically.
 
-import { type Clock, systemClock } from '@ultimat3/core';
+import { type Clock, finiteOption, systemClock } from '@ultimat3/core';
 import { TransportUnavailableError } from './errors';
 import { PortableBus } from './fanout-portable';
+import { DEFAULT_PRESENCE_TTL_MS } from './shared-ttl';
 
 export type TransportHandler = (payload: string, subject: string) => void;
 
@@ -70,18 +71,26 @@ export interface InProcessTransportOptions {
   readonly clock?: Clock;
   /** A failing subscriber must not break fanout for the others. */
   readonly onError?: (error: unknown, subject: string) => void;
+  /**
+   * `NatsTransportOptions.presenceTtlMs`: what a presence bucket would be made for. Nothing is refused by
+   * it here; a write a NATS server would refuse is said (`fanout-portable.ts`). Default 30 s.
+   */
+  readonly presenceTtlMs?: number;
 }
 
 class InProcessSet implements TransportSet {
   readonly #keys = new Map<string, Map<string, TransportSetEntry>>();
   readonly #clock: Clock;
+  readonly #portable: PortableBus;
   #prunedAt = 0;
 
-  constructor(clock: Clock) {
+  constructor(clock: Clock, portable: PortableBus) {
     this.#clock = clock;
+    this.#portable = portable;
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
+    this.#portable.checkTtl(key, ttlMs);
     const now = this.#clock.now().getTime();
     if (now >= this.#prunedAt + ttlMs) this.#prune(now);
     const bucket = this.#keys.get(key) ?? new Map<string, TransportSetEntry>();
@@ -140,12 +149,19 @@ export class InProcessTransport implements Transport {
   readonly #set: InProcessSet;
   /** One entry per `subscribe()`, never per handler: two may share a function and end apart. */
   readonly #subscriptions = new Map<string, Set<{ readonly handler: TransportHandler }>>();
-  readonly #portable = new PortableBus();
+  readonly #portable: PortableBus;
   readonly #onError: (error: unknown, subject: string) => void;
   #closed = false;
 
   constructor(options: InProcessTransportOptions = {}) {
-    this.#set = new InProcessSet(options.clock ?? systemClock);
+    this.#portable = new PortableBus(
+      finiteOption(
+        'InProcessTransport',
+        'presenceTtlMs',
+        options.presenceTtlMs ?? DEFAULT_PRESENCE_TTL_MS,
+      ),
+    );
+    this.#set = new InProcessSet(options.clock ?? systemClock, this.#portable);
     this.shared = this.#set;
     this.#onError = options.onError ?? (() => undefined);
   }

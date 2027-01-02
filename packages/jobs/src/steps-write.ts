@@ -52,6 +52,10 @@ interface ExecuteHow<T> {
   readonly ran?: ((output: StepOutput<T>) => void) | undefined;
   /** What its failure keeps on the record for the next attempt (`steps-draft.ts`). */
   readonly keeps?: (() => unknown) | undefined;
+  /** Whether an effect of its own may have put the record since: a failure then leaves it as it is. */
+  readonly unanswered?: (() => boolean) | undefined;
+  /** Its output is stored however large: its own caller bounds it. */
+  readonly uncapped?: boolean | undefined;
 }
 
 export interface StepWrites {
@@ -161,6 +165,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
   };
   const landed = (record: StepRecord): void => {
     options.remember(record);
+    if (record.status === 'completed') order.ended(record.startedAt);
     order.landed(record.name);
   };
 
@@ -241,7 +246,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     const mark = how.owes === undefined ? {} : { event: how.owes };
     const ceilingMs = by === 'unwind' ? options.undoTimeoutMs : stepTimeoutMs;
     const outer = signalOf(by);
-    const startedAt = existing?.startedAt ?? now();
+    const startedAt = existing?.startedAt ?? order.starts(now());
     const attempts = (existing?.attempts ?? 0) + 1;
     // The step's own ceiling, folded into the run's cancellation so the body reads ONE signal and
     // sees whichever deadline lands first. Composed only when there is a second one to compose.
@@ -270,12 +275,14 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
           }),
       );
       // What goes in the store is what comes back, so both attempts see one value.
-      stored = jsonForm(output as T, { job: jobName, step: name }, options.outputCeiling);
+      const ceiling = how.uncapped === true ? undefined : options.outputCeiling;
+      stored = jsonForm(output as T, { job: jobName, step: name }, ceiling);
     } catch (error) {
       if (isStepSuspension(error)) throw error;
+      order.ended(startedAt);
       // The failure is this run's own history, so it is recorded on the way out — unless the
       // attempt was cancelled, in which case the history is no longer ours to write.
-      if (!outer.aborted && open(by)) {
+      if (!outer.aborted && open(by) && how.unanswered?.() !== true) {
         // Deliberately NOT through `put`: the caller has to see the original error, never one
         // raised by the bookkeeping. The hydrated view is updated by hand for the same reason.
         const output = how.keeps?.();
@@ -311,7 +318,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
     how.ran?.(stored);
     // Persist BEFORE returning: a crash one line later must not re-run this step.
     const done = { runId, name, status: 'completed', output: stored, startedAt, attempts } as const;
-    await record({ ...done, completedAt: now(), ...mark }, by);
+    await record({ ...done, completedAt: Math.max(now(), startedAt), ...mark }, by);
     return stored;
   };
 

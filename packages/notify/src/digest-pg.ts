@@ -4,6 +4,7 @@
 
 import type { PgExecutor } from '@ultimat3/core';
 import { finiteCount, UltimateError } from '@ultimat3/core';
+import { purgeInBatches } from '@ultimat3/jobs/adapter';
 import type { DigestSlot, DigestStore } from './digest';
 import type { NotifyEvent } from './notification';
 
@@ -109,12 +110,13 @@ select events from taken order by ends_at, seq
  * The retention sweep's one statement: windows that CLOSED before `$1`, oldest first, at most `$2`
  * of them. A window is deleted by its own flush's drain or by the next window's drain of the slot;
  * this catches the one neither reaches — a flush that dead-lettered on a slot that never digests
- * again. Bounded per statement, so one pass never holds a lock across the whole table.
+ * again. Bounded per statement, so one pass never holds a lock across the whole table; `for update`, so
+ * a window its flush drains meanwhile leaves its place in the batch to the next.
  */
 export const SQL_NOTIFY_DIGESTS_PURGE = `
 delete from x_notify_digests
 where seq = any(array(
-  select seq from x_notify_digests where ends_at < $1 order by ends_at, seq limit $2
+  select seq from x_notify_digests where ends_at < $1 order by ends_at, seq limit $2 for update
 ))
 returning seq
 `;
@@ -186,16 +188,10 @@ export function postgresDigestStore(options: PostgresDigestStoreOptions): Postgr
     async purgeExpired(nowMs) {
       // The JOB's clock, as the ledger's sweep: `ends_at` was computed from the appender's clock.
       const before = new Date(finiteCount('purgeExpired', 'nowMs', nowMs, 0) - retentionMs);
-      let removed = 0;
-      for (let batch = 0; batch < DIGEST_PURGE_MAX_BATCHES; batch += 1) {
-        const rows = await executor.query<{ seq: number }>(SQL_NOTIFY_DIGESTS_PURGE, [
-          before,
-          DIGEST_PURGE_BATCH,
-        ]);
-        removed += rows.length;
-        if (rows.length < DIGEST_PURGE_BATCH) break;
-      }
-      return removed;
+      return purgeInBatches(
+        async (limit) => (await executor.query(SQL_NOTIFY_DIGESTS_PURGE, [before, limit])).length,
+        { batch: DIGEST_PURGE_BATCH, rounds: DIGEST_PURGE_MAX_BATCHES },
+      );
     },
     async append(input) {
       const slot = slotArgs(input.slot);

@@ -87,6 +87,19 @@ export const CHROME_RESTRICTED_PORTS: readonly number[] = [
   6679, 6697, 10080,
 ];
 
+/**
+ * A fresh profile fetched 41 MB from Google in its first 25 s, 33.6 MB of it a language model
+ * (Chrome 159, 2027-01-01), and that load is in Chrome's own estimate of the connection: a page saw
+ * `2g`. With all three it is 0.5 MB, a spelling dictionary. The first alone changes nothing.
+ *
+ * ONE `--disable-features`: Chrome reads the last, so a second feature joins this line.
+ */
+const NO_TRAFFIC_OF_ITS_OWN: readonly string[] = [
+  '--disable-background-networking',
+  '--disable-component-update',
+  `--disable-features=${['OptimizationHints', 'OptimizationGuideModelDownloading'].join(',')}`,
+];
+
 export const chromeLaunchFlags = (
   profileDir: string,
   wire: CdpWire = defaultWire(process.platform),
@@ -119,6 +132,7 @@ export const chromeLaunchFlags = (
   // starts, and `x shot`'s browser-wide interception paused it and logged it as an off-list request
   // of the page under test (CI, 2026-10-09). A test browser runs no page it was not handed.
   '--disable-component-extensions-with-background-pages',
+  ...NO_TRAFFIC_OF_ITS_OWN,
   // Beside the ports, WebGL in software: Chrome no longer falls back to it unasked, so a page that
   // draws with it was blank on a machine with no GPU (Chrome 159, 2026-12-23). `unsafe` is about
   // hostile shaders, so only a launch that drives pages it serves itself asks for it.

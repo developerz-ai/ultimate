@@ -20,6 +20,8 @@ const UI = join(import.meta.dir, '..', '..', 'ui', 'src');
 const FIRST_AFFECTED_MAJOR = 144;
 const STEP_MS = 20_000;
 const SETTLE_MS = 1_500;
+/** How long one turn of the wheel is given before the next. */
+const TURN_MS = 1_000;
 
 const ISLAND = `import {
   createContext,
@@ -151,6 +153,25 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
         deltaY: 300,
       });
     };
+    /**
+     * Turns the wheel over `selector` until the page moves, as a hand does. One event is not enough:
+     * on a slow page Chrome 159 loses some of those sent over a scroll box with rounded corners (11
+     * of 45 on a page with no code of ours, CPU slowed six times; 0 of 45 with square ones), and the
+     * next one scrolled each time. A box that traps the wheel moves nothing, ever.
+     */
+    const scrollPageOver = async (selector: string): Promise<void> => {
+      const started = performance.now();
+      while (performance.now() - started < STEP_MS) {
+        await wheelOver(selector);
+        const turned = performance.now();
+        while (performance.now() - turned < TURN_MS) {
+          if ((await read('scrollY > 0')) === true) return;
+          // real-clock: the poll waits on Chrome, another process, which no fake timer moves.
+          await Bun.sleep(25);
+        }
+      }
+      expect.unreachable(`a wheel over ${selector} never scrolled the page`);
+    };
 
     beforeAll(async () => {
       app = await fixtureAppRoot('ui-scroll-chain', [{ path: FILE, contents: ISLAND }]);
@@ -208,8 +229,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
       async () => {
         await visit('');
         expect(await read('scrollY')).toBe(0);
-        await wheelOver('nav[popover]');
-        await until('scrollY > 0', 'the page to scroll');
+        await scrollPageOver('nav[popover]');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,
@@ -220,8 +240,7 @@ describe.skipIf((chrome === undefined && !required) || tooOld)(
       async () => {
         await visit('');
         expect(await read('scrollY')).toBe(0);
-        await wheelOver('section[aria-label="Runs"]');
-        await until('scrollY > 0', 'the page to scroll');
+        await scrollPageOver('section[aria-label="Runs"]');
         expect(Number(await read('scrollY'))).toBeGreaterThan(0);
       },
       STEP_MS * 2,

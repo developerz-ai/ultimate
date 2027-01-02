@@ -100,6 +100,89 @@ describe('a pooled read is cancelled when its scope aborts', () => {
   });
 });
 
+describe("a statement's own signal", () => {
+  const taking = (signal: AbortSignal) => ({
+    text: 'insert into t values ($1)',
+    values: [1],
+    signal,
+  });
+  const givenUp = () => new UltimateError({ code: 'X_TIMEOUT', cause: 'nobody waits', fix: 'x' });
+
+  test('cancels a write too, and the caller is thrown the reason', async () => {
+    const sent = installHeldSql();
+    const controller = new AbortController();
+    const reason = givenUp();
+    const writing = client().execute(taking(controller.signal));
+    await settled();
+    controller.abort(reason);
+    expect(await errorOf(writing)).toBe(reason);
+    expect(sent[0]?.cancels).toBe(1);
+  });
+
+  test('takes it out of the queue for a connection, and it is never sent', async () => {
+    const sent = installHeldSql();
+    const pool = postgresClient({
+      url: 'postgres://app@127.0.0.1:5432/x',
+      role: 'web',
+      profile: { max: 1 },
+      env: {},
+    });
+    const first = pool.query(sql`select 1`);
+    const controller = new AbortController();
+    const reason = givenUp();
+    const waiting = errorOf(pool.execute(taking(controller.signal)));
+    await settled();
+    controller.abort(reason);
+    expect(await waiting).toBe(reason);
+    sent[0]?.answer([]);
+    await first;
+    expect(sent.map(({ text }) => text)).toEqual(['select 1']);
+  });
+
+  test('aborted before the call, nothing is sent', async () => {
+    const sent = installHeldSql();
+    const reason = givenUp();
+    expect(await errorOf(client().execute(taking(AbortSignal.abort(reason))))).toBe(reason);
+    expect(sent).toEqual([]);
+  });
+
+  test('aborted before the call, it does not wait for a connection either', async () => {
+    const sent = installHeldSql();
+    const pool = postgresClient({
+      url: 'postgres://app@127.0.0.1:5432/x',
+      role: 'web',
+      // No limit to the wait: a statement that queued would be here until the slot came.
+      profile: { max: 1, acquireTimeoutMs: 0 },
+      env: {},
+    });
+    const first = pool.query(sql`select 1`);
+    const reason = givenUp();
+    const refused: unknown[] = [];
+    const writing = pool.execute(taking(AbortSignal.abort(reason))).catch((error: unknown) => {
+      refused.push(error);
+    });
+    await settled();
+    expect(refused).toEqual([reason]);
+    sent[0]?.answer([]);
+    await first;
+    await writing;
+    expect(sent.map(({ text }) => text)).toEqual(['select 1']);
+  });
+
+  test('is not heard on a pin: that would abort the transaction around it', async () => {
+    const sent = installHeldSql();
+    const controller = new AbortController();
+    const pin = await client().reserve();
+    const writing = pin.execute(taking(controller.signal));
+    await settled();
+    controller.abort(givenUp());
+    sent[0]?.answer(Object.assign([], { count: 1 }));
+    expect(await writing).toBe(1);
+    expect(sent[0]?.cancels).toBe(0);
+    pin.release();
+  });
+});
+
 describe('what an abort never cancels', () => {
   test('a write: a click followed by a navigation must still land', async () => {
     const sent = installHeldSql();

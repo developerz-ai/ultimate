@@ -10,9 +10,12 @@ import type { DigestAppend, DigestStore } from './digest';
 import { memoryDigestStore } from './digest';
 import { NotifyStoreMissingError } from './errors';
 import { memoryDeliveryLedger } from './ledger';
+import type { Recipient } from './notification';
 import { notifier } from './notifier';
-import type { Recorder, TestParams } from './notify-fixture';
+import type { Driver, Recorder, TestParams } from './notify-fixture';
 import { driver, recorder, START } from './notify-fixture';
+import { smsChannel } from './sms-channel';
+import { memorySmsTransport } from './sms-transport';
 
 const params: TestParams = { postId: '00000000-0000-7000-8000-00000000d1d1' };
 
@@ -130,5 +133,87 @@ describe('unit · fan-out digest under retry', () => {
       )?.status;
     expect(await claimed('ana', START + window)).toBe('sent');
     expect(await claimed('ben', START + 60_000 + window)).toBe('sent');
+  });
+});
+
+// One person is known differently to each run that notifies them: another org's row has its own number,
+// language and zone. The run that sends knew its own alone, and wrote to both numbers in one language.
+describe('unit · a digest event goes out as its own run knew the person', () => {
+  const MINE = { id: 'ana', to: '+441134960001', locale: 'en', tz: 'Europe/London' };
+  const THEIRS = { id: 'ana', to: '+4915112345678', locale: 'de', tz: 'Europe/Berlin' };
+  const post = (digit: number) => ({ postId: `00000000-0000-7000-8000-00000000d${digit}d1` });
+
+  const texted = async (
+    second: Recipient,
+    before?: (run: Driver, digest: DigestStore) => Promise<unknown>,
+  ) => {
+    const digest = memoryDigestStore();
+    const asked: string[] = [];
+    installNotifyStores({
+      digest,
+      preferences: {
+        allowsMany: ({ recipients }) =>
+          recipients.map(({ id, to, locale, tz }) => {
+            asked.push([to, locale, tz].join(' '));
+            return id;
+          }),
+      },
+    });
+    const transport = memorySmsTransport();
+    const handle = notifier<TestParams>({
+      name: 'post.texted',
+      input: t.object({ postId: t.uuid }),
+      tenant: 'none',
+      key: (input) => input.postId,
+      deliver: [
+        {
+          channel: smsChannel<TestParams>({
+            transport,
+            message: () => ({ key: 'sms.post' }),
+            translate: (locale) => (key) => `${locale} ${key}`,
+          }),
+          digest: { window: '15m' },
+        },
+      ],
+    });
+    const runs = [MINE, second].map((recipient, index) => ({
+      run: driver({ runId: `run-${String(index)}` }),
+      payload: { params: post(index), recipients: [recipient] },
+    }));
+    for (const { run, payload } of runs) await run.once(handle, payload);
+    const [first] = runs;
+    if (first === undefined) return expect.unreachable('the run that opened the window');
+    await before?.(first.run, digest);
+    asked.length = 0;
+    await first.run.finish(handle, first.payload);
+    return { asked, sent: transport.sent.map(({ to, body }) => `${to} ${body}`) };
+  };
+
+  test('each number is texted in the language its own run named', async () => {
+    const { asked, sent } = await texted(THEIRS);
+    expect(sent).toEqual(['+441134960001 en sms.post', '+4915112345678 de sms.post']);
+    // And the store that holds quiet hours is asked with the zone that goes with it.
+    expect(asked).toEqual(['+441134960001 en Europe/London', '+4915112345678 de Europe/Berlin']);
+  });
+
+  test('one number two runs know in two languages gets one text, in the newer', async () => {
+    const { sent } = await texted({ ...THEIRS, to: MINE.to });
+    expect(sent).toEqual(['+441134960001 de sms.post']);
+  });
+
+  test('an event 33.5 put there, with its address alone, takes the rest from the run that sends', async () => {
+    const { sent } = await texted(MINE, (run, digest) =>
+      digest.append({
+        slot: { recipient: 'ana', notifier: 'post.texted', channel: 'sms', group: 'post.texted' },
+        event: {
+          ...{ notifier: 'post.texted', key: 'old', params: post(9), at: run.clock.now() },
+          ...{ to: THEIRS.to },
+        },
+        windowMs: 1,
+        now: new Date(START),
+        appender: 'old:ana',
+      }),
+    );
+    expect(sent).toEqual(['+441134960001 en sms.post', '+4915112345678 en sms.post']);
   });
 });

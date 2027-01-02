@@ -33,13 +33,12 @@ import {
 } from '@ultimat3/entity';
 import { can, policyScope, type ScopeNode, scoped } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
+import { LIVE_SETUP_MS, LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
 import { query } from './query';
 import { runQuery } from './read';
 import { inLiveScope, readRelation } from './scope-compose';
 import { from } from './source';
 
-const url = Bun.env['TEST_DATABASE_URL'];
-const hasPostgres = typeof url === 'string' && url.length > 0;
 const TABLE = 'query_scope_parity_live';
 const CASES = 300;
 
@@ -167,7 +166,8 @@ const MISSING: readonly Missing[] = COLUMNS.flatMap((column) => {
 const OWN: ScopeNode<Row> = { column: 'owner', op: 'eq', value: A };
 const isOwn = (row: Row): boolean => row.owner === A;
 
-describe.skipIf(!hasPostgres)('live · postgres · one scope, four readers', () => {
+describe.skipIf(LIVE_URL === '')('live · postgres · one scope, four readers', () => {
+  let own: LiveDatabase;
   let client: PostgresClient;
   let plain: readonly Row[];
   let postgresRows: (scope: ScopeNode<Row>) => Promise<readonly string[]>;
@@ -175,9 +175,9 @@ describe.skipIf(!hasPostgres)('live · postgres · one scope, four readers', () 
   let count = 0;
 
   beforeAll(async () => {
-    client = postgresClient({ url: url ?? '' });
+    own = await liveDatabase('scope');
+    client = postgresClient({ url: own.url });
     setDbClient(client);
-    await client.execute(raw(`drop table if exists "${TABLE}"`));
     const { up } = generateMigration({
       entities: [ledger.$describe()],
       name: 'scope-parity',
@@ -193,11 +193,11 @@ describe.skipIf(!hasPostgres)('live · postgres · one scope, four readers', () 
     plain = await stored.ledger.limit(100).all();
     postgresRows = async (scope) => ids(await stored.ledger.andWhereNode(scope).limit(100).all());
     memoryRows = async (scope) => ids(await memory.ledger.andWhereNode(scope).limit(100).all());
-  });
+  }, LIVE_SETUP_MS);
   afterAll(async () => {
-    await client.execute(raw(`drop table if exists "${TABLE}"`));
-    await client.close();
+    await client?.close();
     setDbClient(undefined);
+    await own?.drop();
   });
 
   /** The rows each reader answers for a policy with this scope, by its name. */

@@ -8,7 +8,7 @@
 import type { Clock } from '@ultimat3/core';
 import { systemClock } from '@ultimat3/core';
 import type { CacheTag } from './tags';
-import { tagsIntersect } from './tags';
+import { heldTags, tagsIntersect } from './tags';
 import {
   assertFiniteCapacity,
   assertFiniteDurationMs,
@@ -171,7 +171,7 @@ export function memorySemanticCache(options: SemanticCacheOptions = {}): Semanti
         embedding,
         text,
         expiresAt: nowMs(clock) + ttlMs,
-        tags: rememberOptions?.tags ?? [],
+        tags: heldTags(rememberOptions?.tags),
       });
       // Insertion-ordered Map: the oldest key is the first one.
       while (records.size > maxEntries) {
