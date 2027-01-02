@@ -1580,6 +1580,7 @@ back from a run's output. `As of 2026-12-23`; each is a failure from the next ma
 | an `e2eTest` passed while its page threw an uncaught error | an island whose `mount` throws leaves its server HTML, so assertions on that HTML hold. A test that reads `consoleMessages(page)` has judged it, and is not warned |
 | the memory or local disk kept metadata s3 refuses | s3 sends each field as a header: printable ASCII only. Said in production's log too |
 | the in-process bus carried over 1 MiB, or a subject holding whitespace or an empty token | a NATS server refuses the first, misroutes or loses the second |
+| the in-process bus kept a presence key longer than a NATS bucket would | a NATS presence write past the stream's `max_age` is refused with `X_TRANSPORT_PROTOCOL` |
 | a mail address is not one `local@domain`: `to`, `cc`, `bcc`, `replyTo`, or the SMTP `MAIL_FROM` | a mail server refuses a recipient like it, nobody can answer such a `replyTo`, and 34.0.0 refuses all of them. Said in production's log too |
 | the memory entity driver took a write Postgres refuses, or left rows Postgres would change | `entity.memory.parity`; `setMemoryParity('strict')` in the preload makes it the failure itself |
 | `defineEval` passed without a case its baseline records | a case that is not run cannot regress |

@@ -221,6 +221,14 @@ function workspaceGlobs(text: string): readonly string[] {
   return Array.isArray(list) ? list.filter((one): one is string => typeof one === 'string') : [];
 }
 
+/** The nearest directory at or above `root` that holds a `bun.lock`: where its install was made. */
+export async function lockDirOf(root: string): Promise<string | undefined> {
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    if (await Bun.file(join(dir, 'bun.lock')).exists()) return dir;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
 /**
  * Everything every group's resolution shares, hashed once per build: the nearest `bun.lock` (the
  * third-party code installed), and each `package.json` (`imports`, `exports`, workspaces) and
@@ -229,11 +237,7 @@ function workspaceGlobs(text: string): readonly string[] {
  * decides which of its files an island's `import 'lib'` reaches, and no bundler input says so.
  */
 export async function environmentDigest(root: string): Promise<string> {
-  let lockDir: string | undefined;
-  for (let dir = root; lockDir === undefined; dir = dirname(dir)) {
-    if (await Bun.file(join(dir, 'bun.lock')).exists()) lockDir = dir;
-    else if (dirname(dir) === dir) break;
-  }
+  const lockDir = await lockDirOf(root);
   const roots = [...new Set([root, ...(lockDir === undefined ? [] : [lockDir])])];
   const members = new Set<string>();
   for await (const one of new Bun.Glob('apps/*/package.json').scan({ cwd: root })) {

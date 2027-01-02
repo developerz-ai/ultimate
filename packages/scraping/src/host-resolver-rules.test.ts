@@ -24,6 +24,12 @@ describe('unit · the host list as resolver rules', () => {
     expect(named).toContain('MAP localhost. ');
   });
 
+  test('one name of this machine, listed beside it, is found, and the rest are not', () => {
+    const rules = ['*', 'app.localhost', 'shop.test'];
+    expect(hostDecision('http://app.localhost/', rules).allowed).toBe(true);
+    expect(hostResolverRules(rules)).toBe(`${hostResolverRules(['*'])}, EXCLUDE app.localhost`);
+  });
+
   test('a rule that would start another rule is left out, so it opens nothing', () => {
     expect(hostResolverRules(['a.example, EXCLUDE *'])).toBe('MAP * ~NOTFOUND');
   });

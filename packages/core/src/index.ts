@@ -525,6 +525,7 @@ export type {
   QueryReadEvent,
   ReadableMetric,
   ReadableSpan,
+  RedactValueKind,
   RedactValueMatcher,
   RenderHoleEvent,
   RenderPageEvent,

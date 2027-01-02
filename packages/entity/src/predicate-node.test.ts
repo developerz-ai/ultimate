@@ -100,6 +100,19 @@ describe('andWhereNode — refused before any driver', () => {
     }
   });
 
+  test('a hole in a list of nodes is a node nobody wrote, and is refused as one', async () => {
+    const via = { column: 'authorId', entity: people.$name, target: 'id' };
+    const hole = new Array<unknown>(1);
+    for (const node of [
+      { or: hole },
+      { and: hole },
+      { via, where: hole },
+      { none: via, where: hole },
+    ]) {
+      expect(await codeOf(() => nodePredicate('n', node))).toBe(INVALID);
+    }
+  });
+
   test('a leaf on an undeclared column is refused by memory as Postgres refuses it', async () => {
     expect(await codeOf(() => db.notes.andWhere('nope' as 'kind', 'eq', 'a').all())).toBe(
       'X_INVARIANT_VIOLATED',

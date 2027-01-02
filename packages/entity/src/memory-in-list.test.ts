@@ -96,6 +96,9 @@ const CASES: readonly (readonly [string, readonly unknown[], readonly unknown[]]
   ['blob', [BLOB, new Uint8Array([3])], [BLOB, new Uint8Array([1, 2])]],
 ];
 
+/** Postgres' own order of `bytea`, which neither identity nor the text of a list answers. */
+const BYTES = [[], [1], [1, 2], [2], [10], [10, 0], [200]].map((each) => new Uint8Array(each));
+
 const rowOf = (column: string, held: unknown): Record<string, unknown> => ({
   id: OTHER,
   [column.split('.')[0] ?? column]: held,
@@ -114,6 +117,26 @@ const anyOf = (row: unknown, column: string, list: readonly unknown[]): boolean 
   );
 
 const shown = (value: unknown): string => Bun.inspect(value);
+
+describe('bytes() is compared by its bytes', () => {
+  const holds = (held: Uint8Array, op: Predicate['op'], value: unknown): boolean =>
+    matchesPredicate(kinds, rowOf('blob', held), { column: 'blob', op, value });
+
+  test('equal, distinct, ordered and in a list, whichever array holds them', () => {
+    for (const [at, left] of BYTES.entries()) {
+      for (const [than, right] of BYTES.entries()) {
+        const other = new Uint8Array(right);
+        const order = Math.sign(at - than);
+        const label = `${shown(left)} ${shown(right)}`;
+        expect([label, holds(left, 'eq', other)]).toEqual([label, order === 0]);
+        expect([label, holds(left, 'neq', other)]).toEqual([label, order !== 0]);
+        expect([label, holds(left, 'in', [other])]).toEqual([label, order === 0]);
+        expect([label, holds(left, 'lt', other)]).toEqual([label, order < 0]);
+        expect([label, holds(left, 'gte', other)]).toEqual([label, order >= 0]);
+      }
+    }
+  });
+});
 
 describe('an in list answers what eq answers for each of its values', () => {
   test.each(CASES)('%s', (column, held, asked) => {

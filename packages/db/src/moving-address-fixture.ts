@@ -23,6 +23,10 @@ export interface MovingAddress {
   stop(): void;
 }
 
+/** `use` on the server's side, once it stands. A server that refuses the connection ends the client's. */
+const upstreamOf = (client: Socket<Link>, use: (up: Socket<unknown>) => void): void =>
+  void client.data.upstream.then(use, () => client.terminate());
+
 /** `first` is where it leads now; `login` names the user, the password and the database. */
 export function movingAddress(login: string, first: string): MovingAddress {
   const open = new Set<Socket<Link>>();
@@ -54,13 +58,14 @@ export function movingAddress(login: string, first: string): MovingAddress {
             },
           }),
         };
+        upstreamOf(client, () => undefined);
       },
       data: (client, bytes) => {
-        if (!client.data.frozen) void client.data.upstream.then((up) => up.write(bytes));
+        if (!client.data.frozen) upstreamOf(client, (up) => up.write(bytes));
       },
       close: (client) => {
         open.delete(client);
-        void client.data.upstream.then((up) => up.end());
+        upstreamOf(client, (up) => up.end());
       },
       error() {},
     },

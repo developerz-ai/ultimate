@@ -23,8 +23,11 @@ export interface OpenSignInInput {
   readonly twoFactors?: boolean | undefined;
   /** The account as it is now. By its id, unless the caller has a read of its own. */
   readonly again?: (() => Promise<AuthUser | null>) | undefined;
-  /** What else must still hold of that same row, asked first: a password is refused before a code is. */
-  readonly still?: ((now: AuthUser | null) => Promise<unknown>) | undefined;
+  /**
+   * What else must still hold of that same row, asked first: a password is refused before a code is. Answers the
+   * hash that password is proven against now: another sign-in may have stored a stronger one since.
+   */
+  readonly still?: ((now: AuthUser | null) => Promise<string>) | undefined;
 }
 
 export async function openSignIn(
@@ -49,14 +52,15 @@ export async function openSignIn(
   // sessions it can see: one it did not see was written later, and finds here the row it left behind.
   await keepOnlyIf(auth, issued, async () => {
     const now = await again();
-    await input.still?.(now);
+    const proven = await input.still?.(now);
     // Refused on its next request in any case, but one kept idle would be good again with the account.
     if (now === null || now.disabledAt !== null) throw sessionUnknown();
     // After every read above: the last moment before the cookie is made of what is left.
     refuseEnded(auth.sessions, sessionEndsAt);
     if (now.mfaSecret === null || sameFactor(now.mfaSecret, user.mfaSecret)) return;
     // Answered as a sign-in begun a moment later is: with the code still to show.
-    throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes, sessionEndsAt });
+    const hashes = proven === undefined ? passwordHashes : [...passwordHashes, proven];
+    throw await mfaChallengeRequired(auth, user.id, {}, { passwordHashes: hashes, sessionEndsAt });
   });
   return { issued, actor: actorOf(user, issued.session, owes) };
 }

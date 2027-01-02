@@ -36,10 +36,13 @@ const runner: VerifyContext['runner'] = async () => ({
 
 const turn = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
 
+/** Under the test's own 5 s: an overlap the scheduler allows is there long before, busy or not. */
+const HOLD_MS = 4_000;
+
 /**
  * Every step of the real list, each logging its start and end around a tick. A `hold` keeps
- * one step open until another has started, bounded in turns (never a clock): one tick was a race
- * against the run's own I/O on a loaded runner, so an overlap the scheduler allows was missed.
+ * one step open until another has started, or for `HOLD_MS`. One tick, and 10,000 of them, were a
+ * race against the run's own I/O on a loaded machine, so an overlap the scheduler allows was missed.
  */
 function recordingSteps(
   log: string[],
@@ -54,7 +57,11 @@ function recordingSteps(
       // `setImmediate` is one with no clock in it: the order is the scheduler's, never a race.
       await turn();
       for (const hold of holds.filter((h) => h.step === name)) {
-        for (let i = 0; i < 10_000 && !log.includes(`start ${hold.started}`); i += 1) await turn();
+        const until = performance.now() + HOLD_MS;
+        while (!log.includes(`start ${hold.started}`) && performance.now() < until) {
+          // real-clock: the run reads files between two steps, in a time of its own
+          await Bun.sleep(1);
+        }
       }
       log.push(`end ${name}`);
       return { ok: true, findings: [] };

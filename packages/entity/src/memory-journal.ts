@@ -1,21 +1,33 @@
 // Single responsibility: the memory transaction this async chain is inside, ambient as
 // `@ultimat3/db`'s `withTransaction` is — a write that names no `tx` joins it, so a handler that
-// passes none is still undone when the transaction rolls back — and whether that one has ENDED: the
-// async chain outlives the scope, so the store's presence is not an open transaction.
+// passes none is still undone when the transaction rolls back — with what undoes its writes, and how
+// each scope ENDED: the async chain outlives the scope, so the store's presence is not an open one.
 
 import { asyncContext } from '@ultimat3/core';
 import { DbError } from '@ultimat3/db';
 import type { Tx } from './repo';
 
-/** How the ROOT ended, shared by reference across nesting, as `@ultimat3/db`'s `TxOutcome` is. */
-export interface MemoryOutcome {
-  value: 'open' | 'committed' | 'rolled-back';
+/** What undoes one write, and the scope that wrote it. */
+interface Undo {
+  readonly by: Tx;
+  readonly run: () => void;
 }
 
-/** Each memory `Tx` handed out, its root and the root's outcome: a hand-written `Tx` has none. */
+/** A transaction, shared by reference with every scope inside it. */
+interface Root {
+  readonly tx: Tx;
+  outcome: 'open' | 'committed' | 'rolled-back';
+  /** Of every scope, in the order written: what a rollback takes back is found by who wrote it. */
+  undos: Undo[];
+}
+
+/** A memory `Tx` handed out, or a batch's or a lock's savepoint: a hand-written `Tx` has none. */
 interface Scope {
-  readonly root: Tx;
-  readonly outcome: MemoryOutcome;
+  readonly root: Root;
+  /** The one it is a savepoint in; absent on the root. */
+  readonly around?: Tx | undefined;
+  /** How the savepoint ended. The root's is `outcome`. */
+  end: 'open' | 'released' | 'rolled-back';
 }
 
 const journal = asyncContext<Tx>('an open memory transaction');
@@ -30,36 +42,99 @@ export const inMemoryJournal = <T>(tx: Tx, work: () => T): T => journal.run(tx, 
 /** `work` under no memory transaction: an effect after COMMIT writes as its own unit of work. */
 export const outsideMemoryJournal = <T>(work: () => T): T => journal.exit(work);
 
-/** Files `tx` under its root. `memoryTransactor` is the one caller. */
-export const enrolMemoryTx = (tx: Tx, root: Tx, outcome: MemoryOutcome): void => {
-  scopes.set(tx, { root, outcome });
+/** Files `tx` as a savepoint in `around`; with no memory transaction there, as one of its own. */
+export const enrolMemoryTx = (tx: Tx, around: Tx | undefined): void => {
+  const root = around === undefined ? undefined : scopes.get(around)?.root;
+  scopes.set(
+    tx,
+    root === undefined
+      ? { root: { tx, outcome: 'open', undos: [] }, end: 'open' }
+      : { root, around, end: 'open' },
+  );
 };
 
-/** The outcome a memory `tx` shares with its root, or `undefined` for any other `Tx`. */
-export const memoryOutcomeOf = (tx: Tx): MemoryOutcome | undefined => scopes.get(tx)?.outcome;
+const isInside = (by: Tx, tx: Tx): boolean => {
+  for (let at: Tx | undefined = by; at !== undefined; at = scopes.get(at)?.around) {
+    if (at === tx) return true;
+  }
+  return false;
+};
 
-/** `scope` — a batch or a lock's savepoint over `tx` — answers to `tx`'s root, when it has one. */
-export const enrolMemoryScope = (scope: Tx, tx: Tx | undefined): void => {
-  const parent = tx === undefined ? undefined : scopes.get(tx);
-  if (parent !== undefined) scopes.set(scope, parent);
+/** Files what undoes a write of `tx`, which may no longer take one. */
+export const noteMemoryUndo = (tx: Tx, run: () => void): void => {
+  refuseIfMemoryTxClosed(tx);
+  scopes.get(tx)?.root.undos.push({ by: tx, run });
 };
 
 /**
- * Whether a memory `tx` may still take a write — its root has neither committed nor rolled back. A
- * `Tx` the memory transactor never handed out has no root here, so it answers `true`, the same pass
+ * Out of the journal: what undoes the writes of `tx` and of every scope inside it, in the order
+ * written. A scope still running is among them, as its savepoint is when one around it rolls back.
+ */
+export const takeMemoryUndos = (tx: Tx): readonly (() => void)[] => {
+  const root = scopes.get(tx)?.root;
+  if (root === undefined) return [];
+  const taken: (() => void)[] = [];
+  const left: Undo[] = [];
+  for (const undo of root.undos) {
+    if (isInside(undo.by, tx)) taken.push(undo.run);
+    else left.push(undo);
+  }
+  root.undos = left;
+  return taken;
+};
+
+/** `tx` ended: a savepoint for itself, a root for every scope in it. After a COMMIT nothing is undone. */
+export const endMemoryTx = (tx: Tx, how: 'released' | 'rolled-back'): void => {
+  const scope = scopes.get(tx);
+  if (scope === undefined) return;
+  if (scope.around !== undefined) {
+    scope.end = how;
+    return;
+  }
+  scope.root.outcome = how === 'released' ? 'committed' : 'rolled-back';
+  if (how === 'released') scope.root.undos = [];
+};
+
+/** How the root of a memory `tx` ended, or `undefined` for any other `Tx`. */
+export const memoryOutcomeOf = (tx: Tx): Root['outcome'] | undefined =>
+  scopes.get(tx)?.root.outcome;
+
+/** `@ultimat3/db`'s `isCutOff`: it rolled back, or one around it did, and its rows went along. */
+export const isMemoryTxCutOff = (tx: Tx): boolean => {
+  for (let at: Tx | undefined = tx; at !== undefined; at = scopes.get(at)?.around) {
+    if (scopes.get(at)?.end === 'rolled-back') return true;
+  }
+  return false;
+};
+
+/**
+ * The transaction a scope opened from `tx` belongs to, `@ultimat3/db`'s `openScope`: a task can
+ * outlive the savepoint it began in, and a savepoint the one around it. It stands in the innermost one
+ * with nothing ended around it from then on.
+ */
+export const openMemoryTx = (tx: Tx): Tx => {
+  let open = tx;
+  for (let at = scopes.get(tx); at?.around !== undefined; at = scopes.get(at.around)) {
+    if (at.end !== 'open') open = at.around;
+  }
+  return open;
+};
+
+/**
+ * Whether the root of a memory `tx` has neither committed nor rolled back. A `Tx` the memory
+ * transactor never handed out has no root here, so it answers `true`, the same pass
  * `refuseIfMemoryTxClosed` gives it. Off the barrel: `@ultimat3/entity/internal/memory-tx`.
  */
-export const memoryTxOpen = (tx: Tx): boolean =>
-  (scopes.get(tx)?.outcome.value ?? 'open') === 'open';
+export const memoryTxOpen = (tx: Tx): boolean => (memoryOutcomeOf(tx) ?? 'open') === 'open';
 
 /** The root a memory `tx` belongs to — what a lock is held to — or `tx` itself for any other. */
-export const memoryRoot = (tx: Tx): Tx => scopes.get(tx)?.root ?? tx;
+export const memoryRoot = (tx: Tx): Tx => scopes.get(tx)?.root.tx ?? tx;
 
 /**
  * The same refusal a statement on a finished `DbTx` meets (`X_DB_TRANSACTION_CLOSED`): one mistake,
  * one code on both drivers. The cause names the memory scope, because that is what outlived it.
  */
-export const memoryTxClosed = (id: string, outcome: string): DbError =>
+const memoryTxClosed = (id: string, outcome: string): DbError =>
   new DbError({
     code: 'X_DB_TRANSACTION_CLOSED',
     cause: `a write was sent on memory transaction ${id} after its scope ended (${outcome}): an un-awaited promise, or the loser of a Promise.all, outlived memoryTransactor().run, and it was never part of that unit of work`,
@@ -67,10 +142,15 @@ export const memoryTxClosed = (id: string, outcome: string): DbError =>
     meta: { tx: id, outcome },
   });
 
-/** Refuses a write on a memory `tx` whose root has ended; any other `tx` passes. */
+/** Refuses what a memory `tx` whose root has ended would open; any other `tx` passes. */
+export const refuseIfMemoryRootClosed = (tx: Tx | undefined): void => {
+  const outcome = tx === undefined ? undefined : memoryOutcomeOf(tx);
+  if (tx === undefined || outcome === undefined || outcome === 'open') return;
+  throw memoryTxClosed(tx.id, outcome);
+};
+
+/** Refuses a write on a memory `tx` whose root has ended, or that is cut off. */
 export const refuseIfMemoryTxClosed = (tx: Tx | undefined): void => {
-  const scope = tx === undefined ? undefined : scopes.get(tx);
-  if (tx !== undefined && scope !== undefined && scope.outcome.value !== 'open') {
-    throw memoryTxClosed(tx.id, scope.outcome.value);
-  }
+  refuseIfMemoryRootClosed(tx);
+  if (tx !== undefined && isMemoryTxCutOff(tx)) throw memoryTxClosed(tx.id, 'rolled-back');
 };

@@ -79,6 +79,9 @@ export async function holdersOf(
         : [],
     ),
   );
+  // One that is being killed refuses its environment before it is gone, and is in no listing then:
+  // it was taken for ended, and the place given back, while it was still there.
+  for (const [pid, start] of seen) if (startOf(pid) === start) found.add(pid);
   for (const pid of await fileWriters(hold)) if (pid !== process.pid) found.add(pid);
   // The wrapper has the hold open itself. It and its watcher are no part of the run.
   for (let before = -1; before !== found.size; ) {

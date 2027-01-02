@@ -31,7 +31,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
 | `errors-http.ts` | the three HTTP-declaration refusals |
 | `errors-client.ts`, `error-titles.ts` | what the typed client constructs, all an island carries |
 | `error-titles-server.ts` | every other title |
-| `client.ts` | typed RPC client (browser-safe: no server imports) — dispatches through core's `clientTransport` |
+| `client.ts`, `page-stream.ts` | typed RPC client (no server imports), through core's `clientTransport`; a stream ends with its page |
 | `record-wire.ts` | the action's 200 on the HTTP projection: `carriesRecords` (from the output schema), either body + `x-ultimate-dates`. Server-only — `client.ts` never imports it |
 | `wire-issues.ts` | the ONE reader of a problem document's `issues` member — an untrusted array back into `@ultimat3/schema`'s `ValidationIssue` shape |
 | `action-stream.ts` | `streamingDef`: a `stream`-declaring `handle` (an async generator) DRAINED, each chunk parsed by `stream` (`X_ACTION_STREAM_INVALID`, `errors-stream.ts`); `chunksRead()` |
@@ -197,7 +197,7 @@ Owns the `action` + `mutator` primitives and five projections. Tier 3. The MCP t
   pipeline in `packages/core/src/client-flight.ts`. No new code, curve, fence or retry loop here (`bun run flight-copies`).
 - **`ClientFlight` is a TYPE inside `client.ts`, never a value.** Measured,
   minified, from the barrel, **the ONE place for these figures** (`packages/core/CLAUDE.md` points here):
-  `rpc` ≤ 22,300 B (`client-bundle.test.ts`, whose header says when it moves); `rpc` + `clientFlight`
+  `rpc` ≤ 22,850 B (`client-bundle.test.ts`, whose header says when it moves); `rpc` + `clientFlight`
   from `@ultimat3/core/page` 32,929 B, 38,416 B from the barrel (2026-11-19).
 - `isTransientFailure`'s inversion, the client graph's import rule, `sideEffects`: still rules, in
   `docs/history/action-client-graph.md` (moved 2026-11-09).

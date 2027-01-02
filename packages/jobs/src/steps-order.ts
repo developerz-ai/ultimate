@@ -37,6 +37,14 @@ export interface StepOrder {
    * The same answer for the same step, so a write that is tried again keeps its place.
    */
   stamp(name: string, at: number): number;
+  /**
+   * The `startedAt` of a step that begins now: `at`, or a millisecond past the latest start among the
+   * steps that are over. It is what a retry from a step reads to drop all that came after it: begun in the
+   * same millisecond, or under the clock of a worker that is behind, a later step kept its old result.
+   */
+  starts(at: number): number;
+  /** A step that began then is over, well or not: what begins from here on came after it. */
+  ended(startedAt: number): void;
   /** That record is in the store, or never will be. */
   landed(name: string): void;
   gone(name: string): void;
@@ -102,6 +110,11 @@ export function stepOrder(
   const passed = new Set<Entry>();
   let given = 0;
   let pumping = false;
+  /** The latest start among the steps that are over. */
+  let latestStart = Number.NEGATIVE_INFINITY;
+  const ended = (startedAt: number): void => {
+    latestStart = Math.max(latestStart, startedAt);
+  };
   /** The first record nobody can say is in the store. */
   let doubt: { readonly index: number; readonly why: unknown } | undefined;
 
@@ -232,7 +245,11 @@ export function stepOrder(
 
   return {
     recorded(records) {
-      const completed = [...records].filter(
+      const all = [...records];
+      for (const { status, startedAt } of all) {
+        if (status === 'completed' || status === 'failed') ended(startedAt);
+      }
+      const completed = all.filter(
         (step) => step.status === 'completed' && !isReservedStepName(step.name),
       );
       const at = (step: StepRecord): number => step.completedAt ?? 0;
@@ -249,6 +266,8 @@ export function stepOrder(
       const latest = entries.at(-1);
       return add(name, latest === undefined ? at : Math.max(at, latest.at + 1), false).at;
     },
+    starts: (at) => Math.max(at, latestStart + 1),
+    ended,
     landed: (name) => settle(name, 'recorded'),
     gone: (name) => settle(name, 'gone'),
     unsure(name, why) {

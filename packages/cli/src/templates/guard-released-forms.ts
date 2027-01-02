@@ -87,7 +87,9 @@ export const RELEASED_GUARD_FORMS: Readonly<
   ],
   'hardcoded-secret': [
     ['2yy35rfw2v4h7', 'warning'],
+    ['3iae3b5o5byir', 'warning'],
     ['5rpys9lhn9md', 'warning'],
+    ['9vz0p234ocrt', 'warning'],
   ],
   'image-dimensions': [
     ['1cfzth883qzt5', 'error'],

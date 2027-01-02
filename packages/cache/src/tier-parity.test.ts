@@ -5,10 +5,12 @@
 // `cacheTierConformance` (`@ultimat3/testing`), run over memo and LRU in unit and Redis live.
 
 import { describe, expect, test } from 'bun:test';
+import { ctxOf, runWithContext } from '@ultimat3/core';
 import { CacheTooLargeError, CacheTtlInvalidError } from './errors';
 import { lruTier } from './lru';
 import { memoTier } from './memo';
-import { bucketsJoined, bucketsRead, fakeRedis, tierFor } from './redis-fake-fixture';
+import { bucketsJoined, bucketsRead, fakeRedis, keysOf, tierFor } from './redis-fake-fixture';
+import type { CacheTag } from './tags';
 import { tag } from './tags';
 import type { CacheTier } from './tiers';
 
@@ -82,6 +84,28 @@ describe('a COLLECTION bust takes every row of its entity', () => {
   });
 });
 
+describe('the tags an entry was written under are its own, on every rung', () => {
+  test('neither its writer, while the write is in the air, nor a reader moves what a bust finds', async () => {
+    await runWithContext(ctxOf(), async () => {
+      for (const tier of [memoTier(), lruTier(), tierFor(fakeRedis())]) {
+        const row = { entity: 'post', id: '1' };
+        const tags: CacheTag[] = [row];
+        const written = tier.set('k', 'v', { tags });
+        row.id = '2';
+        tags.push(tag('user'));
+        await written;
+        // `readonly` is the compiler's word; a caller in JavaScript has never heard it.
+        const held = (await tier.get('k'))?.tags as CacheTag[];
+        expect(held, tier.name).toEqual([tag('post', '1')]);
+        held.length = 0;
+        expect((await tier.get('k'))?.tags, tier.name).toEqual([tag('post', '1')]);
+        const { keys } = await tier.invalidateTags([tag('post', '1')]);
+        expect(keys, tier.name).toEqual(['k']);
+      }
+    });
+  });
+});
+
 describe('ttlMs is positive and finite even where nothing is stored', () => {
   test('the memo refuses it OUTSIDE a request too, where it stores nothing at all', async () => {
     // The refusal is the caller's miswiring, not a property of the store: a no-op tier that
@@ -106,7 +130,7 @@ describe('an oversized value is refused on EVERY bounded rung', () => {
     await expect(refused).rejects.toMatchObject({ code: 'X_CACHE_TOO_LARGE' });
     // Refused before any bucket is joined: nothing left behind to bust. The generation it was to be
     // built under is the tag's, and ends on its own lease.
-    expect(client.sent.filter(([, key]) => key?.includes(':g:') !== true)).toEqual([]);
+    expect(client.sent.flatMap(keysOf).filter((key) => !key.includes(':g:'))).toEqual([]);
   });
 
   test('the shared tier counts UTF-8 bytes, not UTF-16 code units', async () => {

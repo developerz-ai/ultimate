@@ -2,7 +2,8 @@
 // arrived as arguments the server reads none of, so `env ROLE=migrate bun apps/web/server.ts` served
 // ROLE=web and migrated nothing. Compose and the chart set ROLE and give no command: unchanged.
 
-import type { Codemod } from './codemod';
+import type { Codemod, CodemodApp } from './codemod';
+import { unifiedDiff } from './engine-diff';
 
 const DOCKERFILE = 'docker/Dockerfile';
 /** The instruction `x new` wrote until 33.6.0, the whole of its line. */
@@ -30,6 +31,16 @@ function finalBase(dockerfile: string): string | undefined {
   return base;
 }
 
+/** The app's tests that hold its Dockerfile to the older line, spelled in a text or in a pattern. */
+async function pinnedBy(app: CodemodApp, line: string): Promise<readonly string[]> {
+  const pins: string[] = [];
+  for (const path of await app.glob('**/*.test.{ts,tsx}')) {
+    if (path.split('/').includes('node_modules')) continue;
+    if ((await app.read(path))?.replaceAll('\\', '').includes(line) === true) pins.push(path);
+  }
+  return pins;
+}
+
 export const codemod: Codemod = {
   id: 'docker-command',
   since: '33.6.0',
@@ -44,6 +55,12 @@ export const codemod: Codemod = {
     const alone =
       held.match(STARTS)?.length === 1 && !/^[ \t]*FROM\b/im.test(held.split(SHIPPED).at(-1) ?? '');
     if (!alone || !BUN_IMAGE.test(finalBase(held) ?? '')) return { changed: [], skipped: [] };
+    const pins = await pinnedBy(app, SHIPPED.exec(held)?.[0] ?? '');
+    if (pins.length > 0) {
+      const reason = `left on ENTRYPOINT: ${pins.join(', ')} expects that line, and would fail. A host that gives the image a release command needs the change: apply the diff, and expect CMD there`;
+      const diff = unifiedDiff(DOCKERFILE, held, text);
+      return { changed: [], skipped: [{ path: DOCKERFILE, reason, diff }] };
+    }
     await app.write(DOCKERFILE, text);
     return { changed: [DOCKERFILE], skipped: [] };
   },

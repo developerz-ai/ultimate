@@ -29,6 +29,7 @@ export const memoryAggregateBy = <Row>(
   async aggregateBy(spec, args = {}) {
     const plan = planAggregateBy(entity, spec);
     const { found } = select(args, 'aggregateBy');
+    const fold = measuresOf(entity, plan.measures);
     const groups = new Map<string, Group<Row>>();
     for (const row of found) {
       let bucket: Date | null = null;
@@ -62,7 +63,7 @@ export const memoryAggregateBy = <Row>(
       [...groups.values()].map(({ values, bucket, rows }) => ({
         values,
         bucket,
-        measures: measuresOf(entity, plan.measures, rows),
+        measures: fold(rows),
       })),
     );
   },

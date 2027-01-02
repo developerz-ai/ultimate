@@ -163,12 +163,12 @@ export async function unwindAndSettle(
       scope: { operation: handle.name, extra: { jobId: claimed.id, runId: claimed.runId } },
     });
   /**
-   * By the attempt that holds what was thrown, however far its undo came: a later one has the text of
-   * it and no more. Not before `unwinding` is on record: until then the run may yet go forward.
+   * By the attempt that holds what was thrown: a later one has the text of it and no more. So before the
+   * undo and not behind it: a worker killed in a refund left a failure nobody was told of. Nor sooner than
+   * `unwinding` is on record: until then the run may yet go forward.
    */
-  const reportFailure = (): void => {
-    const mark = unwindMark(runner.known()?.find((step) => step.name === UNWINDING_STEP));
-    if (failure !== undefined && mark !== undefined) report(failure.thrown);
+  const begins = (): void => {
+    if (failure !== undefined) report(failure.thrown);
   };
   let original: string;
   try {
@@ -180,7 +180,7 @@ export async function unwindAndSettle(
         () =>
           // A crash on the final attempt left no failure to read: the claim re-offered the row.
           runner.unwind(failure?.recorded ?? LEASE_LAPSED_FINAL_ATTEMPT, {
-            signal,
+            ...{ signal, begins },
             ...(stopped === undefined ? {} : { stopped }),
           }),
         { signal },
@@ -193,7 +193,6 @@ export async function unwindAndSettle(
         await driver.nack(claimed.id, { ...by(), delayMs: 0, countsAsAttempt: false }),
         'interrupted',
       );
-      reportFailure();
       return finish('interrupted', { error: message });
     }
     // "Not yet", as it is on the way forward: counted, a refund a full budget turned away three
@@ -205,7 +204,6 @@ export async function unwindAndSettle(
         await driver.nack(claimed.id, { ...by(), delayMs: deferMs, countsAsAttempt: false }),
         'retried',
       );
-      reportFailure();
       return finish('retried', {
         error: message,
         ...codeOf(raised),
@@ -230,7 +228,6 @@ export async function unwindAndSettle(
         attempt: claimed.attempt,
         error: message,
       });
-      reportFailure();
       return finish('retried', {
         error: message,
         resumeAt: nowMs(options.clock) + delayMs,
@@ -288,7 +285,6 @@ export async function unwindAndSettle(
     attempt: claimed.attempt,
     error: original,
   });
-  reportFailure();
   if (settled) await announce(settledAs, original, settledCode(failure?.thrown));
   return finish(settledAs, {
     error: original,

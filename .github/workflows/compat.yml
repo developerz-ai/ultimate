@@ -143,7 +143,7 @@ jobs:
   file:
     needs: cell
     # After red cells too — they are the ones with something to file.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

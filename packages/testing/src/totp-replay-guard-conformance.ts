@@ -1,7 +1,7 @@
 // The `TotpReplayGuard` contract of `@ultimat3/auth` as shared examples, for a guard of your own:
 // `behavesLike(totpReplayGuardConformance, () => guard)`. One atomic claim per (subject, step): a
 // code is single-use across every replica that shares the guard, and two concurrent completions
-// carrying one code admit exactly one.
+// carrying one code admit exactly one. A guard that has `claimBoth` is held to it as well.
 
 import { expect, test } from 'bun:test';
 import type { TotpReplayGuard } from '@ultimat3/auth/adapter';
@@ -61,6 +61,31 @@ export const TOTP_REPLAY_GUARD_CHECKS: readonly TotpReplayGuardCheck[] = [
         Array.from({ length: RACERS }, () => guard.claim(subject, STEP, AT)),
       );
       expect(answers.filter(Boolean)).toHaveLength(1);
+    },
+  },
+  {
+    name: 'two steps claimed together are both spent, or neither where one was',
+    async run(guard) {
+      if (guard.claimBoth === undefined) return;
+      const subject = subjectOf('both');
+      expect(await guard.claimBoth(subject, [STEP, STEP + 1], AT)).toEqual([]);
+      expect(await guard.claim(subject, STEP, AT)).toBe(false);
+      expect(await guard.claim(subject, STEP + 1, AT)).toBe(false);
+      // The one that was spent is named, and the other is still there to claim.
+      expect(await guard.claimBoth(subject, [STEP - 1, STEP], AT)).toEqual([STEP]);
+      expect(await guard.claim(subject, STEP - 1, AT)).toBe(true);
+    },
+  },
+  {
+    name: `${RACERS} concurrent claims of two steps each, one of them shared: exactly one gets both`,
+    async run(guard) {
+      if (guard.claimBoth === undefined) return;
+      const subject = subjectOf('race-both');
+      const both = guard.claimBoth.bind(guard);
+      const answers = await Promise.all(
+        Array.from({ length: RACERS }, (_, racer) => both(subject, [STEP, STEP + 1 + racer], AT)),
+      );
+      expect(answers.filter((spent) => spent.length === 0)).toHaveLength(1);
     },
   },
 ];

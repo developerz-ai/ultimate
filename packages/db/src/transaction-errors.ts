@@ -9,6 +9,9 @@ import { sqlState } from './sqlstate';
 const ABORTED_FIX =
   'await withTransaction(() => fallible()).catch(fallback)   # a nested scope is a SAVEPOINT, so ' +
   'only it rolls back — or rethrow the statement error instead of catching it';
+const OUTLIVED_FIX =
+  'await withTransaction(fn)   # in the body that opens it: un-awaited, it outlived the scope its ' +
+  'savepoint was in, and could no longer be rolled back alone';
 
 /**
  * Postgres aborts the WHOLE transaction on any statement error and answers the `COMMIT` that
@@ -17,9 +20,23 @@ const ABORTED_FIX =
  * into the cause, deliberately NOT chained as `sourceError`: `sqlState()` unwraps that chain, and a
  * caller asking "was this a unique violation" would be answered yes by an error that means the
  * whole unit of work is gone.
+ *
+ * A `'scope'` that failed is one whose savepoint had gone with the scope around it.
  */
-export const transactionAborted = (first?: unknown): DbError => {
+export const transactionAborted = (
+  first?: unknown,
+  failed: 'statement' | 'scope' = 'statement',
+): DbError => {
   const state = sqlState(first);
+  const meta = state === undefined ? {} : { meta: { sqlState: state } };
+  if (failed === 'scope') {
+    return new DbError({
+      code: 'X_DB_TRANSACTION_ABORTED',
+      cause: `a nested scope failed after the one around it had ended, so no savepoint was left to undo its rows alone, and the scope they had become part of was rolled back: ${renderThrowable(first)}`,
+      fix: OUTLIVED_FIX,
+      ...meta,
+    });
+  }
   return new DbError({
     code: 'X_DB_TRANSACTION_ABORTED',
     cause:
@@ -27,7 +44,7 @@ export const transactionAborted = (first?: unknown): DbError => {
         ? 'COMMIT was answered with ROLLBACK: a statement failed earlier in this transaction, its error was caught, and the server had already rolled the whole unit of work back'
         : `a statement failed inside the transaction and the error was caught rather than rethrown, so the server rolled the whole unit of work back: ${renderThrowable(first)}`,
     fix: ABORTED_FIX,
-    ...(state === undefined ? {} : { meta: { sqlState: state } }),
+    ...meta,
   });
 };
 

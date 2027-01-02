@@ -35,7 +35,10 @@ export const BAR_CHART = { width: 600, top: 2, plot: 104, height: 108, gap: 3 } 
 /** Quarter lines. Four is what a reader can use to judge a bar's height without a y-axis. */
 export const GRID_STEPS = [0.25, 0.5, 0.75, 1] as const;
 
-/** The shortest mark a known value draws: a zero is still visibly there, unlike a gap. */
+/**
+ * The shortest mark a known value draws: a zero is still visibly there, unlike a gap, and so is one
+ * failure on top of a thousand done.
+ */
 const STUB = 2;
 
 /** The value range the plot spans: always through zero, never empty, so it always divides. */
@@ -118,7 +121,8 @@ export function stackedExtent(
   const unit = unitOf([...series.flatMap((one) => one.values), ...also]);
   let min = 0;
   let max = 0;
-  const count = Math.max(0, ...series.map((one) => one.values.length));
+  let count = 0;
+  for (const one of series) count = Math.max(count, one.values.length);
   for (let k = 0; k < count; k += 1) {
     let up = 0;
     let down = 0;
@@ -159,11 +163,47 @@ function slots(count: number): { readonly width: number; readonly gap: number } 
   return { width: (BAR_CHART.width - gap * (n - 1)) / n, gap };
 }
 
+/** How tall `size` values, already placed, stand in the plot. */
+const heightOf = (size: number, { min, max }: BarExtent): number =>
+  (size / (max - min)) * BAR_CHART.plot;
+
 /** A bar from zero to `value` at `x`: up for a positive, down for a negative, a stub for zero. */
 function barAt(x: number, width: number, value: number, extent: BarExtent): BarRect {
   const zero = zeroY(extent);
-  const height = Math.max(STUB, Math.abs(placedY(value, extent) - zero));
+  const height = Math.max(STUB, heightOf(Math.abs(value), extent));
   return { x, y: value < 0 ? zero : zero - height, width, height };
+}
+
+/**
+ * The heights of the segments on one side of zero, from it outwards: each as its size says and at least
+ * `STUB`, or an equal share of a stack with no room for that. What the short ones gain the tall ones
+ * give, so the stack still ends where one bar of its sum does: at `STUB` too, or it would read as under zero.
+ */
+function segmentHeights(sizes: readonly number[], extent: BarExtent): readonly number[] {
+  const heights = sizes.map((size) => heightOf(size, extent));
+  const whole = Math.max(STUB, sum(heights));
+  const least = Math.min(STUB, whole / sizes.length);
+  if (heights.every((height) => height >= least)) return heights;
+  const above = heights.map((height) => Math.max(0, height - least));
+  const share = (whole - least * sizes.length) / (sum(above) || 1);
+  return above.map((height) => least + height * share);
+}
+
+const sum = (values: readonly number[]): number => values.reduce((total, one) => total + one, 0);
+
+/** A point's two stacked heights: its value above zero, if it has one, and what stands on it. */
+function pairHeights(point: ChartPoint, extent: BarExtent): readonly [number, number] {
+  const unit = extent.unit ?? 1;
+  const second = Math.max(0, finiteOrNull(point.secondary) ?? 0);
+  if (second === 0) return [0, 0];
+  if ((finiteOrNull(point.value) ?? 0) <= 0) {
+    return [0, segmentHeights([second * unit], extent)[0] ?? 0];
+  }
+  const [under = 0, over = 0] = segmentHeights(
+    [positive(point.value, unit), second * unit],
+    extent,
+  );
+  return [under, over];
 }
 
 /** One rect per point, oldest first; `null` where the value is unknown. */
@@ -174,7 +214,11 @@ export function barRects(
   const { width, gap } = slots(points.length);
   return points.map((point, index) => {
     const value = placed(point.value, extent.unit ?? 1);
-    return value === null ? null : barAt(index * (width + gap), width, value, extent);
+    if (value === null) return null;
+    const x = index * (width + gap);
+    const [height] = pairHeights(point, extent);
+    if (height === 0) return barAt(x, width, value, extent);
+    return { x, y: zeroY(extent) - height, width, height };
   });
 }
 
@@ -187,13 +231,10 @@ export function secondaryRects(
   extent: BarExtent = barExtent(points),
 ): readonly (BarRect | null)[] {
   const { width, gap } = slots(points.length);
-  const unit = extent.unit ?? 1;
   return points.map((point, index) => {
-    const value = positive(point.secondary, unit);
-    if (value === 0) return null;
-    const base = placedY(positive(point.value, unit), extent);
-    const top = placedY(positive(point.value, unit) + value, extent);
-    return { x: index * (width + gap), y: top, width, height: base - top };
+    const [under, height] = pairHeights(point, extent);
+    if (height === 0) return null;
+    return { x: index * (width + gap), y: zeroY(extent) - under - height, width, height };
   });
 }
 
@@ -230,24 +271,29 @@ export function stackedBarRects(
   extent: BarExtent = stackedExtent(series),
 ): readonly (readonly (BarRect | null)[])[] {
   const { width, gap } = slots(keyCount);
-  const stacks = Array.from({ length: keyCount }, () => ({ up: 0, down: 0 }));
-  // Per key, the series that draws the stub: the first known one, where no known value is a size.
-  const stub = stacks.map((_, k) =>
-    series.some((one) => finiteOrNull(one.values[k]))
-      ? -1
-      : series.findIndex((one) => finiteOrNull(one.values[k]) !== null),
-  );
-  return series.map((one, s) =>
-    stacks.map((stack, k) => {
-      const value = placed(one.values[k], extent.unit ?? 1);
-      const x = k * (width + gap);
-      if (value === null) return null;
-      if (value === 0) return stub[k] === s ? barAt(x, width, 0, extent) : null;
-      const side = value < 0 ? 'down' : 'up';
-      const from = placedY(stack[side], extent);
-      stack[side] += value;
-      const to = placedY(stack[side], extent);
-      return { x, y: Math.min(from, to), width, height: Math.abs(from - to) };
-    }),
-  );
+  const zero = zeroY(extent);
+  const columns = Array.from({ length: keyCount }, (_, k) => {
+    const x = k * (width + gap);
+    const values = series.map((one) => finiteOrNull(one.values[k]));
+    const rects = values.map((): BarRect | null => null);
+    if (!values.some(Boolean)) {
+      const first = values.indexOf(0);
+      if (first !== -1) rects[first] = barAt(x, width, 0, extent);
+      return rects;
+    }
+    // By the value given, never the one placed: that can round to zero beside a far larger one.
+    for (const sign of [1, -1]) {
+      const side = [...values.keys()].filter((s) => Math.sign(values[s] ?? 0) === sign);
+      const sizes = side.map((s) => Math.abs(placed(values[s], extent.unit ?? 1) ?? 0));
+      const heights = segmentHeights(sizes, extent);
+      let from = 0;
+      for (const [i, s] of side.entries()) {
+        const height = heights[i] ?? 0;
+        rects[s] = { x, y: sign === 1 ? zero - from - height : zero + from, width, height };
+        from += height;
+      }
+    }
+    return rects;
+  });
+  return series.map((_, s) => columns.map((column) => column[s] ?? null));
 }

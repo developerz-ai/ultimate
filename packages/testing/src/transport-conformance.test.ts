@@ -93,6 +93,19 @@ describe(testName('unit', 'a transport that breaks the contract fails conformanc
     // Lets a short one go and keeps every other for good: green until both deadlines were asked for.
     const forever = capped((asked) => (asked > 1_000 ? Number.MAX_SAFE_INTEGER : asked));
     await expect(lifetimes.run(forever)).rejects.toThrow();
+    // Answers that the member is live, and leaves it the deadline it had.
+    const inner = capped((asked) => asked);
+    const deaf: Transport = {
+      ...inner,
+      shared: {
+        ...inner.shared,
+        touch: async (key, member, asked) =>
+          asked > 1_000
+            ? inner.shared.touch(key, member, asked)
+            : (await inner.shared.entries(key)).some((each) => each.member === member),
+      },
+    };
+    await expect(lifetimes.run(deaf)).rejects.toThrow();
     await lifetimes.run(capped((asked) => asked));
   }, 20_000);
 

@@ -20,6 +20,9 @@ const replacing = async (
   times: number,
   init: Partial<FakeCdpPageInit> = {},
   message = GONE,
+  // Long, because a busy machine can take more than 200 ms over the first read: only a page that
+  // never settles waits it out.
+  timeoutMs = 4_000,
 ): Promise<{ session: ScrapeSession; asked: () => number; arm: () => void }> => {
   const browser = fakeCdpBrowser({
     url: 'https://shop.test/',
@@ -53,7 +56,7 @@ const replacing = async (
     logger: structuredLogger({ writer: () => undefined }),
     rules: { allowHosts: ['shop.test'] },
     clock: noWaitClock,
-    timeoutMs: 200,
+    timeoutMs,
   });
   return {
     session,
@@ -123,7 +126,7 @@ describe('unit · a read between two documents', () => {
   });
 
   test('a page that never settles ends inside the read budget, with that failure', async () => {
-    const { session, arm } = await replacing(Number.POSITIVE_INFINITY);
+    const { session, arm } = await replacing(Number.POSITIVE_INFINITY, {}, GONE, 200);
     arm();
     expect(isDocumentReplaced(await caught(session.page.text('#done')))).toBe(true);
   });

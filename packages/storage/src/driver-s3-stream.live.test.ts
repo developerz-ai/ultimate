@@ -95,6 +95,32 @@ describe.skipIf(target === undefined)('live · s3 · large objects', () => {
     ).toBe('X_STORAGE_RANGE_UNSATISFIABLE');
   });
 
+  test('a 416 gives the size itself, and a window cut short names its object: one request each', async () => {
+    if (target === undefined) return;
+    await disk.put(at('four.bin'), bytesOf('0123'));
+    const sent: string[] = [];
+    const counted = s3Driver({
+      bucket: target.bucket,
+      endpoint: target.endpoint,
+      forcePathStyle: true,
+      env: {
+        S3_ACCESS_KEY_ID: target.accessKeyId,
+        S3_SECRET_ACCESS_KEY: target.secretAccessKey,
+      },
+      clock: wallClock,
+      // It only reads: no body, and the bytes as they were sent.
+      fetch: (url, { method, headers }) => {
+        sent.push(method);
+        return fetch(url, { method, headers, decompress: false });
+      },
+    });
+    const caught = await catchError(() => counted.streamRange(at('four.bin'), [4, 9]));
+    expect(caught).toMatchObject({ code: 'X_STORAGE_RANGE_UNSATISFIABLE', meta: { size: 4 } });
+    const tail = await counted.streamRange(at('four.bin'), [2, 9]);
+    expect(await new Response(tail).text()).toBe('23');
+    expect(sent).toEqual(['GET', 'GET']);
+  });
+
   test('an overrun past one part leaves the key as it was and no upload open', async () => {
     const MIB = 1024 * 1024;
     await disk.put(at('kept.bin'), bytesOf('previous'));

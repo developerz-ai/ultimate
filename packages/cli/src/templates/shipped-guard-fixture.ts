@@ -27,19 +27,22 @@ export async function linkUi(root: string): Promise<void> {
 
 /**
  * The gate's report of ONE shipped guard over `files`: what fails it, and what a report-only guard
- * lists. `ui: true` links the token package first, which a fixture needs only when a sheet in it
+ * lists. `mode` is the row of an app that gates it. `ui: true` links the token package first, which a fixture needs only when a sheet in it
  * uses the tokens and the guard compiles it.
  */
 export async function shippedGuardReport(
   name: string,
   files: Readonly<Record<string, string>>,
-  options: { readonly ui?: boolean } = {},
+  options: { readonly ui?: boolean; readonly mode?: 'error' } = {},
 ): Promise<GuardReport> {
   const root = await mkdtemp(join(tmpdir(), `x-guard-${name}-`));
   try {
     if (!SHIPPED_GUARD_NAMES.includes(name)) expect.unreachable(`${name} is not a shipped guard`);
     const others = SHIPPED_GUARD_NAMES.filter((other) => other !== name);
-    const severity = Object.fromEntries(others.map((other) => [other, 'off']));
+    const severity = {
+      ...Object.fromEntries(others.map((other) => [other, 'off'])),
+      ...(options.mode === undefined ? {} : { [name]: options.mode }),
+    };
     await Bun.write(join(root, SHIPPED_GUARD_CONFIG), JSON.stringify({ severity }));
     for (const [path, contents] of Object.entries(files)) {
       await Bun.write(join(root, path), contents);

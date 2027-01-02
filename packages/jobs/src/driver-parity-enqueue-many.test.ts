@@ -14,6 +14,14 @@ describe('what enqueueMany answers, on the memory driver', () => {
     introspectedHarness(
       () => Promise.resolve(memoryJobDriver({ clock })),
       () => Promise.resolve(clock.now().getTime()),
+      // It has no answer but the last one: whatever others do comes in where the sender's own turn ends.
+      (driver, meanwhile) => ({
+        ...driver,
+        enqueueMany: async (...sent) => {
+          const [answers] = await Promise.all([driver.enqueueMany(...sent), meanwhile()]);
+          return answers;
+        },
+      }),
     ),
   );
 });

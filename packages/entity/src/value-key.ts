@@ -49,12 +49,13 @@ const scalarKey = (kind: ColumnKind | undefined, given: unknown): string | undef
   if (typeof value === 'bigint' || (typeof value === 'number' && !Number.isNaN(value))) {
     return `number ${digitsOf(value)}`;
   }
+  if (value instanceof Uint8Array) return `bytes ${value.toHex()}`;
   return typeof value === 'string' || typeof value === 'boolean'
     ? `${typeof value} ${String(value)}`
     : undefined;
 };
 
-/** `undefined` when the value has no key: a list of bytes, a date that is none, a value of no kind. */
+/** `undefined` when the value has no key: a date that is none, a value of no kind. */
 export const valueKey = (
   { kind, elementKind }: KeyedColumn,
   value: unknown,

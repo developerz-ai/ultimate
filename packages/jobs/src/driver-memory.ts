@@ -14,8 +14,6 @@ import type {
   ClaimedJob,
   ClaimIdentity,
   ClaimOptions,
-  EnqueueRequest,
-  EnqueueResult,
   HeartbeatOptions,
   JobDriver,
   JobRecord,
@@ -26,7 +24,6 @@ import type {
 import {
   assertClaimBounds,
   assertClaimQueues,
-  assertEnqueueMany,
   claimDueIn,
   JOB_EXPIRED,
   LEASE_LAPSED_FINAL_ATTEMPT,
@@ -122,7 +119,10 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
     return undefined;
   };
 
-  const enqueuing = memoryEnqueue({ jobs, clock, liveByKey, steps });
+  const enqueuing = memoryEnqueue({
+    ...{ jobs, clock, liveByKey, steps },
+    held: (by) => heldBy(by.jobId, by) !== undefined,
+  });
 
   /**
    * Patch a row and stamp `updatedAt`, clearing the lease columns `SQL_ACK`/`SQL_NACK` set to `null`.
@@ -253,18 +253,10 @@ export function memoryJobDriver(options: MemoryJobDriverOptions = {}): MemoryJob
 
     // `driver-memory-enqueue.ts`: insert, dedupe, `'error'`, `'replace'` and each row's expiry.
     enqueue: enqueuing.enqueue,
+    enqueueMany: enqueuing.enqueueMany,
     backlog: enqueuing.backlog,
     holds: (name, key, tenantId) => Promise.resolve(liveByKey(name, key, tenantId) !== undefined),
     holderIds: (requests) => Promise.resolve(requests.map((one) => enqueuing.holderId(one))),
-
-    // A loop of this driver's own `enqueue`, which IS its semantics: in order, so a second request
-    // under a key the first just took is `deduped`, as one `SQL_ENQUEUE_MANY` statement answers.
-    async enqueueMany(requests: readonly EnqueueRequest[]): Promise<readonly EnqueueResult[]> {
-      assertEnqueueMany('memory', requests);
-      const results: EnqueueResult[] = [];
-      for (const request of requests) results.push(await driver.enqueue(request));
-      return results;
-    },
 
     // `async`, so an empty queue list REJECTS here exactly as it does on the pg driver: a
     // synchronous throw out of a method typed `Promise<…>` is a different answer to the same
