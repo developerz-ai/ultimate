@@ -113,6 +113,19 @@ pool filled by one `crypto.getRandomValues` call, each byte handed out once. Bef
 and 3,712 ns. The regression test holds the COUNTS (clock reads, random draws, dispatches), never a
 wall-clock figure: [`span-overhead.bench.test.ts`](../span-overhead.bench.test.ts).
 
+## The text of a statement, read once — `As of 2027-01-02`
+
+One local run (8-core EPYC VM, Bun 1.5.0, `box.runner: local`, load average 10–15 from other agents'
+work on the same box), [`statement-text.bench.ts`](../statement-text.bench.ts) →
+[`statement-text.json`](statement-text.json), the best of nine loops of 5,000 sends, no database under
+them. Row security reads each statement's text before it is sent, for what could change the session and
+for the tables it names. Of a read of 18 columns, 447 characters, a text nobody sent before costs
+**131.2 µs** and the same text again **0.9 µs**; in a transaction, its `BEGIN` and `COMMIT` included,
+136.1 µs and **23.2 µs**; raw `sql`, which row security frames in a transaction of its own, 133 µs and
+**11.7 µs**. Before, the same text again cost 131 µs, 59 µs and 69 µs, by this script on this box. The
+regression test holds the COUNT, no token of a text read twice, never a wall-clock figure:
+[`row-secure-client-session.test.ts`](../../../packages/db/src/row-secure-client-session.test.ts).
+
 ## The request floor, in-process — `As of 2026-11-11`
 
 One local run (12-core Haswell VM, Bun 1.4.4, `box.runner: local`, load average 17–29 from other

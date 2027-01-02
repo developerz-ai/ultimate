@@ -48,6 +48,9 @@ function words(scanned: string): readonly string[] {
   );
 }
 
+/** One per reading of the catalog, and gone with it: a new one judges every text again. */
+const judges = new WeakMap<RowSecurityReach, (text: string) => boolean>();
+
 /**
  * `true` when `text` must be sent inside a transaction carrying the tenant; `false` only when it
  * provably reads nothing row security guards. No `reach` — the catalog was never read — is `true`.
@@ -61,9 +64,6 @@ export function reachesRowSecurity(text: string, reach: RowSecurityReach | undef
   }
   return judge(text);
 }
-
-/** One per reading of the catalog, and gone with it: a new one judges every text again. */
-const judges = new WeakMap<RowSecurityReach, (text: string) => boolean>();
 
 function reaches(text: string, reach: RowSecurityReach): boolean {
   // A plain read, opening with `select`: a CTE's names are not tables the catalog listed, and

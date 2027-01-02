@@ -551,25 +551,27 @@ transactions hold a key shared at once. One that wants it alone, `holdKey(key)` 
 waits until all of them have ended, and they wait for it:
 
 ```ts
-import { sql, withTransaction } from '@ultimat3/db';
+import { withTransaction } from '@ultimat3/db';
 import { database, entity, integer, text, uuid } from '@ultimat3/entity';
 
-const plans = entity('plans', { columns: { id: uuid().primaryKey(), seats: integer() } });
-const seats = entity('seats', { columns: { id: uuid().primaryKey(), email: text({ max: 200 }) } });
-const db = database({ plans, seats });
+const plans = entity('plans', { columns: { id: uuid().primaryKey(), perSeat: integer() } });
+const orders = entity('orders', {
+  columns: { id: uuid().primaryKey(), planId: uuid(), note: text({ max: 200 }) },
+});
+const db = database({ plans, orders });
 
-/** Many at once: each needs the plan to stay as it read it until its own commit. */
-export const readPlan = (planId: string) =>
-  withTransaction(async (tx) => {
+/** Many at once: each needs the plan to stay as it is until its own commit. */
+export const order = (id: string, planId: string, note: string) =>
+  withTransaction(async () => {
     await db.plans.holdKey(planId, { shared: true }); // select pg_advisory_xact_lock_shared(…)
-    return tx.query(sql`select seats from plans where id = ${planId}`);
+    await db.orders.insert({ id, planId, note });
   });
 
-/** One at a time, and with no reader in the middle of its work. */
-export const resize = (planId: string, count: number) =>
+/** One at a time, and never in the middle of an order. */
+export const reprice = (planId: string, perSeat: number) =>
   withTransaction(async () => {
     await db.plans.holdKey(planId);
-    await db.plans.update(planId, { seats: count });
+    await db.plans.update(planId, { perSeat });
   });
 ```
 
