@@ -17,12 +17,12 @@ import type { McpSplitOptions } from './meta-split-options';
 import type { McpResourceGroups, McpSurfaceOption } from './meta-surface';
 import { META_TOOL_NAMES, MetaSurface } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolListEntry } from './registry';
-import { ToolRegistry } from './registry';
+import { schemasReady, ToolRegistry } from './registry';
 import type { McpTenant } from './tenant';
 import { assertArgFree, LIST_TENANTS, withTenantArg } from './tenant';
 import { raising } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
-import { errorResponse, INTERNAL_ERROR } from './wire';
+import { errorResponse, INTERNAL_ERROR, resultResponse } from './wire';
 
 /** What a catalog source answers for one caller: tools, and — on a meta server — their resources. */
 export interface McpResolvedCatalog {
@@ -117,7 +117,7 @@ export async function viewOf(
  * — a 5xx, so a `'caller'` audience reads the hidden cause. `tools/call` renders it as a result, and
  * its audit reports it; a list has no audit line, so it is reported here.
  */
-export function catalogRefusal(
+function catalogRefusal(
   id: JsonRpcId,
   error: McpCatalogToolDuplicateError | McpCatalogUnresolvedError,
   audience: ErrorAudience,
@@ -199,15 +199,32 @@ function merge(boot: CatalogBoot, resolved: McpResolvedCatalog): CatalogView {
   // Built with the reserved name, as the boot registry is: `params` reaches `resolve` through the
   // meta dispatchers without passing `tenantStep`.
   const tools = new ToolRegistry(boot.tenantArg, boot.view.tools);
-  for (const tool of resolved.tools) {
+  const held = resolved.tools.map((tool) => argHeld(boot.tenantArg, tool));
+  for (const tool of held) {
     const first = takenBy(tool.name, boot.view.tools, tools);
     if (first !== undefined) {
       throw new McpCatalogToolDuplicateError({ name: tool.name, kind: 'tool', first });
     }
     tools.register(tool);
-    if (boot.tenantArg !== undefined) refused(() => assertArgFree(boot.tenantArg ?? '', tool));
+    // A late one at each call (`argHeld`): here it would refuse the whole catalog, once it has been read.
+    if (boot.tenantArg !== undefined && tool.schemaReady === undefined) {
+      refused(() => assertArgFree(boot.tenantArg ?? '', tool));
+    }
   }
-  return { tools, meta: metaOf(boot, resolved) };
+  return { tools, meta: metaOf(boot, { ...resolved, tools: held }) };
+}
+
+/** A late schema is held to the tenant argument when it is there, as any other is at the merge. */
+function argHeld(arg: string | undefined, tool: AnyMcpTool): AnyMcpTool {
+  const ready = tool.schemaReady;
+  if (arg === undefined || ready === undefined) return tool;
+  return {
+    ...tool,
+    async schemaReady() {
+      await ready();
+      refused(() => assertArgFree(arg, tool));
+    },
+  };
 }
 
 /**
@@ -263,6 +280,28 @@ export function metaServed(
   caller: McpCaller,
 ): MetaSurface | undefined {
   return meta !== undefined && meta.surfaceFor(caller) !== 'flat' ? meta : undefined;
+}
+
+/** `tools/list` for a request: the late schemas it shows are asked for first, or it is refused. */
+export async function toolsListed(
+  id: JsonRpcId,
+  perCall: PerCall | undefined,
+  boot: CatalogView,
+  audience: ErrorAudience,
+  caller: McpCaller,
+): Promise<JsonRpcResponse> {
+  const view = await viewOf(perCall, boot, caller);
+  if ('error' in view) return catalogRefusal(id, view.error, audience, caller);
+  const meta = metaServed(view.meta, caller);
+  try {
+    await schemasReady(
+      view.tools.late(caller).filter((tool) => meta?.isGrouped(tool.name) !== true),
+    );
+  } catch (thrown) {
+    if (!(thrown instanceof McpCatalogUnresolvedError)) throw thrown;
+    return catalogRefusal(id, thrown, audience, caller);
+  }
+  return resultResponse(id, { tools: listedTools(view, perCall?.tenant, caller) });
 }
 
 export function listedTools(

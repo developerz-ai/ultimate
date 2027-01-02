@@ -30,6 +30,13 @@ export interface McpServerInput {
    */
   readonly catalogDetail?: McpCatalogDetail | undefined;
   /**
+   * Past this many characters a `describe_resource` that names no `actions` answers an outline: each
+   * action's name, tags and first line, or no line, or only how many there are, the first that fits,
+   * with the call that reads the full schema of some. At least 1,000. Default: no limit. Needs a surface that can be
+   * `'meta'`.
+   */
+  readonly describeMaxChars?: number | undefined;
+  /**
    * `initialize`'s `instructions`: how to use this server, for a client that injects it into the
    * model's context (Claude Code does; many clients do not — never load-bear on it). A function
    * answers per caller population — a staff surface and a customer one read different advice —

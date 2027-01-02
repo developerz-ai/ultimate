@@ -8,11 +8,11 @@
 
 import { nearestName, UltimateError } from '@ultimat3/core';
 import type { McpAuditor } from './audit-hook';
-import type { McpCatalogDetail } from './meta-catalog-render';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaResource, MetaSurface } from './meta-surface';
 import { LIST_RESOURCES, schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolRegistry, ToolResolution } from './registry';
+import type { McpServerVoice } from './server-voice';
 import type { McpTenant } from './tenant';
 import { tenantLister } from './tenant-discover';
 import { validateArgs } from './validate-args';
@@ -22,8 +22,8 @@ import type { JsonRpcId, JsonRpcResponse } from './wire';
 export interface MetaHost {
   readonly tools: ToolRegistry;
   readonly audit: McpAuditor;
-  /** The app's one choice of `list_resources` density. */
-  readonly catalogDetail: McpCatalogDetail;
+  /** What the app chose for the sizes of its catalog. */
+  readonly voice: Pick<McpServerVoice, 'catalogDetail' | 'describeMaxChars'>;
   dispatch(
     id: JsonRpcId,
     name: string,
