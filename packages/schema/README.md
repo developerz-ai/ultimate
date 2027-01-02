@@ -103,6 +103,16 @@ Refused at the boundary rather than guessed at (`As of 2026-10`):
 | `.default(v)` | a `v` the schema itself rejects — `X_SCHEMA_DEFAULT_INVALID`, thrown where it is declared | an omitted field parsed to a value the same schema refuses when sent |
 | `t.array(items, { min, max })` | fewer than `min` or more than `max` items, before any item is read; at declaration, a bound that is not a whole number from 0 up, or `min > max` — `X_SCHEMA_BOUNDS_INVALID` | the bounds sit on the array node, so OpenAPI and the MCP tool schema publish them as `minItems`/`maxItems` — a `t.refine` count was prose no generated client could enforce |
 
+`t.email` takes one inbox written many ways (`As of 2027-01`): `x<me@a.com>`, `(x)me@a.com` and `"me"@a.com` are all
+mailed to `me@a.com`, so a limit of one account per address holds nobody. 34.0.0 refuses them. Until then a form
+where an address is typed says so itself, and rows already stored stay readable:
+
+```ts
+import { t } from '@ultimat3/schema';
+
+export const signUp = t.object({ email: t.email.pattern(/^[^()<>[\]:;,\\"]+$/) });
+```
+
 ### `t.json()` — a payload whose shape is somebody else's
 
 ```ts

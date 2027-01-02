@@ -34,6 +34,8 @@ import type { InferInput, InferOutput, StandardIssue } from './standard';
 import { isIanaZoneName } from './time-zone-name';
 import { unstorable } from './unstorable-text';
 
+// The next major refuses `()<>[]:;,\"` here: a mail program reads `me@a.com` out of `x<me@a.com>`. Not before: a stored
+// address is read through this too. README, "Refused at the boundary", has the pattern a form takes until then.
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CURSOR_RE = /^[A-Za-z0-9_-]+$/;

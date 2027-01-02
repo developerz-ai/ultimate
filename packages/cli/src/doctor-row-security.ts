@@ -21,7 +21,6 @@ import {
   type DbClient,
   DbError,
   LEDGER_TABLE,
-  postgresClient,
   raw,
   setLocal,
   sql,
@@ -31,6 +30,7 @@ import {
 import { describeTenancy } from '@ultimat3/entity';
 import { loadAppConfig } from './app-config-load';
 import { loadApp } from './app-load';
+import { doctorClient } from './doctor-client';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 import { rowSecurityDeclared } from './row-security-boot';
@@ -49,12 +49,7 @@ export async function rowSecurityProbe(
 ): Promise<readonly Finding[]> {
   if (url === undefined || url.trim() === '') return [];
   if (!rowSecurityDeclared(await loadAppConfig(root))) return [];
-  const client = postgresClient({
-    url,
-    role: resolveRole({ env }),
-    env,
-    applicationName: 'x-doctor',
-  });
+  const client = doctorClient(url, env, resolveRole({ env }));
   try {
     await assertRowSecurityBinds(client);
     return [];
@@ -219,8 +214,7 @@ async function schemaOpenings(
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<readonly Finding[]> {
   if (url === undefined || url.trim() === '') return [];
-  const role = resolveRole({ env });
-  const client = postgresClient({ url, role, env, applicationName: 'x-doctor' });
+  const client = doctorClient(url, env, resolveRole({ env }));
   try {
     await assertRowSecurityBinds(client);
     return await withTransaction(openingsIn, { client });
