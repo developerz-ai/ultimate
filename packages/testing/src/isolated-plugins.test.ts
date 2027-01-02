@@ -24,9 +24,10 @@ const FILES = 8;
  * file's global is not free after one `Bun.gc(true)`: the collection that finds the file dead hands
  * its release to a task on the NEXT event-loop turn; only a collection after that turn frees it.
  * On an idle machine an automatic collection mid-file usually got there first; on a loaded CI
- * runner it did not, and about one run in 80 read 3 (2026-10-09, run 37935896129). So: collect,
- * yield one turn, collect again, until the count stops falling. A retained file never falls, so
- * it still reads one global per file.
+ * runner it did not, and about one run in 80 read 3 (2026-10-09, run 37935896129). Stopping at the
+ * first turn that freed nothing read 2 now and then as well, since the release may take one more
+ * (2027-01-01). So: collect and yield, until one is left, for 50 turns at most. A retained file is
+ * there after any number of them, so it still reads one global per file.
  */
 const leaky = (i: number): string => `
 import '@ultimat3/render/server';
@@ -35,13 +36,11 @@ import { heapStats } from 'bun:jsc';
 const ballast = new Array(1_000_000).fill(${i});
 test('holds ballast ${i}', () => { expect(ballast.length).toBe(1_000_000); });
 afterAll(async () => {
-  let settled = Number.POSITIVE_INFINITY;
-  for (;;) {
+  let settled = heapStats().globalObjectCount;
+  for (let turn = 0; turn < 50 && settled > 1; turn += 1) {
     Bun.gc(true);
-    const live = heapStats().globalObjectCount;
-    if (live >= settled) break;
-    settled = live;
-    await new Promise((turn) => setImmediate(turn));
+    await new Promise((next) => setImmediate(next));
+    settled = heapStats().globalObjectCount;
   }
   console.log('GLOBALS=' + settled);
 });

@@ -3,7 +3,7 @@
 // each is a claim: whoever's `where` still holds is the one that wrote.
 
 import { type DbClient, type SqlFragment, sql } from '@ultimat3/db';
-import type { SessionSwap, StoredMfaSecret, UserPatch } from './adapter';
+import type { AuthUser, SessionSwap, StoredMfaSecret, UserPatch } from './adapter';
 import { type Row, STANDS, text } from './builtin-adapter-rows';
 
 export async function mfaSecretsStored(db: DbClient): Promise<readonly StoredMfaSecret[]> {
@@ -75,6 +75,24 @@ export const patched = (patch: UserPatch): SqlFragment => sql`
         external_id = case when ${patch.externalId !== undefined}
           then ${patch.externalId ?? null} else external_id end`;
 
+/**
+ * The row is `user` still, but for the secret, which every caller names beside it. A date is read to the millisecond,
+ * and Postgres keeps it to the microsecond: compared as it is stored, a row would never be the one that was read.
+ */
+const still = (user: AuthUser | undefined): SqlFragment => sql`(${user === undefined} or (
+             email = ${user?.email ?? ''}
+             and password_hash is not distinct from ${user?.passwordHash ?? null}::text
+             and org_id is not distinct from ${user?.orgId ?? null}::uuid
+             and external_id is not distinct from ${user?.externalId ?? null}::text
+             and roles = ${[...(user?.roles ?? [])]}::text[]
+             and permissions = ${[...(user?.permissions ?? [])]}::text[]
+             and scopes = ${[...(user?.scopes ?? [])]}::text[]
+             and recovery_code_hashes = ${[...(user?.recoveryCodeHashes ?? [])]}::text[]
+             and date_trunc('milliseconds', email_verified_at)
+                 is not distinct from ${user?.emailVerifiedAt ?? null}::timestamptz
+             and date_trunc('milliseconds', disabled_at)
+                 is not distinct from ${user?.disabledAt ?? null}::timestamptz))`;
+
 /** What ends with the patch: every session, but what goes on. */
 export interface Ending {
   readonly patch: UserPatch;
@@ -100,13 +118,14 @@ export interface Ending {
  * as ended: the row of one that was over already goes too, and was signed in nowhere.
  */
 export function endingSessions(userId: string, { patch, keep, factor }: Ending): SqlFragment {
-  const { from, to, spends } = factor?.goesOn ?? {};
+  const { from, to, spends, judged } = factor?.goesOn ?? {};
   return sql`
       with account as (
         select id, session_epoch from x_users
          where id = ${userId}
            and (${factor === undefined} or mfa_secret is not distinct from ${factor?.expected ?? null}::text)
            and (${spends === undefined} or ${spends ?? null}::text = any(recovery_code_hashes))
+           and ${still(judged)}
            for no key update
       ), theirs as (
         select s.id, s.user_epoch from x_sessions s, account where s.user_id = account.id for update of s

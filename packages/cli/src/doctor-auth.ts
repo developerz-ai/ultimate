@@ -5,7 +5,8 @@
 
 import { countUnsealedMfaSecrets, postgresAuthAdapter } from '@ultimat3/auth';
 import { errorDocsUrl } from '@ultimat3/core';
-import { postgresClient, raw } from '@ultimat3/db';
+import { raw } from '@ultimat3/db';
+import { doctorClient } from './doctor-client';
 import type { Finding } from './output';
 
 /**
@@ -74,9 +75,9 @@ export async function authStorageProbe(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<AuthStorageFact> {
   if (url === undefined || url.trim() === '') return NO_AUTH_STORAGE_FACT;
-  let client: ReturnType<typeof postgresClient>;
+  let client: ReturnType<typeof doctorClient>;
   try {
-    client = postgresClient({ url, env, applicationName: 'x-doctor' });
+    client = doctorClient(url, env);
   } catch {
     // `poolerProbe`'s finding: a refused `DATABASE_POOLER` or role, said once.
     return NO_AUTH_STORAGE_FACT;

@@ -1818,7 +1818,7 @@ A busy loop sends the plain claim: the horizon arm is planned on every call (~0.
 
 ### Loop liveness
 
-A process that answers is not a loop that turns. Each long-running loop holds a `loopHeartbeat(name, { tickMs, periodic? })` while it runs: stamped on every timer fire (a rest slice too), held open by every pass. `staleLoops()` lists the running loops past their bound — `livenessBoundMs(tickMs)` = `LIVENESS_TICK_MULTIPLE` (3) ticks, never under `LIVENESS_FLOOR_MS` (120 s, twice `IDLE_REST_MAX_MS`, so a resting worker is never killed for resting). The cli's `/healthz` on `METRICS_PORT` answers 503 on any (`packages/cli/src/runtime-liveness.ts`).
+A process that answers is not a loop that turns. Each long-running loop holds a `loopHeartbeat(name, { tickMs, periodic? })` while it runs: stamped on every timer fire (a rest slice too), held open by every pass. `staleLoops()` lists the running loops past their bound — `livenessBoundMs(tickMs)` = `LIVENESS_TICK_MULTIPLE` (3) ticks, never under `LIVENESS_FLOOR_MS` (177 s: longer than the pool takes to give up a claim Postgres stopped answering, `longestAnswerMs(POOL_PROFILES.worker)`, and than an idle worker rests; 120 s more behind a pooler). The cli's `/healthz` on `METRICS_PORT` answers 503 on any (`packages/cli/src/runtime-liveness.ts`).
 
 | Loop | Heartbeat | Tick | Wedge it catches |
 |---|---|---|---|

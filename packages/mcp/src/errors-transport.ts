@@ -74,15 +74,23 @@ export class McpBodyTooLargeError extends UltimateError {
  */
 export class McpRateLimitedError extends UltimateError {
   constructor(input: { verbClass: string; limit: number; retryAfterSeconds: number }) {
+    // `token` is no class of calls: what one token may send in all, most of it refused already.
+    const isToken = input.verbClass === 'token';
     super({
       code: 'X_MCP_RATE_LIMITED',
-      cause: `this caller has spent its ${input.limit} ${input.verbClass} requests per minute; the bucket refills in ${input.retryAfterSeconds}s`,
-      fix: `defineAppMcp({ rateLimits: { ...MCP_RATE_LIMITS, ${input.verbClass}: ${2 * input.limit} } })   // or mcpHttpRoute({ rateLimits }), where the route is built — or wait ${input.retryAfterSeconds}s: the Retry-After header carries the same number`,
+      cause: isToken
+        ? `this token has sent ${input.limit} requests in a minute, four times what its caller may: the rest is refused unread for ${input.retryAfterSeconds}s`
+        : `this caller has spent its ${input.limit} ${input.verbClass} requests per minute; the bucket refills in ${input.retryAfterSeconds}s`,
+      fix: isToken
+        ? `await Bun.sleep(${input.retryAfterSeconds * 1000})   // in the client, after each 429: the Retry-After header carries the same number. It follows read and write in defineAppMcp({ rateLimits })`
+        : `defineAppMcp({ rateLimits: { ...MCP_RATE_LIMITS, ${input.verbClass}: ${2 * input.limit} } })   // or mcpHttpRoute({ rateLimits }), where the route is built — or wait ${input.retryAfterSeconds}s: the Retry-After header carries the same number`,
       // The agent that is throttled cannot edit this server.
       callerFix:
         input.verbClass === 'unauthenticated'
           ? `wait ${input.retryAfterSeconds}s, then send a request with a valid bearer token`
-          : `wait ${input.retryAfterSeconds}s, as the Retry-After header says, then send the same call again; each caller may send ${input.limit} ${input.verbClass}${input.limit === 1 ? '' : 's'} a minute`,
+          : isToken
+            ? `wait ${input.retryAfterSeconds}s, as the Retry-After header says, and after every 429 from now on`
+            : `wait ${input.retryAfterSeconds}s, as the Retry-After header says, then send the same call again; each caller may send ${input.limit} ${input.verbClass}${input.limit === 1 ? '' : 's'} a minute`,
       // why `meta` and not only the sentence: `transport-http.ts` writes `Retry-After` by hand, so
       // this route is correct today. `@ultimat3/http`'s `retryAfterOf` reads the header off
       // `meta.retryAfterSeconds` — so the day an MCP host is mounted inside that pipeline, an error

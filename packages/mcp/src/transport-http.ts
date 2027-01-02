@@ -39,14 +39,14 @@ import { answerIn, headerRefusal, httpStatusOf, revisionOf } from './protocol-er
 import type { McpCaller, McpRole, McpVerbClass } from './registry';
 import type { McpServer } from './server';
 import {
-  failureMeter,
   json,
   NO_STORE_HEADERS,
   notAnAgent,
   originRefusal,
-  throttled,
   unauthorized,
 } from './transport-http-answers';
+import { mcpDoor, type TurnedAway } from './transport-http-door';
+import { callerMeter, type Spent } from './transport-http-meters';
 import { errorResponse, INVALID_REQUEST, PARSE_ERROR, refusalMessage } from './wire';
 
 /**
@@ -71,6 +71,12 @@ export const MCP_RATE_LIMITS: Readonly<Record<McpVerbClass, number>> = {
  * `resolveToken` runs, so guessing tokens is bounded and a valid guess is answered the same 429.
  */
 export const MCP_UNAUTHENTICATED_LIMIT = 20;
+
+/**
+ * How many times its whole allowance, reads and writes together, one token may send before it is refused
+ * unread. No limit an honest client meets: it is for one that goes on after each 429.
+ */
+const SENT_PER_ALLOWANCE = 4;
 
 /** `rateLimits` as declared: the two per-actor classes, and the per-address failure allowance. */
 export type McpRateLimits = Readonly<Record<McpVerbClass, number>> & {
@@ -147,6 +153,12 @@ export interface McpRequestOrigin {
    * shared key would let a stranger's failures lock every agent out.
    */
   readonly address?: string | undefined;
+  /**
+   * The host looked and nobody can tell where this caller is, as of a socket closed before it was
+   * asked: whoever floods can do that each time. All of those are counted as one address, and
+   * `resolveToken` is told `null`, as it is without an `address`.
+   */
+  readonly addressUnknown?: boolean | undefined;
 }
 
 /** The metadata half of an `oauth` route: where to serve it and what to answer. */
@@ -167,6 +179,12 @@ export interface McpRouteDescriptor {
   /** Present exactly when the route was built with `oauth`. */
   readonly protectedResource?: McpProtectedResource;
   handle(request: Request, seen?: McpRequestOrigin): Promise<Response>;
+}
+
+/** A call that may run: what was sent, by whom, and the allowance its answer is charged to. */
+interface Admitted extends Pick<Spent, 'charge'> {
+  readonly body: unknown;
+  readonly caller: McpCaller;
 }
 
 export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
@@ -209,9 +227,16 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     limit: unauthenticated,
     windowMs: MCP_RATE_LIMIT_WINDOW_MS,
   });
-  const failures = failureMeter(store, failureBucket, clock, server.errorAudience);
-
+  const tokenBucket = toBucket('mcpHttpRoute rateLimits.read + rateLimits.write', {
+    limit: SENT_PER_ALLOWANCE * (limits.read + limits.write),
+    windowMs: MCP_RATE_LIMIT_WINDOW_MS,
+  });
   const path = input.path ?? '/mcp';
+  const scope = path === '/mcp' ? 'mcp' : `mcp:${path}`;
+  const metering = { scope, store, clock, audience: server.errorAudience };
+  const callers = callerMeter(metering, { read: readBucket, write: writeBucket });
+  const door = mcpDoor(metering, failureBucket, tokenBucket);
+
   const oauth = input.oauth;
   if (oauth !== undefined) assertMcpOAuth(oauth);
   const scopes = input.scopes ?? [];
@@ -222,6 +247,134 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     oauth === undefined
       ? undefined
       : resourceUrl(oauth, seen?.origin ?? new URL(request.url).origin, path);
+
+  /** Who is calling, and what: or the answer of a call that is not dispatched. */
+  const admit = async (
+    request: Request,
+    seen: McpRequestOrigin | undefined,
+  ): Promise<Response | Admitted> => {
+    const address = seen?.address ?? (seen?.addressUnknown === true ? null : undefined);
+    // Built once per request: the resolver's second argument and every refusal's audit facts.
+    // The address inside is the host's answer (`seen.address`), never a header read here.
+    const facts = requestFacts({
+      headers: request.headers,
+      url: request.url,
+      address: address ?? undefined,
+    });
+    const audit = server.audit;
+    // A browser page that cannot be shown to be this app's is refused before the token is read,
+    // so a token in its hands decides nothing — core's `proveSameOrigin`, the rule CSRF, the sync
+    // upgrade and `/_x` answer to. A client process sends no `Origin` and is never asked.
+    const foreign = originRefusal({
+      origin: facts.origin,
+      secFetchSite: request.headers.get('sec-fetch-site'),
+      self: seen?.origin ?? new URL(request.url).origin,
+      listed: seen?.listed ?? (() => false),
+      path,
+    });
+    const turnAway = (
+      reason: 'origin-refused' | 'missing-token' | 'rejected-token',
+      { answer, event }: TurnedAway,
+    ): Response => {
+      if (event !== 'none') {
+        audit.authRefused(event === 'refused' ? reason : 'throttled', answer.status, facts);
+      }
+      return answer;
+    };
+    if (foreign !== undefined) {
+      return turnAway('origin-refused', await door.refuse('foreign-origin', address, foreign));
+    }
+    // Every authentication answer lands BEFORE the body is read. Parsing first meant a caller
+    // holding a rejected token still learned whether its JSON was well formed — `400 parse
+    // error` for one payload and `401` for the next is exactly the oracle the 401 exists to
+    // remove, and it costs nothing to close: the body is not an input to any of these.
+    const resource = resourceOf(request, seen);
+    const metadataUrl = resource === undefined ? undefined : metadataUrlFor(resource);
+    const token = bearerToken(request);
+    if (token === null) {
+      const challenged = unauthorized(bearerChallenge(metadataUrl, false, challengeScopes));
+      return turnAway('missing-token', await door.refuse('no-token', address, challenged));
+    }
+    // BEFORE the credential store is asked: counting only after the fact turned a 401 into a 429 and
+    // still answered a valid guess.
+    const place = await door.admit(address, token);
+    if ('answer' in place) return turnAway('rejected-token', place);
+    let resolved: ResolvedToken | null;
+    try {
+      resolved = await input.resolveToken(token, facts);
+    } catch (error) {
+      throw await place.broke(error);
+    }
+    if (resolved === null) {
+      const challenged = unauthorized(bearerChallenge(metadataUrl, true, challengeScopes));
+      return turnAway('rejected-token', await place.failed(challenged));
+    }
+    place.worked();
+    const { actor } = resolved;
+    if (!isAgentActor(actor)) {
+      const refused = await callers.refusing(actor, notAnAgent());
+      const { status } = refused;
+      audit.authRefused(status === 429 ? 'throttled' : 'not-an-agent', status, facts);
+      return refused;
+    }
+
+    // Read through the counting reader, never `request.json()`: the cap has to be enforced
+    // WHILE the bytes arrive, or a `transfer-encoding: chunked` payload is materialised in full
+    // before anything measures it. Core owns the reader so this and `UltimateRequest.#read`
+    // cannot drift.
+    const read = await readWithinLimit(request.body, bodyLimitBytes);
+    if ('over' in read) {
+      // Still the JSON-RPC envelope on `id: null` — a client library parses that and a consumer
+      // has pinned it — and the stdio transport answers the same condition the same way. What
+      // travels now is the refusal: the code, both numbers, and the two moves that end it,
+      // built by the error that owns the wording so the two transports cannot drift.
+      const refusal = new McpBodyTooLargeError({
+        transport: 'http',
+        limit: bodyLimitBytes,
+        over: read.over,
+      });
+      const fix = fixFor(refusal, server.errorAudience);
+      return callers.refusing(
+        actor,
+        json(
+          errorResponse(null, INVALID_REQUEST, refusalMessage({ cause: refusal.cause, fix }), {
+            code: refusal.code,
+            cause: refusal.cause,
+            fix,
+            docs: refusal.docs,
+            limit: bodyLimitBytes,
+          }),
+          413,
+        ),
+      );
+    }
+
+    let body: unknown;
+    try {
+      body = JSON.parse(new TextDecoder().decode(read.bytes));
+    } catch {
+      const unread = errorResponse(null, PARSE_ERROR, 'request body is not valid JSON');
+      return callers.refusing(actor, json(unread, 400));
+    }
+
+    // A versioned request mirrors its body into headers, and an intermediary may have routed on
+    // them: one that disagrees is refused before its class is asked or it is run.
+    const refusedHeaders = headerRefusal(body, request.headers);
+    if (refusedHeaders !== undefined) return callers.refusing(actor, json(refusedHeaders, 400));
+
+    // Metered AFTER the class is known and BEFORE the tool runs. It cannot move above the
+    // parse — the class comes out of the body — and an unauthenticated caller never reaches it,
+    // so a token nobody issued cannot spend an actor's allowance.
+    const { charge, refused } = await callers.spend(actor, server.classify(body));
+    if (refused !== undefined) return refused;
+
+    const caller: McpCaller = {
+      actor,
+      scopes: resolved.scopes,
+      ...(resolved.role !== undefined ? { role: resolved.role } : {}),
+    };
+    return { body, caller, charge };
+  };
 
   return {
     method: 'POST',
@@ -239,152 +392,24 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
         }),
 
     async handle(request: Request, seen?: McpRequestOrigin): Promise<Response> {
-      const address = seen?.address;
-      // Built once per request: the resolver's second argument and every refusal's audit facts.
-      // The address inside is the host's answer (`seen.address`), never a header read here.
-      const facts = requestFacts({ headers: request.headers, url: request.url, address });
-      const audit = server.audit;
-      // A browser page that cannot be shown to be this app's is refused before the token is read,
-      // so a token in its hands decides nothing — core's `proveSameOrigin`, the rule CSRF, the sync
-      // upgrade and `/_x` answer to. A client process sends no `Origin` and is never asked.
-      const foreign = originRefusal({
-        origin: facts.origin,
-        secFetchSite: request.headers.get('sec-fetch-site'),
-        self: seen?.origin ?? new URL(request.url).origin,
-        listed: seen?.listed ?? (() => false),
-        path,
-      });
-      if (foreign !== undefined) {
-        audit.authRefused('origin-refused', foreign.status, facts);
-        return foreign;
-      }
-      // Every authentication answer lands BEFORE the body is read. Parsing first meant a caller
-      // holding a rejected token still learned whether its JSON was well formed — `400 parse
-      // error` for one payload and `401` for the next is exactly the oracle the 401 exists to
-      // remove, and it costs nothing to close: the body is not an input to any of these.
-      const resource = resourceOf(request, seen);
-      const metadataUrl = resource === undefined ? undefined : metadataUrlFor(resource);
-      // An address that has spent its failures is refused BEFORE the credential store is asked:
-      // counting only after the fact turned a 401 into a 429 and still answered a valid guess.
-      const exhausted = await failures.refusing(address);
-      if (exhausted !== undefined) {
-        audit.authRefused('throttled', exhausted.status, facts);
-        return exhausted;
-      }
-      // A failure spends the address's allowance; the 429 wins when that one did not fit.
-      const refuse = async (
-        reason: 'missing-token' | 'rejected-token',
-        challenge: string,
-      ): Promise<Response> => {
-        const throttledNow = await failures.spend(address);
-        const response = throttledNow ?? unauthorized(challenge);
-        audit.authRefused(
-          throttledNow === undefined ? reason : 'throttled',
-          response.status,
-          facts,
-        );
-        return response;
-      };
-      const token = bearerToken(request);
-      if (token === null) {
-        return refuse('missing-token', bearerChallenge(metadataUrl, false, challengeScopes));
-      }
-
-      let resolved: ResolvedToken | null;
-      try {
-        resolved = await input.resolveToken(token, facts);
-      } catch (error) {
-        // The call has not been read yet: an outage here may tell the agent that nothing ran.
+      const admitted = await admit(request, seen).catch((error: unknown) => {
+        // The next request looks all of it up again, the token and what is left of each limit: an outage
+        // in here may tell the agent that nothing ran.
         throw metBeforeWork(error);
-      }
-      if (resolved === null) {
-        return refuse('rejected-token', bearerChallenge(metadataUrl, true, challengeScopes));
-      }
-      if (!isAgentActor(resolved.actor)) {
-        audit.authRefused('not-an-agent', 403, facts);
-        return notAnAgent();
-      }
-
-      // Read through the counting reader, never `request.json()`: the cap has to be enforced
-      // WHILE the bytes arrive, or a `transfer-encoding: chunked` payload is materialised in full
-      // before anything measures it. Core owns the reader so this and `UltimateRequest.#read`
-      // cannot drift.
-      const read = await readWithinLimit(request.body, bodyLimitBytes);
-      if ('over' in read) {
-        // Still the JSON-RPC envelope on `id: null` — a client library parses that and a consumer
-        // has pinned it — and the stdio transport answers the same condition the same way. What
-        // travels now is the refusal: the code, both numbers, and the two moves that end it,
-        // built by the error that owns the wording so the two transports cannot drift.
-        const refusal = new McpBodyTooLargeError({
-          transport: 'http',
-          limit: bodyLimitBytes,
-          over: read.over,
-        });
-        const fix = fixFor(refusal, server.errorAudience);
-        return json(
-          errorResponse(null, INVALID_REQUEST, refusalMessage({ cause: refusal.cause, fix }), {
-            code: refusal.code,
-            cause: refusal.cause,
-            fix,
-            docs: refusal.docs,
-            limit: bodyLimitBytes,
-          }),
-          413,
-        );
-      }
-
-      let body: unknown;
-      try {
-        body = JSON.parse(new TextDecoder().decode(read.bytes));
-      } catch {
-        return json(errorResponse(null, PARSE_ERROR, 'request body is not valid JSON'), 400);
-      }
-
-      // A versioned request mirrors its body into headers, and an intermediary may have routed on
-      // them: one that disagrees is refused before it is metered or run.
-      const refusedHeaders = headerRefusal(body, request.headers);
-      if (refusedHeaders !== undefined) return json(refusedHeaders, 400);
-
-      // Metered AFTER the class is known and BEFORE the tool runs. It cannot move above the
-      // parse — the class comes out of the body — and an unauthenticated caller never reaches it,
-      // so a token nobody issued cannot spend an actor's allowance.
-      const verbClass = server.classify(body);
-      const bucket = verbClass === 'write' ? writeBucket : readBucket;
-      const decision = await store.take(
-        // `<route>|<subject>`, the shape `@ultimat3/http`'s own keys take, spelled here rather
-        // than borrowed: that package's key builder answers "actor, else org, else the connection
-        // address", a precedence with nothing to decide on this route — an unauthenticated caller
-        // was answered 401 four lines up, so there is ALWAYS an actor and never an address. The
-        // route half carries the CLASS because `read` and `write` are two allowances, and charging
-        // both to one key would let a handshake burst close the writes behind it.
-        `mcp:${verbClass}|actor:${resolved.actor.id}`,
-        bucket,
-        1,
-        clock.now().getTime(),
-      );
-      if (!decision.allowed) {
-        return throttled(
-          verbClass,
-          bucket.capacity,
-          decision.retryAfterSeconds,
-          server.errorAudience,
-        );
-      }
-
-      const caller: McpCaller = {
-        actor: resolved.actor,
-        scopes: resolved.scopes,
-        ...(resolved.role !== undefined ? { role: resolved.role } : {}),
-      };
-
+      });
+      if (admitted instanceof Response) return admitted;
+      const { body, caller, charge } = admitted;
       // The wire named, so a refusal that tells the client where to resend names THIS mount and
       // not a spelled `/mcp`.
       const response = await server.handle(body, caller, { transport: 'http', path });
       // A notification has no response. 202 with an empty body is the MCP-correct answer.
-      if (response === null) return new Response(null, { status: 202, headers: NO_STORE_HEADERS });
+      if (response === null) {
+        return charge(new Response(null, { status: 202, headers: NO_STORE_HEADERS }));
+      }
       // JSON-RPC errors are 200s: the transport succeeded, the call did not. A malformed envelope,
       // an unserved version and a modern unknown method are the HTTP-level ones.
-      return json(answerIn(revisionOf(request.headers), response), httpStatusOf(body, response));
+      const answered = answerIn(revisionOf(request.headers), response);
+      return charge(json(answered, httpStatusOf(body, response)));
     },
   };
 }

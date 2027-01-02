@@ -83,6 +83,15 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'isUnset' }],
   },
   {
+    ids: 't.email',
+    title: '`t.email` refuses one inbox written many ways',
+    change:
+      '`x<me@a.com>`, a list, a `(comment)` or quotes, so any of `()<>[]:;,\\"`, is `string.format` where 33.x takes it, in a form and in a row that is read through the schema; find the rows first, `select id, email from users where email ~ \'[][()<>:;,\\\\"]\'`, and until then give the forms `t.email.pattern(...)` as the README of `@ultimat3/schema` has it',
+    sources: [
+      { path: 'packages/schema/src/validators.ts', anchor: '// The next major refuses `()<>[]:;,' },
+    ],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:
@@ -214,6 +223,19 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
         symbol: 'SQL_ADMIN_AUDIT_RETENTION_INDEX',
       },
     ],
+  },
+  {
+    ids: 'nested tenant',
+    title: 'a transaction for another tenant inside an open one is refused',
+    change:
+      '`withTransaction` for one tenant, or under `crossTenant()`, inside one opened for another tenant or for none throws `X_DB_TENANT_CHANGED`, with and without `database.rowSecurity`, where 33.x runs it and logs `db.transaction.tenant_changed` with the place, once for each; open the tenant transaction outermost, one after the other, and give an admin action over an org `savesAsItGoes: true`',
+    sources: [
+      {
+        path: 'packages/db/src/transaction-settings.ts',
+        anchor: '34.0.0 throws what is logged here.',
+      },
+    ],
+    removes: [{ path: 'packages/db/src/transaction-settings.ts', symbol: 'sayTenantChange' }],
   },
 ];
 

@@ -1,10 +1,9 @@
-// What `POST /mcp` answers before it dispatches: the 401, the 403s, the 421, the 429 and the
-// per-address failure meter that decides one of them. `{ code, cause, fix }` and a status, never a
-// JSON-RPC envelope — nothing was called. Split from `transport-http.ts`, which keeps the order.
+// What `POST /mcp` answers before it dispatches: the 401, the 403s, the 421 and the 429.
+// `{ code, cause, fix }` and a status, never a JSON-RPC envelope — nothing was called. Split from
+// `transport-http.ts`, which keeps the order; `transport-http-door.ts` and `-meters.ts` decide the 429.
 
-import type { Clock, ErrorAudience, UltimateError } from '@ultimat3/core';
-import { addressNetwork, fixFor, proveSameOrigin } from '@ultimat3/core';
-import type { Bucket, RateLimitStore } from '@ultimat3/http';
+import type { ErrorAudience, UltimateError } from '@ultimat3/core';
+import { fixFor, proveSameOrigin } from '@ultimat3/core';
 import {
   McpHostRefusedError,
   McpOriginRefusedError,
@@ -50,38 +49,6 @@ export function throttled(
 ): Response {
   const error = new McpRateLimitedError({ verbClass, limit, retryAfterSeconds });
   return refusal(error, 429, { 'retry-after': String(retryAfterSeconds) }, audience);
-}
-
-/**
- * The per-address failure allowance. `refusing` reads the bucket (`RateLimitStore.peek`, which
- * writes nothing) and answers the 429 when not one more failure fits; `spend` charges one
- * failure and answers the 429 when that one did not fit. `undefined` from either: carry on.
- */
-export function failureMeter(
-  store: RateLimitStore,
-  bucket: Bucket,
-  clock: Clock,
-  audience: ErrorAudience,
-) {
-  // The NETWORK, as `@ultimat3/http`'s limiter keys it: one IPv6 host holds a /64, and keying the full
-  // address handed it ~2^64 allowances of guesses.
-  const keyOf = (address: string): string => `mcp:unauthenticated|ip:${addressNetwork(address)}`;
-  const refused = (retryAfterSeconds: number): Response =>
-    throttled('unauthenticated', bucket.capacity, retryAfterSeconds, audience);
-  return {
-    async refusing(address: string | undefined): Promise<Response | undefined> {
-      if (address === undefined) return undefined;
-      // READ ONLY: this runs on every request, an agent's included, and a write per call would be
-      // a Postgres upsert on the hot path of every authenticated one.
-      const peek = await store.peek(keyOf(address), bucket, clock.now().getTime());
-      return peek.remaining >= 1 ? undefined : refused(peek.retryAfterSeconds);
-    },
-    async spend(address: string | undefined): Promise<Response | undefined> {
-      if (address === undefined) return undefined;
-      const spent = await store.take(keyOf(address), bucket, 1, clock.now().getTime());
-      return spent.allowed ? undefined : refused(spent.retryAfterSeconds);
-    },
-  };
 }
 
 /**

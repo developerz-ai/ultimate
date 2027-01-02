@@ -60,6 +60,10 @@ const BACKFILL_COMMENT_WHY =
   'a comment only: the backfill service sets entrypoint and command as it did, which is right behind CMD and behind ENTRYPOINT';
 
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  ...[
+    'docker/helm/templates/_helpers.tpl',
+    'packages/cli/src/templates/scaffold-helm-templates.ts',
+  ].map((template) => ({ template, since: '33.7.0', codemod: 'helm-liveness-grace' })),
   ...['biome.json', 'package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map(
     (template) => ({ template, since: '33.6.0', none: PINS_2026_12_WHY }),
   ),

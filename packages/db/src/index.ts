@@ -232,6 +232,7 @@ export {
   poolProfileFor,
   WORKER_POOL_RESERVE,
 } from './pool-profile';
+export { longestAnswerMs } from './pool-sweep';
 export type { PoolShortfall, WorkerPoolOptions } from './pool-worker';
 export {
   notePoolShortfall,

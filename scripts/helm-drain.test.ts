@@ -24,6 +24,7 @@ const HELM = Bun.which('helm');
 
 interface Probe {
   readonly httpGet?: { readonly path?: string; readonly port?: string };
+  readonly terminationGracePeriodSeconds?: number;
 }
 
 interface Deployment {
@@ -37,7 +38,10 @@ interface Deployment {
     readonly template: {
       readonly spec: {
         readonly terminationGracePeriodSeconds?: number;
-        readonly containers: readonly { readonly readinessProbe?: Probe }[];
+        readonly containers: readonly {
+          readonly readinessProbe?: Probe;
+          readonly livenessProbe?: Probe;
+        }[];
       };
     };
   };
@@ -128,6 +132,16 @@ const graceOf = (deployments: Map<string, Deployment>): Record<string, number | 
     ]),
   );
 
+/** What a restart by the liveness probe may take, of the roles whose probe says it. */
+const probeGraceOf = (deployments: Map<string, Deployment>): Record<string, number | undefined> =>
+  Object.fromEntries(
+    ['replicator', 'scheduler', 'worker'].map((role) => [
+      role,
+      deployments.get(role)?.spec.template.spec.containers[0]?.livenessProbe
+        ?.terminationGracePeriodSeconds,
+    ]),
+  );
+
 describe('unit · the chart values agree with the framework defaults', () => {
   test('the drain budget and the readiness grace are core’s, in seconds', async () => {
     const values = Bun.YAML.parse(await Bun.file(join(CHART, 'values.yaml')).text()) as {
@@ -191,6 +205,24 @@ describe.skipIf(HELM === null)('unit · docker/helm rendered', () => {
   test('raising the drain budget raises every role’s grace period with it', async () => {
     const raised = graceOf(await render('1.30.0', ['--set', 'drain.deadlineSeconds=600']));
     expect(raised).toMatchObject({ web: 620, worker: 3600 + 610, scheduler: 610 });
+  });
+
+  // A pod may have a grace of 0. A probe may not: Kubernetes refuses the whole Deployment below 1.
+  test('the liveness probe’s own grace is the drain’s, and 1 where the values come to 0', async () => {
+    expect(probeGraceOf(await render('1.30.0'))).toEqual({
+      replicator: 35,
+      scheduler: 35,
+      worker: 35,
+    });
+    const zeros = ['deadlineSeconds', 'workerDeadlineSeconds', 'teardownMarginSeconds'].flatMap(
+      (key) => ['--set', `drain.${key}=0`],
+    );
+    const none = await render('1.30.0', zeros);
+    expect(probeGraceOf(none)).toEqual({ replicator: 1, scheduler: 1, worker: 1 });
+    expect(graceOf(none)).toMatchObject({ replicator: 0, scheduler: 0 });
+    // The worker's own budget counts where the others are 0.
+    const own = await render('1.30.0', [...zeros, '--set', 'drain.workerDeadlineSeconds=7']);
+    expect(probeGraceOf(own)).toEqual({ replicator: 1, scheduler: 1, worker: 7 });
   });
 
   test('every rolling role keeps maxUnavailable: 0', async () => {

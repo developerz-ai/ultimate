@@ -27,10 +27,31 @@ const TRAIL: readonly Seeded[] = [
   { requestId: 'r5', at: '2026-11-01T06:00:00.000Z', over: { actor: { id: 'u_b', orgId: ORG } } },
 ];
 
+/**
+ * Two calls that save as they go, of an entity of their own: `c1` ended, and the one after it did
+ * not. Written by `seedAuditCases` after the trail above.
+ */
+const CALLS = 'audit_case_calls';
+const callDraft = (requestId: string, over: Partial<AuditDraft>): AuditDraft => ({
+  requestId,
+  actor: { id: 'u_a', orgId: ORG },
+  operation: 'org.suspend',
+  kind: 'action',
+  entity: CALLS,
+  permission: `${CALLS}:write`,
+  outcome: 'allowed',
+  reason: 'admin.policy.granted',
+  ...over,
+});
+
 /** The clock a store is built with, so each entry is stamped with its row's `at`. */
 export function auditCaseClock(): () => Date {
   let next = 0;
-  return () => new Date(TRAIL[next++]?.at ?? '2026-12-01T00:00:00.000Z');
+  return () => {
+    const at = TRAIL[next]?.at ?? Date.parse('2026-12-01T00:00:00.000Z') + next * 1_000;
+    next += 1;
+    return new Date(at);
+  };
 }
 
 /** Writes the trail into a log built with `auditCaseClock()`. */
@@ -50,6 +71,75 @@ export async function seedAuditCases(log: AuditLog): Promise<void> {
       ...row.over,
     });
   }
+  const first = await log.append(callDraft('c1', { started: true }));
+  await log.append(callDraft('c1', { entityId: 'changed-by-c1' }));
+  await log.append(callDraft('c2', { started: true }));
+  await log.append(callDraft('c1', { outcome: 'failed', startId: first.id }));
+}
+
+/**
+ * What a store answers about those two calls: `[request, outcome, unfinished]`, newest first. `started`
+ * stands for the outcome of a start, which is `allowed` with a flag.
+ */
+export const AUDIT_CALL_CASES: readonly {
+  readonly name: string;
+  readonly query: AuditQuery;
+  readonly expected: readonly (readonly [string, string, true | undefined])[];
+}[] = [
+  {
+    name: 'a start says whether its end is there',
+    query: {},
+    expected: [
+      ['c1', 'failed', undefined],
+      ['c2', 'started', true],
+      ['c1', 'allowed', undefined],
+      ['c1', 'started', undefined],
+    ],
+  },
+  {
+    name: 'one request is its start, what it changed and its end',
+    query: { requestId: 'c1' },
+    expected: [
+      ['c1', 'failed', undefined],
+      ['c1', 'allowed', undefined],
+      ['c1', 'started', undefined],
+    ],
+  },
+  {
+    name: 'the unfinished are the starts with no end',
+    query: { unfinished: true },
+    expected: [['c2', 'started', true]],
+  },
+  {
+    // The end is outside what was asked for: the start is no less finished.
+    name: 'an end that the filter leaves out still ends its call',
+    query: { outcome: 'allowed' },
+    expected: [
+      ['c2', 'started', true],
+      ['c1', 'allowed', undefined],
+      ['c1', 'started', undefined],
+    ],
+  },
+  {
+    name: 'an unfinished call is a change, not a read',
+    query: { changes: true, unfinished: true },
+    expected: [['c2', 'started', true]],
+  },
+];
+
+export async function answerCallCase(
+  log: AuditLog,
+  query: AuditQuery,
+): Promise<readonly (readonly [string, string, true | undefined])[]> {
+  const page = await log.entries({ entity: CALLS, orgId: ORG, ...query });
+  return page.map(
+    (entry) =>
+      [
+        entry.requestId,
+        entry.started === true ? 'started' : entry.outcome,
+        entry.unfinished,
+      ] as const,
+  );
 }
 
 export interface AuditQueryCase {

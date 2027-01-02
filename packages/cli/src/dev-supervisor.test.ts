@@ -3,7 +3,7 @@
 // `cmd-dev-restart.live.test.ts`.
 
 import { describe, expect, jest, test } from 'bun:test';
-import { tempTree } from '@ultimat3/testing';
+import { bindFreePorts, tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
 import { writeLock, writtenLock } from './dev-lock-file';
 import { DEV_PORT_TAKEN_EXIT_CODE, PORT_PICKED } from './dev-port-taken';
@@ -88,11 +88,16 @@ describe('unit · freeDevPort picks a free PAIR', () => {
     }
   });
 
-  test('a real call answers a port whose neighbour binds', () => {
-    const port = freeDevPort();
+  // Both held at once. A try, never a promise: one lost before it is bound is asked for again.
+  test('a real call answers a port whose neighbour binds', async () => {
+    const port = await bindFreePorts(() => {
+      const picked = freeDevPort();
+      const at = { hostname: 'localhost', fetch: () => new Response() };
+      using _dev = Bun.serve({ ...at, port: picked });
+      using _neighbour = Bun.serve({ ...at, port: picked + 1 });
+      return picked;
+    });
     expect(port).toBeGreaterThan(0);
-    const pair = Bun.serve({ port: port + 1, fetch: () => new Response() });
-    pair.stop(true);
   });
 });
 

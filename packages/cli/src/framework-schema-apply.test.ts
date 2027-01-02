@@ -116,6 +116,36 @@ describe('unit · ensureSchema', () => {
     PGLITE_BOOT_MS,
   );
 
+  test(
+    'a trail of an earlier release that is large by now takes what was added without a lock on its writes',
+    async () => {
+      await ensureSchema(client);
+      await fill();
+      const added = ['request', 'start', 'started'].map((of) => `x_admin_audit_${of}_idx`);
+      await client.execute(raw('drop index x_admin_audit_request_idx'));
+      await client.execute(
+        raw('alter table x_admin_audit drop column start_id, drop column started'),
+      );
+      const sent: string[] = [];
+      await applyLockedSchema(
+        sending(client, (on, fragment) => {
+          sent.push(fragment.text);
+          return on.execute(fragment);
+        }),
+      );
+      const builds = sent.filter(
+        (text) => /\bindex\b/.test(text) && text.includes('x_admin_audit'),
+      );
+      expect(builds.map((text) => /x_admin_audit_\w+_idx/.exec(text)?.[0])).toEqual(added);
+      for (const build of builds) expect(build).toMatch(/^create index concurrently /);
+      // Nullable and with no default: a change of the catalog, whatever the rows.
+      const columns = sent.filter((text) => text.includes('add column'));
+      expect(columns).toHaveLength(2);
+      for (const column of columns) expect(column).not.toMatch(/default|not null/);
+    },
+    PGLITE_BOOT_MS,
+  );
+
   // A cut-off build left the index INVALID, and the build that should replace it fails as well, with its
   // table held at that moment: the second drop is due though the first one ran.
   test.each([

@@ -4,6 +4,7 @@
 // issues against the fields they name — there is no client state to lose.
 
 import type { JSX } from '@solidjs/web';
+import type { UltimateError } from '@ultimat3/core';
 import { t, useI18n } from '@ultimat3/i18n';
 import { Button, Card, Checkbox, ErrorState, Field, Link } from '@ultimat3/ui';
 import styles from './admin.module.scss';
@@ -26,6 +27,8 @@ export interface AdminFormProps<Row extends AdminRow> {
   readonly values: Readonly<Record<string, unknown>>;
   readonly issues: readonly ValidationIssue[];
   readonly error: AdminErrorParts | null;
+  /** What the write itself refused with, in its words: above the fields, which keep what was typed. */
+  readonly refusal?: UltimateError | undefined;
   readonly ctx: WidgetContext;
   /** Where the form posts: the URL that rendered it. */
   readonly action: string;
@@ -171,6 +174,7 @@ export function AdminForm<Row extends AdminRow>(props: AdminFormProps<Row>): JSX
             <ul>{props.issues.map(problem)}</ul>
           </div>
         )}
+        {props.refusal === undefined ? null : <ErrorState error={props.refusal} />}
 
         {groups.map((group) =>
           group.titleKey === null ? (

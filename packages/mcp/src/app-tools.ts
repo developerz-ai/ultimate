@@ -11,6 +11,7 @@
 import { noteToolNames } from '@ultimat3/action';
 import type { ErrorAudience } from '@ultimat3/core';
 import type { RequestFacts as McpRequestFacts, RateLimitStore } from '@ultimat3/http';
+import { liveRateLimitStore } from '@ultimat3/http';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import type { McpCatalog } from './app-catalog';
 import { appCatalogSource } from './app-catalog';
@@ -253,10 +254,9 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    */
   readonly rateLimits?: McpRateLimits | undefined;
   /**
-   * Where those buckets are counted. Forwarded rather than left to the route's per-process default
-   * because an app behind N replicas has no other way to reach it — and N processes each holding
-   * their own counters enforce N x every number above, silently and only in production. The same
-   * `postgresRateLimitStore({ executor })` the web role takes.
+   * Where those buckets are counted. Default: the store the boot installed, `runtime.rateLimitStore`
+   * or Postgres over the app's pool, where every limit of the app is counted — so N replicas hold a
+   * caller to these numbers together, and not each to all of them.
    */
   readonly rateLimitStore?: RateLimitStore | undefined;
   /**
@@ -395,7 +395,8 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
           ...(input.path !== undefined ? { path: input.path } : {}),
           ...(input.bodyLimitBytes !== undefined ? { bodyLimitBytes: input.bodyLimitBytes } : {}),
           ...(input.rateLimits !== undefined ? { rateLimits: input.rateLimits } : {}),
-          ...(input.rateLimitStore !== undefined ? { rateLimitStore: input.rateLimitStore } : {}),
+          // Asked at each call: this runs as the app's modules load, before the boot has a store.
+          rateLimitStore: input.rateLimitStore ?? liveRateLimitStore,
           ...(input.oauth === undefined
             ? {}
             : { oauth: input.oauth, scopes: Object.keys(input.scopes ?? {}) }),

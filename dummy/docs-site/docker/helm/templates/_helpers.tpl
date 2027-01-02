@@ -162,6 +162,7 @@ nobody bound. Derived here rather than stated twice in values.yaml, where the tw
   livenessProbe:
     httpGet: { path: /healthz, port: metrics }
     periodSeconds: 15
+    terminationGracePeriodSeconds: {{ max 1 (add (int (default $root.Values.drain.deadlineSeconds (ternary $root.Values.drain.workerDeadlineSeconds 0 (eq $role "worker")))) (int $root.Values.drain.teardownMarginSeconds)) }}
     failureThreshold: 4
   {{- /*
   The worker's retire, on by default: roles.worker.retireSeconds > 0. The preStop sends PID 1 SIGUSR2 —

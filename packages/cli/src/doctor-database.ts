@@ -5,7 +5,8 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { errorDocsUrl } from '@ultimat3/core';
-import { checkDb, dbUnavailable, PGLITE_FIX, PGLITE_MISSING, postgresClient } from '@ultimat3/db';
+import { checkDb, dbUnavailable, PGLITE_FIX, PGLITE_MISSING } from '@ultimat3/db';
+import { doctorClient } from './doctor-client';
 import type { Finding } from './output';
 import { findingFrom } from './output';
 
@@ -96,10 +97,11 @@ export async function probeDatabase(
   url: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<Finding | null> {
-  if (externalUrl(url) === undefined) return null;
-  let client: ReturnType<typeof postgresClient>;
+  const external = externalUrl(url);
+  if (external === undefined) return null;
+  let client: ReturnType<typeof doctorClient>;
   try {
-    client = postgresClient({ url, env, applicationName: 'x-doctor' });
+    client = doctorClient(external, env);
   } catch (error) {
     return findingFrom(error);
   }

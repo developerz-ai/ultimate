@@ -3,7 +3,7 @@
 // that does not name it, and asks on the real embedded database what the dump holds, and whether a
 // database loaded from it in another month is that dump again.
 
-import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { calendarPartitions } from './calendar-partitions';
 import { generateMigration } from './generate';
 import { partitionedEvents, partitionsOf } from './generate-partition-fixture';
@@ -58,6 +58,8 @@ async function on<T>(instant: string, body: () => Promise<T>): Promise<T> {
 
 describe('the schema dump · which partitions the calendar made', () => {
   const client = pgliteClient();
+  // A role is the whole server's: no reset drops it, so no one case may be the one that makes it.
+  beforeAll(() => applyScript(client, 'create role dump_reader;'));
   afterAll(() => client.close());
 
   const reset = (): Promise<void> =>
@@ -104,9 +106,7 @@ describe('the schema dump · which partitions the calendar made', () => {
     ['nothing of its own, row security on', [guarded], []],
     [
       'rights every new table gets',
-      [
-        `create role dump_reader; alter default privileges in schema public grant select on tables to dump_reader; ${plain}`,
-      ],
+      [`alter default privileges in schema public grant select on tables to dump_reader; ${plain}`],
       [],
     ],
     [
