@@ -74,8 +74,9 @@ const DRIVER_NAME = 's3';
 export interface S3DriverOptions {
   readonly bucket: string;
   /**
-   * The region requests are signed for. Unset, `Bun.S3Client` signs for `auto` — which R2 wants,
-   * and which AWS and a gateway that checks the scope refuse (`X_CONFIG_INVALID`, naming theirs).
+   * The region requests are signed for. Without a configured region, both transports infer it
+   * from legacy AWS hosts such as `s3-eu-west-2.amazonaws.com`. Other endpoints such as R2 use
+   * their usual defaults; a gateway that expects another region reports `X_CONFIG_INVALID`.
    */
   readonly region?: string | undefined;
   /** A self-hosted gateway: `http://localhost:9000`. R2: `https://<account>.r2.cloudflarestorage.com`. */
