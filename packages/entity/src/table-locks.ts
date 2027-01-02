@@ -53,12 +53,20 @@ export interface TableLocks<Row> {
    *   await db.members.update(id, { role });
    * });                                     // BEGIN, lock, update, COMMIT
    * ```
+   *
+   * `{ shared: true }`: any number of transactions hold the key at once, and one that wants it
+   * alone (`holdKey`, `lockKey`) waits until they have all ended. For the many that rely on what a
+   * key guards, while the one that changes it takes it alone. A shared hold that comes after a
+   * waiting exclusive one waits behind it, unless its transaction has the key already: that one never
+   * waits for the line. Take the key alone from the start where the same
+   * transaction will change what it read: two that hold it shared and both ask for it alone wait for
+   * each other, which Postgres ends with `X_DB_SERIALIZATION_FAILURE` for one of them.
    */
   holdKey(key: string, options?: HoldOptions): Promise<void>;
   /**
    * `holdKey` over several keys, taken in `lockKeys`' sorted order in one statement, so two
    * transactions whose only overlapping keys are these never deadlock, in whatever order they name
-   * them. Keys already held from earlier calls in the same transaction are outside that order: two
+   * them. `{ shared: true }` holds every one of them shared. Keys already held from earlier calls in the same transaction are outside that order: two
    * transactions holding `a` and `b` apiece still wait on each other. An empty list and more than
    * 64 keys are refused.
    */

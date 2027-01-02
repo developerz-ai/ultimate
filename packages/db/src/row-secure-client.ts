@@ -10,7 +10,7 @@ import type { LocalSettings } from './local-settings';
 import type { FramedReads } from './prepared-reads';
 import { isPlainRead } from './replica-route';
 import { CROSS_TENANT_SETTING, TENANT_SETTING } from './row-security';
-import { callsIn, changesSession } from './row-security-calls';
+import { callsIn, changesSession, oncePerText } from './row-security-calls';
 import { type RowSecurityReach, reachesRowSecurity } from './row-security-reach';
 import type { SqlFragment } from './sql';
 import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
@@ -71,6 +71,33 @@ const NOT_ASCII = /[^\t\n\r -~]/;
 /** Distinct function names one client keeps to judge against the reading: an app calls far fewer. */
 const MAX_CALLED = 256;
 
+/** What the words of a statement say, whoever sends it. */
+interface Said {
+  /** What in it may change how its session resolves a name, in words safe to log. */
+  readonly change?: string;
+  /** Every function it calls. */
+  readonly called: readonly string[];
+  /** The first of them that is off the session-inert list. */
+  readonly unknown?: string;
+}
+
+const SAYS_NOTHING: Said = { called: [] };
+
+const whatItSays = oncePerText((text): Said => {
+  if (MAY_CREATE_TEMPORARY.test(text)) return { change: 'a temporary relation', called: [] };
+  const verb = statementVerb(text);
+  if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return SAYS_NOTHING;
+  if (!DATA_VERBS.has(verb)) {
+    return SET_LOCAL.test(text) ? SAYS_NOTHING : { change: `a ${verb} statement`, called: [] };
+  }
+  const scanned = stripSqlNoiseKeepingIdentifiers(text);
+  if (NOT_ASCII.test(scanned)) return { change: 'a name outside ASCII', called: [] };
+  const calls = callsIn(scanned);
+  const called = [...new Set(calls.map((call) => call.name))];
+  const unknown = calls.find(changesSession);
+  return unknown === undefined ? { called } : { called, unknown: unknown.name };
+});
+
 /**
  * What in `text` may leave its session resolving a name differently (a temporary relation, a
  * `search_path`), in words safe to log, or `undefined`: any statement naming `temp`, `temporary` or
@@ -81,18 +108,13 @@ const MAX_CALLED = 256;
  * left, deny-only (the policy answers no row).
  */
 function sessionChangeIn(text: string, called: Set<string>): string | undefined {
-  if (MAY_CREATE_TEMPORARY.test(text)) return 'a temporary relation';
-  const verb = statementVerb(text);
-  if (CONTROL.has(verb) || OWN_STATEMENTS.has(text)) return undefined;
-  if (!DATA_VERBS.has(verb)) return SET_LOCAL.test(text) ? undefined : `a ${verb} statement`;
-  const scanned = stripSqlNoiseKeepingIdentifiers(text);
-  if (NOT_ASCII.test(scanned)) return 'a name outside ASCII';
-  const calls = callsIn(scanned);
-  for (const call of calls) called.add(call.name);
-  // The repository compiles only built-ins it chose (`pg_advisory_xact_lock`, `now`, …).
-  if (statementAttribution() !== undefined) return undefined;
-  const call = calls.find(changesSession);
-  return call === undefined ? undefined : `${call.name}()`;
+  const said = whatItSays(text);
+  if (said.change !== undefined) return said.change;
+  for (const name of said.called) called.add(name);
+  // The repository compiles only built-ins it chose (`pg_advisory_xact_lock`, `now`, …). Asked on
+  // every send: the same text may be raw `sql` the next time.
+  if (statementAttribution() !== undefined || said.unknown === undefined) return undefined;
+  return `${said.unknown}()`;
 }
 
 /**

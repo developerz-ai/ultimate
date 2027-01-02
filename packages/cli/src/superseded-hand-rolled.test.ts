@@ -260,18 +260,24 @@ describe('unit · advisory-lock-by-hand', () => {
   });
 
   // lockKey is one blocking, exclusive, transaction-scoped lock: a session lock outlives the
-  // transaction, a try-lock never waits, a shared one admits other holders. Telling those to move
-  // to lockKey would change what they protect, so only the equivalent lock is the workaround.
-  test('a session, try or shared advisory lock is not lockKey, so it is not one', () => {
+  // transaction and a try-lock never waits. Telling those to move to lockKey would change what they
+  // protect, so only the equivalent lock is the workaround.
+  test('a session or try advisory lock is not lockKey, so it is not one', () => {
     for (const call of [
       'pg_advisory_lock(1)',
       'pg_try_advisory_lock(1)',
       'pg_try_advisory_xact_lock(1)',
-      'pg_advisory_xact_lock_shared(1)',
       'pg_advisory_lock_shared(1)',
+      'pg_try_advisory_xact_lock_shared(1)',
     ]) {
       expect([call, ids('a.ts', `await sql\`select ${call}\`;`)]).toEqual([call, []]);
     }
+  });
+
+  test('the shared one of a transaction is a shared hold, never lockKey, and not in a test', () => {
+    const text = 'await sql`select pg_advisory_xact_lock_shared(1)`;';
+    expect(ids('a.ts', text)).toEqual(['advisory-shared-lock-by-hand']);
+    expect(ids('a.test.ts', text)).toEqual([]);
   });
 });
 

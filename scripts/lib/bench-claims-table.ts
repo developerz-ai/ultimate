@@ -12,6 +12,7 @@ export const RESULTS_HTTP_HOME = 'scripts/bench/results/http-hello.json';
 export const RESULTS_HTTP_QUERY = 'scripts/bench/results/http-hello-query.json';
 export const RESULTS_RENDER = 'scripts/bench/results/render-html.json';
 export const RESULTS_SPAN = 'scripts/bench/results/span-overhead.json';
+export const RESULTS_STATEMENT = 'scripts/bench/results/statement-text.json';
 export const RESULTS_HTTP_PIPELINE = 'scripts/bench/results/http-pipeline.json';
 export const COMPARED = 'wiki/Compared.md';
 
@@ -334,6 +335,52 @@ const SPAN_CLAIMS: readonly BenchClaim[] = [
   },
 ];
 
+/** What row security's reading of a text costs: `statement-text.bench.ts`, the bare read first. */
+const STATEMENT_CLAIMS: readonly BenchClaim[] = [
+  {
+    label: 'a statement text nobody sent before',
+    file: RESULTS_STATEMENT,
+    path: 'results.0.firstUs',
+    format: 'plain',
+    pattern: /a text nobody sent before costs \*\*([\d.]+) µs\*\*/,
+  },
+  {
+    label: 'the same statement text again',
+    file: RESULTS_STATEMENT,
+    path: 'results.0.againUs',
+    format: 'plain',
+    pattern: /and the same text again \*\*([\d.]+) µs\*\*/,
+  },
+  {
+    label: 'a statement text nobody sent before, in a transaction',
+    file: RESULTS_STATEMENT,
+    path: 'results.1.firstUs',
+    format: 'plain',
+    pattern: /its `BEGIN` and `COMMIT` included, ([\d.]+) µs and/,
+  },
+  {
+    label: 'the same statement text again, in a transaction',
+    file: RESULTS_STATEMENT,
+    path: 'results.1.againUs',
+    format: 'plain',
+    pattern: /its `BEGIN` and `COMMIT` included, [\d.]+ µs and \*\*([\d.]+) µs\*\*/,
+  },
+  {
+    label: 'a raw sql text nobody sent before',
+    file: RESULTS_STATEMENT,
+    path: 'results.2.firstUs',
+    format: 'plain',
+    pattern: /frames in a transaction of its own, ([\d.]+) µs and/,
+  },
+  {
+    label: 'the same raw sql text again',
+    file: RESULTS_STATEMENT,
+    path: 'results.2.againUs',
+    format: 'plain',
+    pattern: /frames in a transaction of its own, [\d.]+ µs and \*\*([\d.]+) µs\*\*/,
+  },
+];
+
 /** The request floor in-process: `http-pipeline.bench.ts`, hello first, the 404 second. */
 const PIPELINE_CLAIMS: readonly BenchClaim[] = [
   {
@@ -446,6 +493,7 @@ export const CLAIMS: readonly BenchClaim[] = [
   ...HTTP_CLAIMS,
   ...RENDER_CLAIMS,
   ...SPAN_CLAIMS,
+  ...STATEMENT_CLAIMS,
   ...PIPELINE_CLAIMS,
   ...SCALE_CLAIMS,
 ];

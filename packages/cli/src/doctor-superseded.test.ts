@@ -62,6 +62,10 @@ const WORKAROUNDS: Readonly<Record<string, { readonly path: string; readonly tex
     path: 'apps/web/api/payouts.ts',
     text: "await sql.unsafe('select pg_advisory_xact_lock(' + key + ')');\n",
   },
+  'advisory-shared-lock-by-hand': {
+    path: 'apps/web/api/exposures.ts',
+    text: "await sql.unsafe('select pg_advisory_xact_lock_shared(' + key + ')');\n",
+  },
   'retry-in-error-prose': {
     path: 'apps/web/shared/fetch-retry.ts',
     text: "export const again = (error: Error) => error.message.includes('try again');\n",
