@@ -75,7 +75,7 @@ export { configureSchemaProvider, introspect, tryIntrospect } from './provider';
 export { recordSchema } from './record-schema';
 export type { IssueRuleFacts, SchemaIssueParams } from './schema-rules';
 export { issueRuleFacts, SCHEMA_RULES } from './schema-rules';
-export { assertNoSensitiveOutput, maskSensitive } from './sensitive';
+export { assertNoSensitiveOutput, holdsSensitive, maskSensitive } from './sensitive';
 export type {
   FormattableIssue,
   InferInput,

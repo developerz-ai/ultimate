@@ -4,6 +4,7 @@
 // parameter the screen does not answer is REFUSED — never the unfiltered trail.
 //
 //   ?entity=<name>  ?actor=<id>  ?outcome=<allowed|denied|failed>  ?changes=1
+//   ?request=<id>  every entry of one request     ?unfinished=1  the starts with no end
 //   ?since=<instant>  ?until=<instant>   ISO-8601 with an offset, YYYY-MM-DD as UTC, or the
 //                                        form's YYYY-MM-DDTHH:mm, given the Z its UTC label states
 //   ?before=<at>~<id>                    keyset: the entry the previous page ended on
@@ -11,7 +12,7 @@
 // An EMPTY value is no parameter at all: a GET form submits every input it holds. `orgId` is
 // never a parameter — it is the actor's (`screen-system.tsx`), so `?org=` is unknown and a 400.
 
-import type { AuditCursor, AuditOutcome, AuditQuery } from './audit';
+import { AUDIT_OUTCOMES, type AuditCursor, type AuditQuery } from './audit';
 import { AdminFilterInvalidError } from './errors';
 import { instantOf, utcFormInstantOf } from './list-filters';
 
@@ -38,16 +39,16 @@ export function historyCursorOf(raw: string | null): AuditCursor | undefined {
   return instant === undefined || !UUID.test(id) ? undefined : { at: instant, id };
 }
 
-export const AUDIT_OUTCOMES: readonly AuditOutcome[] = ['allowed', 'denied', 'failed'];
-
 /** The parameter names, in the order the builder writes them. */
 export const AUDIT_PARAMS = [
   'entity',
   'actor',
   'outcome',
+  'request',
   'since',
   'until',
   'changes',
+  'unfinished',
   'before',
 ] as const;
 
@@ -56,7 +57,7 @@ export const AUDIT_PARAMS = [
  * every parameter it reads named beside it.
  */
 export const auditUrlFix = (path: string): string =>
-  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (allowed|denied|failed), since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, before; drop every other parameter`;
+  `${path}?outcome=denied&since=2026-11-01   # keep only entity, actor, outcome (allowed|denied|failed), request, since, until (YYYY-MM-DD or ISO-8601 with an offset), changes=1, unfinished=1, before; drop every other parameter`;
 
 type AuditParam = (typeof AUDIT_PARAMS)[number];
 
@@ -66,11 +67,20 @@ export type AuditRequest = Pick<
   'entity' | 'actorId' | 'outcome' | 'since' | 'until' | 'changes' | 'before'
 >;
 
+/**
+ * The same, and the two that hold a call together: one request, and the starts with no end. What the
+ * screen reads; `AuditRequest` is exported, and a type of its form grows with a major only.
+ */
+export interface AuditPageRequest extends AuditRequest {
+  readonly requestId?: string;
+  readonly unfinished?: boolean;
+}
+
 const isParam = (key: string): key is AuditParam =>
   (AUDIT_PARAMS as readonly string[]).includes(key);
 
 /** The trail a URL asks for. Throws `X_ADMIN_FILTER_INVALID` for anything it cannot read. */
-export function auditRequestOf(url: URL): AuditRequest {
+export function auditPageRequestOf(url: URL): AuditPageRequest {
   const refuse = (asked: string, cause: string): never => {
     throw new AdminFilterInvalidError({
       entity: url.pathname,
@@ -80,7 +90,7 @@ export function auditRequestOf(url: URL): AuditRequest {
       fix: auditUrlFix(url.pathname),
     });
   };
-  const out: { -readonly [K in keyof AuditRequest]: AuditRequest[K] } = {};
+  const out: { -readonly [K in keyof AuditPageRequest]: AuditPageRequest[K] } = {};
   for (const key of new Set(url.searchParams.keys())) {
     const values = url.searchParams.getAll(key).filter((value) => value !== '');
     const last = values[values.length - 1];
@@ -105,8 +115,12 @@ export function auditRequestOf(url: URL): AuditRequest {
           utcFormInstantOf(last) ??
           refuse(asked, 'is neither an ISO-8601 instant with an offset nor a YYYY-MM-DD date');
         break;
+      case 'request':
+        out.requestId = last;
+        break;
       case 'changes':
-        out.changes = last === '1' || refuse(asked, 'takes 1, or is left out');
+      case 'unfinished':
+        out[key] = last === '1' || refuse(asked, 'takes 1, or is left out');
         break;
       case 'before':
         out.before =
@@ -117,16 +131,31 @@ export function auditRequestOf(url: URL): AuditRequest {
   return out;
 }
 
-/** The URL of one slice of the trail, rooted at the screen's own path. */
-export function auditHref(path: string, request: AuditRequest): string {
+/**
+ * The URL of one slice of the trail, rooted at the screen's own path: for an app, the link from its
+ * own record of a request to every entry of it, `auditPageHref('/admin/audit', { requestId })`.
+ */
+export function auditPageHref(path: string, request: AuditPageRequest): string {
   const query = new URLSearchParams();
   if (request.entity !== undefined) query.set('entity', request.entity);
   if (request.actorId !== undefined) query.set('actor', request.actorId);
   if (request.outcome !== undefined) query.set('outcome', request.outcome);
+  if (request.requestId !== undefined) query.set('request', request.requestId);
   if (request.since !== undefined) query.set('since', request.since);
   if (request.until !== undefined) query.set('until', request.until);
   if (request.changes === true) query.set('changes', '1');
+  if (request.unfinished === true) query.set('unfinished', '1');
   if (request.before !== undefined) query.set('before', historyCursorText(request.before));
   const search = query.toString();
   return search === '' ? path : `${path}?${search}`;
+}
+
+/** `auditPageRequestOf`, as an app reads it. */
+export function auditRequestOf(url: URL): AuditRequest {
+  return auditPageRequestOf(url);
+}
+
+/** `auditPageHref` of an `AuditRequest`: an app's own link to a slice of the trail. */
+export function auditHref(path: string, request: AuditRequest): string {
+  return auditPageHref(path, request);
 }

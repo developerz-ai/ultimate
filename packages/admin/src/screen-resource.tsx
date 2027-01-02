@@ -27,6 +27,7 @@ import {
   canOperate,
   decideOperation,
 } from './crud';
+import { lostRace } from './crud-outcome';
 import { AdminDetail } from './detail';
 import { AdminFilterInvalidError } from './errors';
 import { AdminForm } from './form';
@@ -34,13 +35,14 @@ import { drawnPrints, formIssues, newRowValues, type ReadForm, readForm } from '
 import { AdminList } from './list';
 import { type ListLocation, listHref, pageRequestOf } from './list-request';
 import { type AdminListRequest, findRow, scopeCounts } from './list-scope';
+import { type AdminRefusal, answering, attempted } from './refusal';
 import type { AdminRow } from './registry';
 import { relatedLists, relatedOf } from './related';
 import { type RelationNeed, relationDataFor, relationNeeds } from './relations';
 import type { AdminResource } from './resource';
 import { rowPath } from './row-path';
 import { ROW_CHANGED_REASON, rowVersion, VERSION_FIELD } from './row-version';
-import { batchWrite, rowActionFormScreen, rowActionWrite } from './screen-action';
+import { batchWrite, rowActionFormScreen, rowActionWrite, rowRefused } from './screen-action';
 import {
   type AdminRouteRequest,
   type AdminRouteResponse,
@@ -86,16 +88,10 @@ export function listScreen(app: AdminApp, resource: AdminResource): AdminScreen 
     // A batch is posted at the list's own URL: its query string is what "all matching" means.
     if (request.method === 'POST') {
       const form = request.form ?? {};
-      if (posted(form, OPERATION_FIELD) !== BATCH_OPERATION)
-        return notFound(app, resource, request);
-      try {
-        return await batchWrite(app, request, resource, form, () =>
-          notFound(app, resource, request),
-        );
-      } catch (error) {
-        if (!(error instanceof AdminFilterInvalidError)) throw error;
-        return framed(app, request, resource.titleKey, <ErrorState error={error} />, 400);
-      }
+      const none = (): AdminRouteResponse => notFound(app, resource, request);
+      return posted(form, OPERATION_FIELD) === BATCH_OPERATION
+        ? batchWrite(app, request, resource, form, none)
+        : none();
     }
     // Refused BEFORE the URL is read: an actor who may not list the table learns nothing about
     // its filters or scopes from the answer. `adminList` makes and audits the refusal.
@@ -193,7 +189,15 @@ async function detailWrite(
   const landing = listHref(app.basePath, resource);
 
   if (posted(form, OPERATION_FIELD) === DELETE_OPERATION) {
-    const result = await adminDestroy(resource, request.ctx, id, confirmation);
+    const done = await attempted(request.ctx, (ctx) =>
+      adminDestroy(resource, ctx, id, confirmation),
+    );
+    if ('refusal' in done) {
+      const { shown, status } = done.refusal;
+      const back = rowHref(app, resource, id);
+      return answering(done.refusal, rowRefused(app, request, resource, shown, back, status));
+    }
+    const result = done.value;
     if (result.ok) return { kind: 'redirect', location: landing };
     if (result.kind === 'denied') return refused(app, request, resource.titleKey, result.decision);
     return notFound(app, resource, request);
@@ -318,6 +322,7 @@ async function form(
   issues: readonly ValidationIssue[] = [],
   /** What a refused post typed and ticked. A first render has neither. */
   asked: Pick<ReadForm, 'typed' | 'clear'> = { typed: new Map(), clear: [] },
+  refusal?: AdminRefusal,
 ): Promise<JSX.Element> {
   const { typed, clear } = asked;
   const list = listHref(app.basePath, resource);
@@ -335,6 +340,7 @@ async function form(
       values={values}
       issues={formIssues(resource, issues, typed, ctx.locale)}
       error={null}
+      refusal={refusal?.shown}
       ctx={ctx}
       action={new URL(request.url).pathname}
       cancelHref={mode === 'create' ? list : rowHref(app, resource, idOf(request))}
@@ -370,7 +376,22 @@ export function createScreen(
       );
     }
     const asked = readForm(resource, request.form ?? {});
-    const result = await adminCreate<AdminRow>(resource, request.ctx, asked.input);
+    const again = async (
+      issues: readonly ValidationIssue[],
+      status: number,
+      refusal?: AdminRefusal,
+    ): Promise<AdminRouteResponse> => {
+      const values = newRowValues(resource);
+      const drawn = await form(app, resource, request, 'create', values, issues, asked, refusal);
+      return framed(app, request, resource.titleKey, drawn, status);
+    };
+    const done = await attempted(request.ctx, (ctx) =>
+      adminCreate<AdminRow>(resource, ctx, asked.input),
+    );
+    if ('refusal' in done) {
+      return answering(done.refusal, await again([], done.refusal.status, done.refusal));
+    }
+    const result = done.value;
     if (result.ok) {
       const id = String(result.row?.[resource.idField] ?? '');
       return { kind: 'redirect', location: rowHref(app, resource, id) };
@@ -379,13 +400,7 @@ export function createScreen(
     // A create has no row to have gone missing or stale: neither is an answer it can give.
     if (result.kind !== 'invalid') return notFound(app, resource, request);
     // 422, with what was typed: a refused form that came back empty is a form filled in twice.
-    return framed(
-      app,
-      request,
-      resource.titleKey,
-      await form(app, resource, request, 'create', newRowValues(resource), result.issues, asked),
-      422,
-    );
+    return again(result.issues, 422);
   };
 }
 
@@ -411,31 +426,44 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
     // A post with no version is not a form this admin rendered: it is refused as stale, never run
     // as an unversioned write — the version is how the form says which row it was looking at.
     const version = posted(submitted, VERSION_FIELD) ?? '';
-    const result = await adminUpdate<AdminRow>(resource, request.ctx, id, asked.input, {
-      version,
-      clear: asked.clear,
-    });
+    const again = async (
+      over: AdminRow,
+      issues: readonly ValidationIssue[],
+      status: number,
+      refusal?: AdminRefusal,
+    ): Promise<AdminRouteResponse> => {
+      const drawn = await form(app, resource, request, 'edit', over, issues, asked, refusal);
+      return framed(app, request, resource.titleKey, drawn, status);
+    };
+    // What they typed, over the row as it is NOW, under its current version: saving again is a
+    // decision taken with the other edit on screen, not an accident. What they did not touch is
+    // drawn as the other edit left it, for who may change the row that edit left.
+    const overtaken = async (): Promise<AdminRouteResponse> => {
+      const now = await findRow(resource, request.ctx.actor, id);
+      if (now === null) return notFound(app, resource, request);
+      const decision = decideOperation(resource, 'update', request.ctx, id, now);
+      if (!decision.allowed) return refused(app, request, resource.titleKey, decision);
+      return again(now, [ROW_CHANGED_ISSUE], 409);
+    };
+    const done = await attempted(request.ctx, (ctx) =>
+      adminUpdate<AdminRow>(resource, ctx, id, asked.input, {
+        version,
+        clear: asked.clear,
+      }),
+    );
+    if ('refusal' in done) {
+      const { thrown, status } = done.refusal;
+      // The lock's own word, where the trail could not take the entry `stale` is answered with.
+      if (lostRace(thrown)) return overtaken();
+      // The row is drawn for who may change it, as on the way in: a rule may refuse by throwing.
+      if (!decideOperation(resource, 'update', request.ctx, id, row).allowed) throw thrown;
+      return answering(done.refusal, await again(row ?? {}, [], status, done.refusal));
+    }
+    const result = done.value;
     if (result.ok) return { kind: 'redirect', location: rowHref(app, resource, id) };
     if (result.kind === 'denied') return refused(app, request, resource.titleKey, result.decision);
     if (result.kind === 'missing') return notFound(app, resource, request);
-    if (result.kind === 'stale') {
-      // What they typed, over the row as it is NOW, under its current version: saving again is a
-      // decision taken with the other edit on screen, not an accident. What they did not touch is
-      // drawn as the other edit left it.
-      return framed(
-        app,
-        request,
-        resource.titleKey,
-        await form(app, resource, request, 'edit', result.row, [ROW_CHANGED_ISSUE], asked),
-        409,
-      );
-    }
-    return framed(
-      app,
-      request,
-      resource.titleKey,
-      await form(app, resource, request, 'edit', row ?? {}, result.issues, asked),
-      422,
-    );
+    if (result.kind === 'stale') return overtaken();
+    return again(row ?? {}, result.issues, 422);
   };
 }

@@ -95,3 +95,15 @@ export const commitUnknown = (sourceError: unknown): DbError =>
     fix: 'psql "$DATABASE_URL"   # a session on that database: select a row the transaction wrote, and re-run the unit of work only when it is absent',
     sourceError,
   });
+
+/**
+ * A nested scope for another tenant, each side by its kind: an id in a cause would reach logs and a
+ * monitor. `sayTenantChange` logs it, and says from when on it is thrown. Terminal: the same call
+ * finds the same transaction open around it.
+ */
+export const tenantChanged = (outer: string, inner: string): DbError =>
+  new DbError({
+    code: 'X_DB_TENANT_CHANGED',
+    cause: `a transaction for ${inner} was opened inside one opened for ${outer}. Postgres is told whose rows it may touch once, at the outermost BEGIN, so with row security on it always judges by the outer one in here, be it the narrower or the wider: inside one tenant's, an insert for another is refused and a read or an update does not find its rows; inside every tenant's, a read or an update finds the rows of them all. 34.0.0 refuses it, with and without row security`,
+    fix: "await withTransaction(audit); await withTransaction(tenantWork)   # one after the other, each opened under its own actor: a tenant's transaction is the outermost one",
+  });
