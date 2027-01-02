@@ -389,7 +389,7 @@ opens the dialog **in the click's own task**, before the request is sent:
 | the answer is the modal | its `<main>` replaces the skeleton in the same dialog, `aria-busy` goes, the dialog is named by its heading, focus moves to `[autofocus]` (else the first focusable element; either counts only if the dialog displays it, so a full page's way back hidden in the modal is passed over, `As of 2026-11-30`) unless the visitor already moved it, and the hash entry is pushed — exactly as before |
 | closed while it loads (Escape, the close button, a press outside, Back) | the request is **aborted**; the dialog goes; no entry was pushed, so nothing is left to pop |
 | the answer is not a modal (a page, a redirect, a load, a failure, a stale hash) | the frame goes, and the answer is handled exactly as it was before this release: a page swaps in, a network failure loads the URL, a stale hash is dropped in place |
-| a link to another modal from inside one | the dialog keeps its content, busy, until the next one replaces it |
+| a link to another modal from inside one | the dialog keeps its content, busy, until the next one replaces it: from its top, its title read out, the focus on `[autofocus]` or the dialog itself (`As of 2027-01`) |
 
 The router never decides the presentation from the meta: it only opens early. The ANSWER's
 `ultimate-presentation` still decides, so a document that names no modal routes (or an older

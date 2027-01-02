@@ -14,7 +14,7 @@
  * what it restores on Back. A card number in a field that does not say so is text like any other.
  */
 
-import { ACTION_ANSWER_PARAM, CLIENT_SCOPE_META } from '@ultimat3/core/page';
+import { CLIENT_SCOPE_META } from '@ultimat3/core/page';
 import {
   controls,
   fillable,
@@ -26,6 +26,7 @@ import {
   write,
 } from './navigation-draft-form';
 import { type Answer, metaOf } from './navigation-fetch';
+import { pageUrl } from './navigation-history';
 import { NAVIGATION_UNSENT_ATTRIBUTE, NAVIGATION_UNSENT_META } from './navigation-rules';
 
 /** One entry per address, query included: `/edit?id=1` is not `/edit?id=2`. */
@@ -73,13 +74,7 @@ const spared =
 
 export function drafts(win: Window): Drafts {
   const doc = win.document;
-  /** Without the fragment, and without the id every answer adds (`@ultimat3/action`'s). */
-  const bare = (url: string, base = win.location.href): string => {
-    const at = new URL(url, base);
-    at.searchParams.delete(ACTION_ANSWER_PARAM);
-    at.hash = '';
-    return at.href;
-  };
+  const bare = (url: string, base = win.location.href): string => pageUrl(url, base);
   /** Read as attributes: a field named `id` or `action` shadows the form's own property. */
   const nameOf = (form: HTMLFormElement): string => {
     const action = form.getAttribute('action') ?? '';
