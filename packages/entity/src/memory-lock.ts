@@ -93,7 +93,7 @@ const admit = ({ holders, waiters }: Queue): void => {
   const passed: Claim[] = [];
   for (const claim of waiters.splice(0)) {
     const against = (other: Claim): boolean => conflict(claim, other);
-    if (holders.values().some(against) || passed.some(against)) passed.push(claim);
+    if ([...holders].some(against) || passed.some(against)) passed.push(claim);
     else {
       holders.add(claim);
       claim.grant();

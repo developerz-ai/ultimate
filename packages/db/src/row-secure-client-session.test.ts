@@ -199,7 +199,8 @@ describe('rowSecureClientWithReach · what a text says is worked out once', () =
   ])('%s', async (_, table, send) => {
     setTransactionSettings(() => ({ 'x.tenant': 'a' }));
     const { client } = secured();
-    const text = `select ${columns} from ${table} where lower(name) = $1`;
+    // Sent by nobody before, in an earlier run in this process neither.
+    const text = `select ${columns} as c${Bun.nanoseconds()} from ${table} where lower(name) = $1`;
     expect(await tokensRead(() => send(client, text))).toBeGreaterThan(columns.length / 20);
     expect(await tokensRead(() => send(client, text))).toBe(0);
     // One character more is another text.

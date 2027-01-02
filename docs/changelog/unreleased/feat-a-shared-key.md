@@ -1,6 +1,6 @@
 ### Added
 
-- `@ultimat3/entity`: `db.<table>.holdKey(key, { shared: true })` and `holdKeys(keys, { shared: true })` hold a key beside every other transaction that holds it shared; one that wants it alone, `holdKey(key)` or `lockKey(key, fn)`, waits until all of them have ended. For the many that rely on what a key guards, next to the one that changes it. It is the same key, of the same table and tenant, and Postgres, the embedded database and the memory driver let waiters in by the same order. retires the workaround `advisory-shared-lock-by-hand`: `x doctor` names a `pg_advisory_xact_lock_shared` written by hand. Move both sides to the handle in one change, or they no longer meet.
+- `@ultimat3/entity`: `db.<table>.holdKey(key, { shared: true })` and `holdKeys(keys, { shared: true })` hold a key beside every other transaction that holds it shared; one that wants it alone, `holdKey(key)` or `lockKey(key, fn)`, waits until all of them have ended. For the many that rely on what a key guards, next to the one that changes it. It is the same key, of the same table and tenant. Postgres and the memory driver let waiters in by the same order, and the embedded database runs one transaction at a time. This retires the workaround `advisory-shared-lock-by-hand`: `x doctor` names a `pg_advisory_xact_lock_shared` written by hand. Move both sides to the handle in one change, or they no longer meet.
 
 ### Changed
 

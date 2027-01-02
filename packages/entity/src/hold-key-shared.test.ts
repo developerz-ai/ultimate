@@ -4,7 +4,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
-import { recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
+import { pgliteClient, raw, recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
 import { database, memoryDriver } from './database';
 import { SHARED_ORG, sharedKeys, sharedKeyTests } from './hold-key-shared-fixture';
 import { memoryLockWaiters } from './memory-lock';
@@ -66,6 +66,42 @@ describe('unit · memory · a shared hold', () => {
       expect(memoryLockWaiters()).toBeGreaterThanOrEqual(count);
     },
   });
+});
+
+// One session, so one transaction at a time: nobody waits for a key there. What it can show is the lock.
+describe('unit · embedded Postgres · a shared hold', () => {
+  const PGLITE_BOOT_MS = 30_000;
+
+  test(
+    'is a shared lock of the transaction, and gone with it',
+    async () => {
+      const client = pgliteClient();
+      setDbClient(client);
+      const modes = async (): Promise<readonly string[]> => {
+        const held = await client.query<{ mode: string }>(
+          raw("select mode from pg_locks where locktype = 'advisory' order by mode"),
+        );
+        return held.map(({ mode }) => mode);
+      };
+      try {
+        const { things } = database({ things: sharedKeys }, { driver: postgresDriver() });
+        await inOrg(() =>
+          withTransaction(async () => {
+            await things.holdKey('k', { shared: true });
+            expect(await modes()).toEqual(['ShareLock']);
+            await things.holdKeys(['k', 'j'], { shared: true });
+            await things.holdKey('k');
+            expect(await modes()).toEqual(['ExclusiveLock', 'ShareLock', 'ShareLock']);
+          }),
+        );
+        expect(await modes()).toEqual([]);
+      } finally {
+        setDbClient(undefined);
+        await client.close();
+      }
+    },
+    PGLITE_BOOT_MS,
+  );
 });
 
 describe('unit · the typed handle', () => {
