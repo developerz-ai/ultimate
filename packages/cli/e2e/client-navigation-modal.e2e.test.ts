@@ -346,6 +346,17 @@ describe.skipIf(noBrowser)('client navigation · route-presented modals', () => 
       await opened('New run, step 2');
       expect(await at()).toBe('/runs#/runs/new?step=2');
       expect(await sameDocument()).toBe(true);
+      // The next page of the same one, asked for from its end: shown from its top, and said.
+      await read(`Object.assign(${DIALOG}.style, { blockSize: '60px', overflowY: 'auto' })`);
+      await read('document.getElementById("next").focus()');
+      expect(await read(`${DIALOG}.scrollTop > 0`)).toBe(true);
+      await read('document.getElementById("next").click()');
+      await opened('New run, step 3');
+      expect(await read(`${DIALOG}.scrollTop`)).toBe(0);
+      expect(await read(`${DIALOG}.querySelector("[aria-live]").textContent`)).toBe(
+        'New run, step 3',
+      );
+      expect(await read(`document.activeElement === ${DIALOG}`)).toBe(true);
     },
     TIMEOUT_MS,
   );
