@@ -1,6 +1,7 @@
 ---
 name: remove-app-config-key
-description: Skill for removing an app.config.ts key: add row to REMOVED_CONFIG_KEYS with removedIn and instead; ensure wiki/Upgrading.md has level 2 heading <from> → <removedIn>, entry by entry; record source-version exceptions by adding an entry to RECORDED_FROM in config-removed.ts; the CLI's sectionFor consumer reads RECORDED_FROM; run core regression test
+description: >-
+  Skill for removing an app.config.ts key: add row to REMOVED_CONFIG_KEYS with removedIn and instead; ensure wiki/Upgrading.md has level 2 heading <from> → <removedIn>, entry by entry; record source-version exceptions by adding an entry to RECORDED_FROM in config-removed.ts; the CLI's sectionFor consumer reads RECORDED_FROM; run core regression test
 ---
 
 # Removing an app.config.ts key
@@ -21,10 +22,10 @@ Add a new entry to the `REMOVED_CONFIG_KEYS` frozen record with:
 <key>: {
   removedIn: '<major>.0.0',
   instead: '<description of the replacement>',
+},
 ```
 
-*Only versions matching `<major>.0.0` are valid `removedIn` values; other semver will cause the upgrade page to produce an incorrect heading fragment.*,
-```
+*Only versions matching `<major>.0.0` are valid `removedIn` values; other semver will cause the upgrade page to produce an incorrect heading fragment.*
 
 ### 2. Ensure `wiki/Upgrading.md` has the walkthrough heading
 
