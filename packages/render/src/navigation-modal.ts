@@ -27,7 +27,6 @@ import {
 import {
   declaresModal,
   leaveModal,
-  leavesForm,
   modalLocation,
   NAVIGATION_MODALS_META,
   NAVIGATION_PRESENTATION_META,
@@ -48,10 +47,7 @@ export interface ModalController {
   presentationOf(
     next: Document | null,
     landed: string,
-    facts: Omit<
-      PresentationFacts,
-      'modalPage' | 'modalOpen' | 'modalBeneath' | 'landed' | 'rendered'
-    >,
+    facts: Omit<PresentationFacts, 'modalPage' | 'modalOpen' | 'landed' | 'rendered'>,
   ): Presentation;
   /** `leaveModal` for a page answered over the open modal; `undefined` with none open. */
   leaveFor(
@@ -68,10 +64,11 @@ export interface ModalController {
   /**
    * A GET of `url` is starting: when the document names it a modal, the dialog opens NOW — a busy
    * frame, or the open modal marked busy — and `true` is answered. Nothing is pushed until
-   * `present`; closing it before then aborts the request (the controller's `abandon`). Not where a
-   * form leads that takes the page with it (`leavesForm`).
+   * `present`; closing it before then aborts the request (the controller's `abandon`).
    */
-  loading(url: string, fromForm?: boolean): boolean;
+  loading(url: string): boolean;
+  /** The page on screen is a modal route itself, shown whole, with no modal over it. */
+  whole(): boolean;
   /** A newer navigation took over: the frame is no longer this request's to abort. */
   release(): void;
   /** The request ended without `present`: a frame with no content goes, an open modal is idle. */
@@ -269,11 +266,8 @@ export function modalController(
   };
 
   const isModal = (one: Document): boolean => metaOf(one, NAVIGATION_PRESENTATION_META) === 'modal';
-  /** What this tab knows of a presentation. */
-  const here = () => ({ modalOpen: openAt !== undefined, modalBeneath: isModal(doc) });
 
-  const loading = (url: string, fromForm = false): boolean => {
-    if (leavesForm({ ...here(), fromForm })) return false;
+  const loading = (url: string): boolean => {
     const named = parseModalRoutes(metaOf(doc, NAVIGATION_MODALS_META));
     if (named === undefined || !declaresModal(url, named.routes)) return false;
     pending = true;
@@ -355,8 +349,8 @@ export function modalController(
     presentationOf: (next, landed, facts) =>
       presentation({
         ...facts,
-        ...here(),
         modalPage: next !== null && isModal(next),
+        modalOpen: openAt !== undefined,
         landed: withoutFragment(landed),
         rendered: rendered(),
       }),
@@ -371,6 +365,7 @@ export function modalController(
           }),
     present,
     loading,
+    whole: () => openAt === undefined && isModal(doc),
     release() {
       pending = false;
     },

@@ -31,6 +31,7 @@ const modalRoute = (title: string, body: FakeElement[] = []) =>
 const formPage = (first = '/tickets/7') => {
   const form = h('form', { id: 'create', method: 'post', action: '/create' }) as FakeForm;
   form.fields = [['body', 'help']];
+  const reply = h('form', { id: 'reply', method: 'post', action: '/reply' }) as FakeForm;
   /** Whether a dialog stood over the page as its next one was asked for. */
   const framed: boolean[] = [];
   const shown = tab(
@@ -46,8 +47,11 @@ const formPage = (first = '/tickets/7') => {
       },
       '/tickets/7': () => {
         framed.push(shown.doc.querySelector('dialog') !== null);
-        return htmlAnswer('modal:7', modalRoute('Ticket 7'));
+        return htmlAnswer('modal:7', modalRoute('Ticket 7', [reply]));
       },
+      '/tickets/8': () => htmlAnswer('modal:8', modalRoute('Ticket 8')),
+      '/reply': () =>
+        new Response(null, { status: 204, headers: { 'x-ultimate-location': '/tickets/8' } }),
     },
     modalRoute('New ticket', [form, h('a', { id: 'to-7', href: '/tickets/7' }, 'the last one')]),
   );
@@ -85,4 +89,15 @@ test('a link on that page opens its dialog over it, at once', async () => {
   expect(framed).toEqual([true]);
   expect(doc.querySelector('dialog h1')?.textContent ?? '').toBe('Ticket 7');
   expect(win.location.href).toBe('https://app.test/a#/tickets/7');
+});
+
+test('a form inside that dialog leads on in the dialog, and the page beneath stays', async () => {
+  const { win, doc } = formPage();
+  click(win, 'to-7');
+  await settle();
+  fire(win, 'submit', doc.getElementById('reply'), { submitter: null });
+  await settle();
+  expect(doc.querySelector('dialog h1')?.textContent).toBe('Ticket 8');
+  expect(doc.getElementById('create')).not.toBeNull();
+  expect(win.location.href).toBe('https://app.test/a#/tickets/8');
 });
