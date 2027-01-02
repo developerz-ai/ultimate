@@ -24,6 +24,8 @@ interface Found {
   differs?: { readonly place: string; readonly received: unknown; readonly expected: unknown };
   /** An object of the expectation stands in more than one place, so a whole path may name the wrong one. */
   shared?: true;
+  /** The expectation holds such a value at all. */
+  handed?: true;
 }
 type SameValue = (expected: unknown, place: string, found: Found) => unknown;
 
@@ -38,11 +40,31 @@ expect.extend({
 });
 const { sameValue } = expect as unknown as { sameValue: SameValue };
 
-const tagOf = (value: object): string => Object.prototype.toString.call(value);
+/** `expect.any(Date)` and its kind: Bun's to ask. */
+const isBunMatcher = (value: object): boolean =>
+  Object.prototype.toString.call(value).startsWith('[object Expect');
 
-/** Whether Bun compares `value` key by key. By its tag: an object of another realm has another prototype. */
-const readByKey = (value: object): boolean =>
-  Array.isArray(value) || tagOf(value) === '[object Object]';
+const isNative = (of: unknown): boolean =>
+  typeof of === 'function' &&
+  /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(of));
+
+/**
+ * Whether Bun compares `value` key by key: unless a class of the platform's own, in any realm, is among
+ * its ancestors. Never by its tag, which an ordinary object may set to what it likes.
+ */
+function readByKey(value: object): boolean {
+  if (Array.isArray(value)) return true;
+  let at: object | null = Object.getPrototypeOf(value);
+  while (at !== null) {
+    const next: object | null = Object.getPrototypeOf(at);
+    // The last one is `Object.prototype`, whichever realm's.
+    if (next !== null && isNative(Object.getOwnPropertyDescriptor(at, 'constructor')?.value)) {
+      return false;
+    }
+    at = next;
+  }
+  return true;
+}
 
 /** `expected` with each value Bun passes over in a matcher that reads it. `seen` keeps a cycle one. */
 function readable(
@@ -51,11 +73,14 @@ function readable(
   found: Found,
   seen: Map<object, object>,
 ): unknown {
-  if (typeof expected === 'function') return sameValue(expected, place, found);
+  const handed = (): unknown => {
+    found.handed = true;
+    return sameValue(expected, place, found);
+  };
+  if (typeof expected === 'function') return handed();
   if (typeof expected !== 'object' || expected === null) return expected;
-  // `expect.any(Date)` and its kind: Bun's to ask.
-  if (tagOf(expected).startsWith('[object Expect')) return expected;
-  if (!readByKey(expected)) return sameValue(expected, place, found);
+  if (isBunMatcher(expected)) return expected;
+  if (!readByKey(expected)) return handed();
   const known = seen.get(expected);
   if (known !== undefined) {
     found.shared = true;
@@ -81,10 +106,9 @@ function readable(
 }
 
 /** Bun's error with what differs in it: its own diff holds our matcher in place of every such value. */
-function named(error: unknown, { differs, shared }: Found): unknown {
-  if (differs === undefined || !(error instanceof Error)) return error;
-  const place =
-    shared === true ? (/(\.[^.[]*|\[\d+\])$/.exec(differs.place)?.[0] ?? '') : differs.place;
+function named(error: unknown, differs: Required<Found>['differs'], shared = false): unknown {
+  if (!(error instanceof Error)) return error;
+  const place = shared ? (/(\.[^.[]*|\[\d+\])$/.exec(differs.place)?.[0] ?? '') : differs.place;
   error.message = `expect(received).toMatchObject(expected)
 
 At ${place}
@@ -101,22 +125,24 @@ matchers.toMatchObject = function toMatchObject(this: unknown, expected: unknown
   // Alone at the top Bun reads none of these, its own `expect.any` included.
   const whole =
     typeof expected === 'function' ||
-    (typeof expected === 'object' && expected !== null && !readByKey(expected));
+    (typeof expected === 'object' &&
+      expected !== null &&
+      (isBunMatcher(expected) || !readByKey(expected)));
   if (whole) return matchers.toEqual.call(this, expected);
   const found: Found = {};
-  // A refusal is asked again as it was written: where a key differs, that throws Bun's own plain
-  // diff. Where it does not, the difference is the value that Bun passed over.
-  const asWritten = (): unknown => builtin.call(this, expected);
+  // Where each such value is equal, a key differs, and the expectation is asked again as it was
+  // written: that throws Bun's own plain diff. This is the one refusal that counts twice.
+  const refusal = (error: unknown): unknown => {
+    if (found.differs !== undefined) throw named(error, found.differs, found.shared);
+    const again = found.handed === true ? builtin.call(this, expected) : undefined;
+    if (!(again instanceof Promise)) throw error;
+    return again.then(() => Promise.reject(error));
+  };
   try {
     const answer = builtin.call(this, readable(expected, '', found, new Map()));
-    if (!(answer instanceof Promise)) return answer;
-    return answer.catch(async (error: unknown) => {
-      await asWritten();
-      throw named(error, found);
-    });
+    return answer instanceof Promise ? answer.catch(refusal) : answer;
   } catch (error) {
-    asWritten();
-    throw named(error, found);
+    return refusal(error);
   }
 };
 

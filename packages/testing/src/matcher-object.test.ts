@@ -15,6 +15,7 @@ class Money {
   ) {}
 }
 const same = (): number => 1;
+const bufferOf = (byte: number): ArrayBuffer => new Uint8Array([byte]).buffer;
 const invalid = (cause: string) => new ConfigInvalidError({ cause, fix: 'x doctor' });
 
 /** What is there, another that differs, and one that is equal and not the same object. */
@@ -28,6 +29,7 @@ const VALUES: readonly (readonly [string, object, object, object])[] = [
   ['an Error', invalid('a'), invalid('b'), invalid('a')],
   ['Headers', new Headers({ a: '1' }), new Headers({ a: '2' }), new Headers({ a: '1' })],
   ['bytes', new Uint8Array([1]), new Uint8Array([2]), new Uint8Array([1])],
+  ['an ArrayBuffer', bufferOf(1), bufferOf(2), bufferOf(1)],
   ['a URL', new URL('http://a/'), new URL('http://b/'), new URL('http://a/')],
   ['a function', same, () => 1, same],
   ['a Date against {}', {}, at(0), {}],
@@ -88,6 +90,35 @@ describe('toMatchObject', () => {
     }
   });
 
+  test('an object that says its own tag is matched in part, and a Map that does is not', () => {
+    const tagged = (more: object) => ({ id: 1, [Symbol.toStringTag]: 'Row', ...more });
+    class Row {
+      constructor(
+        readonly id: number,
+        readonly note = '',
+      ) {}
+      get [Symbol.toStringTag](): string {
+        return 'Row';
+      }
+    }
+    class Named extends Map<string, number> {
+      override get [Symbol.toStringTag](): string {
+        return 'Object';
+      }
+    }
+    expect(tagged({ extra: true })).toMatchObject(tagged({}));
+    expect({ row: tagged({ extra: true }) }).toMatchObject({ row: tagged({}) });
+    expect({ row: new Row(1, 'a') }).toMatchObject({ row: { id: 1 } });
+    expect(
+      refuses(() => expect({ row: tagged({}) }).toMatchObject({ row: tagged({ id: 2 }) })),
+    ).toBe(true);
+    const dated = (ms: number) => ({ row: tagged({ at: at(ms) }) });
+    expect(refuses(() => expect(dated(0)).toMatchObject(dated(1)))).toBe(true);
+    const by = (count: number) => ({ by: new Named([['a', count]]) });
+    expect(by(1)).toMatchObject(by(1));
+    expect(refuses(() => expect(by(1)).toMatchObject(by(2)))).toBe(true);
+  });
+
   test('an invalid Date is compared as `toEqual` compares it: with no other', () => {
     const invalidDate = at(Number.NaN);
     expect({ at: invalidDate }).toMatchObject({ at: invalidDate });
@@ -113,6 +144,19 @@ describe('toMatchObject', () => {
     expect({ at: at(0) }).toMatchObject({ at: at(0) });
     await expect(Promise.resolve({ at: at(0) })).resolves.toMatchObject({ at: at(0) });
     await expect(Promise.reject(invalid('a'))).rejects.toMatchObject({ cause: 'a' });
+  });
+
+  test('a refusal counts once too, on a promise as well, but for the one that is asked again', async () => {
+    expect.assertions(6);
+    const [row, late] = [{ n: 1, at: at(0) }, { at: at(1) }];
+    refuses(() => expect(row).toMatchObject(late));
+    refuses(() => expect(row).toMatchObject({ n: 2 }));
+    for (const wanted of [late, { n: 2 }]) {
+      const asked = async () => expect(Promise.resolve(row)).resolves.toMatchObject(wanted);
+      await asked().catch(() => undefined);
+    }
+    // The Date is equal and a key differs: asked once more, for a diff with the Date as it was written.
+    refuses(() => expect(row).toMatchObject({ n: 2, at: at(0) }));
   });
 
   /** What a red test prints. */
@@ -175,6 +219,8 @@ describe('toMatchObject', () => {
       return node;
     };
     expect(ring(0)).toMatchObject({ at: at(0), next: { at: at(0) } });
+    expect(ring(0)).toMatchObject(ring(0));
+    expect(refuses(() => expect(ring(0)).toMatchObject(ring(1)))).toBe(true);
     expect(refuses(() => expect(ring(0)).toMatchObject({ next: { next: { at: at(1) } } }))).toBe(
       true,
     );
