@@ -16,7 +16,8 @@ export const SWEEP_INTERVAL_MS = 1_000;
 /**
  * The longest a statement of `profile` takes to be answered or given up, with no pooler: a connection
  * waited for, the server's own bound, the sweep's after it, and one dial. Who judges a caller stuck on
- * its statement waits longer than this (`@ultimat3/jobs`' loops).
+ * its statement waits longer than this (`@ultimat3/jobs`' loops). By timers that fire when they are due:
+ * the sweep counts its ticks, so a process that was paused gives up later by about the pause.
  */
 export const longestAnswerMs = (
   profile: Pick<PoolProfile, 'acquireTimeoutMs' | 'statementTimeoutMs'>,

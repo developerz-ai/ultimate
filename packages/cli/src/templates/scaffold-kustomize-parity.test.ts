@@ -54,7 +54,7 @@ const helperLines = (): readonly string[] =>
  */
 const graced = (line: string): string =>
   line.replace(
-    /\{\{ add \(int \$root\.Values\.drain\.deadlineSeconds\) \(int \$root\.Values\.drain\.teardownMarginSeconds\) \}\}/,
+    /\{\{ add \(int \(default \$root\.Values\.drain\.deadlineSeconds \(ternary \$root\.Values\.drain\.workerDeadlineSeconds 0 \(eq \$role "worker"\)\)\)\) \(int \$root\.Values\.drain\.teardownMarginSeconds\) \}\}/,
     '35',
   );
 
@@ -115,14 +115,25 @@ describe('unit · the kustomize probes are the chart`s probes', () => {
     });
   }
 
-  test.each(['worker', 'scheduler', 'replicator'])(
-    'a stuck %s has its drain to end in, and no retire',
-    (role) => {
-      expect(chartProbes(1, role)).toMatchObject({
-        livenessProbe: { terminationGracePeriodSeconds: 35 },
-      });
-    },
-  );
+  test('the liveness probe names a grace of its own: what the role drains in, and never its retire', () => {
+    const probed = (sets: readonly string[], role: string) =>
+      probesOf(
+        containerOf(
+          roleDeployment([...IMAGE, '--set', `roles.${role}.enabled=true`, ...sets], role),
+        ),
+      ).livenessProbe;
+    const grace = (terminationGracePeriodSeconds: number) =>
+      expect.objectContaining({ terminationGracePeriodSeconds });
+    for (const role of ['worker', 'scheduler', 'replicator']) {
+      expect(probed([], role)).toEqual(grace(35));
+    }
+    // The worker's own budget is the worker's alone, with a retire before it or none.
+    for (const workerRetireMs of [0, 120_000]) {
+      const drain = helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs });
+      expect(probed(drain, 'worker')).toEqual(grace(100));
+      expect(probed(drain, 'scheduler')).toEqual(grace(35));
+    }
+  });
 
   test('the worker preStop is the chart`s command, retireSeconds substituted', () => {
     const line = helperLines().find((entry) => entry.includes("process.kill(1, 'SIGUSR2')"));
@@ -217,6 +228,10 @@ const OVERRIDES = [
       workerDeadlineMs: 90_000,
       workerRetireMs: 120_000,
     }),
+  ],
+  [
+    'a worker with a budget of its own and no retire',
+    ...helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs: 0 }),
   ],
 ] as const;
 

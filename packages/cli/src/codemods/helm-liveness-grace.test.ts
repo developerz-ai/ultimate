@@ -1,4 +1,4 @@
-// The helm-liveness-grace codemod: a chart `x new` wrote before 33.6.0 ends a stuck worker as today's
+// The helm-liveness-grace codemod: a chart `x new` wrote before 33.7.0 ends a stuck worker as today's
 // does, and one that says its own grace, or asks another probe, is left alone.
 
 import { describe, expect, test } from 'bun:test';
@@ -21,11 +21,11 @@ describe('unit · codemod helm-liveness-grace', () => {
     expect(await codemod.run(app)).toEqual({ changed: [], skipped: [] });
   });
 
-  test('a grace of the app\u2019s own stays', async () => {
-    const own = OLDER.replace(
-      /( {4}httpGet: \{ path: \/healthz, port: metrics \}\n {4}periodSeconds: 15\n)/,
-      '$1    terminationGracePeriodSeconds: 90\n',
-    );
+  test.each([
+    ['right after the period', / {4}periodSeconds: 15\n(?= {4}failureThreshold: 4\n)/],
+    ['at the end of the probe', / {4}failureThreshold: 4\n/],
+  ])('a grace of the app\u2019s own stays, %s', async (_, line) => {
+    const own = OLDER.replace(line, '$&    terminationGracePeriodSeconds: 90\n');
     expect(own).not.toBe(OLDER);
     const app = memoryCodemodApp({ [PATH]: own });
     expect((await codemod.run(app)).changed).toEqual([]);
