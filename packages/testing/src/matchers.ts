@@ -33,6 +33,8 @@ import { isJob, recordSteps } from './matchers-steps';
 // `toHaveBeenCalledWith` on a `stub()`: bun's own name, so it is installed beside bun's matcher
 // rather than declared on `UltimateMatchers` (two declarations of one member do not merge).
 import './matcher-stub';
+// And `toMatchObject`, which compares what bun's own passes over.
+import './matcher-object';
 import type { OpenApiLike } from './test-types';
 
 export type { MatcherResult } from './matcher-result';
