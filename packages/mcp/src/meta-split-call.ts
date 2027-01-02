@@ -25,6 +25,7 @@ import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
 import { previewResult } from './result-json';
+import { isUnread } from './runtime-schema';
 import { admitted, lateFault } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { resultResponse } from './wire';
@@ -82,9 +83,6 @@ export async function splitCall(
   const useTool = toolForEffect(effect);
   const hooked = meta.split?.stricter !== undefined;
   const misdirected = name === DELETE_RESOURCE ? effect === 'read' && !hooked : useTool !== name;
-  const late = await lateFault(tool, caller);
-  // The wrong door is said whatever became of the schema: the call is not for this one.
-  if (late !== undefined && !misdirected) return host.refuse(id, action, late.thrown, caller);
   const wrongTool = (use: string, demanded = false): JsonRpcResponse =>
     // Visibility already passed, and the effect is what `list_resources` shows this caller: the
     // refusal names nothing the catalog did not.
@@ -98,11 +96,14 @@ export async function splitCall(
         useTool: use,
         demanded,
         fields: withTenant(fieldsOf(meta.split, use, args), host.tools.tenantArg, caller.tenant),
-        leaves: use === DELETE_RESOURCE || late !== undefined ? [] : flagsIn(params, tool),
+        leaves: use === DELETE_RESOURCE || isUnread(tool.inputSchema) ? [] : flagsIn(params, tool),
       }),
       caller,
     );
+  // Before its schema is asked for: the call is not for this tool, whatever that one takes.
   if (misdirected) return wrongTool(useTool);
+  const late = await lateFault(tool, caller);
+  if (late !== undefined) return host.refuse(id, action, late.thrown, caller);
   /** The call as both hooks are asked about it. */
   const asking = (valid: ToolArgs): McpSplitCall => ({
     caller,

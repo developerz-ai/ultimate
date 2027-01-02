@@ -139,8 +139,13 @@ function sharedScope(actions: readonly MetaAction[]): string | undefined {
   return actions.every((action) => action.scope === first) ? first : undefined;
 }
 
-/** What an outline says of each action, the most first. `count`: how many a resource has, and none of them. */
-export const OUTLINES = ['lines', 'names', 'count'] as const;
+/**
+ * What an outline says, the most first: of each action its line, or its name; of each resource how many it has; of
+ * none of them anything. The last is as long as the server makes it, whatever a call asks for.
+ */
+export const OUTLINES = ['lines', 'names', 'count', 'none'] as const;
+/** The least `describeMaxChars`: shorter than that the last of them may not fit either. */
+export const DESCRIBE_MIN_CHARS = 1_000;
 
 /**
  * `describe_resource` where the whole answer would pass the app's `describeMaxChars`: every action by
@@ -152,12 +157,15 @@ export function outlineOf(
   detail: (typeof OUTLINES)[number],
   sent: Readonly<Record<string, unknown>>,
 ) {
-  const named = JSON.stringify({
-    ...sent,
-    resources: resources.map(({ name }) => name),
-    actions: ['<name>', '<name>'],
-  });
-  const read = `Read those you need: describe_resource(${named})`;
+  const reading = (args: object): string =>
+    `Read those you need: describe_resource(${JSON.stringify({ ...args, actions: ['<name>', '<name>'] })})`;
+  if (detail === 'none') {
+    const held = Object.fromEntries(Object.keys(sent).map((arg) => [arg, `<${arg}>`]));
+    return {
+      next: `Too many resources to answer at once: ask for fewer, or for some actions, which list_resources names. ${reading({ ...held, resources: ['<name>'] })}`,
+    };
+  }
+  const read = reading({ ...sent, resources: resources.map(({ name }) => name) });
   if (detail === 'count') {
     return {
       next: `There are too many actions to name in one answer, and list_resources names them. ${read}`,

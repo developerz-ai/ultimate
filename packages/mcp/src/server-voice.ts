@@ -8,7 +8,7 @@ import { finiteCount, renderCauseValue } from '@ultimat3/core';
 import { formatIssues } from '@ultimat3/schema';
 import type { McpProtocolError } from './errors';
 import { narrowed } from './failure-report';
-import type { McpCatalogDetail } from './meta-catalog-render';
+import { DESCRIBE_MIN_CHARS, type McpCatalogDetail } from './meta-catalog-render';
 import { McpSurfaceInvalidError } from './meta-errors';
 import type { McpSurfaceOption } from './meta-surface';
 import type { McpCaller, McpToolResult } from './registry';
@@ -118,7 +118,12 @@ export function screenCatalog(
   const catalogDetail = screenCatalogDetail(input.catalogDetail, input.surface);
   const { describeMaxChars, surface } = input;
   if (describeMaxChars === undefined) return { catalogDetail };
-  finiteCount('mcpServer', 'describeMaxChars', describeMaxChars, 1);
+  if (finiteCount('mcpServer', 'describeMaxChars', describeMaxChars, 1) < DESCRIBE_MIN_CHARS) {
+    throw new McpSurfaceInvalidError({
+      cause: `describeMaxChars is ${describeMaxChars}, and under ${DESCRIBE_MIN_CHARS} describe_resource has no answer that short, not even the one that says how to ask for less`,
+      fix: 'describeMaxChars: 40_000   // in defineAppMcp: about 10,000 tokens, or no such line for no limit',
+    });
+  }
   if (surface === undefined || surface === 'flat') {
     throw new McpSurfaceInvalidError({
       cause:

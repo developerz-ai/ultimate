@@ -59,6 +59,10 @@ export interface LateSchema {
   ready(): Promise<void>;
 }
 
+/** The late schemas nobody has read yet: what one of them holds is no statement about its tool. */
+const unread = new WeakSet<object>();
+export const isUnread = (schema: JsonSchema): boolean => unread.has(schema);
+
 /** Asked once, and once more where it threw: a database that was away is no verdict on the schema. */
 export function lateSchema(tool: string, ask: () => unknown): LateSchema {
   const schema: Record<string, unknown> = {
@@ -66,6 +70,7 @@ export function lateSchema(tool: string, ask: () => unknown): LateSchema {
     properties: {},
     additionalProperties: false,
   };
+  unread.add(schema);
   const fill = async (): Promise<void> => {
     let given: unknown;
     try {
@@ -80,6 +85,7 @@ export function lateSchema(tool: string, ask: () => unknown): LateSchema {
     delete schema['properties'];
     delete schema['additionalProperties'];
     Object.assign(schema, read);
+    unread.delete(schema);
   };
   let asking: Promise<void> | undefined;
   return {

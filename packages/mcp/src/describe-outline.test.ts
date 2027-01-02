@@ -78,6 +78,18 @@ describe('describeMaxChars', () => {
     expect(next).toContain('describe_resource({"resources":["github"],"actions":');
   });
 
+  test('however much is asked for, it is no longer than that', async () => {
+    const many = Array.from({ length: 200 }, (_, at) => `resource_${at}`);
+    const groups = Object.fromEntries(
+      many.map((name, at) => [name, { description: 'One of many.', tools: [names[at] ?? ''] }]),
+    );
+    const outline = await describing({ resources: many }, { describeMaxChars: 1_000, groups });
+    expect(outline.length).toBeLessThanOrEqual(1_000);
+    const { next } = JSON.parse(outline);
+    expect(next).toContain('list_resources');
+    expect(next).toContain('describe_resource({"resources":["<name>"],"actions":["<name>"');
+  });
+
   test('the next call has the argument a server keeps for the tenant', async () => {
     const tenant = {
       arg: 'org',
@@ -107,8 +119,16 @@ describe('describeMaxChars', () => {
   test('is a count, and refused on a server that describes nothing', () => {
     const building = (input: McpServerInput) => () => mcpServer({ tools: TOOLS, ...input });
     expect(building({ describeMaxChars: CAP })).toThrow(/describeMaxChars/);
-    expect(() => describing({ resources: ['github'] }, { describeMaxChars: Number.NaN })).toThrow(
-      /describeMaxChars/,
+    // Under 1,000 there is no room to say how to go on.
+    for (const describeMaxChars of [Number.NaN, 0, 999]) {
+      expect(() => describing({ resources: ['github'] }, { describeMaxChars })).toThrow(
+        /describeMaxChars/,
+      );
+    }
+    const short = { surface: 'meta-split', describeMaxChars: 999 } as const;
+    const groups = { github: { description: 'GitHub', tools: names } };
+    expect(building({ ...short, groups })).toThrow(
+      expect.objectContaining({ fix: expect.stringContaining('describeMaxChars: 40_000') }),
     );
   });
 });

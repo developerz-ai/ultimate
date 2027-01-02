@@ -32,7 +32,7 @@ export interface McpServerInput {
   /**
    * Past this many characters a `describe_resource` that names no `actions` answers an outline: each
    * action's name, tags and first line, or no line, or only how many there are, the first that fits,
-   * with the call that reads the full schema of some. Default: no limit. Needs a surface that can be
+   * with the call that reads the full schema of some. At least 1,000. Default: no limit. Needs a surface that can be
    * `'meta'`.
    */
   readonly describeMaxChars?: number | undefined;

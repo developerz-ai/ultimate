@@ -59,11 +59,13 @@ export class McpListParamsInvalidError extends UltimateError {
 
 /** `surface` and `groups` disagree: a meta surface with nothing behind it, or groups nobody sees. */
 export class McpSurfaceInvalidError extends UltimateError {
-  constructor(input: { cause: string }) {
+  constructor(input: { cause: string; fix?: string }) {
     super({
       code: 'X_MCP_SURFACE_INVALID',
       cause: input.cause,
-      fix: "surface: 'meta', groups: { posts: { description, tools: [...] } }   // together in defineAppMcp (or surface: (caller) => 'meta' | 'flat') — or drop both",
+      fix:
+        input.fix ??
+        "surface: 'meta', groups: { posts: { description, tools: [...] } }   // together in defineAppMcp (or surface: (caller) => 'meta' | 'flat') — or drop both",
     });
   }
 }

@@ -285,7 +285,8 @@ meta tool name taken by an app tool (`X_MCP_TOOL_DUPLICATE`).
 **A resource too long to describe.** `defineAppMcp({ describeMaxChars: 40_000 })` (`As of 2027-01`;
 no limit without it): a `describe_resource` whose answer would be longer, and that names no
 `actions` (an empty list names none), answers the first of these that fits: each action's name, tags
-and first line; names and tags; how many there are. `next` is the call that reads the schemas of some.
+and first line; names and tags; how many there are; or that it was too much to ask for at once. At
+least 1,000, so that the last always fits. `next` is the call that reads the schemas of some.
 `groups: { github: { description, note, tools } }`: `note` is what an agent has to know to read the
 descriptions in it. `describe_resource` answers it with the resource, whichever actions were asked
 for, and `list_resources` never shows it.

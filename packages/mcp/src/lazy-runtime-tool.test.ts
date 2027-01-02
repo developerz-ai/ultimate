@@ -164,6 +164,27 @@ describe('a schema given as a function', () => {
     expect(asked).toEqual([]);
   });
 
+  test('is not waited for by a call for another door, which says of a flag only what it knows', async () => {
+    const answer = Promise.withResolvers<unknown>();
+    const { asked, tools } = notes(() => answer.promise);
+    const server = serving(tools);
+    const wrongDoor = {
+      resource: 'notes',
+      action: 'notes.write',
+      params: { id: '7', confirmed_by_user: true },
+    };
+    const early = said(await call(server, 'read_resource', wrongDoor));
+    expect(early).toContain('X_MCP_WRONG_TOOL');
+    expect(asked).toEqual([]);
+    answer.resolve(NOTE);
+    await call(server, 'describe_resource', { resources: ['notes'] });
+    const known = said(await call(server, 'read_resource', wrongDoor));
+    expect(known).toContain('X_MCP_WRONG_TOOL');
+    expect(known.split('confirmed_by_user').length).toBeGreaterThan(
+      early.split('confirmed_by_user').length,
+    );
+  });
+
   test('that failed is asked again by the next call', async () => {
     let away = true;
     const { asked, tools } = notes(() => (away ? JSON.parse('{') : NOTE));

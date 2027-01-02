@@ -174,7 +174,7 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
   /**
    * Past this many characters a `describe_resource` that names no `actions` answers an outline: names
    * and first lines, the names alone or how many there are, the first that fits, and how to read the
-   * schema of some. Default: no limit.
+   * schema of some. At least 1,000. Default: no limit.
    */
   readonly describeMaxChars?: number;
   /**
