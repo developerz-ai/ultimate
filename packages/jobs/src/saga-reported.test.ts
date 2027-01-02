@@ -8,10 +8,12 @@ import { t } from '@ultimat3/schema';
 import type { ClaimedJob, JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { JobDrainedError } from './errors';
+import { UNWINDING_STEP } from './errors-saga';
 import { executeJob } from './execute';
 import type { AnyJobHandle, JobRunArgs } from './job';
 import { job, resetJobs } from './job';
 import { enqueuedAttempts, UNWIND_MARGIN } from './retry';
+import { loopTurn } from './watched-wait';
 
 const LEASE_MS = 30_000;
 /** What a step's own call out raises: input to the runner. */
@@ -30,7 +32,10 @@ afterEach(() => {
 });
 
 /** A charge, a mail that fails for good, and a refund that does what `refund` does, a call each. */
-async function order(refund: (call: number) => unknown, { once = false } = {}) {
+async function order(
+  refund: (call: number) => unknown,
+  { once = false, beside }: { once?: boolean; beside?: () => Promise<unknown> } = {},
+) {
   const clock = frozenClock('2026-12-29T00:00:00.000Z');
   const driver = memoryJobDriver({ clock });
   let calls = 0;
@@ -44,6 +49,16 @@ async function order(refund: (call: number) => unknown, { once = false } = {}) {
         return refund(calls);
       };
       await step.run('charge', () => 'paid', { compensate, once });
+      if (beside !== undefined) {
+        const atWork = Promise.withResolvers<void>();
+        const parcel = () => {
+          atWork.resolve();
+          return beside();
+        };
+        // A replay answers without calling it.
+        void step.run('parcel', parcel).then(() => atWork.resolve(), atWork.resolve);
+        await atWork.promise;
+      }
       throw SMTP_DOWN;
     },
   }) as unknown as AnyJobHandle;
@@ -85,6 +100,20 @@ describe('what is reported of a run that failed and is undone', () => {
     expect(reports).toEqual([String(SMTP_DOWN)]);
   });
 
+  test('a worker killed in the middle of the undo: its failure, once', async () => {
+    const inRefund = Promise.withResolvers<void>();
+    const { claim, run } = await order((call) => {
+      if (call > 1) return;
+      inRefund.resolve();
+      // It never comes back, and neither does anything behind it.
+      return new Promise(() => undefined);
+    });
+    void run(await due(claim, 'a'));
+    await inRefund.promise;
+    expect((await run(await due(claim, 'b'))).outcome).toBe('dead-lettered');
+    expect(reports).toEqual([String(SMTP_DOWN)]);
+  });
+
   test('a deploy in the middle of the undo: its failure, once', async () => {
     const worker = new AbortController();
     const { claim, run } = await order((call) => {
@@ -93,6 +122,31 @@ describe('what is reported of a run that failed and is undone', () => {
       throw BANK_DOWN;
     });
     expect((await run(await due(claim, 'a'), {}, worker.signal)).outcome).toBe('interrupted');
+    expect((await run(await due(claim, 'b'))).outcome).toBe('dead-lettered');
+    expect(reports).toEqual([String(SMTP_DOWN)]);
+  });
+
+  // The process may be gone before that step is over: a drain gives what is left a second or two.
+  test('a deploy while the undo waits for a step beside the failed one: its failure, once', async () => {
+    const worker = new AbortController();
+    const marked = Promise.withResolvers<void>();
+    const parcel = Promise.withResolvers<void>();
+    const refund = (call: number) => {
+      if (call === 1) throw BANK_DOWN;
+    };
+    const { driver, claim, run } = await order(refund, { beside: () => parcel.promise });
+    const put: JobDriver['steps']['put'] = async (record, by) => {
+      await driver.steps.put(record, by);
+      if (record.name === UNWINDING_STEP) marked.resolve();
+    };
+    const steps = { ...driver.steps, put };
+    const first = run(await due(claim, 'a'), { steps }, worker.signal);
+    await marked.promise;
+    await loopTurn();
+    worker.abort(new JobDrainedError({ workerId: 'a', signal: 'SIGTERM' }));
+    expect(reports).toEqual([String(SMTP_DOWN)]);
+    parcel.resolve();
+    expect((await first).outcome).toBe('interrupted');
     expect((await run(await due(claim, 'b'))).outcome).toBe('dead-lettered');
     expect(reports).toEqual([String(SMTP_DOWN)]);
   });

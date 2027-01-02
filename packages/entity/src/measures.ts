@@ -2,6 +2,7 @@
 // may ask for, and how each is judged before either driver builds anything. Both drivers plan from
 // here, so `aggregate({ … })` is the same refusal and the same answer against memory and Postgres.
 
+import { renderFixShellArg } from '@ultimat3/core';
 import { type AggregateFn, aggregateColumnOf } from './aggregate';
 import { columnFor } from './column';
 import { GROUPABLE_KINDS } from './count-by';
@@ -87,8 +88,8 @@ const EXAMPLE = "{ total: { fn: 'count' }, paid: { fn: 'sum', column: '<column>'
 const written = (call: MeasureCall, measures: string): string =>
   call === 'aggregate' ? `aggregate(${measures})` : `aggregateBy([…], ${measures})`;
 
-const refused = <Row>(
-  entity: EntityCore<Row>,
+const refused = (
+  entity: { readonly $name: string },
   call: MeasureCall,
   cause: string,
   fix?: string,
@@ -103,6 +104,33 @@ const refused = <Row>(
 const shown = (value: unknown): string =>
   typeof value === 'string' ? `'${value}'` : value === null ? 'null' : `a ${typeof value}`;
 
+const FILTERED = "{ paid: { fn: 'count', where: [['<column>', 'eq', '<value>']] } }";
+
+/**
+ * A measure's filter as a list of what `isOne` reads: a chain's tuples, a repository's predicates. Every
+ * slot is asked, a hole in the list as well, which `map` steps over and a driver does not.
+ */
+export const filterSlots = <T>(
+  entity: { readonly $name: string },
+  call: MeasureCall,
+  where: unknown,
+  isOne: (slot: unknown) => slot is T,
+): readonly T[] => {
+  const fix = `${entity.$name}.${written(call, FILTERED)}`;
+  if (!Array.isArray(where)) {
+    const cause = `a measure's where is ${shown(where)}, not a list of predicates`;
+    throw refused(entity, call, cause, fix);
+  }
+  return Array.from(where as readonly unknown[], (slot, at) => {
+    if (isOne(slot)) return slot;
+    const cause = `a measure's where holds ${shown(slot)} at ${at}, not a predicate`;
+    throw refused(entity, call, cause, fix);
+  });
+};
+
+const isPredicate = (slot: unknown): slot is Predicate =>
+  typeof (slot as Partial<Predicate> | null | undefined)?.column === 'string';
+
 /**
  * Filters judged as the chain's own are: an operator outside the vocabulary, a whole money value.
  * A column the entity never declared is refused too — `physicalName` would refuse it in Postgres
@@ -113,24 +141,22 @@ export const screenMeasureFilter = <Row>(
   where: readonly Predicate[],
   call: MeasureCall = 'aggregate',
 ): readonly Predicate[] => {
-  if (!Array.isArray(where)) {
-    throw refused(entity, call, `a measure's where is ${shown(where)}, not a list of predicates`);
-  }
+  const slots = filterSlots(entity, call, where, isPredicate);
   // The measure's own refusal first: `screenPredicates` refuses an undeclared column too, under the
   // read path's code, and a measure's caller is owed the aggregate's.
-  for (const predicate of where) {
+  for (const predicate of slots) {
     const [property = predicate.column] = predicate.column.split('.');
     if (predicate.op !== 'matches' && columnFor(entity.$columns, property) === undefined) {
       throw refused(
         entity,
         call,
         `a measure filters on "${predicate.column}", which ${entity.$name} does not declare`,
-        `x entities show ${entity.$name} --json   # the columns a filter can name`,
+        `x entities show ${renderFixShellArg(entity.$name, '<entity>')} --json   # the columns a filter can name`,
       );
     }
   }
-  screenPredicates(entity, where);
-  return settledWhere(entity as EntityCore, where);
+  screenPredicates(entity, slots);
+  return settledWhere(entity as EntityCore, slots);
 };
 
 /**
@@ -207,6 +233,21 @@ const planOne = <Row>(
   return { name, fn: fn as AggregateFn, property: column, column: declared, where: filter };
 };
 
+/** The ceiling, over every measure of a CALL: one that is answered in several parts asks it whole. */
+export const assertMeasureCount = (
+  entity: { readonly $name: string },
+  count: number,
+  call: MeasureCall = 'aggregate',
+): void => {
+  if (count <= MAX_MEASURES) return;
+  throw refused(
+    entity,
+    call,
+    `${count} measures in one statement, past ${MAX_MEASURES}`,
+    `${entity.$name}.${written(call, '{ … }')}   # split into calls of at most ${MAX_MEASURES} measures`,
+  );
+};
+
 /** Every measure judged, in the order the caller wrote them — refused before any row is read. */
 export const planMeasures = <Row>(
   entity: EntityCore<Row>,
@@ -218,14 +259,7 @@ export const planMeasures = <Row>(
   }
   const names = Object.keys(measures);
   if (names.length === 0) throw refused(entity, call, 'no measures — there is nothing to compute');
-  if (names.length > MAX_MEASURES) {
-    throw refused(
-      entity,
-      call,
-      `${names.length} measures in one statement, past ${MAX_MEASURES}`,
-      `${entity.$name}.${written(call, '{ … }')}   # split into calls of at most ${MAX_MEASURES} measures`,
-    );
-  }
+  assertMeasureCount(entity, names.length, call);
   return names.map((name) => planOne(entity, name, measures[name], call));
 };
 

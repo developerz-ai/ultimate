@@ -57,8 +57,10 @@ export interface RequeuePlan {
 }
 
 /**
- * The records that go. A step sharing the named one's millisecond is not provably later, and stays:
- * running the charge before the receipt again is the worse mistake.
+ * The records that go. A step begins a millisecond past every one that was over (`StepOrder.starts`), so
+ * whatever came after the named one goes. One that shares its millisecond ran beside it, waits for an event
+ * (the bus stamps those), or is a release's before 33.6: not provably later, it stays. Running the charge
+ * before the receipt again is the worse mistake.
  *
  * The run goes FORWARD again when a step of it is named, or the cancel that wrote `unwinding` is over. No
  * step of the body starts once that is written, so the named one came first whatever two clocks say: told

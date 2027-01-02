@@ -13,7 +13,6 @@ import {
   rotateSession,
   sessionCookie,
 } from './session';
-import { endUserSessions } from './session-events';
 
 /**
  * The fields whose change invalidates whatever the current cookie was issued under. `roles`,
@@ -118,8 +117,8 @@ export async function changePrivileges(
       : undefined;
   // Swept once more AFTER it: a login that landed between the first sweep and the rotation was minted
   // under the old password too. This one keeps only the replacement.
-  if (ended?.swept === true && own !== undefined) {
-    sessionsRevoked += await endUserSessions(auth.adapter, userId, issued?.session.id ?? own.id);
+  if (ended?.again !== undefined && own !== undefined) {
+    sessionsRevoked += await ended.again(issued?.session.id ?? own.id);
   }
   if (issued === undefined) return { user, changed, sessionsRevoked };
   return {

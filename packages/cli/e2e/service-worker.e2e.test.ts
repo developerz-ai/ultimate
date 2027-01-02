@@ -31,6 +31,7 @@ import {
 } from '@ultimat3/testing';
 import { islandBundle } from '../src/island-bundle';
 import type { PwaArtifacts } from '../src/pwa-artifacts';
+import { REVALIDATE_CACHE_CONTROL } from '../src/revalidated-response';
 import { styleBundleOf } from '../src/style-bundle';
 import {
   SERVICE_WORKER_PATH,
@@ -144,10 +145,9 @@ const server = Bun.serve({
         headers: {
           'content-type': 'text/javascript; charset=utf-8',
           'service-worker-allowed': '/',
-          // `no-store`, exactly as `serviceWorkerRoutes` serves it: a cached `sw.js` is a worker
-          // that cannot be replaced, and this fixture must not differ from the real route on the
-          // one header that decides it.
-          'cache-control': 'no-store',
+          // As `serviceWorkerRoutes` serves it: this fixture must not differ from the real route on
+          // the one header that decides whether a worker can be replaced.
+          'cache-control': REVALIDATE_CACHE_CONTROL,
         },
       });
     }

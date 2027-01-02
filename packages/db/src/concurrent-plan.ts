@@ -301,14 +301,24 @@ function redefinedUnderKeys(
   const { held, stagingName } = concurrent.underKeys;
   const isHeld = [recorded, index].some((each) => each.unique && held(table, each.columns));
   if (!isHeld) return false;
-  const next = stagingName(index.name);
-  const takeName = renameIndex(next, index.name);
+  const before = asDeclared(recorded);
+  const [next, last] = [stagingName(index), stagingName(before)];
   concurrent.up.push(createIndex(table, { ...index, name: next }, true));
   concurrent.contract.push(
-    ...swapUnderKeys(table, recorded, [...dropRecorded(table, recorded), takeName]),
+    ...swapUnderKeys(
+      table,
+      recorded,
+      [...dropRecorded(table, recorded), renameIndex(next, index.name)],
+      next,
+    ),
   );
-  concurrent.contractDown.push(createIndex(table, { ...asDeclared(recorded), name: next }, true));
-  const back = swapUnderKeys(table, index, [dropIndexIfExists(index.name), takeName]);
+  concurrent.contractDown.push(createIndex(table, { ...before, name: last }, true));
+  const back = swapUnderKeys(
+    table,
+    index,
+    [dropIndexIfExists(index.name), renameIndex(last, index.name)],
+    last,
+  );
   pushReversed(concurrent.down, back);
   concurrent.deferred.push({ table, name: index.name, recorded, builds: builtBy(index) });
   return true;

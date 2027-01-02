@@ -3,6 +3,7 @@
 // reader", which is the answer a clean tree gives too.
 
 import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+import { stripComments } from '../packages/core/src/source-mask';
 import type { CorpusFile } from './lib/corpus';
 import { REPO_SCAN_TIMEOUT_MS, repoRoot } from './lib/run';
 import {
@@ -16,13 +17,11 @@ import {
 
 setDefaultTimeout(REPO_SCAN_TIMEOUT_MS);
 
-/** A fixture file whose masks are its text: none of these fixtures carries a comment. */
-const file = (path: string, source: string): CorpusFile => ({
-  path,
-  source,
-  masked: source,
-  stripped: source,
-});
+/** A fixture file, its comments blanked as the corpus blanks them. */
+const file = (path: string, source: string): CorpusFile => {
+  const stripped = stripComments(source);
+  return { path, source, masked: stripped, stripped };
+};
 
 const entry = (pkg: string, source: string): EntryFile => ({
   pkg,
@@ -50,6 +49,38 @@ describe('what an entry exports', () => {
       'SQL_NOT_A_STATEMENT_TYPE',
       'SQL_A_INLINE',
     ]);
+  });
+
+  test('one that waits for the major says `@deprecated` right above it, and no other goes with it', () => {
+    const source = [
+      '/** @deprecated Gone in the next major: `prepare` runs it. */',
+      "export { SQL_A_OLD } from './old';",
+      "export { SQL_A_NEXT } from './next';",
+      '/** What `@deprecated` SQL_A_OLD was for. */',
+      "const held = '';",
+      "export { SQL_A_LAST } from './last';",
+    ].join('\n');
+    const names = sqlExportsOf(entry('packages/a', source)).map((one) => one.name);
+    expect(names).toEqual(['SQL_A_NEXT', 'SQL_A_LAST']);
+  });
+
+  test('only the doc comment right above it speaks for an export, and only by its tag', () => {
+    const exported = "export { SQL_A_OLD } from './old';";
+    const named = (...above: readonly string[]) =>
+      sqlExportsOf(entry('packages/a', [...above, exported].join('\n'))).map((one) => one.name);
+    const gone = '/** @deprecated Gone in the next major. */';
+    expect(
+      named('/**', ' * Runs the claim.', ' * @deprecated Gone in the next major.', ' */'),
+    ).toEqual([]);
+    expect(named("/* of 'src/*' */", gone)).toEqual([]);
+    for (const above of [
+      [gone, '/* The claim. */'],
+      [gone, '// The claim.'],
+      [gone, "export { a } from './a';", '/* The claim, @deprecated or not. */'],
+      ['/** Not `@deprecated`: the boot reads it. */'],
+      ['/** The claim, once @deprecated. */'],
+    ])
+      expect(named(...above)).toEqual(['SQL_A_OLD']);
   });
 
   test('the `exports` map names the entries, conditions and subpaths included', () => {

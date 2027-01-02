@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { installLogSink } from '@ultimat3/core';
+import { versionRefusal } from './legacy-peer-fixture';
 import { noteServedRecipes, resetServedRecipes, screenRecipeLink } from './recipe-links';
 import { mcpClient } from './remote-client';
 import { openListener } from './remote-listen';
@@ -70,11 +71,14 @@ describe('said with no request around it', () => {
           return answer({ result: { protocolVersion: '2025-06-18' } });
         }
         if (body.method === 'notifications/cancelled') return new Response('down', { status: 500 });
-        if (body.id === undefined) return new Response(null, { status: 202 });
+        if (body.id === undefined)
+          return versionRefusal(init) ?? new Response(null, { status: 202 });
         // A 2025 server refuses a call outside a session, which is how the client knows its era.
         if (new Headers(init.headers).get('mcp-session-id') === null) {
           return answer({ error: { code: -32022, message: 'v' } });
         }
+        const refused = versionRefusal(init);
+        if (refused !== undefined) return refused;
         leaving.abort();
         // As a real fetch does with its signal aborted.
         throw leaving.signal.reason;

@@ -226,7 +226,8 @@ describe('unit · a digest retry reaches everyone the first attempt did not', ()
     const report = await run.finish(handle, payload);
 
     expect([...got].sort()).toEqual(people.map((person) => person.id).sort());
-    expect(report).toMatchObject({ delivered: size, suppressed: 0 });
+    // The one behind the failed send went out on the first attempt, and the ledger says so.
+    expect(report).toMatchObject({ delivered: size - 1, replayed: 1, suppressed: 0 });
     expect(digest.open).toBe(0);
   });
 
@@ -255,7 +256,7 @@ describe('unit · a digest retry reaches everyone the first attempt did not', ()
 
     expect(appended).not.toContain('r3');
     expect(got).not.toContain('r3');
-    expect(report).toMatchObject({ delivered: size - 1, suppressed: 1 });
+    expect(report).toMatchObject({ delivered: size - 2, replayed: 1, suppressed: 1 });
   });
 
   test('somebody who opted out while the window was open gets no digest, and it is closed', async () => {

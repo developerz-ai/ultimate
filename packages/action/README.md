@@ -257,7 +257,18 @@ a stream. A chunk its schema refuses, or `stream:` beside a handle that is not a
 `X_ACTION_STREAM_INVALID`: one `error` frame, then close. A client that leaves cancels the body and
 aborts `ctx.signal`. A client that reads slowly slows the handler: past 64 KiB
 unread it waits at its `yield`, and a small answer still finishes with nobody reading. Every typed-client method carries `.stream`, because the name-only `rpc` proxy
-cannot see a declaration: +2,064 B per island that uses `rpc` (measured 2026-11-06).
+cannot see a declaration: +2,064 B per island that uses `rpc` (measured 2026-11-06), and +541 B that
+end it with its page (2027-01-01).
+
+**A page that is left ends its streams.** The typed client ends a stream when the browser puts its
+page into the back/forward cache (`pagehide`, `persisted`): the connection closes and `ctx.signal`
+aborts. Kept, the page kept the stream: a model wrote for nobody, and six over HTTP/1.1 held up the
+next navigation. A reader waiting for a chunk gets `X_ABORTED` before the page is put away, so what its
+`catch` shows is what somebody coming back sees; one paused between two reads gets it at its next
+read, on the page that came back. Nothing is asked again by itself. A call with an `idempotencyKey` to
+an action declared `idempotent: true` goes on to its end on the server, and the same call under that
+key is answered with its output; on any other action the key changes nothing here. Recipe:
+[`wiki/Actions.md`](../../wiki/Actions.md#a-page-that-is-left-ends-its-streams).
 
 ## `native:` — a browser form's answer
 
@@ -302,6 +313,12 @@ and the same one sent later or from another org, runs. The key rides on the inst
 store, which has to have `endLost`; it needs no `idempotent: true`, and is `null` on a `static` or
 `isr` page. What it does not cover, and when to leave it out:
 [`wiki/Actions.md`](../../wiki/Actions.md#one-submission-per-rendered-form).
+
+**An outage on the form.** A 5xx is the error page's, since it is mostly a defect. One the person
+should read where they pressed the button, because the service behind the action is down, is named:
+`native: { success, shows: ['X_MAIL_UNAVAILABLE'] }` (`As of 2027-01`). It lands as a refusal does, with
+its code in the flash; `fetch`, MCP and `.job()` still get the 5xx, and the monitor hears of it. Each
+code answers 500 or over and is registered, else `X_ACTION_ERRORS_INVALID` at `action()`.
 
 `native.download(output)`, beside `success`, answers the same post with the output as a small
 text file instead: `{ filename, type, body }` (`type` one of `NATIVE_DOWNLOAD_TYPES`, `body` at

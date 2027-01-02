@@ -5,22 +5,25 @@
 import type { Clock } from '@ultimat3/core';
 import { finiteCount, uuidV7 } from '@ultimat3/core';
 import { nowMs } from './clock';
-import type { EnqueueRequest, EnqueueResult, JobRecord } from './driver';
-import { DEFAULT_QUEUE } from './driver';
+import type { EnqueueRequest, EnqueueResult, JobDriver, JobRecord } from './driver';
+import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
 import { signalEnqueued } from './enqueue-signal';
-import { JobDuplicateError } from './errors';
+import { JobDuplicateError, LeaseLostError } from './errors';
 import { UNWINDING_STEP } from './errors-saga';
-import type { StepStore } from './steps';
+import type { StepFence, StepStore } from './steps';
 
 export interface MemoryEnqueueSeams {
   readonly jobs: Map<string, JobRecord>;
   readonly clock: Clock;
   readonly liveByKey: (name: string, key: string, tenantId?: string) => JobRecord | undefined;
-  readonly steps: Pick<StepStore, 'get'>;
+  readonly steps: Pick<StepStore, 'get' | 'put'>;
+  /** Whether that claim still has its row. */
+  readonly held: (by: StepFence) => boolean;
 }
 
 export interface MemoryEnqueue {
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
+  enqueueMany: JobDriver['enqueueMany'];
   /** `JobDriver.holderIds`, for one request: past a run a cancel is undoing, what waits behind it. */
   holderId(request: EnqueueRequest): string | undefined;
   /** `JobDriver.behind`. */
@@ -216,7 +219,58 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     signalEnqueued(insert(next, next.id, next.stamp).queue);
   };
 
-  return {
+  /**
+   * An enqueue, in the turn it is called in: nothing is awaited between its first read and its write.
+   * `unwinding`: the run a debounce may not touch, because it is undoing itself.
+   */
+  const land = (request: EnqueueRequest, id: string, unwinding?: string): EnqueueResult => {
+    // A caller-allocated id that already names a row is that row's publish, repeated: the same
+    // job, whatever state it has reached — `SQL_ENQUEUE`'s `not exists` is the pg half.
+    const published = request.id === undefined ? undefined : jobs.get(request.id);
+    if (published !== undefined) {
+      return { id: published.id, runId: published.runId, deduped: true };
+    }
+    const replace = request.onConflict === 'replace';
+    // `SQL_ENQUEUE_REPLACE`'s `newer`: this request's input, or a newer one, already landed.
+    const superseded = replace ? newer(request, id) : undefined;
+    if (superseded !== undefined) {
+      return { id: superseded.id, runId: superseded.runId, deduped: true };
+    }
+    const at = nowMs(clock);
+    const runAt = request.runAt ?? at;
+    const existing = liveByKey(request.name, request.idempotencyKey, request.tenantId);
+    if (existing !== undefined) {
+      if (stops.has(existing.id)) return afterCancel(request, id, existing);
+      if (request.onConflict === 'error') throw duplicateOf(request, existing.id);
+      // Debounce: a holder still waiting takes the newer input, run time and expiry; a running
+      // or suspended one is past replacing, and so is one unwinding or one holding a newer
+      // request's input — `SQL_ENQUEUE_REPLACE`'s `do update ... where`.
+      const newest = replace && (stamps.get(existing.id) ?? existing.id) < id;
+      if (newest && waitsFor(request, existing)) {
+        nexts.set(existing.id, {
+          ...request,
+          id,
+          runId: id,
+          stamp: id,
+          runAt,
+          input: stored(request.input),
+        });
+        stamps.set(existing.id, id);
+      } else if (newest && waiting(existing) && existing.runId !== unwinding) {
+        const next = replaced(existing, { request, id }, runAt, at);
+        jobs.set(existing.id, next);
+        stamps.set(existing.id, id);
+        expireAt(existing.id, request.expiresAt);
+        return { id: next.id, runId: next.runId, deduped: true };
+      }
+      return { id: existing.id, runId: existing.runId, deduped: true };
+    }
+
+    const record = insert(request, id);
+    return { id: record.id, runId: record.runId, deduped: false };
+  };
+
+  const enqueuing: MemoryEnqueue = {
     holderId(request) {
       if (request.id !== undefined && jobs.has(request.id)) return request.id;
       const holder = liveByKey(request.name, request.idempotencyKey, request.tenantId);
@@ -235,58 +289,32 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
     async enqueue(request) {
       // Minted HERE, before any read, as the pg driver binds `$1`: the debounce fence's stamp.
       const id = request.id ?? uuidV7();
-      // The run a debounce may not touch, because it is unwinding (`SQL_ENQUEUE_REPLACE`'s step
-      // probe). The one await here, and before anything below is read: from there to the write is one
-      // turn, so no claim can take a holder already judged waiting. Every other enqueue never yields.
+      // `SQL_ENQUEUE_REPLACE`'s step probe, and the one await of an enqueue: in front of everything `land`
+      // reads, so no claim can take a holder already judged waiting. Every other enqueue never yields.
       const started = startedHolder(request);
       const unwinding =
         started !== undefined && (await steps.get(started.runId, UNWINDING_STEP)) !== undefined
           ? started.runId
           : undefined;
-      // A caller-allocated id that already names a row is that row's publish, repeated: the same
-      // job, whatever state it has reached — `SQL_ENQUEUE`'s `not exists` is the pg half.
-      const published = request.id === undefined ? undefined : jobs.get(request.id);
-      if (published !== undefined) {
-        return { id: published.id, runId: published.runId, deduped: true };
-      }
-      const replace = request.onConflict === 'replace';
-      // `SQL_ENQUEUE_REPLACE`'s `newer`: this request's input, or a newer one, already landed.
-      const superseded = replace ? newer(request, id) : undefined;
-      if (superseded !== undefined) {
-        return { id: superseded.id, runId: superseded.runId, deduped: true };
-      }
-      const at = nowMs(clock);
-      const runAt = request.runAt ?? at;
-      const existing = liveByKey(request.name, request.idempotencyKey, request.tenantId);
-      if (existing !== undefined) {
-        if (stops.has(existing.id)) return afterCancel(request, id, existing);
-        if (request.onConflict === 'error') throw duplicateOf(request, existing.id);
-        // Debounce: a holder still waiting takes the newer input, run time and expiry; a running
-        // or suspended one is past replacing, and so is one unwinding or one holding a newer
-        // request's input — `SQL_ENQUEUE_REPLACE`'s `do update ... where`.
-        const newest = replace && (stamps.get(existing.id) ?? existing.id) < id;
-        if (newest && waitsFor(request, existing)) {
-          nexts.set(existing.id, {
-            ...request,
-            id,
-            runId: id,
-            stamp: id,
-            runAt,
-            input: stored(request.input),
-          });
-          stamps.set(existing.id, id);
-        } else if (newest && waiting(existing) && existing.runId !== unwinding) {
-          const next = replaced(existing, { request, id }, runAt, at);
-          jobs.set(existing.id, next);
-          stamps.set(existing.id, id);
-          expireAt(existing.id, request.expiresAt);
-          return { id: next.id, runId: next.runId, deduped: true };
-        }
-        return { id: existing.id, runId: existing.runId, deduped: true };
-      }
+      return land(request, id, unwinding);
+    },
 
-      const record = insert(request, id);
-      return { id: record.id, runId: record.runId, deduped: false };
+    // One turn for the batch, as it is one statement or one script elsewhere: in order, so a second request
+    // under a key the first just took is `deduped`. None of them debounces (`assertEnqueueMany`), so there
+    // is no step to ask for. Awaited one by one, a claim that went in between left jobs without their step.
+    async enqueueMany(requests, along) {
+      assertEnqueueMany('memory', requests);
+      if (requests.length === 0) return [];
+      if (along !== undefined && !seams.held(along.by)) {
+        throw new LeaseLostError({ job: along.by.job, jobId: along.by.jobId });
+      }
+      const results = requests.map((request) => land(request, request.id ?? uuidV7()));
+      if (along !== undefined && results.every((result) => !result.deduped)) {
+        // Not under the claim again: it held when the rows went in, and they are in.
+        await steps.put(along.step);
+        along.recorded();
+      }
+      return results;
     },
 
     expired(record, at) {
@@ -330,4 +358,5 @@ export function memoryEnqueue(seams: MemoryEnqueueSeams): MemoryEnqueue {
       return Promise.resolve(count);
     },
   };
+  return enqueuing;
 }

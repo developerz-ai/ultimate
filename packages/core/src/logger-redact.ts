@@ -18,6 +18,9 @@ import { isSecret, REDACTED } from './secret';
 /** What a `Date` this file cannot render says instead — the line survives, the value is named. */
 export const INVALID_DATE = 'an invalid Date';
 
+/** What a field whose read throws says instead, in a log line and in a failure bundle. */
+export const UNREADABLE = 'a value that cannot be read';
+
 /**
  * What bytes say instead of themselves. Walked as a record, a typed array is one KEY per byte: a
  * 1 MB upload in a log field, or a `bytes()` column in a failure bundle, held the event loop for
@@ -179,7 +182,7 @@ export function redactKeys(keys: Iterable<string>): void {
 
 /**
  * Mark VALUES as secret everywhere: each `pattern` rewrites text and numeric leaves, optionally
- * selected by `when(text, path)`. The key list cannot see an account number inside a message;
+ * selected by `when(text, path)` and by `kind`. The key list cannot see an account number inside a message;
  * this can. Each pattern needs `g`; one repeating a group
  * that holds a repeating quantifier, `y`, or an empty match is refused (`X_REDACT_PATTERN_UNSAFE`)
  * and the whole list with it. Call once at boot, beside `defineEnv`. The framework registers none.
@@ -247,10 +250,12 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
   if (typeof value === 'bigint') {
     // Matched as its digits: the `n` it is written with would hide it from a pattern ending in `$`.
     const digits = String(value);
-    const kept = redactedValue(digits, path);
+    const kept = redactedValue(digits, path, 'number');
     return kept === digits ? renderCauseValue(value) : kept;
   }
   if (typeof value === 'string' || typeof value === 'number') return redactedScalar(value, path);
+  // JSON has no function, and a `toJSON` kept on the copy would be asked for the record before it was masked.
+  if (typeof value === 'function') return undefined;
   if (value === null || typeof value !== 'object') return value;
   // Before every other branch: a `Secret` is redacted by VALUE, so it stays redacted under a key
   // nobody listed — `{ dsn: secret(url) }` is the leak key-name redaction cannot see.
@@ -274,8 +279,9 @@ function serialise(value: unknown, depth: number, path: RedactionPath): unknown 
   if (ArrayBuffer.isView(value)) return redactedValue(describeBytes(value), path);
   if (depth >= 6) return '[depth-limit]';
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      serialiseValue(item, depth + 1, appendRedactionPath(path, index)),
+    // By index and not `map`, which reads the item itself, before `entryValue` could catch.
+    return Array.from({ length: value.length }, (_, index) =>
+      entryValue(value, index, depth, path),
     );
   }
   return serialiseRecord(value as Record<string, unknown>, depth, path);
@@ -293,17 +299,18 @@ function serialiseRecord(
   return out;
 }
 
-/** One field. The `try` covers the property READ — `serialiseValue` above is already total. */
+/** One field or item. The `try` covers the property READ — `serialiseValue` above is already total. */
 function entryValue(
-  source: Record<string, unknown>,
-  key: string,
+  source: object,
+  key: string | number,
   depth: number,
   path: RedactionPath,
 ): unknown {
   try {
-    return serialiseValue(source[key], depth + 1, appendRedactionPath(path, key));
+    const value = (source as Record<string | number, unknown>)[key];
+    return serialiseValue(value, depth + 1, appendRedactionPath(path, key));
   } catch {
-    return 'a value that cannot be read';
+    return UNREADABLE;
   }
 }
 

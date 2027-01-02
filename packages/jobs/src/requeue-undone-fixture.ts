@@ -42,8 +42,15 @@ interface Shop {
 export function requeueUndone(driverName: string, harness: RequeueUndoneHarness): void {
   afterEach(() => resetJobs());
 
-  /** `cancelled` stops the run once all three steps are done; without it `ship` fails for good. */
-  const shop = async (cancelled: boolean, declares = () => true): Promise<Shop> => {
+  /**
+   * `cancelled` stops the run once all three steps are done; without it `ship` fails for good. `takes`:
+   * how long a step does, none where the clock of a test is stopped and a fast one on any.
+   */
+  const shop = async (
+    cancelled: boolean,
+    declares = () => true,
+    { takes = 1 }: { readonly takes?: number } = {},
+  ): Promise<Shop> => {
     const { clock } = harness;
     const driver = await harness.driver();
     const effects: string[] = [];
@@ -51,7 +58,7 @@ export function requeueUndone(driverName: string, harness: RequeueUndoneHarness)
     let down = !cancelled;
     let id = '';
     const tick = (what: string) => () => {
-      clock.advance(1);
+      if (takes > 0) clock.advance(takes);
       effects.push(what);
       return what;
     };
@@ -79,7 +86,7 @@ export function requeueUndone(driverName: string, harness: RequeueUndoneHarness)
             return;
           }
           await step.run('ship', () => {
-            clock.advance(1);
+            if (takes > 0) clock.advance(takes);
             if (!down) return void effects.push('ship');
             down = false;
             throw new CarrierDown('carrier down');
@@ -159,6 +166,17 @@ export function requeueUndone(driverName: string, harness: RequeueUndoneHarness)
     await driver.introspect?.requeue(id, { fromStep: 'ship' });
     await drain();
     expect(await state()).toBe('done');
+    expect(effects).toEqual([...UNDONE, ...AGAIN]);
+  });
+
+  // `label` was made from the charge's receipt: kept beside a new charge, it named the refunded one.
+  test(`${driverName}: nor is a step kept that began in the millisecond of the one it came after`, async () => {
+    const { driver, effects, id, drain, state } = await shop(false, () => true, { takes: 0 });
+    expect(effects).toEqual(UNDONE);
+    await driver.introspect?.requeue(id, { fromStep: 'ship' });
+    await drain();
+    expect(await state()).toBe('done');
+    // `quote` came before the charge, in that millisecond too: it replays.
     expect(effects).toEqual([...UNDONE, ...AGAIN]);
   });
 

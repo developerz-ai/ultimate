@@ -10,7 +10,8 @@ import { codemod } from './docker-command';
 const PATH = 'docker/Dockerfile';
 const TODAY = String(containerFiles(names('shop')).find((file) => file.path === PATH)?.contents);
 const COMMAND = 'CMD ["bun", "apps/web/server.ts"]';
-const OLDER = TODAY.replace(COMMAND, COMMAND.replace('CMD', 'ENTRYPOINT'));
+const SHIPPED = COMMAND.replace('CMD', 'ENTRYPOINT');
+const OLDER = TODAY.replace(COMMAND, SHIPPED);
 
 describe('unit · codemod docker-command', () => {
   test('an older Dockerfile ends as x new writes it today, once', async () => {
@@ -51,7 +52,35 @@ describe('unit · codemod docker-command', () => {
 
   test('a stage is followed to its image, whatever its case and its platform', async () => {
     const app = memoryCodemodApp({
-      [PATH]: `FROM --platform=linux/amd64 docker.io/oven/bun:1.5-alpine as Deps\n  FROM deps\n${COMMAND.replace('CMD', 'ENTRYPOINT')}\n`,
+      [PATH]: `FROM --platform=linux/amd64 docker.io/oven/bun:1.5-alpine as Deps\n  FROM deps\n${SHIPPED}\n`,
+    });
+    expect((await codemod.run(app)).changed).toEqual([PATH]);
+  });
+
+  test.each([
+    ['as a text', `expect(file).toContain('${SHIPPED}');`],
+    [
+      'as a pattern',
+      String.raw`expect(file).toMatch(/ENTRYPOINT \["bun", "apps\/web\/server.ts"\]/);`,
+    ],
+  ])(
+    'a test of the app that holds the older line, %s, keeps the file and is named',
+    async (_as, source) => {
+      const app = memoryCodemodApp({ [PATH]: OLDER, 'docker/image.test.ts': source });
+      const { changed, skipped } = await codemod.run(app);
+      expect(changed).toEqual([]);
+      expect(app.files[PATH]).toBe(OLDER);
+      expect(skipped.map(({ path }) => path)).toEqual([PATH]);
+      expect(skipped[0]?.reason).toContain('docker/image.test.ts');
+      expect(skipped[0]?.diff).toContain(`+${COMMAND}`);
+    },
+  );
+
+  test('a test that reads another line, or is a dependency`s, holds nothing', async () => {
+    const app = memoryCodemodApp({
+      [PATH]: OLDER,
+      'docker/image.test.ts': 'expect(file).toContain("ENTRYPOINT");',
+      'node_modules/acme/docker.test.ts': `expect(file).toContain('${SHIPPED}');`,
     });
     expect((await codemod.run(app)).changed).toEqual([PATH]);
   });

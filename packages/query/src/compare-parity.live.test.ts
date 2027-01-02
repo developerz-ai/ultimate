@@ -13,12 +13,10 @@ import {
   PARITY_PG_TYPE,
   PARITY_TABLE,
 } from './compare-parity-fixture';
+import { LIVE_SETUP_MS, LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
 import { match } from './matcher';
 import type { QueryShape } from './shape';
 import { from } from './source';
-
-const url = Bun.env['TEST_DATABASE_URL'];
-const hasPostgres = typeof url === 'string' && url.length > 0;
 
 /** A parameter as the text Postgres parses for the cast beside it. */
 const wire = (value: unknown): string =>
@@ -48,13 +46,14 @@ afterAll(() => {
   clearRegistry();
 });
 
-describe.skipIf(!hasPostgres)('live · postgres · one comparison, three readers', () => {
+describe.skipIf(LIVE_URL === '')('live · postgres · one comparison, three readers', () => {
+  let database: LiveDatabase;
   let sql: SQL;
 
   beforeAll(async () => {
     declareParityEntity();
-    sql = new SQL(url ?? '');
-    await sql.unsafe(`drop table if exists "${PARITY_TABLE}"`);
+    database = await liveDatabase('parity');
+    sql = new SQL(database.url);
     await sql.unsafe(
       `create table "${PARITY_TABLE}" ("id" text primary key, "bigint" bigint, "numeric" numeric(24, 4))`,
     );
@@ -65,11 +64,11 @@ describe.skipIf(!hasPostgres)('live · postgres · one comparison, three readers
         numeric,
       ]);
     }
-  });
+  }, LIVE_SETUP_MS);
 
   afterAll(async () => {
-    await sql.unsafe(`drop table if exists "${PARITY_TABLE}"`);
-    await sql.close();
+    await sql?.close();
+    await database?.drop();
   });
 
   test('Postgres answers every row of the parity table as the table says', async () => {

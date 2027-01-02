@@ -47,6 +47,9 @@ const BIOME_PIN_WHY =
 const HARDCODED_SECRET_WHY =
   "the new guard runs built in, as a warning, in an existing app; only x new writes its error row into guards/shipped.json, because a stricter row written on upgrade would turn a green app red on a minor. The AGENTS.md row and the 200 B its budget grew by come with it: an app's brief and its budget are its own";
 
+const PINS_2026_12_WHY =
+  'new apps pin Solid 2.0.6 and Biome 2.6.12 with its schema; the peer ranges still take the 2.0.5 an existing app pins, and its own Biome pair stays green, so neither is moved under an app on a minor';
+
 const KEY_GRANTS_WHY =
   'a key a person owns does what their roles allow. In an existing app that would widen, on an upgrade nobody read, what the keys already given out may do: who decides that is its owner. The changelog note has the edit, and wiki/MCP-And-AI.md says when it is needed';
 
@@ -60,7 +63,10 @@ export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
   ...[
     'docker/helm/templates/_helpers.tpl',
     'packages/cli/src/templates/scaffold-helm-templates.ts',
-  ].map((template) => ({ template, since: '33.6.0', codemod: 'helm-liveness-grace' })),
+  ].map((template) => ({ template, since: '33.7.0', codemod: 'helm-liveness-grace' })),
+  ...['biome.json', 'package.json', 'packages/cli/src/templates/scaffold-repo.ts'].map(
+    (template) => ({ template, since: '33.6.0', none: PINS_2026_12_WHY }),
+  ),
   ...['docker/Dockerfile', 'packages/cli/src/templates/scaffold-container.ts'].map((template) => ({
     template,
     since: '33.6.0',

@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { errorCodeSnapshot, errorDocsUrl, hasErrorCode, registerErrorCodes } from '@ultimat3/core';
+import { toProblem } from './error-facts';
 import {
   bodyInvalid,
   buildSkew,
@@ -98,6 +99,29 @@ describe('routeNotFound', () => {
   test('the pathname still travels where a reader needs it — the cause', () => {
     // The value is not suppressed, it is moved to the field that is READ rather than RUN.
     expect(routeNotFound('GET', '/$(id)').cause).toContain('/$(id)');
+  });
+});
+
+describe('what a caller is told outside dev', () => {
+  const told = (error: HttpError, dev = false): string => toProblem(error, { dev }).fix;
+
+  test('a miss names no command of the app, and is one text whatever was asked', () => {
+    const fixes = ['/status', '/api/posts/publish', '/$(id)'].map((path) =>
+      told(routeNotFound('GET', path)),
+    );
+    expect(new Set(fixes).size).toBe(1);
+    expect(fixes[0]).toContain('documentation');
+    expect(fixes[0]).not.toMatch(/\bx (routes|g)\b|defineApi/);
+    // In dev the reader is the author.
+    expect(told(routeNotFound('GET', '/status'), true)).toContain('x g route /status');
+  });
+
+  test('a wrong method names the ones that are answered', () => {
+    const error = methodNotAllowed('POST', '/posts', ['GET', 'PUT']);
+    expect(told(error)).toBe('send it with GET or PUT: this path answers no other method');
+    expect(told(error, true)).toStartWith('x routes --json');
+    // And none where none is: a method that is made up is refused like this one.
+    expect(told(methodNotAllowed('DELETE', '/posts', []))).toBe(told(routeNotFound('GET', '/x')));
   });
 });
 

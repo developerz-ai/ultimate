@@ -64,6 +64,17 @@ describe(testName('unit', 'a tier that breaks the contract fails conformance'), 
         },
       };
       await expect(expiry.run(dropsLong)).rejects.toThrow();
+      // Nor one that lets a long entry go with the short one, behind a memo that hides it here.
+      const memo = memoTier();
+      const memoized: CacheTier = {
+        ...inner,
+        get: async <T>(key: string) => (await memo.get<T>(key)) ?? (await inner.get<T>(key)),
+        set: async (key, value, options) => {
+          await memo.set(key, value, options);
+          await inner.set(key, value, { ...options, ttlMs: Math.min(options?.ttlMs ?? 500, 500) });
+        },
+      };
+      await expect(expiry.run(memoized)).rejects.toThrow();
       await expiry.run(lruTier({ rng: () => 0 }));
       await expiry.run(memoTier());
     });

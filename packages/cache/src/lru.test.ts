@@ -109,6 +109,47 @@ describe('LruCache byte budget', () => {
     expect(cache.stats().entries).toBeLessThan(2_500);
   });
 
+  test('a tag record its writer or a reader changes moves no bust off the entry, and none onto the next', () => {
+    const cache = new LruCache();
+    const given = { entity: 'post', id: '1' };
+    cache.set('k', 'tagged', { tags: [given] });
+    given.id = '2';
+    const held = cache.get('k')?.tags[0];
+    expect(held).toEqual(tag('post', '1'));
+    // Refused where it is written: the records are one copy for every reader.
+    expect(() => Object.assign(held ?? {}, { id: '2' })).toThrow(TypeError);
+    cache.del('k');
+    cache.set('k', 'untagged');
+    expect(cache.invalidateTags([tag('post', '1'), tag('post', '2')])).toEqual([]);
+    expect(cache.get('k')?.value).toBe('untagged');
+  });
+
+  test('nor does a list a reader goes on adding to, or empties', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    for (let i = 0; i < 1_000; i += 1) {
+      cache.set('read', 1, { tags: [tag('post')] });
+      // `readonly` is the compiler's word; a caller in JavaScript has never heard it.
+      const held = cache.get('read')?.tags as CacheTag[];
+      held.length = 0;
+      held.push(tag('user', '1'), tag('user', '2'));
+      expect(cache.invalidateTags([tag('post')])).toEqual(['read']);
+    }
+    for (let i = 0; i < 20_000; i += 1) cache.set(`k${i}`, null);
+    expect(cache.stats().entries).toBeLessThan(2_500);
+  });
+
+  test('a long row id is paid for: it stands in the entry and in the name of its bucket', () => {
+    const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
+    // A search cached under its own query text, as an id.
+    const query = (i: number): string => `${i}`.padEnd(5_000, 'x');
+    for (let i = 0; i < 1_000; i += 1)
+      cache.set(`k${i}`, null, { tags: [tag('search', query(i))] });
+    expect(cache.stats().entries).toBeLessThan(110);
+    const huge = () => cache.set('huge', null, { tags: [tag('search', 'x'.repeat(2 ** 21))] });
+    expect(huge).toThrow('carries 1 tags');
+    expect(cache.stats().entries).toBeGreaterThan(50);
+  });
+
   test('entries expire on the injected clock, not wall time', () => {
     const clock = fakeClock(1_000_000);
     const cache = new LruCache({ maxBytes: 10_000, clock, defaultTtlMs: 1_000 });

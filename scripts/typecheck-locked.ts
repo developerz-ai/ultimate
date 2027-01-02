@@ -12,6 +12,7 @@
 import { withCheckoutLock, withHeavy } from '../packages/cli/src/heavy';
 import { TSC_BUILDERS, TYPECHECK_BUILD_PEAK_MB } from '../packages/cli/src/heavy-weights';
 import { handOff } from '../packages/cli/src/local-cli-handoff';
+import { onThisInstall } from '../packages/cli/src/typecheck-install';
 import { incompleteReferenceFindings } from '../packages/cli/src/typecheck-references';
 import { writeErrorLine } from '../packages/cli/src/write-line';
 import { localBin } from './lib/local-bin';
@@ -60,21 +61,23 @@ if (import.meta.main) {
       // Read under the lock: the build infos a TS6305 names are this run's, not another's half-written.
       withCheckoutLock({ name: 'typecheck', root, env }, held, async (child) => {
         let printed: Promise<string> = Promise.resolve('');
-        const code = await handOff(
-          typecheckArgv(localBin(root, 'tsc'), Bun.argv.slice(2)),
-          { ...env, ...child.env },
-          {
-            spawn: (command, childProcessEnv) => {
-              const tsc = Bun.spawn([...command], {
-                cwd: root,
-                env: childProcessEnv,
-                stdio: ['inherit', 'pipe', 'inherit', ...child.fds],
-                timeout: TSC_TIMEOUT_MS,
-              });
-              printed = tee(tsc.stdout, (bytes) => writeFully(bytes));
-              return tsc;
+        const code = await onThisInstall(root, () =>
+          handOff(
+            typecheckArgv(localBin(root, 'tsc'), Bun.argv.slice(2)),
+            { ...env, ...child.env },
+            {
+              spawn: (command, childProcessEnv) => {
+                const tsc = Bun.spawn([...command], {
+                  cwd: root,
+                  env: childProcessEnv,
+                  stdio: ['inherit', 'pipe', 'inherit', ...child.fds],
+                  timeout: TSC_TIMEOUT_MS,
+                });
+                printed = tee(tsc.stdout, (bytes) => writeFully(bytes));
+                return tsc;
+              },
             },
-          },
+          ),
         );
         const output = await printed;
         const refused = code === 0 ? undefined : await referenceRefusal(root, output);

@@ -122,6 +122,14 @@ export async function toolTurn(
   stop();
   for (const call of requested) emit({ type: 'tool_call', turn, id: call.id, name: call.name });
   const progress: ToolBatchProgress = { started: [], results: [] };
+  // Redacted once, whichever transcript below a result lands in: an app's redactor may number what it
+  // hides, and the number of a second pass would be one no message holds.
+  const redacted = new Map<LlmToolResult, LlmToolResult>();
+  const shown = (done: LlmToolResult): LlmToolResult => {
+    const once = redacted.get(done) ?? { ...done, content: run.redact(done.content) };
+    redacted.set(done, once);
+    return once;
+  };
   const transcript = (results: readonly LlmToolResult[]): readonly AiMessage[] => [
     ...messages,
     assistantTurn(result),
@@ -129,7 +137,7 @@ export async function toolTurn(
     // speculative: it was written before the result it asked for existed. So the loop continues,
     // and the answer is REJECTED on the wire rather than dropped, because a replayed `respond`
     // block with no `tool_result` is a 400 and the whole run becomes `X_AI_PROVIDER_UNAVAILABLE`.
-    toolResultTurn(results, run.chars, answers, run.redact),
+    toolResultTurn(results.map(shown), run.chars, answers),
   ];
   try {
     const results = await deadline.guard(

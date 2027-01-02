@@ -17,10 +17,11 @@ liveTest(
       server.own(`${name}_2`);
       // The first run: this process makes the clone, and another one that lives is named its owner.
       const other = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1_000)']);
-      const first = await acquire(template);
-      await server.sql.unsafe(ownSql(name, { pid: other.pid }));
-      const session = new Bun.SQL(urlFor(adminUrl, name), { max: 1 });
+      let session: Bun.SQL | undefined;
       try {
+        const first = await acquire(template);
+        await server.sql.unsafe(ownSql(name, { pid: other.pid }));
+        session = new Bun.SQL(urlFor(adminUrl, name), { max: 1 });
         await session`insert into migrated values (7)`;
         const second = await acquire(template);
         expect([first.database, second.database]).toEqual([name, `${name}_2`]);
@@ -29,7 +30,7 @@ liveTest(
         await second.drop();
         expect(await server.has(name)).toBe(true);
       } finally {
-        await session.close();
+        await session?.close();
         other.kill();
         await other.exited;
       }

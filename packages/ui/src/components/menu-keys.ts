@@ -6,7 +6,7 @@ import type { Direction } from '@ultimat3/i18n';
 import { focusRoving, rovingTabindex } from '../a11y';
 import { MENU_ITEM_SELECTOR } from '../roving';
 import { normalizeQuery } from './combobox-filter';
-import { typeaheadStart, typedWord } from './typed-word';
+import { ROVES, typeaheadStart, typedWord } from './typed-word';
 
 /** The item a typed word moves to (`typeaheadStart`'s rule), `-1` for none. */
 export function typeaheadIndex(labels: readonly string[], current: number, typed: string): number {
@@ -45,6 +45,7 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
     }
     const character = [...event.key].length === 1;
     if (!character || event.ctrlKey || event.metaKey || event.altKey) {
+      if (ROVES.test(event.key)) typing.end();
       roving(event);
       return;
     }

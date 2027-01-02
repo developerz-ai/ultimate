@@ -1,18 +1,19 @@
-// File the night's flakes: one issue per failing test, found again by its stable title, so a test
-// that fails every night collects comments on one issue instead of a pile of duplicates. A closed
-// issue whose test failed again is reopened: a flake that recurs was not fixed.
+// File a hunt's flakes: one issue per failing test, found again by its stable title, so a test that
+// fails in every hunt collects comments on one issue instead of a pile of duplicates. A closed issue
+// whose test failed again is reopened: a flake that recurs was not fixed. When one may be closed is
+// `flake-hunt-close.ts`'s.
 
-import { isFixShellSafe } from '../packages/core/src/error-render';
-import type { RoundDoc } from './flake-hunt-round';
+import { orderTable, SAW_FAIL } from './flake-hunt-close';
+import { fileAloneCommand, type RoundDoc, UNREADABLE } from './flake-hunt-round';
 import type { Filed, Gh, IssuePlan, Ledger } from './lib/issue-ledger';
-import { fence, fileIssues as fileLedger, ledgerTitle } from './lib/issue-ledger';
+import { fence, fileIssues as fileLedger, ledgerTitle, mayBeCut } from './lib/issue-ledger';
+import { issueExcerpt } from './lib/issue-text';
 import { gh as ghRun } from './lib/release-due-gh';
 
 export type { Gh, IssuePlan } from './lib/issue-ledger';
 
 /** The one label every flake-hunt issue carries — what `gh issue list --label` finds them by. */
 export const LABEL = 'flake-hunt';
-const EXCERPT_MAX = 4000;
 
 const LEDGER: Ledger = {
   label: LABEL,
@@ -25,37 +26,36 @@ const LEDGER: Ledger = {
 
 const titleOf = (name: string): string => ledgerTitle(`flake: ${name}`);
 
+/** The title a test's issue is filed and found again under. */
+export const testTitle = (file: string, test: string): string => titleOf(`${file} > ${test}`);
+
+/** The test of `file` that `title` names in full; none when the title may have been cut short. */
+export const testNamedBy = (title: string, file: string): string | undefined => {
+  const before = `flake: ${file} > `;
+  return title.startsWith(before) && !mayBeCut(title) ? title.slice(before.length) : undefined;
+};
+
 const bodyOf = (
   hits: readonly { readonly round: RoundDoc; readonly file?: string; readonly excerpt: string }[],
   runUrl: string | undefined,
 ): string => {
   const [first] = hits;
   const lines = [
-    `\`flake-hunt\` saw this fail${runUrl === undefined ? '' : ` in ${runUrl}`}.`,
+    `${SAW_FAIL}${runUrl === undefined ? '' : ` in ${runUrl}`}.`,
     '',
-    '| suite | round | seed |',
-    '|---|---|---|',
-    ...hits.map(({ round }) => `| ${round.suite} | ${round.round} | ${round.seed} |`),
+    orderTable(hits.map(({ round }) => round)),
     '',
     'Replay each round in its order:',
     fence('sh', [...new Set(hits.map(({ round }) => round.rerun))].join('\n')),
   ];
   if (first?.file !== undefined) {
-    const env = first.round.suite === 'live' ? 'set -a; . docker/test-services.env; set +a; ' : '';
     lines.push(
       '',
       'The file alone, same seed — order across files is lost, so green here is not a fix:',
-    );
-    lines.push(
-      fence(
-        'sh',
-        // The path came off a test's output: pasted only when a shell reads it as one word
-        // (`renderFixShellArg`'s rule; `./` keeps it a path to `bun test`, never a filter).
-        `${env}bun test ${isFixShellSafe(first.file) ? `./${first.file}` : '<the failing test file>'} --randomize --seed=${first.round.seed}`,
-      ),
+      fence('sh', fileAloneCommand(first.round.suite, first.file, first.round.seed)),
     );
   }
-  lines.push('', 'What Bun printed:', fence('text', (first?.excerpt ?? '').slice(-EXCERPT_MAX)));
+  lines.push('', 'What the failure said:', fence('text', issueExcerpt(first?.excerpt ?? '')));
   return lines.join('\n');
 };
 
@@ -68,9 +68,11 @@ export function issuesFor(rounds: readonly RoundDoc[], runUrl: string | undefine
   };
   for (const round of rounds) {
     for (const failure of round.failures) {
-      add(titleOf(`${failure.file} > ${failure.test}`), { round, ...failure });
+      add(testTitle(failure.file, failure.test), { round, ...failure });
     }
-    if (!round.ok && round.failures.length === 0) {
+    // A round that broke off named the tests that had failed by then, and nobody knows of the rest.
+    const brokeOff = round.findings.some(({ code }) => code === UNREADABLE);
+    if (!round.ok && (round.failures.length === 0 || brokeOff)) {
       add(titleOf(`${round.suite} run red with no failing test named`), {
         round,
         excerpt: [...round.findings.map((one) => `${one.code}: ${one.cause}`), round.tail].join(

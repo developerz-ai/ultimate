@@ -5,6 +5,7 @@
 import { renderFixShellArg } from '@ultimat3/core';
 import { TransportProtocolError, TransportUnavailableError } from './errors';
 import type { NatsClient, NatsHeaders, NatsMessage } from './nats-client';
+import { bucketAgeMs } from './shared-ttl';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -241,7 +242,7 @@ function createBucket(client: NatsClient, bucket: string, ttlMs: number) {
     allow_msg_ttl: true,
     // A whole-stream ceiling as well as the per-message TTL: a node that dies mid-put must not be
     // able to leave a member behind forever, whatever happens to its heartbeats.
-    max_age: Math.max(ttlMs, 60_000) * NS_PER_MS,
+    max_age: bucketAgeMs(ttlMs) * NS_PER_MS,
     storage: 'file',
     num_replicas: 1,
   });

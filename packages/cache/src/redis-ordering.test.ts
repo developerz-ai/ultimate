@@ -248,10 +248,10 @@ describe('invalidation is slot-local on Redis Cluster', () => {
     const generations = (command: string) =>
       asked.filter((sent) => sent[0] === command && keysOf(sent).some((key) => /:g:/.test(key)));
 
-    // A miss, the sample and what it began, and the verdict; then the lease of all of them.
+    // A miss, the sample and the verdict; what the sample began, and then the lease of all of them.
     await read();
-    expect(generations('MGET')).toHaveLength(2 + 4 + 2);
-    expect(generations('EVAL')).toHaveLength(2);
+    expect(generations('MGET')).toHaveLength(2 + 2 + 2);
+    expect(generations('EVAL')).toHaveLength(2 + 2);
     // A hit, and one all the same once another row was busted.
     for (const bust of [[], [tag('post', 'another')]]) {
       await tierFor(client).invalidateTags(bust);

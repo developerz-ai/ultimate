@@ -270,6 +270,30 @@ describe.skipIf(noBrowser)('client navigation · the swap and its fallbacks', ()
   );
 
   test(
+    'a script the page before left stalled holds back none of the next page',
+    async () => {
+      await start('/a');
+      const answer = hold('GET /late-script full');
+      try {
+        // Its page is on screen and waits for it. `void`: that visit ends with the next one.
+        await read(`void window.__xNavigation.navigate('${base}/scripts?src=/late-script')`);
+        await recorded('GET /late-script full');
+        await click('to-b');
+        await currentTab().waitFor('window.__inlineRan === 1', 'what follows the script of /b');
+        expect(await read('[document.title, window.__headRan, window.__late]')).toEqual([
+          'B',
+          1,
+          null,
+        ]);
+        expect(await sameDocument()).toBe(true);
+      } finally {
+        answer();
+      }
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     'a 404 page of this surface is swapped in — it is the answer, not a reason to ask twice',
     async () => {
       await start('/a');

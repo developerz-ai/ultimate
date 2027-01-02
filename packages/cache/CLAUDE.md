@@ -44,7 +44,7 @@ Tier 1. Tagged caching + THE invalidation graph.
   fence one process. **`stack.write` takes both fences itself** (`write-race.test.ts`): `fill` re-asks
   after the LAST rung, and awaits the fleet sample only at the tier that has one.
 - **An entry is a hit only while every generation of ITS tags is there and the same** (`g`, `since`,
-  `redis-fence.ts`). A fill begins the ones that are missing (`openGenerations`), a bust replaces them
+  `redis-fence.ts`). A fill begins the ones that are missing, one script an entity (`openGenerations`), a bust replaces them
   first, an entity's in ONE script and several entities' TWICE: moved one after the other, once, either
   order let a fill keep old rows under a new stamp. One that is gone is a miss. So no sweep, delete or
   lease is needed for it to hold: those are memory, and what a 33.4 pod reads. All of them are asked, beside the `GET`; never one for the others.
@@ -131,7 +131,7 @@ Tier 1. Tagged caching + THE invalidation graph.
   rather than migrating.
 - **Every tier stores codec TEXT, never the caller's object** (`value-codec.ts`: JSON + tagged
   `Date`/`bigint`/`Map`/`Set`/bytes/`URL`/`NaN`…, app `$x` keys escaped). One shape whichever tier hit, no shared
-  mutable reference; a cycle, depth > 512 or a bigint > 4096 chars is `X_CACHE_VALUE_UNENCODABLE`
+  mutable reference, its tags included (`heldTags`, `tier-parity.test.ts`); a cycle, depth > 512 or a bigint > 4096 chars is `X_CACHE_VALUE_UNENCODABLE`
   at the write. Only marked text is revived; unmarked (pre-codec) is plain `JSON.parse`. `x1:` is the
   first four tags, byte for byte; any later tag writes `x2:`, a miss to an older pod. A new tag takes a
   new mark. A built-in no tag carries (`Error`, `RegExp`) warns once per kind (`cache.value.lossy`).

@@ -11,6 +11,7 @@ import { BUST_PAGE_SIZE, TAG_GRACE_MS } from './redis-buckets';
 import type { FakeRedis } from './redis-fake-fixture';
 import { fakeRedis, roundTrips, tierFor } from './redis-fake-fixture';
 import { tag } from './tags';
+import { cacheStack } from './tiers';
 
 const WRITES = 10_000;
 
@@ -156,4 +157,22 @@ describe('a bust of a big bucket is paged and pipelined', () => {
     expect(result.keys).toHaveLength(tied);
     expect(client.members(BUCKET)).toEqual([]);
   });
+});
+
+// It was a `SET` a key: 1,001 commands in one burst for a list of a thousand rows, before its load.
+test('a cold fill begins its generations with one command an entity, in one round trip', async () => {
+  const client = fakeRedis();
+  const wire = roundTrips(client);
+  const rows = Array.from({ length: 1_000 }, (_, id) => tag('post', String(id)));
+  const loading = { trips: 0, sent: 0 };
+  const load = async (): Promise<string> => {
+    Object.assign(loading, { trips: wire.trips(), sent: client.sent.length });
+    return 'rows';
+  };
+  const tags = [...rows, tag('user')];
+  await cacheStack([tierFor(wire)]).read('feed', load, { ttlMs: 60_000, tags });
+  // Beside the value's `GET`: its `PTTL` and two `MGET`s, then two `MGET`s and two scripts of the sample.
+  expect(loading).toEqual({ trips: 3, sent: 7 });
+  const again = await cacheStack([tierFor(client)]).read('feed', async () => 'again', { ttlMs: 1 });
+  expect(again).toBe('rows');
 });

@@ -204,6 +204,34 @@ describe('logger', () => {
       expect(lines[0]?.['error']).toEqual({ keep: 'yes', boom: 'a value that cannot be read' });
     });
 
+    test('an item of a list that cannot be read costs that item, and the rest is logged', () => {
+      const { logger, lines } = capture();
+      const rows = Object.defineProperty([0, { id: 7, password: 'hunter2' }], 0, {
+        // Not JSON, so the read throws.
+        get: (): unknown => JSON.parse('closed'),
+      });
+      logger.info('read', { rows });
+      expect(lines[0]?.['rows']).toEqual([
+        'a value that cannot be read',
+        { id: 7, password: '[redacted]' },
+      ]);
+    });
+
+    // The copy is masked, and `JSON.stringify` asks a `toJSON` it finds there for what to write instead.
+    test('a `toJSON` of a record’s own does not write what was masked', () => {
+      const { logger, lines } = capture();
+      const raw = { name: 'ada', password: 'hunter2' };
+      const record = { ...raw, toJSON: () => raw };
+      logger.info('one field', { user: record });
+      logger.info('the record itself', record);
+      logger.child({ user: record }).info('bound');
+      const user = { name: 'ada', password: '[redacted]' };
+      expect(lines[0]).toMatchObject({ msg: 'one field', user });
+      expect(lines[1]).toMatchObject({ msg: 'the record itself', ...user });
+      expect(lines[2]).toMatchObject({ msg: 'bound', user });
+      expect(JSON.stringify(lines)).not.toContain('hunter2');
+    });
+
     test('a value that refuses to be enumerated still leaves a line', () => {
       const { logger, lines } = capture();
       const proxy = new Proxy(

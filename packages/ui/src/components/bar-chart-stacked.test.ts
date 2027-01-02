@@ -44,6 +44,12 @@ describe('unit · the geometry of a stack', () => {
     expect(stackedExtent([])).toEqual({ min: 0, max: 1 });
   });
 
+  test('a stack of any number of series has an axis: none is an argument of one call', () => {
+    const one = { label: 'x', values: [1] };
+    const many = Array.from({ length: 1_000_000 }, () => one);
+    expect(stackedExtent(many)).toEqual({ min: 0, max: 1_000_000 });
+  });
+
   test('each segment begins where the one before it ends, and shares its slot', () => {
     const rects = stackedBarRects(keys.length, runs);
     const [done, waiting, failed] = [at(rects, 0, 0), at(rects, 1, 0), at(rects, 2, 0)];
@@ -192,6 +198,91 @@ describe('unit · values at the end of what a number holds', () => {
     // An ordinary chart has no factor, and one written as 33.4 took it is read as that.
     expect(stackedExtent([one('a', 3)])).toEqual({ min: 0, max: 3 });
     expect(valueY(3, { min: 0, max: 3 })).toBe(BAR_CHART.top);
+  });
+});
+
+describe('unit · a segment too thin to see', () => {
+  const stack = (...values: number[]) =>
+    values.map((value, i) => ({ label: String(i), values: [value] }));
+
+  test('stands 2px tall wherever it is in the stack, and the stack still ends where its sum does', () => {
+    for (const values of [
+      [1000, 1],
+      [1, 1000],
+      [500, 1, 500, 2],
+      [1e16, 1],
+      [1, 1e20],
+      [Number.MAX_VALUE, Number.MIN_VALUE],
+    ]) {
+      const rects = stackedBarRects(1, stack(...values)).map((row) => row[0]);
+      for (const [i, value] of values.entries()) {
+        if (value < 100) expect(rects[i]?.height).toBeCloseTo(2);
+        else expect(rects[i]?.height).toBeGreaterThan(40);
+        expect(bottom(rects[i])).toBeCloseTo(i === 0 ? FLOOR : (rects[i - 1]?.y ?? Number.NaN));
+      }
+      expect(rects.at(-1)?.y).toBeCloseTo(BAR_CHART.top);
+    }
+  });
+
+  test('a loss beside a far larger gain hangs its 2px below zero', () => {
+    const series = [
+      { label: 'In', values: [Number.MAX_VALUE, null] },
+      { label: 'Out', values: [null, -Number.MIN_VALUE] },
+    ];
+    const loss = at(stackedBarRects(2, series), 1, 1);
+    expect(loss.height).toBe(2);
+    expect(loss.y).toBeCloseTo(zeroY(stackedExtent(series)));
+  });
+
+  test('a stack with no room for that is shared out, and never taller than it was', () => {
+    const series = [
+      { label: 'a', values: [1000, 2] },
+      { label: 'b', values: [0, 1] },
+      { label: 'c', values: [0, 27] },
+    ];
+    const rects = stackedBarRects(2, series).map((row) => row[1]);
+    const whole = (30 / 1000) * BAR_CHART.plot;
+    for (const rect of rects) expect(rect?.height).toBeCloseTo(whole / 3);
+    expect(FLOOR - (rects[2]?.y ?? 0)).toBeCloseTo(whole);
+  });
+
+  test('a stack is as tall as one bar of its sum, the 2px of a tiny one included: never under a zero', () => {
+    const tall = (rects: readonly (BarRect | null)[]) => rects.map((rect) => rect?.height ?? 0);
+    const sums = [1000, 2, 30, 0];
+    const bars = tall(barRects(sums.map((value) => ({ key: String(value), value }))));
+    const halves = { label: 'half', values: sums.map((value) => value / 2) };
+    const [under = [], over = []] = stackedBarRects(sums.length, [halves, halves]).map(tall);
+    for (const [k, bar] of bars.entries()) {
+      expect((under[k] ?? 0) + (over[k] ?? 0)).toBeCloseTo(bar);
+      expect(bar).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  test('a stack in which each segment can be seen is drawn to scale', () => {
+    const heights = stackedBarRects(1, stack(20, 80, 400)).map((row) => row[0]?.height ?? 0);
+    expect(heights).toEqual([20, 80, 400].map((value) => (value / 500) * BAR_CHART.plot));
+  });
+
+  test('one failure on a thousand done, and one done under a thousand failed', () => {
+    for (const [value, secondary] of [
+      [1000, 1],
+      [1, 1000],
+    ] as const) {
+      const points = [{ key: 'k', value, secondary }];
+      const [done, failed] = [barRects(points)[0], secondaryRects(points)[0]];
+      expect(Math.min(done?.height ?? 0, failed?.height ?? 0)).toBeCloseTo(2);
+      expect(bottom(done)).toBeCloseTo(FLOOR);
+      expect(bottom(failed)).toBeCloseTo(done?.y ?? Number.NaN);
+      expect(failed?.y).toBeCloseTo(BAR_CHART.top);
+    }
+    // Nothing known beneath it: it stands on the zero line, as it did.
+    const alone = [
+      { key: 'a', value: null, secondary: 1 },
+      { key: 'b', value: 1000 },
+    ];
+    expect(barRects(alone)[0]).toBeNull();
+    expect(secondaryRects(alone)[0]?.height).toBe(2);
+    expect(bottom(secondaryRects(alone)[0])).toBeCloseTo(FLOOR);
   });
 });
 

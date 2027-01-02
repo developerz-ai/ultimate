@@ -88,6 +88,11 @@ describe('readS3Range — an answer that is not the window asked', () => {
     expect(why(await read(shifted, [0, 3]))).toContain('answered 2-5');
   });
 
+  test('a window past the size said beside it is unreadable, and both are named', async () => {
+    const past = answering(new Uint8Array(4), 206, { 'content-range': 'bytes 2-5/4' });
+    expect(why(await read(past, [2, 5]))).toContain('bytes 2-5/4');
+  });
+
   test('a range past maxGetBytes over an object that goes on is the too-large code', async () => {
     const capped = answering(new Uint8Array(4), 206, { 'content-range': 'bytes 0-3/100' });
     expect(await read(capped, [0, 50], 4)).toBeUltimateError('X_STORAGE_TOO_LARGE');
@@ -123,7 +128,20 @@ describe('streamRange() — an answer judged by the window asked', () => {
     ['a 200 that names the window', 200, { 'content-range': 'bytes 2-5/10' }, OBJECT],
     ['a 206 with no Content-Range', 206, {}, OBJECT.slice(2, 6)],
     ['another window', 206, { 'content-range': 'bytes 0-3/10' }, OBJECT.slice(0, 4)],
-    ['the window of a shorter object', 206, { 'content-range': 'bytes 2-3/4' }, OBJECT.slice(2, 4)],
+    // Two of its four bytes lie past the end it says the object has.
+    ['the window of a shorter object', 206, { 'content-range': 'bytes 2-5/4' }, OBJECT.slice(2, 6)],
+    [
+      'a window cut short of where it says the object ends',
+      206,
+      { 'content-range': 'bytes 2-3/10' },
+      OBJECT.slice(2, 4),
+    ],
+    [
+      'a window cut short, the size not said and not there by the HEAD',
+      206,
+      { 'content-range': 'bytes 2-3/*' },
+      OBJECT.slice(2, 4),
+    ],
   ] as const)('%s is a failed read, its body dropped', async (_name, status, headers, bytes) => {
     for (const options of [undefined, { etag: '"e"' }]) {
       const { seen, disk } = over(status, headers, bytes);
@@ -144,6 +162,21 @@ describe('streamRange() — an answer judged by the window asked', () => {
       { 'content-range': 'bytes 2-5/*' },
       OBJECT.slice(2, 6),
     ],
+    [
+      'as much as the object has',
+      [2, 50],
+      206,
+      { 'content-range': 'bytes 2-9/10' },
+      OBJECT.slice(2),
+    ],
+    [
+      'as much as the HEAD says the object has, the answer naming no size',
+      [2, 50],
+      206,
+      { 'content-range': 'bytes 2-9/*', etag: '"e"' },
+      OBJECT.slice(2),
+    ],
+    ['the whole object where more was asked', [0, 50], 200, { 'content-length': '10' }, OBJECT],
     // A player's first `bytes=0-`, of a server that knows no ranges: every byte is the slice.
     ['the whole object where all of it was asked', [0, 9], 200, { 'content-length': '10' }, OBJECT],
   ] as const)('%s is that window', async (_name, range, status, headers, bytes) => {

@@ -4,11 +4,12 @@
 
 import type { Role } from '@ultimat3/core';
 import { ROLES, resolveEnvironment } from '@ultimat3/core';
-import { POOL_PROFILES, postgresClient, sql } from '@ultimat3/db';
+import { POOL_PROFILES, POOLER_ENV, postgresClient, sql } from '@ultimat3/db';
 import { loadAppConfig } from './app-config-load';
 import { loadAppRuntime } from './app-runtime';
 import type { ProcessesFact, RoleProcesses } from './doctor-processes';
 import { findingFrom } from './output';
+import { rowSecurityDeclared } from './row-security-boot';
 import type { RuntimeOverrides } from './runtime-overrides';
 import type { ReadText } from './supervise-cgroup';
 import { readCgroup, readText } from './supervise-cgroup';
@@ -52,9 +53,13 @@ export async function processesFact(sources: ProcessesSources): Promise<Processe
   const config = await loadAppConfig(sources.root).catch(() => undefined);
   const container = { root: sources.root, env };
   const clampOf = (role: Role): number => containerPool(container, role, { config, processes: 1 });
+  // Beside the pool, as the boot opens it: the worker's queue wake (`role-wake.ts`), and with row
+  // security on each role's ear for a migration (`watchRowSecurityReach`), which a transaction pooler
+  // would deliver nothing to. The channels of one client share a session, so a worker has one of both.
+  const everyRole = rowSecurityDeclared(config) && env[POOLER_ENV] !== 'transaction';
   const roles = await Promise.all(
     REPORTED.map(async (role): Promise<RoleProcesses> => {
-      const listen = role === 'worker' ? 1 : 0;
+      const listen = role === 'worker' || everyRole ? 1 : 0;
       try {
         const resolved = await resolveProcessCount({
           env,

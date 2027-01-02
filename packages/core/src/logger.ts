@@ -15,7 +15,7 @@ import { supervisedChild } from './shared-port';
 // The redaction half lives in `logger-redact.ts`; every caller keeps importing it from here.
 export type { LogFields } from './logger-redact';
 export { isRedactedKey, redactFields, redactKeys, redactValues } from './logger-redact';
-export type { RedactValueMatcher } from './redact-values';
+export type { RedactValueKind, RedactValueMatcher } from './redact-values';
 // Re-exported, not redefined: `secret.ts` owns the placeholder because a `Secret` has to render
 // it without importing the logger, and two constants spelled the same is one rename from a leak.
 export { REDACTED } from './secret';
