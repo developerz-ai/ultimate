@@ -100,9 +100,13 @@ describe('toHaveBeenCalledWith on a mock', () => {
     expect(differ).toEqual([]);
   });
 
-  test('what is no function that was watched is refused in Bun’s words', () => {
-    const said = refusal(() => expect({}).toHaveBeenCalledWith(1));
-    expect(said).toBe(refusal(() => bun?.call(expect({}), 1)));
-    expect(said).toContain('mock');
+  test('what is no function that was watched is refused in Bun’s words, whatever it says of itself', () => {
+    const history = (calls: unknown) => Object.assign(() => 1, { mock: { calls } });
+    const heir: unknown = Object.setPrototypeOf(() => 1, Object.getPrototypeOf(called([1])));
+    for (const other of [{}, history([[1]]), history([null]), heir, new Proxy(called([1]), {})]) {
+      const said = refusal(() => expect(other).toHaveBeenCalledWith(1));
+      expect(said).toBe(refusal(() => bun?.call(expect(other), 1)));
+      expect(said).toContain('must be a mock function');
+    }
   });
 });

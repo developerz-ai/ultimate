@@ -3,7 +3,7 @@
 // matched is a coded refusal, not a red that reads like a missing call. Every other receiver (a
 // `mock()`, a `spyOn`) is judged as bun's own matcher judges it: one name, one meaning.
 
-import { expect } from 'bun:test';
+import { expect, mock } from 'bun:test';
 import { isJsonObject, renderCauseValue } from '@ultimat3/core';
 import type { MatcherResult } from './matcher-result';
 import { TestExpectedInputInvalidError } from './stub-errors';
@@ -56,11 +56,20 @@ function delegated(context: MatcherContext, received: unknown, args: unknown[]):
   }
 }
 
+/** Bun's own reading of a watched function, which refuses any other receiver. */
+const historyOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(mock()), 'mock')?.get;
+
 /** The arguments of each call of a `mock()` or a `spyOn`; `undefined` for a value that is neither. */
 function callsOf(received: unknown): readonly (readonly unknown[])[] | undefined {
-  if (typeof received !== 'function' || !('mock' in received)) return undefined;
-  const { mock } = received;
-  return isJsonObject(mock) && Array.isArray(mock['calls']) ? mock['calls'] : undefined;
+  if (typeof received !== 'function') return undefined;
+  let history: unknown;
+  try {
+    history = historyOf?.call(received);
+  } catch {
+    // Not one Bun made: a `mock` property of its own proves no call, and Bun says so in its words.
+    return undefined;
+  }
+  return isJsonObject(history) && Array.isArray(history['calls']) ? history['calls'] : undefined;
 }
 
 const isStub = (value: unknown): value is Stub<unknown, unknown> =>
