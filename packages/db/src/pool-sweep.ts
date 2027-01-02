@@ -4,14 +4,28 @@
 
 import type { Scheduler } from '@ultimat3/core';
 import { CONNECT_TIMEOUT_MS } from './bun-sql';
-import { statementUnanswered } from './errors';
+import { type DbError, dbUnavailable } from './errors';
 import type { PoolProfile } from './pool-profile';
 import { unrefSchedule } from './pool-timer';
+import { LOST } from './sqlstate';
 import { statementExcerpt } from './statement-excerpt';
 
 /** Past `statementTimeoutMs` plus this, the server's own bound had to have answered. */
 export const UNANSWERED_GRACE_MS = 5_000;
 export const SWEEP_INTERVAL_MS = 1_000;
+
+/**
+ * No answer past the role's bound plus the grace, so the server's own bound had to
+ * have answered and the path is dead. As uncertain as a connection closed mid-statement, and the cause
+ * says it. The code is unclassified, not terminal, so a job worker RE-RUNS the attempt, and a write
+ * that landed runs again: at least once, as every job, so idempotent or inside a transaction.
+ */
+export const statementUnanswered = (excerpt: string, boundMs: number): DbError =>
+  dbUnavailable(
+    `no answer within ${boundMs}ms to: ${excerpt} — past the statement bound, so the path is dead and this pool is replaced; if this was an autocommit write it may have landed`,
+    undefined,
+    LOST,
+  );
 
 /**
  * The longest a statement of `profile` takes to be answered or given up, with no pooler: a connection
