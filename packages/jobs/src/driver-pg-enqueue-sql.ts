@@ -9,6 +9,24 @@ import { notifyJobReady } from './driver-pg-wake-sql';
 import { UNWINDING_STEP } from './errors-saga';
 
 /**
+ * A sender's claim on its own row, and its lock: `SQL_STEP_PUT`'s fence, for what a batch adds
+ * (`StepAlong`). `$at` is the sender's id, then its worker and its claim.
+ */
+export const senderHolds = (at: number): string => `
+  select 1 from x_jobs
+   where id = $${at}::uuid and state = 'running' and claimed_by = $${at + 1} and claims = $${at + 2}::int
+     for share`;
+
+const SENDER = `sender as (${senderHolds(13)}
+), `;
+const IF_HELD = `
+     and exists (select 1 from sender)`;
+/** One row with no id, where the claim is gone: nothing was written, and nothing else is answered. */
+const goneArm = (columns: string): string => `
+union all
+select ${columns} where not exists (select 1 from sender)`;
+
+/**
  * What a LIVE holder of the key does to the insert: nothing, or — debounce — take this request's
  * input, run time and expiry while it still waits. A running or suspended holder fails the `where`,
  * the statement returns no row, and the driver answers it as the dedupe it is. Two statements and
@@ -104,8 +122,9 @@ const RECORD_NEXT = `, recorded as (
  * $1–$12 as `SQL_ENQUEUE_REPLACE`, but $6: whether this is a debounce, in the place of the run id the
  * request names, which nothing here may run under. Answers no row when no such holder lives.
  */
-export const SQL_ENQUEUE_AFTER_CANCEL = `
-with held as (
+const afterCancelSql = (fenced: boolean): string =>
+  `
+with ${fenced ? SENDER : ''}held as (
   select j.id, j.run_id, j.debounced_id
     from x_jobs j
    where j.name = $2::text and coalesce(j.tenant_id, '') = coalesce($9::text, '')
@@ -120,7 +139,7 @@ with held as (
          ${NEXT_REQUEST}
            || case when $6::boolean then '{"fenced": true}'::jsonb else '{}'::jsonb end, 0
     from held h
-   where not exists (select 1 from published)
+   where not exists (select 1 from published)${fenced ? IF_HELD : ''}
      and not ($6::boolean and coalesce(h.debounced_id > $1::uuid, false))
      and (h.debounced_id is distinct from $1::uuid or exists (
        select 1 from x_job_steps w where w.run_id = h.run_id and w.name = '${NEXT_RUN_STEP}'))
@@ -144,8 +163,14 @@ with held as (
 select coalesce(r.output->>'id', p.id::text, h.id::text) as id,
        coalesce(r.output->>'runId', p.run_id::text, h.run_id::text) as run_id,
        coalesce(r.attempts < 0, true) as met
-  from held h left join recorded r on r.run_id = h.run_id left join published p on true
+  from held h left join recorded r on r.run_id = h.run_id left join published p on true${
+    fenced ? ` where exists (select 1 from sender)${goneArm('null, null, null')}` : ''
+  }
 `.trim();
+
+export const SQL_ENQUEUE_AFTER_CANCEL = afterCancelSql(false);
+/** The same for a batch's sender, its claim `$13`–`$15`. */
+export const SQL_ENQUEUE_AFTER_CANCEL_HELD = afterCancelSql(true);
 
 /** `plain`: a live holder wins. `replace`: a debounce. `after`: a debounce of a job that compensates. */
 type Arm = 'plain' | 'replace' | 'after';
@@ -201,9 +226,9 @@ select n.id, n.run_id, true as replaced, null::text as woke
  * `replaced`: the row returned is not the one this statement minted (`$1`), so the replace arm
  * moved a holder — or `newer` answered — and it is answered `deduped`, under that row's ids.
  */
-const enqueueSql = (arm: Arm, replace = arm !== 'plain'): string =>
+const enqueueSql = (arm: Arm, fenced = false, replace = arm !== 'plain'): string =>
   `
-with ${replace ? NEWER : ''}inserted as (
+with ${fenced ? SENDER : ''}${replace ? NEWER : ''}inserted as (
   insert into x_jobs
     (id, name, queue, input, idempotency_key, run_id, max_attempts, state, run_at, tenant_id,
      traceparent, enqueued_by, expires_at, debounced_id)
@@ -211,17 +236,20 @@ with ${replace ? NEWER : ''}inserted as (
          case when to_timestamp($8::numeric::bigint / 1000.0) > now() then 'delayed' else 'ready' end,
          to_timestamp($8::numeric::bigint / 1000.0), $9::text, $10::text, $11::text,
          to_timestamp($12::numeric::bigint / 1000.0), ${replace ? '$1::uuid' : 'null::uuid'}
-   where not exists (select 1 from x_jobs published where published.id = $1::uuid)${replace ? NOT_NEWER : ''}
+   where not exists (select 1 from x_jobs published where published.id = $1::uuid)${replace ? NOT_NEWER : ''}${fenced ? IF_HELD : ''}
   on conflict (name, (coalesce(tenant_id, '')), idempotency_key)
     where state in ('ready', 'delayed', 'running', 'suspended')
     ${ON_CONFLICT[arm]}
   returning id, run_id, queue, run_at, claims
 )${arm === 'after' ? RECORD_NEXT : ''}
 select i.id, i.run_id, i.id <> $1::uuid as replaced,${notifyJobReady('i')}::text as woke
-  from inserted i${replace ? NEWER_ARM : ''}
+  from inserted i${replace ? NEWER_ARM : ''}${fenced ? goneArm('null, null, null, null') : ''}
 `.trim();
 
 export const SQL_ENQUEUE = enqueueSql('plain');
+
+/** One request of a batch, sent again by itself: under its sender's claim, `$13`–`$15`, as the batch was. */
+export const SQL_ENQUEUE_HELD = enqueueSql('plain', true);
 
 export const SQL_ENQUEUE_REPLACE = enqueueSql('replace');
 

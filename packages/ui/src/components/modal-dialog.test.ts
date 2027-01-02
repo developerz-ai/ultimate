@@ -80,7 +80,10 @@ describe.each([
       attachRef(node, element);
     });
     solid.flush();
-    const send = (name: 'onCancel' | 'onClose', event: Record<string, unknown> = {}): boolean => {
+    const dispatch = (
+      name: 'onCancel' | 'onClose',
+      event: Record<string, unknown> = {},
+    ): boolean => {
       let prevented = false;
       fire(node ?? expect.unreachable('no <dialog>'), name, {
         target: element,
@@ -88,6 +91,10 @@ describe.each([
         preventDefault: () => (prevented = true),
         ...event,
       });
+      return prevented;
+    };
+    const send = (name: 'onCancel' | 'onClose', event: Record<string, unknown> = {}): boolean => {
+      const prevented = dispatch(name, event);
       solid.flush();
       return prevented;
     };
@@ -100,6 +107,7 @@ describe.each([
     return {
       element,
       pressEscape,
+      dispatch,
       send,
       asked: () => asked,
       setOpen: (next: boolean) => {
@@ -115,15 +123,63 @@ describe.each([
     };
   };
 
-  test('a file picker dismissed inside it closes nothing', () => {
+  // The first Escape after a load is not cancelable in Chrome. The owner is asked in that event:
+  // what is typed while the native `close` is still a task away would land on nobody.
+  test('a non-cancelable Escape asks the owner in the cancel itself, once', () => {
+    const view = mount(() => false);
+    expect(view.dispatch('onCancel', { cancelable: false })).toBe(false);
+    expect(view.asked()).toBe(1);
+    solid.flush();
+    expect(view.element.open).toBe(false);
+    view.send('onClose');
+    expect(view.asked()).toBe(1);
+    view.dispose();
+  });
+
+  test('a refused non-cancelable Escape reopens with its focus and asks only once', () => {
+    const view = mount(() => true);
+    view.element.field.focus();
+    expect(view.send('onCancel', { cancelable: false })).toBe(false);
+    expect({ asked: view.asked(), shown: view.element.shown }).toEqual({ asked: 1, shown: 1 });
+    // The native close a task later asks no one else: the owner said no already.
+    view.element.close();
+    expect(view.send('onClose')).toBe(false);
+    expect({ asked: view.asked(), shown: view.element.shown }).toEqual({ asked: 1, shown: 2 });
+    expect(view.element.open).toBe(true);
+    expect(view.focused()).toBe(view.element.field);
+    // Reopened: the notice is spent, so the next close of its own is asked about like any other.
+    view.element.close();
+    expect(view.send('onClose')).toBe(false);
+    expect(view.asked()).toBe(2);
+    expect(view.element.open).toBe(true);
+    view.dispose();
+  });
+
+  // The notice is a request like any other: after the component is gone, no owner to tell. A
+  // cancelable one too: its handler asks the owner within the event itself either way.
+  test('taken off the page, a cancel asks nobody, cancelable or not', () => {
+    const view = mount(() => false);
+    view.dispose();
+    expect(view.send('onCancel', { cancelable: false })).toBe(false);
+    expect(view.asked()).toBe(0);
+    expect(view.element.open).toBe(true);
+    expect(view.send('onCancel', { cancelable: true })).toBe(false);
+    expect(view.asked()).toBe(0);
+  });
+
+  test('a file picker dismissed inside it closes nothing, cancelable or not', () => {
     const view = mount(() => false);
     expect(view.send('onCancel', { target: view.element.field })).toBe(false);
+    // The file input's own notice, cancelable or not: the target guard comes first, so nobody asks.
+    expect(view.send('onCancel', { target: view.element.field, cancelable: false })).toBe(false);
     expect(view.asked()).toBe(0);
     expect(view.element.open).toBe(true);
     view.dispose();
   });
 
-  test('a second Escape past a refusal asks once more, and leaves it open with focus where it was', () => {
+  // The notice cannot be refused, so the owner is asked and the browser closes it whatever it says:
+  // a refusal is a reopen, shown on the `close` that follows, with the focus it held taken back.
+  test('a second Escape past a refusal asks once more in the notice, and the `close` reopens it', () => {
     const view = mount(() => true);
     view.element.field.focus();
     view.pressEscape(true);

@@ -56,46 +56,54 @@ export async function proveSecondFactor(
   const attempt = await openLoginAttempt(auth, accountKey(user.email), options.ip ?? null);
   await attempt.reserveOrg(user.orgId);
   // A store that is down reached no verdict, so the guess is not counted as a wrong one.
-  const spend = async (claim: () => Promise<boolean>): Promise<boolean> => {
+  const asked = async <T>(question: () => Promise<T>): Promise<T> => {
     try {
-      // `=== true`: an answer that is anything else is not evidence the code was unspent.
-      return (await claim()) === true;
+      return await question();
     } catch (thrown) {
       await attempt.release();
       throw thrown;
     }
   };
-
   const now = auth.clock.now();
-  const newSpent = async (): Promise<boolean> => {
-    if (newStep === undefined) return false;
-    return !(await spend(() => auth.totpReplay.claim(user.id, newStep, now)));
+  // `=== true`: an answer that is anything else is not evidence the code was unspent.
+  const claimed = async (step: number): Promise<boolean> =>
+    (await asked(() => auth.totpReplay.claim(user.id, step, now))) === true;
+
+  /** Two codes of two windows: a refusal of the new phone's may not cost the current one, which is still good. */
+  const claimedBoth = async (shown: number, fresh: number): Promise<Guess> => {
+    const guard = auth.totpReplay;
+    const both = guard.claimBoth?.bind(guard);
+    if (both === undefined) {
+      if (!(await claimed(fresh))) return 'spent';
+      return (await claimed(shown)) ? 'proven' : 'rejected';
+    }
+    const spent = await asked(() => both(user.id, [shown, fresh], now));
+    if (!Array.isArray(spent)) return 'rejected';
+    if (spent.includes(fresh)) return 'spent';
+    return spent.length === 0 ? 'proven' : 'rejected';
   };
 
-  const hash = recoveryHashOf(code);
-  let spent: boolean;
-  if (hash === null) {
-    const verdict = verifyTotp({ secret, code: presentedAs(code), at: now });
-    // Only a code that verified claims its step, so a wrong guess never writes.
-    if (!verdict.ok || verdict.step === null) return 'rejected';
-    const { step: shown } = verdict;
-    if (!(await spend(() => auth.totpReplay.claim(user.id, shown, now)))) return 'rejected';
-    // A step is spent once per person, whichever phone showed it: two codes of one window are one claim.
-    spent = shown !== newStep && (await newSpent());
-  } else {
+  const judged = async (): Promise<Guess> => {
+    const hash = recoveryHashOf(code);
+    if (hash === null) {
+      const { ok, step } = verifyTotp({ secret, code: presentedAs(code), at: now });
+      // Only a code that verified claims its step, so a wrong guess never writes.
+      if (!ok || step === null) return 'rejected';
+      // A step is spent once per person, whichever phone showed it: two codes of one window are one claim.
+      if (newStep !== undefined && newStep !== step) return await claimedBoth(step, newStep);
+      return (await claimed(step)) ? 'proven' : 'rejected';
+    }
     // A guess that is none of the account's codes spends no step: `newStep` is claimed for whoever has one.
     if (!holdsCode(user, hash)) return 'rejected';
-    spent = await newSpent();
-    const taken =
-      newStep !== undefined || (await spend(() => auth.adapter.consumeRecoveryCode(user.id, hash)));
-    if (!taken) return 'rejected';
-  }
-  if (spent) {
-    await attempt.release();
-    return 'spent';
-  }
-  await attempt.succeed();
-  return 'proven';
+    if (newStep !== undefined) return (await claimed(newStep)) ? 'proven' : 'spent';
+    const taken = await asked(() => auth.adapter.consumeRecoveryCode(user.id, hash));
+    return taken === true ? 'proven' : 'rejected';
+  };
+
+  const guess = await judged();
+  if (guess === 'spent') await attempt.release();
+  if (guess === 'proven') await attempt.succeed();
+  return guess;
 }
 
 /** Whether two reads of an account found the same authenticator stored, `null` being none. */

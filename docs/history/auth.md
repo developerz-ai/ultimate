@@ -639,6 +639,10 @@ a current fact: the rules that still hold are in that file, and where the two di
   synchronous and could not be made atomic across a network: a guard with async methods answered a
   truthy `Promise`, locking every account out, and the default memory guard let one code sign in
   once per replica. A boot now installs `postgresTotpReplayGuard` (`x_totp_steps`).
+- **Two codes are one question, `claimBoth`, `As of 2027-01`.** Replacing an authenticator spends a code of each phone.
+  Two claims, the current one's first, lost that code where the new one was refused, and a look before them only made
+  the moment shorter. In Postgres it is one `insert` of two rows with no `on conflict`: a row somebody else wrote
+  meanwhile fails it whole, and it is asked again. A guard with `claim` alone is asked for the new phone's first.
 
 ## Moved out for plan 101's wave 9 (`As of 2026-11-06`)
 
@@ -734,3 +738,41 @@ against, which the criterion forbids. What it hardens beyond this — attestatio
   no verdict (`attempt.release()`, rethrown). Precedence: `config.totpReplay` →
   `installTotpReplay`'s factory → memory. `postgresTotpReplayGuard`: `x_totp_steps`, one
   `on conflict do nothing`; `purgeExpired(nowMs)` keeps slack past the drift.
+
+## A grace for the cookie before a renewed session: built, and not shipped (2027-01)
+
+`session: { rotationGraceMs }`, a few seconds in which the cookie a grant had just replaced still opened the session,
+was built for 33.6.0, and the review found ways past each of its limits: a changed second factor left it open, a
+password change racing the lookup still let the old cookie in, and after a password changed on a server of the release
+before, a later grant gave the cookie from before it a grace again.
+It was taken out before the release, because nobody had asked for it, it was off by default, and it put four columns
+on every app's `x_sessions`. So a double click on a form that renews the session, before the page's script runs, still
+signs the person out (`wiki/Known-Gaps.md`).
+
+## Session events wait for the COMMIT, and for each other (2027-01)
+
+Inside an app's transaction a listener was told as the write was sent. Rolled back, the sessions stood and the push
+devices were gone, or hung on a session that never was: the listener keeps its rows on the boot's own client, outside
+that transaction. So what a password change, a disable, an enrolment or a renewal says there waits for the COMMIT
+(`tellOf`), in the order it was written: told `rotated` before `ended-for-user`, a listener moved the device to the
+new id and then took it off for not having the old. The price: a listener that throws there cannot fail the call any
+more, and is told again instead, as an enrolment's always was. A revocation still says it first and deletes after: too
+many told is the safe side there, and the retry needs the session still to be there.
+
+- **Whether a transaction holds a write is asked of the write** (`watched`, `noteWrite`), not of the adapter. Asked of
+  the adapter, one with a single member replaced was none of ours, and a rollback cost the device again. An adapter
+  that sends nothing through ours is told of at once: nothing here knows where it writes.
+- **One person's events are told one at a time** (`inTurn`). Nobody awaits what is told after a COMMIT, so the next
+  request could renew the session again while a listener was still moving the device to it: the second move found
+  nothing, and the first then left the device on a session that was gone. Three limits. A caller inside a transaction
+  does not wait: on one connection it would hold what the listener needs. Nobody waits longer than five seconds: a
+  listener that never answers would keep a person from signing out. One deadline holds for the turn and for the event's
+  own listeners (`timed`, `told`): only the turn had one at first, and a listener that hung on the sign-out itself kept
+  the session for good. Who was late is not waited for again until they answer, or a sweep of a thousand sessions would
+  wait five seconds for each. One that fails after the session went without it is told again (`AGAIN`): with no call
+  left to fail, a push device stayed on a session that was over until its person's next sign-out. And it is one process's order: across two servers
+  the same overlap is there still, as it is between a subscribe and a sign-out (`push-session.ts`).
+- **`rotated` is told by the renewal that claimed the old session, after the claim.** Told before, the device could
+  follow the one of two that was then refused, and go with it. The one that lost takes its session back and tells
+  nobody, whose token nobody has: an `ended` of it would have a listener look for orphans while the winner's move is
+  still under way.

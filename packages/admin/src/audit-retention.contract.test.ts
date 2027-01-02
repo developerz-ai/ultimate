@@ -3,7 +3,12 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { pgliteClient, raw } from '@ultimat3/db';
-import { adminAuditPurgeTarget, SQL_ADMIN_AUDIT_RETENTION_INDEX } from './audit-retention';
+import {
+  adminAuditPurgeTarget,
+  prepareAdminAuditRetention,
+  SQL_ADMIN_AUDIT_RETENTION_INDEX,
+} from './audit-retention';
+import { PLAIN_BUILD } from './audit-retention-index';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 
 const client = pgliteClient();
@@ -43,6 +48,7 @@ test('one SQL batch deletes only the oldest 1000 eligible rows across all classe
   let calls = 0;
   const oneBatch: PgExecutor = {
     query: (text, values) => {
+      if (!text.includes('delete from')) return executor.query(text, values);
       calls += 1;
       return calls === 1 ? executor.query(text, values) : Promise.resolve([]);
     },
@@ -73,6 +79,11 @@ test('shared windows cover machine rows too; overrides replace shared in either 
   expect(await targetFor({ auditRetentionMs: HOUR }).purgeExpired(AT)).toBe(1503);
 });
 
+// Until the next major an app may still run the exported text: it has to build what the boot looks for.
+test('the deprecated statement is the one the boot builds the index by', () => {
+  expect(SQL_ADMIN_AUDIT_RETENTION_INDEX).toBe(PLAIN_BUILD);
+});
+
 test('absent policy is disabled and invalid windows are refused', () => {
   expect(adminAuditPurgeTarget(executor, {})).toBeUndefined();
   for (const value of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -97,5 +108,20 @@ test('unrepresentable cutoffs do not execute SQL, extended years remain valid Po
   await seed();
   for (const now of [Date.UTC(0, 0, 1) - 2000 * 365.25 * 24 * HOUR, Date.UTC(12000, 0, 1)]) {
     expect(await targetFor({ auditRetentionMs: HOUR }).purgeExpired(now)).toBe(now < 0 ? 0 : 1503);
+  }
+});
+
+test('the boot’s own call builds the index where there is none, on an embedded database too', async () => {
+  const there = async () =>
+    (
+      await client.one<{ readonly name: string | null }>(
+        raw("select to_regclass('x_admin_audit_retention_idx')::text as name"),
+      )
+    )?.name ?? null;
+  await client.execute(raw('drop index x_admin_audit_retention_idx'));
+  expect(await there()).toBeNull();
+  for (const _boot of [1, 2]) {
+    await prepareAdminAuditRetention(client);
+    expect(await there()).toBe('x_admin_audit_retention_idx');
   }
 });

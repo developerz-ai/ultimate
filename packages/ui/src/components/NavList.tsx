@@ -10,7 +10,7 @@ import { useId } from '../a11y';
 import { cx } from '../cx';
 import { linkTarget } from './link-target';
 import styles from './NavList.module.scss';
-import { currentOf } from './nav-list-view';
+import { currentIn } from './nav-list-view';
 
 export interface NavListLink {
   /** Already translated. */
@@ -44,12 +44,12 @@ const isGroup = (entry: NavListEntry): entry is NavListGroup => 'items' in entry
 export function NavList(props: NavListProps): JSX.Element {
   const base = useId('nav-group');
 
-  const link = (item: NavListLink, current: boolean): JSX.Element => (
+  const link = (item: NavListLink, current: () => boolean): JSX.Element => (
     <li>
       <a
         class={styles['link']}
         href={linkTarget(item.href).href}
-        aria-current={current ? 'page' : undefined}
+        aria-current={current() ? 'page' : undefined}
       >
         {item.icon === undefined ? null : <span class={styles['icon']}>{item.icon}</span>}
         <span class={styles['label']}>{item.label}</span>
@@ -61,26 +61,28 @@ export function NavList(props: NavListProps): JSX.Element {
   /**
    * One read of the list draws all of it, and the current link is a PLACE in that read. Found in one
    * read and looked for in another it was never there: in an island an inline list is new objects
-   * each time it is asked for, and no link of it was marked.
+   * each time it is asked for, and no link of it was marked. The page is read where a mark is written,
+   * never here: another page moves the mark, and the link just pressed keeps its node and its focus.
    */
   const drawn = (entries: readonly NavListEntry[]): JSX.Element => {
     const links = entries.flatMap((entry) => (isGroup(entry) ? entry.items : [entry]));
-    const current = currentOf(links, props.currentHref);
+    const current = currentIn(links, () => props.currentHref);
     let next = 0;
     return entries.map((entry, index) => {
       const first = next;
       next += isGroup(entry) ? entry.items.length : 1;
-      if (!isGroup(entry)) return link(entry, first === current);
+      if (!isGroup(entry)) return link(entry, () => current() === first);
+      const end = next;
       const headingId = `${base}-${index}`;
       const list = (
         <ul class={styles['list']} aria-labelledby={headingId}>
-          {entry.items.map((item, at) => link(item, first + at === current))}
+          {entry.items.map((item, at) => link(item, () => current() === first + at))}
         </ul>
       );
       return (
         <li class={styles['group']}>
           {entry.collapsible === true ? (
-            <details open={current >= first && current < next ? true : undefined}>
+            <details open={current() >= first && current() < end ? true : undefined}>
               <summary class={styles['heading']} id={headingId}>
                 {entry.label}
               </summary>

@@ -198,6 +198,24 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     ],
   },
   {
+    ids: 'audit index',
+    title: '`SQL_ADMIN_AUDIT_RETENTION_INDEX` leaves `@ultimat3/admin/audit-retention`',
+    change:
+      "importing it stops compiling; `prepareAdminAuditRetention(client)` builds the index, a large table's beside its writes, and the boot calls it since 33.6.0",
+    sources: [
+      {
+        path: 'packages/admin/src/audit-retention.ts',
+        anchor: 'export const SQL_ADMIN_AUDIT_RETENTION_INDEX =',
+      },
+    ],
+    removes: [
+      {
+        path: 'packages/admin/src/audit-retention.ts',
+        symbol: 'SQL_ADMIN_AUDIT_RETENTION_INDEX',
+      },
+    ],
+  },
+  {
     ids: 'nested tenant',
     title: 'a transaction for another tenant inside an open one is refused',
     change:

@@ -103,6 +103,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   let left = false; // the browser is loading a document over this one (`abandon`)
   const [keep, answered, restore, unsent, hold] = drafts(win);
   let inflight: AbortController | undefined;
+  /** The GET visit no page of is on screen yet, a refresh aside: given up when the tab leaves this page. */
+  let coming: AbortController | undefined;
   /** The visit whose page is on screen, its holes still its own: aborted by the next swap and `abandon`. */
   let filling: AbortController | undefined;
   /** The visit that filled the modal last: the same address, closed and opened again, is another one's. */
@@ -112,7 +114,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
   const live = announcer(doc);
   const owned = documentHead(doc);
   notePersisted(doc);
-  const tabs = tabSync(win, () => cache.clear());
+  const tabs = tabSync(win, cache, () => coming?.abort());
   const forget = tabs.forget;
   const scroll = scrollKeeper(win, () => rendered);
   // Closing a frame before its answer arrived abandons the request it waits on.
@@ -208,6 +210,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     left = false;
     const mine = new AbortController();
     inflight = mine;
+    coming = method === 'GET' && refresh === undefined ? mine : undefined;
     modal.release();
     cancelIntent();
     navigatingTo = withoutFragment(url);
@@ -318,6 +321,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         if (hold === null) return;
         if (shown === 'modal') {
           presented = mine;
+          coming = undefined;
           onScreen = () => presented === mine && modal.address !== undefined;
           await modal.present(whole, addressOf(landed), landed, modalHistory(method, history));
           arrived(landed);
@@ -340,6 +344,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             // The page leaving stops reading its holes: nothing of it lands in this one.
             filling?.abort();
             filling = mine;
+            coming = undefined;
             swapped = swapDocument(doc, next, owned, sheetsLoaded);
             // Emptied here and filled after the scripts, so a page with the same title still reads out.
             if (hold === undefined) live.textContent = '';

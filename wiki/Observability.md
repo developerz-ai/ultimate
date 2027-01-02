@@ -304,13 +304,13 @@ CPU autoscaling is wrong for `sync` and `worker`: a node holding 80k idle socket
 |---|---|
 | Tracing | always on, not a flag. No `span.end` subscriber means a span is still opened, propagated and sampled, and built into no record → [Configuration](Configuration) |
 | Head sampling | `otel.sampling`, default `0.1`; errors are always sampled |
-| OTLP backpressure | spans and logs each hold 2,048 items and one batch of 512 in flight; past it the OLDEST are dropped. `otlp_dropped_total{signal}` counts them (`traces`, `logs`) and one `otlp queue overflow` warn line says so on flushes 1, 2, 4, 8, … with `dropped`, then `otlp queue overflow recovered` (`As of 2026-12`; it was silent while every POST answered 200). Sample fewer traces (`OTEL_TRACES_SAMPLER=parentbased_traceidratio`, `OTEL_TRACES_SAMPLER_ARG=0.1`) or raise `LOG_LEVEL` |
+| OTLP backpressure | spans and logs each hold 2,048 items and one batch of 512 in flight; past it the OLDEST are dropped. `otlp_dropped_total{signal}` counts them (`traces`, `logs`) and one `otlp queue overflow` warn line says so on flushes 1, 2, 4, 8, … with `dropped`, then `otlp queue overflow recovered` once the queue has room (`As of 2026-12`; it was silent while every POST answered 200). Sample fewer traces (`OTEL_TRACES_SAMPLER=parentbased_traceidratio`, `OTEL_TRACES_SAMPLER_ARG=0.1`) or raise `LOG_LEVEL` |
 | OTLP delivery | a 429, 502, 503, 504 or a transport failure is retried, 3 attempts with full jitter and `Retry-After` honoured, inside the exporter's `timeoutMs` (default 10 s, the whole export); any other status is one POST. One `otlp export rejected`/`failed` line per batch, with `attempts`. A collector that accepted and then answered 503 receives that batch twice; span ids dedupe it |
 | Error grouping | `errorFingerprint(report)`: 16 hex over `code`, `source`, `scope.operation`, plus the top application frame (function and root-relative path, no line) for `X_INTERNAL`. Never the cause or an id, so two throws differing in a row id are one group, and a deploy is not a new one. The Sentry envelope sends it as `fingerprint` |
 | Monitor delivery | the `SENTRY_DSN` transport (`sentryErrorReporter`) reads each answer, `As of 2026-11-19`: one `warn` line per refused status (`error reporter delivery refused; events are being dropped`, with `status`), a 429 pauses sends for its `Retry-After` — 60 s when it states none — and reports in the pause are dropped, every answer's body is cancelled, and a throw while reading is logged, never an unhandled rejection. `X_ERROR_REPORTER_DSN_INVALID` names the DSN with its userinfo removed |
 | Log level | `LOG_LEVEL`, default `info`. The framework's own policy (`As of 2026-11`): a routine per-unit event (one per request, job, fire or message) is `debug`; `info` is lifecycle and rare outcomes; `warn` asks an operator to act. `scripts/log-levels.ts` refuses an unstated per-unit `info` line in the framework (`X_LOG_LEVEL_UNSTATED`) |
 | Secret redaction | a `Secret` is redacted by value before every other branch, at any depth → [Configuration](Configuration) |
-| Value redaction | Register `redactValues([{ pattern, replace, when }])` once at boot (`As of 2026-12`). Patterns rewrite log messages and fields, an `Error`'s message, monitor exception text, `fix`, `stack`, extras and `meta`, span exception and status messages, and failure captures. Optional `when(text, path)` is synchronous and pure. It sees the original text, including numbers converted to text, and a readonly array of literal keys and zero-based numeric array indices from the input record root. Standalone text uses `[]`; unmatched numbers stay numbers. A throwing selector falls back to applying its pattern. The `g` flag is required; a sticky pattern, one matching the empty string, or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`; only `?`/`{0,1}` do not repeat) is refused with `X_REDACT_PATTERN_UNSAFE`, and the whole list with it. Appends, like `redactKeys`; the framework registers no pattern |
+| Value redaction | Register `redactValues([{ pattern, replace, when, kind }])` once at boot (`As of 2026-12`). Patterns rewrite log messages and fields, an `Error`'s message, monitor exception text, `fix`, `stack`, extras and `meta`, span exception and status messages, and failure captures. Optional `when(text, path)` is synchronous and pure. It sees the original text, including numbers converted to text, and a readonly array of literal keys and zero-based numeric array indices from the input record root. Optional `kind` keeps a matcher to one kind of value: `'number'` is a number or a bigint, `'text'` everything else, a date and a message among them; absent, both (`As of 2027-01`). Standalone text uses `[]`; unmatched numbers stay numbers. A throwing selector falls back to applying its pattern. The `g` flag is required; a sticky pattern, one matching the empty string, or a repeated group holding a repeating quantifier (`(a+)+`, `(a+){2,40}`; only `?`/`{0,1}` do not repeat) is refused with `X_REDACT_PATTERN_UNSAFE`, and the whole list with it. Appends, like `redactKeys`; the framework registers no pattern |
 | Request context | the ALS context carries the request id every log line and span inherits |
 | Live queries | the realtime client puts a `traceparent` on the `subscribe` frame (`LiveClient({ traceparent })`); the snapshot that subscribe causes is the span `live.snapshot <query>`, a CHILD of it, and a re-read a change forces is `live.rerun <query>`, which LINKS to it and parents on the change. A value that is not a valid W3C header is ignored, never refused: telemetry never fails a subscribe. The page boot sends none (`As of 2026-11`): a browser holds no trace |
 | Request span name | `GET /r/:token` — the route PATTERN, never the concrete URL (a token in a path would reach every collector); `http.route` carries the same pattern, and an unmatched request is named by its method alone with `http.route: unmatched` (`As of 22.6.0`) |
@@ -328,6 +328,17 @@ redactValues([
   },
 ]);
 ```
+
+To hide a short answer somebody typed, and not every duration and count that has its digits:
+
+```ts
+import { redactValues } from '@ultimat3/core';
+
+redactValues([{ pattern: /^\d{2,4}$/g, replace: '[answer]', kind: 'text' }]);
+```
+
+An answer your code turned into a number is a number here: name its key with `redactKeys`, or its path in
+a matcher with a `when`.
 
 Use key redaction for fields that should always be masked. Use a value pattern without `when` when
 the same credential can also appear in a free-text message.

@@ -81,7 +81,9 @@ export const groupDigits = (value: number): string =>
  */
 export function renderBench(value: number | string, format: BenchFormat): string {
   if (typeof value === 'string') {
-    return format === 'cpu' ? value.replace(/ \d+-Core Processor$/, '') : value;
+    // One space for several, as the prose is read: a kernel pads a processor's name with them.
+    const words = value.replace(/\s+/g, ' ');
+    return format === 'cpu' ? words.replace(/ \d+-Core Processor$/, '') : words;
   }
   if (format === 'seconds') return (value / 1000).toFixed(1);
   if (format === 'plain') return String(value);

@@ -131,7 +131,7 @@ test('no workflow starts them any other way', async () => {
     }
   }
   expect(around).toEqual([]);
-  expect(through).toBe(7);
+  expect(through).toBe(8);
 });
 
 // Its own gate starts them from Docker Hub, whose limit for anonymous pulls it met twice in December.

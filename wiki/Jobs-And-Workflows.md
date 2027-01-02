@@ -468,10 +468,10 @@ export const invoiceMonth = job({
 
 | Question | Answer |
 |---|---|
-| A crash while they are sent | the next attempt goes on with the list on record. None is forgotten, though `inputs` would no longer name it, and none is sent twice, not even one that has finished by then, but for the two cases under "What can still run twice" |
+| A crash while they are sent | the next attempt goes on with the list on record. None is forgotten, though `inputs` would no longer name it, and none is sent twice, not even one that has finished and been deleted by then, but for the case under "What can still run twice" |
 | How it knows they have ended | the parent is parked, holding no worker, and reads its children's rows: after 1 s, then after a tenth of the time that has passed, 5 minutes at most. A batch of 10 minutes is noticed within one. Declare `eventPoll` on the parent for a shorter maximum |
-| A child another caller has queued already | the batch joins that job. Which one it is goes on the record before anything is sent, so a crash, or a send that fails half way, does not queue the input again once that job has finished |
-| What can still run twice | an input that another caller queues in the instant between that look and the send, when the worker also dies before it reads the answer and that job has ended by the retry: once for each of the two that sent it. And the last statement of up to 1,000 children, when the worker died before its answer was on record: the retry sends those again under the same ids, and one whose row has been deleted by then is a new job. Make the child safe to repeat, as every job |
+| A child another caller has queued already | the batch joins that job. Which one it is goes on the record before anything is sent, so a crash, or a send that fails half way, does not queue the input again once that job has finished, or its row is gone |
+| What can still run twice | one case, and it takes two things at once. One of the inputs meets a job that is queued already, so its statement and the record of it are two writes: another caller queued it in the instant between that look and the send, or, on Postgres alone, a cancel is undoing the last job of that key. And the worker dies, or the store fails, between the two. The retry then goes by the rows of that one statement, 1,000 children at most: the other caller's input runs again if that job has ended by then, and a child whose row has been deleted by then is a new job. `As of 33.6`; 33.5 went by the rows after any crash between a statement and its record. A driver of your own that leaves `enqueueMany`'s second argument unread still does. Make the child safe to repeat, as every job |
 | To hear of a failure while the others work | [`onSettled`](#operating-a-queue) on the child: it is called for each as it fails for good. The batch names them once all have ended |
 | A child that is retried, sleeps, or undoes its steps | has not ended. Nor has one that waits behind a cancelled run of its key: it starts when that run is undone, however long that takes |
 | The parent is cancelled, or fails | its children go on |
@@ -575,7 +575,7 @@ Every operator capability is a member of `JobIntrospection` (`driver.introspect`
 | paged listing | `list({ queue, name, state, idPrefix, createdFrom, createdTo, tenantId, limit, after \| before })` — keyset, newest first: `after: jobCursor(lastRow)` is the next page, `before: jobCursor(firstRow)` the previous one; `tenantId` keeps one org's rows | `MAX_JOB_PAGE` 200 rows a page; more, or a cursor no page produced, is `X_JOB_PAGE_INVALID`; `after` with `before` is `X_INVARIANT` |
 | delete | `remove(id)`; `removeMany({ state, queue?, name?, tenantId? })` | a running job is `X_JOB_NOT_REMOVABLE`; bulk touches `MAX_BULK_ROWS` 1,000 and answers `{ affected, remaining }` |
 | bulk retry | `requeueMany({ state, queue?, name?, tenantId? })` | the same bound, spent only on rows it can move; a row whose key a live job holds stays and is not counted in `remaining`, so calling until it is zero ends |
-| retry one | `requeue(id, { fromStep? })` — a finished job only | a live job is `X_JOB_NOT_REQUEUEABLE`, a key a live job holds `X_JOB_DUPLICATE`, an id nobody queued `X_JOB_NOT_FOUND`; `fromStep` drops that step and the ones that started later with the row's own move; one of the same millisecond stays. An undo (`compensate:<name>`) is no place to start: `X_JOB_NOT_REQUEUEABLE` |
+| retry one | `requeue(id, { fromStep? })` — a finished job only | a live job is `X_JOB_NOT_REQUEUEABLE`, a key a live job holds `X_JOB_DUPLICATE`, an id nobody queued `X_JOB_NOT_FOUND`; `fromStep` drops that step and the ones that started later with the row's own move, a fast one too (`As of 33.6`; before, one of the same millisecond stayed). One beside it in a `Promise.all` that began in its millisecond stays, and so may a `waitForEvent`. An undo (`compensate:<name>`) is no place to start: `X_JOB_NOT_REQUEUEABLE` |
 | cancel | `cancel(id, reason?)` — a live job only (ready, delayed, running, suspended) | a done, failed, dead or cancelled row is left as it ended; `cancelJob` / `x jobs cancel` answer `X_JOB_NOT_CANCELLABLE` |
 | run a delayed job now | `promote(id)`; `promoteMany({ state, queue?, name?, tenantId? })` | only a job waiting on its `runAt` — `state` is one of `PROMOTABLE_STATES` (`delayed`, or `ready` backing off before a retry); the bulk bound as above |
 | queue pause | `pauseQueue(q)` / `resumeQueue(q)` / `pausedQueues()` | a paused queue is never claimed, fleet-wide, within one poll; enqueues still land |
@@ -1135,13 +1135,15 @@ One interface. **Job code never changes.** Step persistence hangs off the same o
 
 ```ts
 import { type BackfillLedger, type ClaimedJob, type ClaimOptions, type EnqueueRequest, type EnqueueResult, type JobIntrospection, type JobTally, type LeaseStore, type NackOptions, type QueueStats, type StepStore } from '@ultimat3/jobs';
-import { type HeartbeatOptions } from '@ultimat3/jobs/adapter';
+import { type HeartbeatOptions, type StepAlong } from '@ultimat3/jobs/adapter';
 
 export interface JobDriver {
   readonly name: string;
   /** Step persistence lives with the queue: one store, one transaction boundary. */
   readonly steps: StepStore;
   enqueue(request: EnqueueRequest): Promise<EnqueueResult>;
+  /** All of them in one write, answered in order. `along` is a step to put in that write; a driver may ignore it. */
+  enqueueMany(requests: readonly EnqueueRequest[], along?: StepAlong): Promise<readonly EnqueueResult[]>;
   claim(options: ClaimOptions): Promise<readonly ClaimedJob[]>;
   /** Both settles are fenced on the CLAIMER and answer whether they landed. */
   ack(jobId: string, by: { workerId: string; durationMs?: number }): Promise<boolean>;

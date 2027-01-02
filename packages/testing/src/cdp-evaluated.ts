@@ -36,7 +36,7 @@ export const thrownIn = (result: Record<string, unknown> | undefined): string | 
 export const evaluated = (result: Record<string, unknown> | undefined): unknown => {
   const threw = thrownIn(result);
   if (threw !== undefined) {
-    throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw });
+    throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw, inPage: true });
   }
   return axRecord(result?.['result'])?.['value'];
 };

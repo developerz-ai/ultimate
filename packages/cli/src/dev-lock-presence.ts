@@ -3,14 +3,15 @@
 // lock nobody holds is one a hard kill left, and one somebody holds is live, where a pid says neither
 // of a container over the same folder. The pid is for the signal alone.
 
-// why: flock needs a real descriptor, and Bun ships no descriptor-level file API; it reads no link
-// and answers '' for a file of /proc, which says it is empty.
-import { closeSync, openSync, readFileSync, readlinkSync } from 'node:fs';
+// why: flock needs a real descriptor, and Bun ships no descriptor-level file API; it answers '' for
+// a file of /proc, which says it is empty.
+import { closeSync, openSync, readFileSync } from 'node:fs';
 // why: Bun names the host nowhere.
 import { hostname } from 'node:os';
 // why: Bun ships no path API.
 import { basename, dirname, join } from 'node:path';
 import { renderThrowable, stringField } from '@ultimat3/core';
+import { pidNumbering } from '@ultimat3/core/adapter';
 import { DevLockUnreadableError } from './dev-lock-errors';
 import { flockBinding } from './heavy-flock';
 import { quoteArg } from './shell-quote';
@@ -19,7 +20,6 @@ export const PRESENCE_FILE = 'dev.lock.held';
 /** A probe has the file for one syscall: who finds it taken asks again before that is believed. */
 const HOLD_TRIES = 20;
 const HOLD_RETRY_MS = 5;
-const SYSCTL_MS = 2_000;
 /** What an `x dev` of 33.4 has locked for as long as its embedded database is open. */
 const DATABASE_LOCK = 'pgdata.lock';
 
@@ -57,31 +57,13 @@ const orUndefined = (read: () => string): string | undefined => {
 };
 
 /**
- * Which numbering a pid is in, as one word: this boot of this machine, and the PID namespace. Every
- * kernel gives its first namespace one number, so the boot is what tells two machines apart. macOS
- * has no namespaces and names its boot. Windows says neither, and its name does not change: hashed,
- * for it may be spelled in letters `readLockedHost` does not take.
+ * Which numbering a pid is in, as one word (core's `pidNumbering`). Windows says none, and its name
+ * does not change: hashed, for it may be spelled in letters `readLockedHost` does not take.
  */
 export const machineIn = (proc: string, host: string): string =>
-  orUndefined(() => {
-    const boot = readFileSync(`${proc}/sys/kernel/random/boot_id`, 'utf8').trim();
-    return `${boot}/${readlinkSync(`${proc}/self/ns/pid`).replace(/\D/g, '')}`;
-  }) ??
-  matched(
-    orUndefined(() =>
-      Bun.spawnSync(['/usr/sbin/sysctl', '-n', 'kern.bootsessionuuid'], { timeout: SYSCTL_MS })
-        .stdout.toString()
-        .trim(),
-    ),
-    /^([0-9A-F-]{36})$/i,
-  ) ??
-  new Bun.CryptoHasher('sha256').update(host).digest('hex');
+  pidNumbering(proc)?.word ?? new Bun.CryptoHasher('sha256').update(host).digest('hex');
 
-let known: string | undefined;
-export const machineId = (): string => {
-  known ??= machineIn('/proc', hostname());
-  return known;
-};
+export const machineId = (): string => machineIn('/proc', hostname());
 
 /**
  * The container a mount table belongs to: the runtime mounts `/etc/hostname` out of a folder named

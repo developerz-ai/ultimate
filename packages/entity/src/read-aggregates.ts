@@ -7,11 +7,12 @@ import { type AggregateBucket, aggregateByUnsupported, type GroupedReads } from 
 import type {
   AskedMeasures,
   CountByOptions,
+  MeasureCall,
   MeasureFn,
   MeasureMap,
   MeasureReads,
 } from './measures';
-import { measuresUnsupported } from './measures';
+import { assertMeasureCount, filterSlots, measuresUnsupported } from './measures';
 import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { Repo } from './repo';
@@ -267,24 +268,37 @@ type AggregateRepo = Pick<Repo<unknown>, 'aggregate' | 'approximateCount' | 'ser
   readonly aggregateBy?: GroupedReads['aggregateBy'];
 };
 
+const isTuple = (slot: unknown): slot is MeasureFilter<Readonly<Record<string, unknown>>> =>
+  Array.isArray(slot) && typeof slot[0] === 'string';
+
 /** A chain's tuples as the repository's predicates, each refused on the line that wrote it. */
-const predicatesOf = (
-  entityName: string,
-  where: readonly (readonly [string, Operator, unknown?])[] | undefined,
-) => (where ?? []).map(([column, op, value]) => checkedPredicate(entityName, column, op, value));
+const predicatesOf = (entity: { readonly $name: string }, where: unknown, call: MeasureCall) =>
+  filterSlots(entity, call, where, isTuple).map(([column, op, value]) =>
+    checkedPredicate(entity.$name, column, op, value),
+  );
+
+const isObject = (value: unknown): boolean => typeof value === 'object' && value !== null;
+
+/** What untyped code sent for a map or a measure goes on as it is: `planMeasures` refuses it by name. */
+const unjudged = <T>(sent: unknown): T => sent as T;
 
 /** A chain's measures as the repository's, every filter judged on the line that wrote it. */
 const measuresFrom = <Row, S extends SealedKeySet>(
-  entityName: string,
+  entity: { readonly $name: string },
   measures: Readonly<Record<string, MeasureInput<Row, S>>>,
-): AskedMeasures =>
+  call: MeasureCall,
+): AskedMeasures => {
+  if (!isObject(measures)) return unjudged(measures);
   // `fromEntries` and never `map[name] = …`: a name is the caller's, and `__proto__` is a setter there.
-  Object.fromEntries(
-    Object.entries(measures).map(([name, { where, ...rest }]): [string, AskedMeasures[string]] => [
-      name,
-      where === undefined ? rest : { ...rest, where: predicatesOf(entityName, where) },
-    ]),
+  return Object.fromEntries(
+    Object.entries(measures).map(([name, measure]): [string, AskedMeasures[string]] => {
+      if (!isObject(measure)) return [name, unjudged(measure)];
+      const { where, ...rest } = measure;
+      if (where === undefined) return [name, rest];
+      return [name, { ...rest, where: predicatesOf(entity, where, call) }];
+    }),
   );
+};
 
 /** `countDistinct` of a repository that has no word for it: `countBy`'s groups ARE the values. */
 const distinctByGroups = async (
@@ -292,9 +306,14 @@ const distinctByGroups = async (
   { column = '', where = [] }: AskedMeasures[string],
   args: Parameters<Repo['count']>[0],
 ): Promise<number> => {
-  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with.
-  const groups = await repo.countBy(column, { ...args, where: [...(args?.where ?? []), ...where] });
-  return [...groups.keys()].filter((value) => value !== null).length;
+  // Among the chain's own filters: a group none of whose rows are counted is no group to answer with,
+  // and NULL is no value, so its group may not be the one too many that a `countBy` refuses.
+  const present = { column, op: 'is-not-null', value: null } as const;
+  const groups = await repo.countBy(column, {
+    ...args,
+    where: [...(args?.where ?? []), ...where, present],
+  });
+  return groups.size;
 };
 
 export const readAggregates = <Row, S extends SealedKeySet>(
@@ -325,21 +344,28 @@ export const readAggregates = <Row, S extends SealedKeySet>(
     (await repo.countBy(
       column,
       args(),
-      options?.where === undefined ? {} : { where: predicatesOf(entity.$name, options.where) },
+      options?.where === undefined
+        ? {}
+        : { where: predicatesOf(entity, options.where ?? [], 'aggregate') },
     )) as ReadonlyMap<Row[K], number>,
 
   aggregate: async <M extends Readonly<Record<string, MeasureInput<Row, S>>>>(measures: M) => {
     if (repo.aggregates === undefined) throw measuresUnsupported(entity.$name);
-    const asked = Object.entries(measuresFrom(entity.$name, measures));
+    const asked = measuresFrom(entity, measures, 'aggregate');
     // Both came in one release: a repository without `aggregateBy` knows a `MeasureFn` and no more.
-    const isNew = ([, { fn }]: (typeof asked)[number]): boolean =>
-      repo.aggregateBy === undefined && fn === 'countDistinct';
-    const known = Object.fromEntries(asked.filter((one) => !isNew(one))) as MeasureMap;
-    const later = asked.filter(isNew);
+    const isNew = ([, measure]: [string, AskedMeasures[string] | null]): boolean =>
+      repo.aggregateBy === undefined && measure?.fn === 'countDistinct';
+    const each = Object.entries(asked ?? {});
+    const later = each.filter(isNew);
+    // Whole, where nothing is taken out of it: a map or a measure that is none is its planner's to refuse.
+    if (later.length === 0) {
+      return (await repo.aggregates(asked as MeasureMap, args())) as MeasureValues<Row, M>;
+    }
+    // Of the whole call: what is left for `aggregates` is a part of it, or nothing it would judge.
+    assertMeasureCount(entity, each.length);
+    const known = Object.fromEntries(each.filter((one) => !isNew(one))) as MeasureMap;
     const answers =
-      later.length > 0 && later.length === asked.length
-        ? []
-        : Object.entries(await repo.aggregates(known, args()));
+      later.length === each.length ? [] : Object.entries(await repo.aggregates(known, args()));
     for (const [name, measure] of later) {
       answers.push([name, await distinctByGroups(repo, measure, args())]);
     }
@@ -358,7 +384,11 @@ export const readAggregates = <Row, S extends SealedKeySet>(
   ) => {
     if (repo.aggregateBy === undefined) throw aggregateByUnsupported(entity.$name);
     const rows = await repo.aggregateBy(
-      { by: columns, measures: measuresFrom(entity.$name, measures), bucket: options?.bucket },
+      {
+        by: columns,
+        measures: measuresFrom(entity, measures, 'aggregateBy'),
+        bucket: options?.bucket,
+      },
       args(),
     );
     return rows as readonly AggregateByRow<Row, C, M, B>[];

@@ -23,6 +23,7 @@ import type { PostgresTotpReplayGuard } from '@ultimat3/auth';
 import { purgeAuthLimits } from '@ultimat3/auth';
 import type { AppConfig, PgExecutor } from '@ultimat3/core';
 import { failureFields, logger } from '@ultimat3/core';
+import type { DbClient } from '@ultimat3/db';
 import type { PostgresRateLimitStore } from '@ultimat3/http';
 import type { EventBus, JobHandle, LeaseStore, PurgeInput, PurgeTarget } from '@ultimat3/jobs';
 import {
@@ -196,6 +197,7 @@ export const sweepInstalled = (): readonly PurgeTarget[] => installed;
 /** Off by default, including the module load. Only the boot's own database is swept. */
 export async function auditRetentionTargetOf(
   executor: PgExecutor,
+  db: DbClient,
   config: AppConfig | undefined,
 ): Promise<PurgeTarget | undefined> {
   const policy = config?.admin;
@@ -207,12 +209,13 @@ export async function auditRetentionTargetOf(
   ) {
     return undefined;
   }
-  const { adminAuditPurgeTarget, SQL_ADMIN_AUDIT_RETENTION_INDEX } = await import(
+  const { adminAuditPurgeTarget, prepareAdminAuditRetention } = await import(
     '@ultimat3/admin/audit-retention'
   );
   const target = adminAuditPurgeTarget(executor, policy);
-  // Pay the historical index build only when retention is enabled, before any sweep can run.
-  await executor.query(SQL_ADMIN_AUDIT_RETENTION_INDEX, []);
+  // The index is paid for only where retention is on: here, or beside the writes of a large trail, whose
+  // sweep takes no row until it is there.
+  await prepareAdminAuditRetention(db);
   return target;
 }
 

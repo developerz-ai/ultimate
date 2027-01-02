@@ -37,6 +37,8 @@ export interface RunRow {
   readonly headBranch?: string | undefined;
   readonly url?: string | undefined;
   readonly createdAt?: string | undefined;
+  /** When it last changed; of a run that ended, when it ended. */
+  readonly updatedAt?: string | undefined;
   readonly id?: number | undefined;
   readonly title?: string | undefined;
 }
@@ -110,6 +112,7 @@ export function narrowRuns(value: unknown): readonly RunRow[] {
         headBranch: str(row['headBranch']),
         url: str(row['url']),
         createdAt: str(row['createdAt']),
+        updatedAt: str(row['updatedAt']),
         id: num(row['id'] ?? row['databaseId']),
         title: str(row['title'] ?? row['displayTitle']),
       },

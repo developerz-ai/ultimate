@@ -50,6 +50,23 @@ const numbered = (point: number): string => {
     : String.fromCodePoint(point);
 };
 
+/**
+ * The name `letters` begins with, `closed` by a `;` or not: its text, and how many characters behind
+ * the `&` it took, that `;` included. Without one only the `LEGACY` names are names.
+ */
+export function namedReference(
+  letters: string,
+  closed: boolean,
+): { readonly text: string; readonly took: number } | undefined {
+  const exact = closed ? named(letters) : undefined;
+  if (exact !== undefined) return { text: exact, took: letters.length + 1 };
+  for (let end = Math.min(letters.length, LONGEST_LEGACY); end >= 2; end -= 1) {
+    const legacy = letters.slice(0, end);
+    if (LEGACY.has(legacy)) return { text: named(legacy) ?? '', took: end };
+  }
+  return undefined;
+}
+
 /** No name of the standard is longer than 31 characters. */
 const REFERENCE = /&(?:#(\d+);?|#[xX]([0-9a-fA-F]+);?|([a-zA-Z][a-zA-Z0-9]{1,30})(;?))/g;
 
@@ -72,17 +89,11 @@ export function decodeReferences(text: string, inAttribute: boolean): string {
     ) => {
       if (decimal !== undefined) return numbered(Number.parseInt(decimal, 10));
       if (hex !== undefined) return numbered(Number.parseInt(hex, 16));
-      if (name === undefined) return whole;
-      const exact = semicolon === ';' ? named(name) : undefined;
-      if (exact !== undefined) return exact;
-      for (let end = Math.min(name.length, LONGEST_LEGACY); end >= 2; end -= 1) {
-        const legacy = name.slice(0, end);
-        if (!LEGACY.has(legacy)) continue;
-        const next = text[at + 1 + end] ?? '';
-        if (inAttribute && /[a-zA-Z0-9=]/.test(next)) return whole;
-        return (named(legacy) ?? '') + whole.slice(1 + end);
-      }
-      return whole;
+      const found = name === undefined ? undefined : namedReference(name, semicolon === ';');
+      if (found === undefined) return whole;
+      const open = name !== undefined && found.took <= name.length;
+      if (inAttribute && open && /[a-zA-Z0-9=]/.test(text[at + 1 + found.took] ?? '')) return whole;
+      return found.text + whole.slice(1 + found.took);
     },
   );
 }

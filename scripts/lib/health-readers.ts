@@ -70,7 +70,7 @@ export const CI_ARGS = [
 /** Row 3's second question: ten pushes hold a release's hour, and `x ci` answers the newest alone. */
 export const CI_PUSH_ARGS = [
   ...['run', 'list', '--workflow', 'ci.yml', '--event', 'push', '--branch', 'main'],
-  ...['--limit', '10', '--json', 'conclusion,displayTitle'],
+  ...['--limit', '10', '--json', 'conclusion,displayTitle,updatedAt'],
 ] as const;
 
 /** Row 7's page size: a page this full is truncated, and the brief files nothing off it. */

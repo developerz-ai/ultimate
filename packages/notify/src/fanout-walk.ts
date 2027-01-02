@@ -27,6 +27,8 @@ export interface Walk<Params> {
   readonly runId: string;
   readonly step: StepApi;
   readonly tally: Tally;
+  /** Whether the run is over with this failure: no retry comes for what was not done before it. */
+  endsRun(error: unknown): boolean;
 }
 
 /** One entry of the agenda a run walks in time order: a channel's delivery, or a digest's flush. */
@@ -78,6 +80,29 @@ export function* chunksOf<T>(items: readonly T[]): Generator<readonly T[]> {
   for (let start = 0; start < items.length; start += NOTIFY_CHUNK_SIZE) {
     yield items.slice(start, start + NOTIFY_CHUNK_SIZE);
   }
+}
+
+/**
+ * `run` over each chunk of the audience, with its place in it. A failure a retry follows is thrown at
+ * once: the chunks after it are the retry's. One that ends the run waits for them, or 500 people are
+ * never told because the address of one before them is wrong.
+ */
+export async function eachChunk<Params>(
+  walk: Walk<Params>,
+  run: (chunk: readonly Recipient[], index: number) => Promise<void>,
+): Promise<void> {
+  let failure: { readonly thrown: unknown } | undefined;
+  let index = 0;
+  for (const chunk of chunksOf(walk.audience)) {
+    try {
+      await run(chunk, index);
+    } catch (error) {
+      if (!walk.endsRun(error)) throw error;
+      failure ??= { thrown: error };
+    }
+    index += 1;
+  }
+  if (failure !== undefined) throw failure.thrown;
 }
 
 /**

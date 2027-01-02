@@ -268,43 +268,43 @@ async function guardNavigation(url: string, ctx: PageContext): Promise<void> {
 export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required<ScrapePage> =>
   pageOver(target, ctx, { tainted: false });
 
-/** A page that may be added to. A frozen one as a copy, where a method of its class is still its own. */
-const open = (page: ScrapePage): ScrapePage => {
-  if (Object.isExtensible(page)) return page;
-  return new Proxy(
-    { ...page },
-    {
-      get(copy, key) {
-        if (Object.hasOwn(copy, key)) return Reflect.get(copy, key);
-        const held: unknown = Reflect.get(page, key);
-        return typeof held === 'function' ? held.bind(page) : held;
-      },
-    },
-  );
-};
-
 /**
  * A driver's page as a run is handed it. One written for 33.4 lacks the verbs `ScrapePage` leaves
- * optional: it is given a refusal for each that acts, and lists no dialog.
+ * optional: it is given a refusal for each that acts, and lists no dialog. Beside the page, never
+ * written into it: it may be frozen, or answer one of them from a getter. Every method is called on
+ * the page itself, which is where a class keeps its private fields.
  */
-export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> =>
-  Object.assign(open(page), {
-    popup: page.popup ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
+export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> => {
+  const { popup, answerDialogs, dialogs, dialogsDropped } = page;
+  if (popup && answerDialogs && dialogs && dialogsDropped) return page as Required<ScrapePage>;
+  const verbs = {
+    popup: popup?.bind(page) ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
     answerDialogs:
-      page.answerDialogs ??
+      answerDialogs?.bind(page) ??
       (() => {
         throw targetIncomplete(driver, 'answerDialogs');
       }),
-    dialogs: page.dialogs ?? (() => []),
-    dialogsDropped: page.dialogsDropped ?? (() => 0),
+    dialogs: dialogs?.bind(page) ?? (() => []),
+    dialogsDropped: dialogsDropped?.bind(page) ?? (() => 0),
+  };
+  // The copy is what a body that spreads its page is given: what is the page's own, and all four of
+  // these, its class's too. Each read of another goes to the page.
+  return new Proxy({ ...page, ...verbs } as Required<ScrapePage>, {
+    get(copy, key) {
+      if (Object.hasOwn(verbs, key)) return Reflect.get(copy, key);
+      const held: unknown = Reflect.get(page, key);
+      return typeof held === 'function' ? held.bind(page) : held;
+    },
   });
+};
 
 /** `close()` answers the same promise twice and swallows its failure: a tab that is gone is closed. */
 function tabOver(target: ScrapeTarget, ctx: PageContext, state: PageState): ScrapeTab {
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
     ctx.onActivity?.();
-    closing ??= target.close().catch(() => undefined);
+    // Begun in there: a target that throws before it has a promise is as closed as one that rejects.
+    closing ??= Promise.try(() => target.close()).catch(() => undefined);
     return closing;
   };
   return { ...pageOver(target, ctx, state), close, [Symbol.asyncDispose]: close };

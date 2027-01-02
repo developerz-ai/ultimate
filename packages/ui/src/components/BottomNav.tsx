@@ -10,7 +10,7 @@ import { useUi } from '../theme/context';
 import styles from './BottomNav.module.scss';
 import { bottomNavItems } from './bottom-nav-view';
 import { linkTarget } from './link-target';
-import { currentOf } from './nav-list-view';
+import { currentIn } from './nav-list-view';
 
 export interface BottomNavItem {
   /** Already translated; shown under the icon, never only as a tooltip. */
@@ -32,7 +32,7 @@ export interface BottomNavProps {
 export function BottomNav(props: BottomNavProps): JSX.Element {
   const ui = useUi();
   const items = bottomNavItems(props.items);
-  const current = currentOf(items, props.currentHref);
+  const current = currentIn(items, () => props.currentHref);
   return (
     <nav
       class={cx(styles['bar'], props.class)}
@@ -44,7 +44,7 @@ export function BottomNav(props: BottomNavProps): JSX.Element {
             <a
               class={styles['link']}
               href={linkTarget(item.href).href}
-              aria-current={index === current ? 'page' : undefined}
+              aria-current={index === current() ? 'page' : undefined}
             >
               <span class={styles['icon']}>{item.icon}</span>
               <span class={styles['label']}>{item.label}</span>

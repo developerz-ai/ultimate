@@ -408,6 +408,21 @@ whichever run sends. `ctx.actor` is the worker's in every run, never whoever cau
 their id in the `params`. The window of somebody who opted out meanwhile is emptied and
 never sent.
 
+A digest event goes out as its own run knew the person: the address, and since 33.6 the `locale` and the
+`tz`. One person with a number in each of two orgs gets two texts, each in its own language; two runs that
+name one address get one, in the newer of the two. An event an older release put in the window takes what
+it lacks from the run that sends.
+
+**One channel's failure holds back no other that is due** (since 33.6). With push first and its provider
+down, the in-app row is written on the first attempt; then the attempt fails, and the retry sends push
+alone. A failed attempt waits for nothing: an entry whose `wait` is not over yet is the retry's, or never
+comes when that was the last one. The same inside one channel: an audience over 500 goes out in chunks,
+and an address refused for good in the first no longer ends the run before the next. While a retry is
+coming, the next chunk waits for it. And inside a digest: when `if`, `unless` or the preferences throw about
+one event, the address that event is for waits for the retry, and every other one is sent its digest. Of
+several failures the run fails with the first one that a retry follows: a delivery another attempt holds
+(`X_NOTIFY_DELIVERY_HELD`) is asked for again though the last attempt failed for somebody else.
+
 The run that opened a window is the only one that closes it, and other runs' events are in it. So a
 channel that fails for good (its last attempt, or a terminal refusal) while a window is still open
 does not end the run there: it is logged as `notify.failure_held`, and the run goes on to its end. The

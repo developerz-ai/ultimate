@@ -3,6 +3,7 @@
 // ending. Split off `driver.ts` at its size ceiling; its types are re-exported from there unchanged.
 
 import { COMPENSATE_PREFIX } from './errors-saga';
+import type { StepFence, StepRecord } from './steps-store';
 
 /**
  * The step record a holder's NEXT run waits in (`EnqueueRequest.compensates`), under the holder's own
@@ -100,4 +101,14 @@ export interface EnqueueResult {
   readonly runId: string;
   /** True when an in-flight job already held this idempotency key. */
   readonly deduped: boolean;
+}
+
+/** A step put by the write that enqueues a batch: `JobDriver.enqueueMany`. */
+export interface StepAlong {
+  /** On record already: what is put is its output. */
+  readonly step: StepRecord;
+  /** The sender's claim, which all of that write is made under. */
+  readonly by: StepFence;
+  /** Called by the driver once it is there with the rows. Never called, it is the caller's to put. */
+  readonly recorded: () => void;
 }

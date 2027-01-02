@@ -9,7 +9,7 @@
 import { finiteOption } from '@ultimat3/core';
 import type { DurationInput } from './clock';
 import { finiteDurationMs } from './clock';
-import type { ClaimedJob, EnqueueRequest, JobDriver } from './driver';
+import type { ClaimedJob, EnqueueRequest, EnqueueResult, JobDriver } from './driver';
 import {
   JobBatchMisplacedError,
   JobBatchOfItselfError,
@@ -92,18 +92,25 @@ interface Sent {
 
 type Shared = Omit<EnqueueRequest, 'id' | 'runId' | 'input' | 'idempotencyKey' | 'tenantId'>;
 
-/** What is to be sent, whole, before any of it is: the requests, their common part said once. */
+interface Listing {
+  readonly id: string;
+  readonly key: string;
+  readonly tenant?: string | undefined;
+  readonly input?: unknown;
+  /** Queued already, as `id`, by another caller or by the attempt before: nothing is sent for it. */
+  readonly held?: true | undefined;
+}
+
+/**
+ * What is to be sent, whole, before any of it is: the requests, their common part said once. A worker of
+ * 33.5 may read one of this release in a roll: it sends a `held` one under its `id`, as it always did.
+ */
 interface Listed {
   readonly shared: Shared | undefined;
   /** By id, those the queue has answered for. Never sent again: over and deleted, an id is nobody's. */
   readonly queued: readonly string[];
   /** The rest. */
-  readonly jobs: readonly {
-    readonly id: string;
-    readonly key: string;
-    readonly tenant?: string | undefined;
-    readonly input?: unknown;
-  }[];
+  readonly jobs: readonly Listing[];
 }
 
 const ID_BYTES = 16;
@@ -175,7 +182,7 @@ function listOf(
   batch: string,
   requests: readonly EnqueueRequest[],
 ): Listed {
-  const byKey = new Map<string, Listed['jobs'][number]>();
+  const byKey = new Map<string, Listing>();
   let shared: Shared | undefined;
   for (const { id = '', runId: _, input, idempotencyKey: key, tenantId, ...rest } of requests) {
     shared ??= rest;
@@ -212,15 +219,18 @@ function assertFits({ job, outputMaxBytes, now }: BatchSeams, batch: string, lis
 /**
  * Send, in one step. The list goes on the step's record before the first job goes out, each with its
  * id, and every later attempt sends that list: `inputs` is not asked again, for by then it may leave
- * out what was sent. An id is sent once: every driver answers one that names a row, finished or not.
+ * out what was sent.
  *
- * So a job another caller has queued under one of the keys stands in the list by ITS id. Known only from
- * the send's answer, it was forgotten by a send that failed later on: that job finished, its key was
- * free, and the retry sent the input again. So it is looked up before the list is put down.
+ * A job another caller has queued under one of the keys is looked up before the list is put down, and
+ * stands in it by ITS id, `held`. Known only from the send's answer, it was forgotten by a send that failed
+ * later on: that job finished, its key was free, and the retry sent the input again. Sent under that id
+ * all the same, the input ran again where the job's row was gone by then.
  *
- * What a statement was answered for leaves the list for its ids, which is on record before the next one
- * goes out: a retry sends the rest. A crash before that is on record sends that one statement again,
- * under the same ids.
+ * What a statement sends leaves the list for its ids in that very statement, so a retry sends the rest
+ * and no crash comes in between. Where one of its jobs met a row all the same, queued since the look or, on
+ * Postgres, of a run a cancel is undoing, its id is known from the answer and put down after it. A crash
+ * right there, and on a driver that puts no step along (`StepAlong`), leaves the look of the retry to find
+ * each by its id.
  */
 async function send<I>(
   seams: BatchSeams,
@@ -250,19 +260,44 @@ async function send<I>(
     return listed;
   };
   let listed = draft.kept ?? (await plan());
-  const jobs: Listed['jobs'][number][] = [];
+  const jobs: Listing[] = [];
+  let found = 0;
   for (const some of chunked(listed.jobs)) {
-    const held = (await driver.holderIds?.(requestsOf({ ...listed, jobs: some }))) ?? [];
-    jobs.push(...some.map((one, at) => ({ ...one, id: held[at] ?? one.id })));
+    const asked = some.filter((one) => one.held !== true);
+    const ids = (await driver.holderIds?.(requestsOf({ ...listed, jobs: asked }))) ?? [];
+    const holders = new Map(asked.map((one, at) => [one, ids[at]]));
+    for (const one of some) {
+      const id = holders.get(one);
+      if (id !== undefined) found += 1;
+      jobs.push(id === undefined ? one : { ...one, id, held: true });
+    }
   }
   listed = { ...listed, jobs };
   if (draft.kept === undefined) assertFits(seams, name, listed);
-  await draft.keep(listed);
+  if (draft.kept === undefined || found > 0) await draft.keep(listed);
   for (const some of chunked(jobs)) {
-    const answers = await sendRequests(driver, requestsOf({ ...listed, jobs: some }));
-    const queued = [...listed.queued, ...some.map((one, at) => answers[at]?.id ?? one.id)];
-    listed = { ...listed, queued, jobs: listed.jobs.slice(some.length) };
-    await draft.keep(listed);
+    const toSend = some.filter((one) => one.held !== true);
+    const sent = (idOf: (one: Listing) => string): Listed => ({
+      ...listed,
+      queued: [...listed.queued, ...some.map(idOf)],
+      jobs: listed.jobs.slice(some.length),
+    });
+    const next = sent((one) => one.id);
+    let answers: readonly EnqueueResult[] = [];
+    const recorded =
+      toSend.length === 0 ||
+      (await draft.keepWith(next, async (step, by) => {
+        let put = false;
+        const recorded = (): void => {
+          put = true;
+        };
+        const along = by === undefined ? undefined : { step, by, recorded };
+        answers = await sendRequests(driver, requestsOf({ ...listed, jobs: toSend }), along);
+        return put;
+      }));
+    const ids = new Map(toSend.map((one, at) => [one, answers[at]?.id]));
+    listed = recorded ? next : sent((one) => ids.get(one) ?? one.id);
+    if (!recorded) await draft.keep(listed);
   }
   const ids = idsOf(listed);
   const { missing } = await tally(ids);
@@ -327,10 +362,18 @@ export async function jobBatch<I>(
   );
   const ids = unpack(sent.ids);
   const awaited = markedOf(ids, sent.toCome);
-  const stillBehind = async (at: number): Promise<ReadonlySet<string>> => {
-    if (awaited.size === 0) return awaited;
-    if (driver.behind !== undefined) return new Set(await driver.behind(child.name, [...awaited]));
-    return at - sent.at < TO_COME_MS ? awaited : new Set();
+  const stillBehind = async (unseen: readonly string[], at: number) => {
+    if (driver.behind !== undefined) return new Set(await driver.behind(child.name, unseen));
+    return new Set(at - sent.at < TO_COME_MS ? unseen : []);
+  };
+  const look = async (at: number): Promise<JobBatchResult> => {
+    const seen = await tally(ids);
+    // Once all of them have a row there is nothing left to come, and that is most looks by far.
+    const unseen = seen.missing.filter((id) => awaited.has(id));
+    if (unseen.length === 0) return standing(seen, sent, new Set());
+    // Asked again behind it: one that starts in between has a row by the time its row is asked for.
+    const behind = await stillBehind(unseen, at);
+    return standing(await tally(ids), sent, behind);
   };
   // Declared for the waits of the job, it may be longer than a batch goes without a look.
   const lookMaxMs = Math.min(
@@ -339,9 +382,7 @@ export async function jobBatch<I>(
   );
 
   return seams.poll(name, async (at) => {
-    // Asked first: one that starts in between has a row by the time its row is asked for.
-    const behind = await stillBehind(at);
-    const now = standing(await tally(ids), sent, behind);
+    const now = await look(at);
     const age = Math.max(0, at - sent.at);
     if (now.unfinished === 0 || age >= timeoutMs) return { answer: now };
     const next = Math.min(Math.max(LOOK_MIN_MS, age / 10), lookMaxMs, timeoutMs - age);
