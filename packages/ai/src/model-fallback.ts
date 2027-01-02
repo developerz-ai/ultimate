@@ -13,7 +13,7 @@ import {
   withSpan,
 } from '@ultimat3/core';
 import type { Billed } from './billed';
-import { billedOf } from './billed';
+import { thrownBillOf } from './billed';
 import { AiProviderUnavailableError, AiRequestInvalidError } from './errors';
 import type { ModelId } from './models';
 import { modelSpec } from './models';
@@ -132,7 +132,7 @@ export function declaredFallbacks(
 }
 
 const fellOverAs = (model: ModelId, reason: ModelFallbackClass, error: unknown): ModelFallback => {
-  const billed = billedOf(error);
+  const billed = thrownBillOf(error);
   return {
     model,
     reason,

@@ -54,6 +54,20 @@ export const byCodePoint = (left: string, right: string): number => {
 };
 
 /**
+ * Two `bytea` values as Postgres orders them, byte by byte and then the shorter first; `undefined`
+ * where either side is no bytes. JavaScript compares two arrays by identity, and as text by the
+ * decimal digits of their members.
+ */
+const byBytes = (left: unknown, right: unknown): number | undefined => {
+  if (!(left instanceof Uint8Array) || !(right instanceof Uint8Array)) return undefined;
+  const shorter = Math.min(left.length, right.length);
+  for (let at = 0; at < shorter; at += 1) {
+    if (left[at] !== right[at]) return sign(left[at] ?? 0, right[at] ?? 0);
+  }
+  return sign(left.length, right.length);
+};
+
+/**
  * Two values of one column, ordered as Postgres orders that column. `-1`, `0` or `1` — never a
  * difference, so a `bigint` pair needs no subtraction it cannot express in a `number`.
  */
@@ -95,7 +109,7 @@ export const compareByKind = (
   // `undefined` means the pair is not a numeric comparison, and it falls through as text.
   const numeric = numericOrder(kind !== undefined && DECIMAL_TEXT.has(kind), left, right);
   if (numeric !== undefined) return numeric;
-  return byCodePoint(String(left), String(right));
+  return byBytes(left, right) ?? byCodePoint(String(left), String(right));
 };
 
 /**
@@ -130,7 +144,8 @@ export const sameValueOfKind = (
   // The same `numericOrder` `compareByKind` asks, so `=` and `order by` cannot disagree on a tie.
   const numeric = numericOrder(kind !== undefined && DECIMAL_TEXT.has(kind), left, right);
   if (numeric !== undefined) return numeric === 0;
-  return left === right;
+  // A `bytes()` value is its bytes: two arrays that hold the same are one key to `bytea`.
+  return left === right || byBytes(left, right) === 0;
 };
 
 /**

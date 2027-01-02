@@ -7,6 +7,7 @@
 //   bun test packages/cli/e2e/client-navigation-cache.e2e.test.ts
 
 import { describe, expect, test } from 'bun:test';
+import { NAVIGATION_PREFETCH_DELAY_MS } from '../../render/src/navigation-rules';
 import {
   base,
   click,
@@ -143,6 +144,23 @@ describe.skipIf(noBrowser)('client navigation · the prefetch cache never answer
       await click('to-eager-ns');
       await currentTab().waitFor('document.title === "Eager NS"', 'Eager NS');
       expect(ran).toEqual(['GET /eager-ns prefetch']);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'a hover on a 2g connection asks for nothing, and the click still shows the page',
+    async () => {
+      await start('/a');
+      await hover('to-eager', '2g');
+      // A page's timers fire in the order they are due: one armed after the hover's own and due later
+      // fires once that one had its turn.
+      await read(
+        `new Promise((done) => setTimeout(done, ${String(NAVIGATION_PREFETCH_DELAY_MS + 1)}))`,
+      );
+      await click('to-eager');
+      await currentTab().waitFor('document.title === "Eager"', 'Eager');
+      expect(ran).toEqual(['GET /eager soft']);
     },
     TIMEOUT_MS,
   );

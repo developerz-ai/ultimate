@@ -7,6 +7,7 @@ import { checkDrift } from './drift';
 import type { EntityDescriptionLike, IndexDescriptionLike } from './entity-shape';
 import { type GeneratedMigration, generateMigration, snapshotOf } from './generate';
 import { keysUnderIndexes } from './index-under-key';
+import { stagingNameFor } from './key-swap';
 import { LEDGER_TABLE, type Migration, migrate, rollback } from './migrate';
 import { pgliteClient } from './pglite';
 import { tableOf, textColumn } from './rolling-fixture';
@@ -322,9 +323,10 @@ describe('embedded · a unique index under a foreign key', () => {
   test(
     'the name it is built under is nobody’s: not an index’s, not a table’s, not one that leaves',
     async () => {
-      const next = unique('posts_a_key_next', ['z']);
       const changed = { ...OLD, include: ['b'] };
-      const table = tableOf('posts_a_key_next', [textColumn('e')]);
+      const name = stagingNameFor(changed, new Set());
+      const next = unique(name, ['z']);
+      const table = tableOf(name, [textColumn('e')]);
       const cases = [
         { before: [posts(OLD, next), tags], after: [posts(changed, next), tags] },
         { before: [posts(OLD, next), tags], after: [posts(changed), tags] },
@@ -343,7 +345,7 @@ describe('embedded · a unique index under a foreign key', () => {
         expect(await keys()).toEqual(['tags on posts_a_key']);
         expect(await uniques()).toContain('posts_a_key (a)');
       }
-      await client.execute(raw('drop table if exists posts_a_key_next'));
+      await client.execute(raw(`drop table if exists ${name}`));
     },
     PGLITE_BOOT_MS,
   );
@@ -352,8 +354,9 @@ describe('embedded · a unique index under a foreign key', () => {
     'nor a view’s, there already, new beside it or leaving: the build was skipped and the view renamed',
     async () => {
       const changed = { ...OLD, include: ['b'] };
+      const name = stagingNameFor(changed, new Set());
       const view: EntityDescriptionLike = {
-        ...tableOf('posts_a_key_next', [textColumn('e')]),
+        ...tableOf(name, [textColumn('e')]),
         view: { sql: `select gen_random_uuid() as id, 'x'::text as e` },
       };
       const [without, beside] = [[tags], [tags, view]];
@@ -363,7 +366,7 @@ describe('embedded · a unique index under a foreign key', () => {
         [beside, without],
       ] as const) {
         const before = [posts(OLD), ...was];
-        await client.execute(raw('drop view if exists posts_a_key_next'));
+        await client.execute(raw(`drop view if exists ${name}`));
         await client.execute(raw(`drop table if exists tags, posts, ${LEDGER_TABLE}`));
         shipped = [];
         await apply(gen(before, undefined, 0));
@@ -374,7 +377,7 @@ describe('embedded · a unique index under a foreign key', () => {
         await rollback({ migrations: shipped, client, steps: stepsOf(change).length });
         expect(await uniques()).toEqual(['posts_a_key (a)']);
       }
-      await client.execute(raw('drop view if exists posts_a_key_next'));
+      await client.execute(raw(`drop view if exists ${name}`));
     },
     PGLITE_BOOT_MS,
   );

@@ -54,7 +54,7 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    once per chunk (`PreferenceStore.allowsMany`, required since 31.0.0): 10k recipients is 20 reads
    and 20 step rows a channel, not 20k (`fanout-chunks.test.ts`). Inside a chunk,
    `NOTIFY_DELIVERY_WIDTH` (16) recipients are in flight; a failed one is thrown only after its
-   neighbours were tried (first retryable failure wins). **`if`, `unless` and preferences are asked
+   neighbours were tried (the first that does not end the run wins, `Walk.endsRun`). **`if`, `unless` and preferences are asked
    INSIDE the step** (`fanout-gate.ts`), never in the body around it: the body replays from the top
    after a later `wait`, and an answer no step holds is taken again then. A digest checkpoints who is
    appended per chunk (`digest-allowed:<channel>:chunk-<n>`), asks again at the send and sends per
@@ -96,9 +96,14 @@ runs one suite against both stores).
 instants the steps recorded, so a replay walks the same agenda. The flush used to run inside its
 channel's own turn, so every channel after a digest waited the window out. Step names are the replay
 key and did not change (`wait:<channel>`, `digest-wait:<channel>`): `fanout-agenda.test.ts` finishes
-runs 33.2.0 parked, from the steps it stored. The sleep is asked for even when its instant is past,
-or a finished run shows a step still asleep. An owned window holds other runs' events, so a failure
-that would end the run (`endsRun`) is held until the owed flushes are done, then thrown.
+runs 33.2.0 parked, from the steps it stored. A turn that is due is never slept for (`step.sleep` parks
+however short it is): its step is recorded with `step.run`, which also ends a sleep the run woke from, or
+a finished run shows a step still asleep. A failure is held until every turn that is DUE was tried
+(push first and its key expired, no inbox row was ever written), and thrown before the run would sleep:
+the first one a retry may mend, else the first. An owned window holds other runs' events, so one that
+would end the run (`endsRun`) is held on until the owed flushes are done. `eachChunk` is the same rule over
+one channel's chunks, but only for a failure that ends the run. A park, a drain and a lost lease are no
+channel's failure: thrown at once (`stopsNow`).
 
 **A digest append is ONE STEP PER RECIPIENT, and idempotent per appender** (`As of 2026-10-05`).
 The append pass was one `step.run`, and a step that fails part-way re-runs WHOLE: recipients already
@@ -125,7 +130,7 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `plan.ts` | the declaration types, and the resolved plan every duration is normalised into |
 | `fanout.ts` | the run body: audience, the agenda, delivery |
 | `fanout-gate.ts` | what a send asks first: `if` / `unless`, and the chunk's preferences; in a digest once per EVENT, under that event's org, never the opener's |
-| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share. An event is kept with the address its OWN run had (`HeldEvent.to`), the preferences are asked with it, and a flush is one delivery an address: the opener's is another org's, and not for this one's news |
+| `fanout-digest.ts` · `fanout-walk.ts` | the digest's two turns (append, flush), and the state both halves share. An event is kept with the address, locale and zone its OWN run had (`HeldEvent`, `unheld`), the preferences are asked with them, and a flush is one delivery an address, `sendEach` like any other: the opener's is another org's, and not for this one's news |
 | `attempt.ts` | claim → send → settle, once |
 | `channel.ts` · `channel-in-app.ts` · `channel-mail.ts` · `channel-push.ts` | the seam and the three shipped channels; `pushChannel({ data })` is the data-only form, typed to a `DataPusher` so `webPush()` cannot take it |
 | `ledger.ts` · `ledger-pg.ts` | the delivery ledger, memory and Postgres |
@@ -135,7 +140,7 @@ so an `open` checkpointed with duplicates by an earlier version is repaired on r
 | `digest-pg.ts` | the digest window in Postgres: one row per window, at most one OPEN per slot |
 | `stores.ts` | the one installer for all four (`installNotifyStores`) and the reads behind it |
 | `adapter.ts` | `@ultimat3/notify/adapter`: the installer + reset, the four store interfaces, `NotifyStoreMissingError` — never the `.` barrel; an app's line is `notifyStores:` in `apps/<app>/runtime.ts` |
-| `retention.ts` · `purge-batches.ts` | the three sweeps, read off the installed seam; the batches of the ledger's and the inbox's |
+| `retention.ts` · `purge-batches.ts` | the three sweeps, read off the installed seam; how much a pass of the ledger's and the inbox's takes. The loop is jobs' `purgeInBatches`, which reads a short batch as the last: so each purge picks its rows `for update`, or a row somebody touched meanwhile left the batch one short and ended the hour's pass (`purge-batches.live.test.ts`) |
 | `statement-plans*.ts` | every `SQL_*` planned over 200,000 rows: a new statement needs its case, and may read no table end to end |
 | `errors.ts` | this package's `X_NOTIFY_*` codes and their titles |
 | `native-push.ts` | `nativePush()`: every device of a person, dead tokens dropped, bad tokens counted, a credential refusal ending its provider's fan-out, refusals coded |

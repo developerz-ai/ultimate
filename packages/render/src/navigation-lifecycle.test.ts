@@ -3,10 +3,19 @@
 // sheets of a navigation aborted before its swap, and a form's line breaks as a native submit sends them.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { startNavigation } from './navigation';
-import { answers, fire, page, stopRouter, tab } from './navigation-controller-fixture';
+import {
+  answers,
+  click,
+  currentRouter,
+  fire,
+  page,
+  stopRouter,
+  tab,
+} from './navigation-controller-fixture';
 import {
   type FakeElement,
   type FakeForm,
+  type FakeWindow,
   fakeWindow,
   h,
   htmlAnswer,
@@ -105,6 +114,42 @@ describe('the back/forward cache', () => {
     } finally {
       channels.restore();
     }
+  });
+});
+
+describe('the page is left while an answer is on its way', () => {
+  /** What `start` asks for, still unanswered when the page is hidden; then it is answered with B. */
+  const leftDuring = async (start: (win: FakeWindow) => void) => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    let answer = (): void => undefined;
+    const late = (init: RequestInit | undefined): Promise<Response> => {
+      signals.push(init?.signal);
+      return new Promise((resolve) => {
+        answer = () => resolve(answers.b());
+      });
+    };
+    const { win, doc } = tab({ '/a': late, '/b': late });
+    start(win);
+    await settle();
+    win.dispatchEvent(pageEvent('pagehide', true));
+    win.dispatchEvent(pageEvent('pageshow', true));
+    answer();
+    await settle();
+    return { aborted: signals.map((signal) => signal?.aborted), title: doc.title };
+  };
+
+  test('a visit is given up: Back shows the page that was left, not the one it was going to', async () => {
+    expect(await leftDuring((win) => click(win, 'to-b'))).toEqual({ aborted: [true], title: 'A' });
+  });
+
+  test("a refresh and a POST are this page's own: their answer still lands on it", async () => {
+    const landed = { aborted: [false], title: 'B' };
+    expect(await leftDuring(() => void currentRouter()?.refresh())).toEqual(landed);
+    stopRouter();
+    const post = { method: 'POST', body: 'x=1' } as const;
+    expect(
+      await leftDuring(() => void currentRouter()?.navigate('https://app.test/b', post)),
+    ).toEqual(landed);
   });
 });
 

@@ -294,10 +294,59 @@ An action that answers in pieces declares `stream: <chunk schema>` and writes `h
 | refused before the handler starts (policy, input, rate limit) | the ordinary problem response, never a stream |
 | the client leaves mid-stream | `ctx.signal` aborts inside the handler |
 | the client reads slower than the handler yields | the handler waits at its `yield` with at most 64 KiB made ahead, and goes on as the client reads. One that stops reading altogether is cut by the socket's idle limit (the request deadline plus 2 s, 32 s by default), which aborts `ctx.signal`. So never `yield` inside `withTransaction`: a slow reader would hold its connection. `As of 2026-12` |
-| a browser | `clientStream({ url, body })` from `@ultimat3/core`: `fetch`, never `EventSource` |
+| a browser | `api.summarize.stream(input)`, the typed client's: an async generator of the chunks whose return is the output. `fetch`, never `EventSource`. [It ends with its page](#a-page-that-is-left-ends-its-streams) |
 | a `Date` in the output | a `Date` again in `clientStream` and the typed client: the server names each instant's path (`x-ultimate-dates` on the plain and the enveloped 200, `dates:` on each `chunk` and the `done` frame) and the client revives it. The body and OpenAPI are unchanged; a client ignoring the header reads the ISO string. `As of 2026-11-19` (`packages/action/src/record-wire.ts`, `packages/action/src/http-stream.ts`). The header is capped at 1,536 bytes (`WIRE_DATES_MAX_BYTES`): an answer whose instants need one path each — a `string \| Date` column, a `[label, instant]` tuple — past that is sent with no `x-ultimate-dates` (and no `dates:` line), the client reads those instants as ISO strings, and the operation is logged once at `warn` as `http.wire_dates_dropped`. `As of 2026-11-19`. |
 
 A chunk its schema refuses, or `stream:` beside a handle that is not a generator, is `X_ACTION_STREAM_INVALID`. The OpenAPI 200 lists `text/event-stream` beside `application/json` for a streaming action only. `agent()` streams this way.
+
+### A page that is left ends its streams
+
+A browser keeps a page somebody left whole, for the back button (the back/forward cache), and its open streams with it: the handler goes on for nobody, and over HTTP/1.1 six such streams leave the next page no connection to load by. So the typed client ends a stream when the browser puts its page into that cache. `As of 2027-01`, Chrome 159.
+
+| | |
+|---|---|
+| on the server | `ctx.signal` aborts, and with it an `llm()`'s or an `agent()`'s call to the model |
+| a reader waiting for a chunk | its read throws `X_ABORTED` before the page is put away, so the `catch` has run when somebody comes back |
+| a reader paused between two reads | its next read throws `X_ABORTED`, on the page that came back |
+| your own `signal`, aborted first | its reason is what the read throws, whatever the page does after it |
+| back on the page | what the `catch` left there. Nothing is asked again by itself: that is a second call, billed like the first |
+| with an `idempotencyKey`, on an action declared `idempotent: true` | the reader is told the same, and the run goes on to its end on the server. The same call under the same key is then answered at once: no chunks, the output alone. Made while the run still goes, it is `X_IDEMPOTENCY_CONFLICT`. On any other action the key changes nothing here; an `llm()` and an `agent()` are such actions |
+| a page the browser does not keep | as ever: it closes its connections itself |
+
+```ts
+import { stringField } from '@ultimat3/core/page';
+
+declare const summarize: { stream(input: { postId: string }, options?: { signal?: AbortSignal }): AsyncGenerator<{ text: string }, { summary: string }, undefined> };
+declare const button: HTMLButtonElement;
+declare const output: HTMLElement;
+declare const status: HTMLElement;
+declare const labels: { stopped: string; failed: string };
+
+export async function write(postId: string, signal: AbortSignal): Promise<void> {
+  button.disabled = true;
+  try {
+    const stream = summarize.stream({ postId }, { signal });
+    for (;;) {
+      const step = await stream.next();
+      if (step.done) {
+        output.textContent = step.value.summary;
+        return;
+      }
+      output.append(step.value.text);
+    }
+  } catch (error) {
+    // Left, and back: the words that arrived are still there, and the button asks again.
+    status.textContent = stringField(error, 'code') === 'X_ABORTED' ? labels.stopped : labels.failed;
+  } finally {
+    button.disabled = false;
+  }
+}
+```
+
+- **Abort `signal` in the island's disposer too.** The client router swaps a page without leaving the document, so no stream ends by itself there.
+- **Six streams open on the page somebody is looking at** hold its next navigation up all the same: the browser says a page is left once the next one has answered. Serve HTTP/2, or keep fewer open.
+- **Work that must outlive the page is a job** → [Jobs and workflows](Jobs-And-Workflows).
+- `clientStream({ url, body, signal })` from `@ultimat3/core/page` is what the typed client reads by. Called on its own it ends by its `signal` alone.
 
 ## Native forms: `native:`
 

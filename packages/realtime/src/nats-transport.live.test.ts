@@ -8,11 +8,14 @@
 //   TEST_NATS_URL=nats://localhost:4222 bun test ./packages/realtime/src/nats-transport.live.test.ts
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import type { Clock } from '@ultimat3/core';
+import { systemClock } from '@ultimat3/core';
 import { subscribed } from './bus-subscribed-fixture';
 import { parseNatsUrl } from './nats-client';
 import { jsCall, kvGet, kvStream } from './nats-jetstream';
 import { encodeToken } from './nats-kv';
 import { openNatsClient } from './nats-lib-client';
+import { STREAM_ANSWER_MS } from './nats-recent';
 import { relayTo, throughRelay } from './nats-relay-fixture';
 import { NatsTransport } from './nats-transport';
 
@@ -96,7 +99,13 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
   test('a same-connection stream age reduction refuses oversized writes and refreshes', async () => {
     const bucket = `ttl-${crypto.randomUUID()}`;
     const stream = kvStream(bucket);
-    const bus = new NatsTransport({ url: url ?? '', bucket, app: APP, presenceTtlMs: 90_000 });
+    let later = 0;
+    const clock: Clock = {
+      now: () => systemClock.now(),
+      monotonic: () => systemClock.monotonic() + later,
+    };
+    const options = { url: url ?? '', bucket, app: APP, clock };
+    const bus = new NatsTransport({ ...options, presenceTtlMs: 90_000 });
     const admin = await openNatsClient({ url: url ?? '' });
     const key = 'presence.live.ceiling';
     const read = (member: string) =>
@@ -122,6 +131,7 @@ describe.skipIf(url === undefined)('NatsTransport against a real nats-server', (
           duplicate_window: 60_000_000_000,
         });
         expect(updated['config']).toMatchObject({ max_age: 60_000_000_000 });
+        later += STREAM_ANSWER_MS;
         const refusal = { code: 'X_TRANSPORT_PROTOCOL' };
         await expect(bus.shared.put(key, 'new', 'no', 90_000)).rejects.toMatchObject(refusal);
         expect(await read('new')).toBeUndefined();

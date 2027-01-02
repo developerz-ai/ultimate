@@ -29,7 +29,7 @@ import { judgedRules } from './judged-write';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
 import { memoryDeletes } from './memory-delete';
-import { memoryJournal } from './memory-journal';
+import { memoryJournal, refuseIfMemoryTxClosed } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
 import { memoryKeyLocks, memoryLocks } from './memory-lock';
@@ -346,6 +346,8 @@ export const memoryRepo = <Row>(
       const patch = entity.$parsePatch(given);
       // `mergedRow` does the compare-and-set and the increment (`version-lock.ts`).
       assertVersionedUpdate(entity, patch);
+      // Before the wait for a row another root may hold, as a statement is refused before it is sent.
+      refuseIfMemoryTxClosed(options?.tx ?? memoryJournal());
       addressed(id, options, 'update');
       return locks.turn(`row:${idStoreKey(id, 'update')}`, options?.tx, () => {
         const current = addressed(id, options, 'update');
@@ -354,6 +356,7 @@ export const memoryRepo = <Row>(
     }),
 
     delete: writing(async (id, options) => {
+      refuseIfMemoryTxClosed(options?.tx ?? memoryJournal());
       addressed(id, options, 'delete');
       return locks.turn(`row:${idStoreKey(id, 'delete')}`, options?.tx, () => {
         const current = addressed(id, options, 'delete');

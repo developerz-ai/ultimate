@@ -9,6 +9,7 @@ import {
   linkSync,
   openSync,
   readFileSync,
+  readlinkSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -222,7 +223,8 @@ describe('unit · whose a pid in a lock is', () => {
     expect(pidsAreHere(ELSEWHERE)).toBe(false);
     if (process.platform !== 'linux') return;
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-    expect(machineId()).toStartWith(`${boot}/`);
+    const namespace = readlinkSync('/proc/self/ns/pid').replace(/\D/g, '');
+    expect(machineId()).toBe(`${boot}/${namespace}`);
   });
 
   // Windows says no boot, and a computer's name may have any letter: read back as no machine at all,

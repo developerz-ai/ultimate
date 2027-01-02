@@ -8,6 +8,7 @@ import * as mcpIndex from './index';
 import { decodeHeader, eraOf, MCP_SUPPORTED_VERSIONS, METHODS } from './protocol-era';
 import type { McpCaller } from './registry';
 import { textResult } from './registry';
+import { encodeHeader } from './remote-wire';
 import { mcpServer } from './server';
 import type { JsonRpcRequest, JsonRpcResponse } from './wire';
 import {
@@ -215,5 +216,11 @@ describe('decodeHeader', () => {
     expect(decodeHeader('=?base64?SGVsbG8sIOS4lueVjA==?=')).toBe('Hello, 世界');
     expect(decodeHeader('=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?=')).toBe('=?base64?literal?=');
     expect(decodeHeader('=?base64?%%%?=')).toBeUndefined();
+  });
+
+  test('every value this package encodes comes back as it was, a leading U+FEFF included', () => {
+    for (const value of ['\uFEFFreport', 'São Paulo', ' padded ', '=?base64?literal?=', 'plain']) {
+      expect(decodeHeader(encodeHeader(value))).toBe(value);
+    }
   });
 });

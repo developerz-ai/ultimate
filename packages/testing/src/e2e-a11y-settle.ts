@@ -3,8 +3,7 @@
 // `performance.timeOrigin`, distinct per document. The tab's own settle step resolves at half its
 // budget anyway, and the end-of-body check waits on nothing, so the audit asks the document itself.
 
-import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
-import { navigatedAway } from './cdp-e2e-page';
+import { CdpTimeoutError, navigatedAway } from '@ultimat3/scraping/cdp';
 import type { E2eBrowserPage } from './e2e-page';
 
 /** One document as the page tells it. */

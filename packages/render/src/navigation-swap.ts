@@ -120,7 +120,11 @@ export function persistedPairs(
   return pairs;
 }
 
-/** `inert` again, as an element that runs: one parsed by `DOMParser` never does, wherever it is put. */
+/**
+ * `inert` again, as an element that runs: one parsed by `DOMParser` never does, wherever it is put. Its
+ * `async` is never set to `false`: that is the browser's own queue, which outlives the page, and one
+ * script stalled in it holds back every later page's. Order is `runScripts`' to keep, by waiting.
+ */
 function runnable(inert: HTMLScriptElement): HTMLScriptElement {
   const fresh = inert.ownerDocument.createElement('script');
   for (const attr of inert.attributes) fresh.setAttribute(attr.name, attr.value);
@@ -171,8 +175,6 @@ export async function runScripts(
     const ordered = !inert.hasAttribute('async');
     if (!ran.has(url)) {
       const fresh = runnable(inert);
-      // `false` puts it in the browser's queue of ordered scripts, where a stalled one holds the rest.
-      fresh.async = !ordered;
       const put = (): void => {
         place(fresh, inert);
         ran.add(url);

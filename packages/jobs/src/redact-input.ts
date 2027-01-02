@@ -8,6 +8,8 @@ import { isRedactedKey, isSecret, REDACTED } from '@ultimat3/core';
 const MAX_DEPTH = 8;
 
 export function redactInput(value: unknown, depth = 0): unknown {
+  // As the log line does: a `toJSON` kept on the copy would be asked for the record before it was masked.
+  if (typeof value === 'function') return undefined;
   if (value === null || typeof value !== 'object') return value;
   if (isSecret(value)) return REDACTED;
   if (depth >= MAX_DEPTH) return '[depth-limit]';

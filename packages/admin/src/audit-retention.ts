@@ -4,9 +4,13 @@ import type { AppConfig, PgExecutor } from '@ultimat3/core';
 import { finiteCount } from '@ultimat3/core';
 import type { PurgeTarget } from '@ultimat3/jobs';
 import { countedBatch, purgeBatching, purgeInBatches } from '@ultimat3/jobs/adapter';
+import { auditTrailReady } from './audit-retention-index';
 import { ADMIN_AUDIT_TABLE } from './audit-schema';
 
-/** Applied only before the boot installs an opted-in retention target, never on a plain upgrade. */
+/** Called before the boot installs an opted-in retention target, never on a plain upgrade. */
+export { prepareAdminAuditRetention } from './audit-retention-index';
+
+/** @deprecated Gone in the next major: `prepareAdminAuditRetention` builds it, a large table's beside its writes. */
 export const SQL_ADMIN_AUDIT_RETENTION_INDEX =
   'create index if not exists x_admin_audit_retention_idx on x_admin_audit (actor_class, at, id)';
 
@@ -65,7 +69,7 @@ export function adminAuditPurgeTarget(
     name: ADMIN_AUDIT_TABLE,
     async purgeExpired(nowMs) {
       const cutoffs = [cutoff(nowMs, human), cutoff(nowMs, machine), cutoff(nowMs, shared)];
-      if (cutoffs.every((at) => at === null)) return 0;
+      if (cutoffs.every((at) => at === null) || !(await auditTrailReady(executor))) return 0;
       return purgeInBatches(countedBatch(executor, SQL_PURGE, cutoffs), bounds);
     },
   };

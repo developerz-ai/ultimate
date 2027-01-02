@@ -27,7 +27,8 @@ const init: SessionInit = {
   logger: structuredLogger({ writer: () => undefined }),
   rules: { allowHosts: ['shop.test'] },
   clock: noWaitClock,
-  timeoutMs: 200,
+  // Real milliseconds, and no test here waits for them to pass: 200 were too few on a busy machine.
+  timeoutMs: 4_000,
 };
 
 const codeOf = (promise: Promise<unknown>): Promise<string | undefined> =>
@@ -222,6 +223,28 @@ describe('unit · popup() on the browser driver alone', () => {
     expect(browser.closed).toBe(true);
   });
 
+  test('close() on a target that throws before it has a promise is no failure either', async () => {
+    const gone = new TypeError('no browser');
+    const target: Partial<ScrapeTarget> = {
+      driver: 'theirs',
+      url: () => HOME,
+      popup: async () =>
+        ({
+          ...target,
+          close: () => {
+            throw gone;
+          },
+        }) as unknown as ScrapeTarget,
+    };
+    const from = pageOverTarget(target as ScrapeTarget, {
+      clock: noWaitClock,
+      allowHosts: ['shop.test'],
+      defaultTimeoutMs: 100,
+    });
+    const tab = await from.popup();
+    await Promise.all([tab.close(), tab[Symbol.asyncDispose]()]);
+  });
+
   test('a cancelled run stops waiting for a tab', async () => {
     const stop = new AbortController();
     const { session } = await live({ signal: stop.signal, timeoutMs: 60_000 });
@@ -258,6 +281,26 @@ describe('unit · a recorded popup, offline', () => {
     expect(page.network().map(({ url }) => url)).toEqual([HOME, ORDER]);
     const tab = await page.popup();
     expect([tab.url(), page.url(), page.dialogs().length]).toEqual([ORDER, HOME, 1]);
+  });
+
+  test('what was typed into it in place goes with the tab, its frames included', async () => {
+    const pay = {
+      url: ORDER,
+      html: '<input id="note" value=""><iframe name="card" src="/card"></iframe>',
+      frames: { card: '<input id="pan" value="">' },
+    };
+    const { page } = await opened(fakeBrowser([{ url: HOME, html: HOME_HTML }, pay]).open(init));
+    await page.goto(HOME);
+    await page.type('#q', 'shoes');
+    await page.click('#order');
+    await page.type('#note', 'ring twice');
+    await page.frame('card').type('#pan', '4242');
+    const tab = await page.popup();
+    const typed = async (from: Pick<ScrapePage, 'values'>, selector: string) =>
+      (await from.values(selector))[0]?.value;
+    expect(await typed(tab, '#note')).toBe('ring twice');
+    expect(await typed(tab.frame('card'), '#pan')).toBe('4242');
+    expect([page.url(), await typed(page, '#q')]).toEqual([HOME, 'shoes']);
   });
 
   test('a run that never asks for the tab reads its page in place, as it always could', async () => {

@@ -33,6 +33,10 @@ export function stepsOf(values: readonly unknown[]): StepRecord[] {
   return records.sort((a, b) => a.startedAt - b.startedAt);
 }
 
+/** A record as it is stored. */
+export const stepText = (record: StepRecord): string =>
+  JSON.stringify({ ...record, output: record.output ?? null });
+
 export function redisStepStore({ ns, run, client }: StepStoreSeams): StepStore {
   const key = (runId: string) => `${ns}:steps:${runId}`;
   return {
@@ -40,7 +44,7 @@ export function redisStepStore({ ns, run, client }: StepStoreSeams): StepStore {
       return parseStep(await client.send('HGET', [key(runId), name]));
     },
     async put(record, by) {
-      const text = JSON.stringify({ ...record, output: record.output ?? null });
+      const text = stepText(record);
       if (by === undefined) {
         await client.send('HSET', [key(record.runId), record.name, text]);
         return;

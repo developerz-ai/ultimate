@@ -63,9 +63,9 @@ Server-side only, like both other drivers: nothing an island imports reaches it.
 
 Every call on a disk `defineStorage` resolves is a `storage.<verb>` event on `@ultimat3/core`'s instrumentation bus (`put`, `get`, `stat`, `copy`, `delete`, `list`; `{ disk, key, bytes?, durationMs, error? }`), and each change its `multipart` capability makes to an upload session is `storage.multipart` with `op` `create` · `part` · `complete` · `abort` (signing a part URL and listing parts are not events) inside a `storage.<verb>` client span. `disk()` hands out that instrumented view, so it is not `===` the driver you declared — compare `.name`. A driver you hold directly reports nothing. A method patched in a test — assigned on the disk, or `spyOn(driver, 'put')` on the driver you declared — runs on the next call and is still reported. `spyOn(disk, …)` does nothing: Bun's `spyOn` never writes through a Proxy (as of bun 1.4.4), so spy on the driver.
 
-`region` is what requests are signed for; unset, that is `auto`. An endpoint that expects another
-region refuses the first write, list or delete with `X_CONFIG_INVALID`, and the fix names the
-`S3_REGION` to set.
+`region` is what requests are signed for. R2 uses `auto` when no region is configured. A gateway
+that expects another region refuses the first write, list or delete with `X_CONFIG_INVALID`, and
+the fix names the `S3_REGION` to set.
 
 `copy(from, to)` is on the contract so a promotion is not a download-and-reupload:
 `promoteAttachment` used to `get()` the whole object into the app and `put()` it back, a gigabyte
@@ -85,7 +85,9 @@ literals: a key in `app.config.ts` is a key in git. Missing ones throw `X_ENV_MI
 Endpoint, region and session token resolve ONCE for both transports, as Bun reads them: the
 option, then `S3_ENDPOINT`/`AWS_ENDPOINT`, `S3_REGION`/`AWS_REGION`,
 `S3_SESSION_TOKEN`/`AWS_SESSION_TOKEN` (or the one `sessionTokenEnv` names), from
-`s3Driver({ env })` or `process.env`. With `forcePathStyle: false` both transports address
+`s3Driver({ env })` or `process.env`. When no region is configured, both transports infer it from a
+legacy AWS regional host such as `s3-eu-west-2.amazonaws.com`.
+With `forcePathStyle: false` both transports address
 `<bucket>.<endpoint host>` — or the endpoint as given when its host already starts with
 `<bucket>.` (`https://media.acct.r2.cloudflarestorage.com`), never the bucket twice.
 `s3Driver({ fetch, clock })` inject the signed path's transport and its clock (tests; default the
@@ -248,10 +250,14 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 
 ## Large objects — `streamRange(key, [first, last])` and `putStream(key, stream, { maxBytes })`
 
-`streamRange` reads no byte before `first`: s3 and local through `slice(...).stream()`, memory from
-its copy. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
-past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for exactly that
-window: an endpoint that ignores `Range` sends the whole object, and is `X_STORAGE_READ_FAILED`. `stream(key, { etag })` and
+`streamRange` reads no byte before `first`: local through `slice(...).stream()`, memory from its
+copy, s3 by one signed GET with no HEAD before it. A HEAD follows only where that answer leaves the size unsaid: a `206`
+shorter than asked whose `Content-Range` ends in `/*`, or a `416` that gives none (S3's does). Where that HEAD has not the
+`ETag` of the `206`, nobody can say whether the part was whole, and the read is `X_STORAGE_READ_FAILED`. A disk given a `client` of its own asks the size first,
+unless the read is pinned to an `etag`. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
+past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for that window, or for
+as much of it as the object has: an endpoint that ignores `Range` sends the whole object, and is
+`X_STORAGE_READ_FAILED` unless the whole was asked. So is a 206 to a read that named no range, and a body that breaks off mid-read. `stream(key, { etag })` and
 `streamRange(key, range, { etag })` serve that revision only — another is `X_STORAGE_OBJECT_CHANGED`
 (409): s3 sends `If-Match`, local checks the file it opened against the etag at the call and again at the first read, memory compares. `/_storage`
 pins every read to the etag its headers came from. `putStream` takes `contentType`, `cacheControl`,

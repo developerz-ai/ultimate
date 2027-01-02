@@ -23,9 +23,8 @@ import {
   withTransaction,
 } from '@ultimat3/db';
 import { readThrough } from './cache';
+import { LIVE_SETUP_MS, LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
 
-const url = Bun.env['TEST_DATABASE_URL'];
-const hasPostgres = typeof url === 'string' && url.length > 0;
 const TABLE = 'x_cache_tx_live';
 
 // At file scope: a skipped suite runs none of its own hooks, and its file is still evaluated.
@@ -37,17 +36,18 @@ afterAll(() => {
   restoreTags();
 });
 
-describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transaction', () => {
+describe.skipIf(LIVE_URL === '')('live · postgres · a cached read inside a transaction', () => {
+  let database: LiveDatabase;
   let client: PostgresClient;
 
   beforeAll(async () => {
     declareTags(['plan']);
-    client = postgresClient({ url: url ?? '', role: 'web', profile: { max: 3 } });
+    database = await liveDatabase('cache_tx');
+    client = postgresClient({ url: database.url, role: 'web', profile: { max: 3 } });
     setDbClient(client);
-    await client.execute(raw(`drop table if exists ${TABLE}`));
     await client.execute(raw(`create table ${TABLE} (id text primary key, price int not null)`));
     await client.execute(raw(`insert into ${TABLE} values ('pro', 10)`));
-  });
+  }, LIVE_SETUP_MS);
 
   // The savepoint case COMMITS 20 and leaves it cached: run first, it was the price the other one
   // read back, and its cold pass was a warm one. Each starts at 10, with nothing held.
@@ -58,8 +58,8 @@ describe.skipIf(!hasPostgres)('live · postgres · a cached read inside a transa
 
   afterAll(async () => {
     setDbClient(undefined);
-    await client.execute(raw(`drop table if exists ${TABLE}`));
-    await client.close();
+    await client?.close();
+    await database?.drop();
   });
 
   const visitor = async (): Promise<number | undefined> => {

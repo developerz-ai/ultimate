@@ -130,7 +130,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   `transport`, installed with `installChannelTransport` from `./adapter` — never a setter. `use`: `'sockets'`/`'feed'` await a 15 s dial, then
   `X_TRANSPORT_UNAVAILABLE`; `'publish'` dials in background. Never `waitOnFirstConnect`
   (retries forever). A publish with no live connection is refused.
-- **`nats` is imported by `nats-lib-{client,transport}.ts` alone**; its reconnect re-subscribes. GIVEN UP
+- The reconnect of `nats` re-subscribes. GIVEN UP
   (`onClosed`), `NatsTransport` re-dials on backoff and re-binds; a test fires the wait
   (`ManualScheduler`).
 - **Nothing leaves `NatsTransport` uncoded** — `#translating` wraps `publish`/`subscribe` refusals
@@ -139,6 +139,8 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
 - **A NATS subject names its app** (`bus-subject.ts`); a parse error reconnects.
 - **A bucket name is checked before interpolation** (`assertBucket`, `X_TRANSPORT_PROTOCOL`); a
   presence key or member id is base64url-encoded (`encodeToken`).
+- **A TTL past what a bucket keeps** (`shared-ttl.ts`): NATS refuses it, asking `STREAM.INFO` once a second
+  (`nats-recent.ts`); in-process warns.
 - **A room shows what the seat IS, asked after each step** (`presence-seat.ts`): held, refused or
   closed is nobody.
 - **An upgrade from another origin is `403 X_SOCKET_ORIGIN_REFUSED`** before `authenticate`
