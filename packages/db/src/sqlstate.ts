@@ -187,14 +187,19 @@ export const POOL_FULL = comeBackIn(1);
 /** Sent, and no answer: it promises nothing by itself. */
 export const LOST: Outage = { meta: { unsent: false } };
 
+/** What Postgres itself says as it goes, comes, or is full. */
+const SAID: ReadonlyMap<string, Outage> = new Map([
+  [SQLSTATE.cannotConnectNow, AWAY],
+  [SQLSTATE.tooManyConnections, POOL_FULL],
+  [SQLSTATE.adminShutdown, LOST],
+  [SQLSTATE.crashShutdown, LOST],
+]);
+
 /** The outage `error` is, or nothing: a refusal of the statement, a missing url. */
 export function outageOf(error: unknown): Outage {
   const code = stringField(error, 'code') ?? '';
   if (NEVER_OPENED.has(code)) return AWAY;
   if (code === CLOSED) return LOST;
-  const state = sqlState(error);
-  if (state === SQLSTATE.cannotConnectNow) return AWAY;
-  if (state === SQLSTATE.tooManyConnections) return POOL_FULL;
-  const ended = state === SQLSTATE.adminShutdown || state === SQLSTATE.crashShutdown;
-  return ended || state?.startsWith('08') === true ? LOST : {};
+  const state = sqlState(error) ?? '';
+  return SAID.get(state) ?? (state.startsWith('08') ? LOST : {});
 }
