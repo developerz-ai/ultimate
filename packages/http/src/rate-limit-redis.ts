@@ -146,8 +146,7 @@ export function redisRateLimitStore(options: RedisRateLimitStoreOptions): RedisR
       }
       let reply: unknown;
       try {
-        reply = await deadline.bound(
-          'take',
+        reply = await deadline.bound('take', () =>
           runTake([
             keyOf(key),
             String(bucket.capacity),
@@ -174,7 +173,7 @@ export function redisRateLimitStore(options: RedisRateLimitStoreOptions): RedisR
         // Sent together, so on one connection they are one round trip.
         const asked = [client.send('HMGET', [keyOf(key), 't', 'l'])];
         if (onStoreClock) asked.push(client.send('TIME', []));
-        const [held, time] = await deadline.bound('peek', Promise.all(asked));
+        const [held, time] = await deadline.bound('peek', () => Promise.all(asked));
         reply = held;
         if (onStoreClock) readAt = msOf(time);
       } catch (error) {
