@@ -42,7 +42,7 @@ type ContainerRole = Pick<RoleFacts, 'port' | 'resources' | 'retireSeconds' | 's
 };
 
 /** The probes a role gets: HTTP roles on their listener, socketless ones on the scrape listener. */
-function probes(role: ContainerRole): Json {
+function probes(facts: DeployFacts, role: ContainerRole): Json {
   if (role.port !== undefined) {
     return {
       startupProbe: {
@@ -67,6 +67,9 @@ function probes(role: ContainerRole): Json {
     },
     livenessProbe: {
       httpGet: { path: '/healthz', port: 'metrics' },
+      // All the time a restart by the probe may take, a worker's preStop included. The pod's own grace
+      // has the worker's retire in it, an hour by default.
+      terminationGracePeriodSeconds: drainSeconds(facts, role.name),
       periodSeconds: 15,
       failureThreshold: 4,
     },
@@ -110,23 +113,24 @@ export function container(facts: DeployFacts, role: ContainerRole): Json {
     env,
     envFrom: [{ secretRef: { name: role.secret } }],
     ...(ports.length === 0 ? {} : { ports }),
-    ...(scraped ? probes(role) : {}),
+    ...(scraped ? probes(facts, role) : {}),
     ...lifecycle,
     resources: role.resources,
     volumeMounts: [{ name: 'tmp', mountPath: '/tmp' }],
   };
 }
 
+/** What a role drains in, and the margin after it: the worker's own budget where one is set. */
+const drainSeconds = ({ drain }: DeployFacts, role: string): number => {
+  const own = role === 'worker' ? (drain['workerDeadlineSeconds'] ?? 0) : 0;
+  return (own || (drain['deadlineSeconds'] ?? 0)) + (drain['teardownMarginSeconds'] ?? 0);
+};
+
 /** The chart's grace helper: preStop sleep, retire, readiness grace, drain budget, margin. */
 export function gracePeriod(facts: DeployFacts, role: RoleFacts): number {
   const drain = (key: string): number => facts.drain[key] ?? 0;
-  let total = drain('deadlineSeconds') + drain('teardownMarginSeconds');
-  if (role.name === 'worker') {
-    if (drain('workerDeadlineSeconds') > 0) {
-      total = drain('workerDeadlineSeconds') + drain('teardownMarginSeconds');
-    }
-    total += role.retireSeconds;
-  }
+  let total = drainSeconds(facts, role.name);
+  if (role.name === 'worker') total += role.retireSeconds;
   if (role.port !== undefined)
     total += drain('readinessGraceSeconds') + drain('preStopSleepSeconds');
   return total;

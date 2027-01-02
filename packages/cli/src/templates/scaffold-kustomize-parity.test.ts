@@ -52,6 +52,12 @@ const helperLines = (): readonly string[] =>
  * The probe block of one branch, its one `if eq $role "replicator"` resolved for `role`, parsed.
  * `nth` 0 is the HTTP-role branch, 1 the socketless one.
  */
+const graced = (line: string): string =>
+  line.replace(
+    /\{\{ add \(int \(default \$root\.Values\.drain\.deadlineSeconds \(ternary \$root\.Values\.drain\.workerDeadlineSeconds 0 \(eq \$role "worker"\)\)\)\) \(int \$root\.Values\.drain\.teardownMarginSeconds\) \}\}/,
+    '35',
+  );
+
 function chartProbes(nth: number, role: string): unknown {
   const lines = helperLines();
   const starts = lines.flatMap((line, index) => (/^ {2}startupProbe:/.test(line) ? [index] : []));
@@ -63,6 +69,8 @@ function chartProbes(nth: number, role: string): unknown {
     if (/\{\{-? if eq \$role "replicator" \}\}/.test(line)) branch = 'if';
     else if (branch !== 'all' && /\{\{-? else \}\}/.test(line)) branch = 'else';
     else if (branch !== 'all' && /\{\{-? end \}\}/.test(line)) branch = 'all';
+    // The one value of a probe that the chart works out: here with the numbers it is installed with.
+    else if (/^ +terminationGracePeriodSeconds: \{\{/.test(line)) out.push(graced(line));
     else if (/\{\{/.test(line)) break;
     else if (branch === 'all' || (branch === 'if') === (role === 'replicator')) out.push(line);
   }
@@ -106,6 +114,26 @@ describe('unit · the kustomize probes are the chart`s probes', () => {
       );
     });
   }
+
+  test('the liveness probe names a grace of its own: what the role drains in, and never its retire', () => {
+    const probed = (sets: readonly string[], role: string) =>
+      probesOf(
+        containerOf(
+          roleDeployment([...IMAGE, '--set', `roles.${role}.enabled=true`, ...sets], role),
+        ),
+      ).livenessProbe;
+    const grace = (terminationGracePeriodSeconds: number) =>
+      expect.objectContaining({ terminationGracePeriodSeconds });
+    for (const role of ['worker', 'scheduler', 'replicator']) {
+      expect(probed([], role)).toEqual(grace(35));
+    }
+    // The worker's own budget is the worker's alone, with a retire before it or none.
+    for (const workerRetireMs of [0, 120_000]) {
+      const drain = helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs });
+      expect(probed(drain, 'worker')).toEqual(grace(100));
+      expect(probed(drain, 'scheduler')).toEqual(grace(35));
+    }
+  });
 
   test('the worker preStop is the chart`s command, retireSeconds substituted', () => {
     const line = helperLines().find((entry) => entry.includes("process.kill(1, 'SIGUSR2')"));
@@ -200,6 +228,10 @@ const OVERRIDES = [
       workerDeadlineMs: 90_000,
       workerRetireMs: 120_000,
     }),
+  ],
+  [
+    'a worker with a budget of its own and no retire',
+    ...helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs: 0 }),
   ],
 ] as const;
 

@@ -37,6 +37,22 @@ describe('unit · the database readiness check is coalesced on the clock', () =>
     expect(READINESS_PROBE_MIN_MS).toBe(1_000);
   });
 
+  test('a ping nobody answers is a failure after three seconds, and its answer ends that', async () => {
+    const clock = frozenClock();
+    const answer = Promise.withResolvers<void>();
+    releases.push(probedReadinessCheck('database', () => answer.promise, { clock }));
+    clock.advance(READINESS_PROBE_MIN_MS);
+    expect(readinessChecks()['database']).toBe('ok');
+    clock.advance(2_999);
+    expect(readinessChecks()['database']).toBe('ok');
+    // The pool may take its statement timeout and a dial to give up: nobody is told "ready" so long.
+    clock.advance(1);
+    expect(readinessChecks()['database']).toBe('failing');
+    answer.resolve();
+    await settle();
+    expect(readinessChecks()['database']).toBe('ok');
+  });
+
   test('a failed ping is the next answer, and the interval after it pings again', async () => {
     const clock = frozenClock();
     let healthy = true;
