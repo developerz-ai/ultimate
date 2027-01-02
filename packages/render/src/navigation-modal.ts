@@ -114,15 +114,17 @@ function label(dialog: HTMLDialogElement, title: string): void {
 }
 
 /**
- * `abandon` aborts the request a frame is waiting on — called when the visitor closes it (Escape,
- * the close button, Back) before its answer arrived, never when the router itself moves on. `hold`
- * is handed what the modal showed when anything takes it away but its own Cancel (`keepText`).
+ * `live` is the router's announcer. `abandon` aborts the request a frame is waiting on — called when
+ * the visitor closes it (Escape, the close button, Back) before its answer arrived, never when the
+ * router itself moves on. `hold` is handed what the modal showed when anything takes it away but its
+ * own Cancel (`keepText`).
  */
 export function modalController(
   win: Window,
   rendered: () => string,
   ran: Set<string>,
   head: WeakSet<Element>,
+  live: HTMLElement,
   abandon: () => void = () => undefined,
   hold: (root: Element, url: string) => void = () => undefined,
 ): ModalController {
@@ -306,6 +308,8 @@ export function modalController(
     const open = dialog ?? raise(parseModalRoutes(metaOf(doc, NAVIGATION_MODALS_META)));
     keepText();
     disposeIslands(open);
+    // Another page where one was read. A refused form keeps its address, and its place.
+    const turned = openAt !== undefined && openAt !== at;
     dialog = open;
     openAt = at;
     leaving = false;
@@ -320,6 +324,12 @@ export function modalController(
     label(open, next.title);
     doc.title = next.title;
     if (moveFocus || doc.activeElement?.isConnected !== true) focusInto(open);
+    if (turned) {
+      open.scrollTop = 0;
+      // In here, since a screen reader is kept inside; emptied, and filled after the scripts, as a page's.
+      live.textContent = '';
+      open.append(live);
+    }
     if (history !== 'none') {
       const state = {
         [STATE_KEY]: { scroll: [win.scrollX, win.scrollY], doc: rendered(), modal: at },
@@ -335,6 +345,7 @@ export function modalController(
       head.add(fresh);
     });
     await runScripts([...open.querySelectorAll('script')], ran, onScreen);
+    if (turned && onScreen()) live.textContent = doc.title;
   };
 
   return {

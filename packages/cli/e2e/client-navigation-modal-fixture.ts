@@ -119,7 +119,8 @@ const newRunPage = (error = '', step: string | null = null): string =>
       '<input id="name" name="name" aria-label="Name" value=""><button id="submit">Create</button></form>' +
       '<a id="cancel" href="/runs">Cancel</a> <a id="advanced" href="/runs/new/advanced">Advanced</a>' +
       // Relative: against the MODAL's URL it is `/runs/new?step=2`, against the page's `/runs?step=2`.
-      ' <a id="step" href="?step=2">Step 2</a>',
+      ' <a id="step" href="?step=2">Step 2</a>' +
+      (step === null ? '' : ` <a id="next" href="?step=${String(Number(step) + 1)}">Next</a>`),
     ['form'],
     true,
   );

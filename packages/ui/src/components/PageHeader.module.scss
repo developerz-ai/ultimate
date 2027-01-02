@@ -43,5 +43,6 @@
 .actions {
   @include t.row(t.space(2), center, flex-end);
   flex-wrap: wrap;
-  flex: none;
+  // It may shrink, or its box is as wide as one row of them and nothing wraps.
+  flex: 0 1 auto;
 }

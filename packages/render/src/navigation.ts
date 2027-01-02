@@ -121,6 +121,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     () => rendered,
     ran,
     owned,
+    live,
     () => inflight?.abort(),
     (root, address) => hold(root, new URL(address, rendered).href),
   );
