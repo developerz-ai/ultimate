@@ -4,10 +4,12 @@
 // questions and together were over the 500-line ceiling.
 
 import { describe, expect, test } from 'bun:test';
+import { toJsonSchema } from './json-schema';
 import { sampleInput } from './sample';
 import { issueRuleFacts } from './schema-rules';
 import { type StandardResult, validate } from './standard';
 import { builtinT } from './validators';
+import { toWireSchema } from './wire-schema';
 
 /** The rule each issue names: a refusal for the wrong reason, or an empty `issues`, is a failure. */
 const rulesOf = (result: StandardResult<unknown>): readonly (string | undefined)[] | undefined =>
@@ -194,7 +196,15 @@ describe('builtinT.email', () => {
     for (const plain of ["o'brien+news=1/2@mail.example.co.uk", 'jürgen@münchen.example']) {
       expect(validate(typed, plain).issues).toBeUndefined();
     }
-    expect(typed.node).toMatchObject({ format: 'email', pattern: '^[^()<>[\\]:;,\\\\"]+$' });
+    // In what a generated client reads, and in what an agent does, which is told no format.
+    const signUp = builtinT.object({ email: typed });
+    const pattern = '^[^()<>[\\]:;,\\\\"]+$';
+    expect(toJsonSchema(signUp).properties?.['email']).toEqual({
+      type: 'string',
+      format: 'email',
+      pattern,
+    });
+    expect(toWireSchema(signUp).properties?.['email']).toEqual({ type: 'string', pattern });
     expect(validate(typed, sampleInput(typed)).issues).toBeUndefined();
   });
 });
