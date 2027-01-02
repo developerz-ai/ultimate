@@ -249,10 +249,10 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   }
 
   async function run(fragment: SqlFragment): Promise<unknown> {
-    const slot = takeSlot(connect, profile.acquireTimeoutMs, fragment.text);
+    const slot = takeSlot(connect, profile.acquireTimeoutMs, fragment.text, fragment.signal);
     const live = slot instanceof Promise ? await slot : slot;
     // Pooled only: a pin's statement belongs to a transaction, and cancelling it is not ours to do.
-    const watch = watchAbort(fragment.text);
+    const watch = watchAbort(fragment);
     let refused: unknown;
     try {
       const sending = runOn(watch === undefined ? live.pool : watch.on(live.pool), fragment);

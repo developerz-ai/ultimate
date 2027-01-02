@@ -91,6 +91,29 @@ describe('the postgres rate-limit store deadline', () => {
     expect(lines.join('\n')).not.toContain('http.rate_limit.degraded');
   });
 
+  test('a statement given up is told so, and one that answered is not', async () => {
+    collect();
+    const { armed, schedule } = manualSchedule();
+    const signals: (AbortSignal | undefined)[] = [];
+    let answers = false;
+    const executor: PgExecutor = {
+      query: <R>(_sql: string, _values: readonly unknown[], options?: { signal?: AbortSignal }) => {
+        signals.push(options?.signal);
+        return answers ? Promise.resolve([] as readonly R[]) : new Promise<never>(() => undefined);
+      },
+    };
+    const store = postgresRateLimitStore({ executor, schedule });
+    const taken = store.take('k', bucket, 1, NOW);
+    expect(signals[0]?.aborted).toBe(false);
+    armed[0]?.fire();
+    await taken;
+    expect(signals[0]?.reason).toMatchObject({ code: 'X_RATE_LIMIT_STORE_TIMEOUT' });
+
+    answers = true;
+    await store.peek('k', bucket, NOW);
+    expect(signals[1]?.aborted).toBe(false);
+  });
+
   test('a deadline that is not a timer is refused at construction', () => {
     for (const deadlineMs of [0, -1, 1.5, Number.NaN, 2 ** 31]) {
       expect(() => postgresRateLimitStore({ executor: silent, deadlineMs })).toThrow(/deadlineMs/);

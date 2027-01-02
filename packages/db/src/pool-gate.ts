@@ -50,8 +50,13 @@ export interface GatedPool {
  * somebody answered: any waiter leaves with that very error. An uncoded hang-up takes out a pooled
  * `select` only, as core's `X_ABORTED`: a write or a pin keeps its place, since a click followed by a navigation must
  * keep landing (`abandonment()`). A scope already aborted when it asks is not watched at all.
+ * A statement with a signal of its `own` leaves by that one, whatever its verb.
  */
-export function scopeExit(statement: string | undefined): QueueExit | undefined {
+export function scopeExit(
+  statement: string | undefined,
+  own?: AbortSignal | undefined,
+): QueueExit | undefined {
+  if (own !== undefined) return { signal: own, reason: () => own.reason };
   const ctx = tryUseContext();
   if (ctx === undefined || ctx.signal.aborted) return undefined;
   const { signal } = ctx;
@@ -82,10 +87,11 @@ export function takeSlot<P extends GatedPool>(
   connect: () => P,
   acquireTimeoutMs: number,
   statement: string | undefined,
+  own?: AbortSignal | undefined,
 ): P | Promise<P> {
   const asked = connect();
   asked.demand.enter();
-  const wait = asked.gate.enter(acquireTimeoutMs, () => scopeExit(statement));
+  const wait = asked.gate.enter(acquireTimeoutMs, () => scopeExit(statement, own));
   if (wait === undefined) return asked;
   return (async () => {
     let admitted: boolean;
@@ -97,7 +103,7 @@ export function takeSlot<P extends GatedPool>(
     }
     if (admitted) return asked;
     asked.demand.leave();
-    return takeSlot(connect, acquireTimeoutMs, statement);
+    return takeSlot(connect, acquireTimeoutMs, statement, own);
   })();
 }
 

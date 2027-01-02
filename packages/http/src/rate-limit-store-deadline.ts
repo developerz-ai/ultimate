@@ -22,8 +22,11 @@ const unrefSchedule: Scheduler = (fn, ms) => {
 };
 
 export interface StoreDeadline {
-  /** `sending`'s answer, or `X_RATE_LIMIT_STORE_TIMEOUT` once `deadlineMs` passes first. */
-  bound<T>(statement: 'take' | 'peek', sending: Promise<T>): Promise<T>;
+  /**
+   * The answer to what `send` sent, or `X_RATE_LIMIT_STORE_TIMEOUT` once `deadlineMs` passes first;
+   * the signal `send` is handed fires then, with that error.
+   */
+  bound<T>(statement: 'take' | 'peek', send: (signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 
 /** Which store's factory a refusal names — the one the author raises `deadlineMs` on. */
@@ -48,8 +51,10 @@ export const rateLimitStoreTimeout = (
   });
 
 /**
- * The abandoned statement is not cancelled — the executor has no seam for it — and the pool's own
- * sweep still retires it at its bound; `Promise.race` keeps its late rejection handled meanwhile.
+ * A statement given up is cancelled by the signal, or it keeps its connection for as long as whatever
+ * holds it up does: behind a lock a few takes emptied the pool, and the app's own statements were
+ * refused. `Promise.race` keeps its late rejection handled. A path that is dead takes no cancel, and
+ * the pool's own sweep still retires that statement at its bound.
  */
 export function storeDeadline(
   deadlineMs: number = RATE_LIMIT_STORE_DEADLINE_MS,
@@ -64,13 +69,16 @@ export function storeDeadline(
     `${owner}({ ${handle}, deadlineMs: ${String(RATE_LIMIT_STORE_DEADLINE_MS)} })   # or any whole number of ms up to ${String(MAX_TIMER_MS)}`,
   );
   return {
-    bound<T>(statement: 'take' | 'peek', sending: Promise<T>): Promise<T> {
+    bound<T>(statement: 'take' | 'peek', send: (signal: AbortSignal) => Promise<T>): Promise<T> {
+      const givenUp = new AbortController();
+      const sending = send(givenUp.signal);
       let cancel: () => void = () => undefined;
       const late = new Promise<never>((_, reject) => {
-        cancel = schedule(
-          () => reject(rateLimitStoreTimeout(statement, deadlineMs, owner)),
-          deadlineMs,
-        );
+        cancel = schedule(() => {
+          const error = rateLimitStoreTimeout(statement, deadlineMs, owner);
+          reject(error);
+          givenUp.abort(error);
+        }, deadlineMs);
       });
       return Promise.race([sending, late]).finally(() => cancel());
     },

@@ -8,6 +8,8 @@ import { identifierUnsafe, sqlUnsafe } from './errors';
 export interface SqlFragment {
   readonly text: string;
   readonly values: readonly unknown[];
+  /** This statement's own way out: on a pool it is cancelled at the server when it fires, write or read. */
+  readonly signal?: AbortSignal;
 }
 
 /** Only fragments carrying this brand may be spliced into another fragment. */

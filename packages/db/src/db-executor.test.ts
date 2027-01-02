@@ -42,6 +42,21 @@ describe('dbExecutor', () => {
     expect(client.statements).toEqual([{ text: 'select $1::int as id', values: [1] }]);
   });
 
+  test("hands on a statement's signal, the one thing beside them", async () => {
+    const seen: unknown[] = [];
+    const inner = recordingClient();
+    const { signal } = new AbortController();
+    const executor = dbExecutor(() => ({
+      ...inner,
+      query: (fragment) => {
+        seen.push(fragment);
+        return inner.query(fragment);
+      },
+    }));
+    await executor.query('select 1', [], { signal });
+    expect(seen).toEqual([{ text: 'select 1', values: [], signal }]);
+  });
+
   test('declared before the client is installed, it still reaches the installed one', async () => {
     const executor = dbExecutor();
     const booted = recordingClient();
