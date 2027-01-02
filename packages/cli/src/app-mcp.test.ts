@@ -62,7 +62,12 @@ describe('appMcpMount', () => {
     // And it names its own authenticator, answering nobody: a session cookie is no credential here
     // (`app-mcp-session.test.ts` drives that through the pipeline).
     const { authenticate, ...meta } = route.meta;
-    expect(meta).toEqual({ name: APP_MCP_ROUTE_NAME, auth: 'public', enforcedBy: 'handler' });
+    expect(meta).toEqual({
+      name: APP_MCP_ROUTE_NAME,
+      auth: 'public',
+      enforcedBy: 'handler',
+      rateLimitedBy: 'handler',
+    });
     expect(authenticate?.({} as never, {} as never)).toBeNull();
     const raw = new Request('http://app.test/agent', { method: 'POST' });
     const ctx = { url: new URL(raw.url), https: true } as never;

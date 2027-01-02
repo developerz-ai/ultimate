@@ -24,8 +24,8 @@ import. The CLI wires it.
 | `resources.ts` | resources + prompts, stable `ultimate://` URIs |
 | `dev-server.ts` · `dev-ui-*.ts` · `dev-graph-tool.ts` · `dev-agent-tools.ts` | 24 dev tools: 13 here, five `ui.*`, `graph.query`, five agent tools (`db.explain` … `ui.research`). Only an injected `DevHost` |
 | `dev-host.ts` | wires `describe*` from entity/action/query/jobs into a `DevHost` |
-| `transport-http.ts` | `POST /mcp` route descriptor, bearer → agent actor, and the per-caller rate limit it enforces itself; it keeps the order |
-| `transport-http-answers.ts` | the pre-dispatch answers (401, 403 not-an-agent / origin, 421, 429) and the per-address failure meter |
+| `transport-http.ts` | `POST /mcp` route descriptor, bearer → agent actor; it keeps the order |
+| `transport-http-answers.ts` · `-meters.ts` | the pre-dispatch answers (401, 403, 421, 429) · whose allowance a request spends: the caller's, or its address's |
 | `audit-hook.ts` | `onAudit`; `resolveToken`'s 2nd arg is http's `RequestFacts` (`seen.address` only, never `x-forwarded-for`), re-exported as `McpRequestFacts` |
 | `confirmations.ts` · `confirmation-*.ts` | `mcpConfirmations`: a factory over `action` (view/decide) · the gate on `handle` · stores · DDL · codes. `confirmation-installed.ts` is the `mcpConfirmationStore` slot a declaration with no `store` reads; `adapter.ts` (`./adapter`) its interface, error and installer |
 | `oauth-metadata.ts` | RFC 9728 protected-resource metadata + the 401 `resource_metadata` challenge (`defineAppMcp({ oauth })`) |
@@ -235,7 +235,7 @@ import. The CLI wires it.
   `resolveToken` rejects and a non-agent actor all return before the body is read: parsing first
   answered `400 parse error` for a malformed payload and `401` for a well-formed one under the
   SAME rejected token, which is precisely the oracle the pre-parse 401 exists to remove. Failures spend a per-ADDRESS bucket
-  (`seen.address`), and an exhausted address is `429` BEFORE `resolveToken` — a valid guess too.
+  (`seen.address`), and an exhausted address is `429` BEFORE `resolveToken` — a valid guess too, never a token that worked from there.
 - **Confirmation order: visibility → scope → args → `admit` → confirmation (quorum + signed
   evidence when declared) → policy.** An approval
   binds actor + tool + `keyedFingerprint(args)` (rotation ⇒ new row); `consume` (CAS) makes one approval run one

@@ -114,6 +114,17 @@ install graph and made the edge readable.
   `mcp:<class>|actor:<id>`, never the TOKEN: a bucket key reaches a log and an error reporter, and a
   credential in one is a leak wearing a throttle's clothes.
 
+- **One request, one allowance** (`As of 2027-01`). The mount named no `rateLimitedBy`, so http's
+  `default` counted each call beside the actor's own bucket, and keyed it on the network, since to that
+  pipeline nobody on this route is signed in. Measured on an app behind one address: 60 people, 10 calls a
+  minute each, 111 of 290 refused. What `default` did hold is held here now: a request that is refused
+  before its class is known (no JSON, too long, headers that disagree, a person's token) spends its
+  caller's reads, and a socket that closed before it was asked for its address counts as `::`, where
+  `null` was not counted. The failures of an address stay one allowance, and stay blind to a right guess.
+  A token that has worked from there is no guess: without that, callers whose hourly tokens run out close
+  the address of a hosted client to each other. A per-process `Set` of digests, never the store: it saves a
+  look on each call, and a replica that has not seen the token asks the address as before.
+
 - **`X_MCP_RATE_LIMITED`, not `@ultimat3/http`'s `X_RATE_LIMITED`, and the reason is the KNOB.** The
   enforcement is shared to the last function; only the sentence differs. `X_RATE_LIMITED`'s `fix:`
   says to raise `rateLimit.buckets` in `app.config.ts`, which governs the HTTP pipeline and has no

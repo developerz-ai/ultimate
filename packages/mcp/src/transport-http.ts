@@ -39,14 +39,13 @@ import { answerIn, headerRefusal, httpStatusOf, revisionOf } from './protocol-er
 import type { McpCaller, McpRole, McpVerbClass } from './registry';
 import type { McpServer } from './server';
 import {
-  failureMeter,
   json,
   NO_STORE_HEADERS,
   notAnAgent,
   originRefusal,
-  throttled,
   unauthorized,
 } from './transport-http-answers';
+import { callerMeter, failureMeter, type Spent } from './transport-http-meters';
 import { errorResponse, INVALID_REQUEST, PARSE_ERROR, refusalMessage } from './wire';
 
 /**
@@ -169,6 +168,12 @@ export interface McpRouteDescriptor {
   handle(request: Request, seen?: McpRequestOrigin): Promise<Response>;
 }
 
+/** A call that may run: what was sent, by whom, and the allowance its answer is charged to. */
+interface Admitted extends Pick<Spent, 'charge'> {
+  readonly body: unknown;
+  readonly caller: McpCaller;
+}
+
 export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
   const { server } = input;
   // At CONSTRUCTION, beside the two buckets and for the same reason: `readWithinLimit` refuses a
@@ -209,7 +214,9 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     limit: unauthenticated,
     windowMs: MCP_RATE_LIMIT_WINDOW_MS,
   });
-  const failures = failureMeter(store, failureBucket, clock, server.errorAudience);
+  const metering = { store, clock, audience: server.errorAudience };
+  const callers = callerMeter(metering, { read: readBucket, write: writeBucket });
+  const failures = failureMeter(metering, failureBucket);
 
   const path = input.path ?? '/mcp';
   const oauth = input.oauth;
@@ -227,7 +234,7 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
   const admit = async (
     request: Request,
     seen: McpRequestOrigin | undefined,
-  ): Promise<Response | { readonly body: unknown; readonly caller: McpCaller }> => {
+  ): Promise<Response | Admitted> => {
     const address = seen?.address;
     // Built once per request: the resolver's second argument and every refusal's audit facts.
     // The address inside is the host's answer (`seen.address`), never a header read here.
@@ -255,7 +262,8 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     const metadataUrl = resource === undefined ? undefined : metadataUrlFor(resource);
     // An address that has spent its failures is refused BEFORE the credential store is asked:
     // counting only after the fact turned a 401 into a 429 and still answered a valid guess.
-    const exhausted = await failures.refusing(address);
+    const token = bearerToken(request);
+    const exhausted = await failures.refusing(address, token);
     if (exhausted !== undefined) {
       audit.authRefused('throttled', exhausted.status, facts);
       return exhausted;
@@ -265,12 +273,12 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
       reason: 'missing-token' | 'rejected-token',
       challenge: string,
     ): Promise<Response> => {
-      const throttledNow = await failures.spend(address);
-      const response = throttledNow ?? unauthorized(challenge);
-      audit.authRefused(throttledNow === undefined ? reason : 'throttled', response.status, facts);
+      const spent = await failures.spend(address, token);
+      const challenged = unauthorized(challenge);
+      const response = spent?.refused ?? spent?.charge(challenged) ?? challenged;
+      audit.authRefused(spent?.refused ? 'throttled' : reason, response.status, facts);
       return response;
     };
-    const token = bearerToken(request);
     if (token === null) {
       return refuse('missing-token', bearerChallenge(metadataUrl, false, challengeScopes));
     }
@@ -279,10 +287,14 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     if (resolved === null) {
       return refuse('rejected-token', bearerChallenge(metadataUrl, true, challengeScopes));
     }
-    if (!isAgentActor(resolved.actor)) {
-      audit.authRefused('not-an-agent', 403, facts);
-      return notAnAgent();
+    const { actor } = resolved;
+    if (!isAgentActor(actor)) {
+      const refused = await callers.refusing(actor, notAnAgent());
+      const { status } = refused;
+      audit.authRefused(status === 429 ? 'throttled' : 'not-an-agent', status, facts);
+      return refused;
     }
+    failures.worked(address, token);
 
     // Read through the counting reader, never `request.json()`: the cap has to be enforced
     // WHILE the bytes arrive, or a `transfer-encoding: chunked` payload is materialised in full
@@ -300,15 +312,18 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
         over: read.over,
       });
       const fix = fixFor(refusal, server.errorAudience);
-      return json(
-        errorResponse(null, INVALID_REQUEST, refusalMessage({ cause: refusal.cause, fix }), {
-          code: refusal.code,
-          cause: refusal.cause,
-          fix,
-          docs: refusal.docs,
-          limit: bodyLimitBytes,
-        }),
-        413,
+      return callers.refusing(
+        actor,
+        json(
+          errorResponse(null, INVALID_REQUEST, refusalMessage({ cause: refusal.cause, fix }), {
+            code: refusal.code,
+            cause: refusal.cause,
+            fix,
+            docs: refusal.docs,
+            limit: bodyLimitBytes,
+          }),
+          413,
+        ),
       );
     }
 
@@ -316,46 +331,27 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     try {
       body = JSON.parse(new TextDecoder().decode(read.bytes));
     } catch {
-      return json(errorResponse(null, PARSE_ERROR, 'request body is not valid JSON'), 400);
+      const unread = errorResponse(null, PARSE_ERROR, 'request body is not valid JSON');
+      return callers.refusing(actor, json(unread, 400));
     }
 
     // A versioned request mirrors its body into headers, and an intermediary may have routed on
-    // them: one that disagrees is refused before it is metered or run.
+    // them: one that disagrees is refused before its class is asked or it is run.
     const refusedHeaders = headerRefusal(body, request.headers);
-    if (refusedHeaders !== undefined) return json(refusedHeaders, 400);
+    if (refusedHeaders !== undefined) return callers.refusing(actor, json(refusedHeaders, 400));
 
     // Metered AFTER the class is known and BEFORE the tool runs. It cannot move above the
     // parse — the class comes out of the body — and an unauthenticated caller never reaches it,
     // so a token nobody issued cannot spend an actor's allowance.
-    const verbClass = server.classify(body);
-    const bucket = verbClass === 'write' ? writeBucket : readBucket;
-    const decision = await store.take(
-      // `<route>|<subject>`, the shape `@ultimat3/http`'s own keys take, spelled here rather
-      // than borrowed: that package's key builder answers "actor, else org, else the connection
-      // address", a precedence with nothing to decide on this route — an unauthenticated caller
-      // was answered 401 four lines up, so there is ALWAYS an actor and never an address. The
-      // route half carries the CLASS because `read` and `write` are two allowances, and charging
-      // both to one key would let a handshake burst close the writes behind it.
-      `mcp:${verbClass}|actor:${resolved.actor.id}`,
-      bucket,
-      1,
-      clock.now().getTime(),
-    );
-    if (!decision.allowed) {
-      return throttled(
-        verbClass,
-        bucket.capacity,
-        decision.retryAfterSeconds,
-        server.errorAudience,
-      );
-    }
+    const { charge, refused } = await callers.spend(actor, server.classify(body));
+    if (refused !== undefined) return refused;
 
     const caller: McpCaller = {
-      actor: resolved.actor,
+      actor,
       scopes: resolved.scopes,
       ...(resolved.role !== undefined ? { role: resolved.role } : {}),
     };
-    return { body, caller };
+    return { body, caller, charge };
   };
 
   return {
@@ -380,15 +376,18 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
         throw metBeforeWork(error);
       });
       if (admitted instanceof Response) return admitted;
-      const { body, caller } = admitted;
+      const { body, caller, charge } = admitted;
       // The wire named, so a refusal that tells the client where to resend names THIS mount and
       // not a spelled `/mcp`.
       const response = await server.handle(body, caller, { transport: 'http', path });
       // A notification has no response. 202 with an empty body is the MCP-correct answer.
-      if (response === null) return new Response(null, { status: 202, headers: NO_STORE_HEADERS });
+      if (response === null) {
+        return charge(new Response(null, { status: 202, headers: NO_STORE_HEADERS }));
+      }
       // JSON-RPC errors are 200s: the transport succeeded, the call did not. A malformed envelope,
       // an unserved version and a modern unknown method are the HTTP-level ones.
-      return json(answerIn(revisionOf(request.headers), response), httpStatusOf(body, response));
+      const answered = answerIn(revisionOf(request.headers), response);
+      return charge(json(answered, httpStatusOf(body, response)));
     },
   };
 }

@@ -396,5 +396,7 @@
  * raised 2019 → 2020, measured 2020 (2027-01-01, 33.5.1): `cli/src/babel-alone.ts`, the three switches
  * that `solid-loader.ts` hands Babel, in one place for the four calls of this package. Web-only.
  * raised 2020 → 2025, measured 2025 (2027-01-01, the 33.6.0 follow-ups): the five on `SERVING_ROLE_CEILING`.
+ * raised 2025 → 2026, measured 2026 (2027-01-02): `mcp/src/transport-http-meters.ts`, whose allowance a call
+ * of `/mcp` spends: its caller's or its address's. Web-only.
  */
-export const WEB_ROLE_CEILING = 2025;
+export const WEB_ROLE_CEILING = 2026;

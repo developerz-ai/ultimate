@@ -5,6 +5,7 @@
 import { type BunSqlDriver, type BunSqlReserved, releaseReserved } from './bun-sql';
 import { DbError } from './errors';
 import type { PoolProfile } from './pool-profile';
+import { AWAY } from './sqlstate';
 
 /**
  * The pool had a slot and the driver opened no connection for it: the server or the path to it
@@ -16,7 +17,8 @@ export const poolConnectTimeout = (waitedMs: number): DbError =>
     code: 'X_DB_POOL_EXHAUSTED',
     cause: `the pool had room, but the database accepted no connection within ${waitedMs}ms`,
     fix: `psql "$DATABASE_URL" -c "select 1"   # waits as this did: the server or the path to it is down, and a larger DATABASE_POOL_MAX does not help; answers: the server was slow to accept, run it again`,
-    meta: { waitedMs },
+    // No statement was sent: a caller comes back as it does for a port that refuses.
+    meta: { waitedMs, ...AWAY.meta },
   });
 
 /**
