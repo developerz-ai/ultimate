@@ -7,7 +7,7 @@ import type { Clock } from '@ultimat3/core';
 import { RingChangeBuffer } from './change-buffer';
 import { ChannelHub } from './channel';
 import type { Channel } from './channel-decl';
-import type { PresenceEvent } from './channel-presence';
+import { type PresenceEvent, readPresence } from './channel-presence';
 import { type ClientSocket, LiveClient } from './client';
 import { ManualScheduler } from './client-harness-fixture';
 import { DEFAULT_HEARTBEAT_MS } from './client-heartbeat';
@@ -120,7 +120,11 @@ export async function outageRig(input: OutageRigInput) {
   const membership = client.holdChannel(
     room,
     { orgId: 'o1' },
-    { onEvent: (event) => events.push(event), onPresence: (event) => rosters.push(event) },
+    {
+      onEvent: (event) => events.push(event),
+      // Asked of a channel that keeps no roster, it is refused.
+      ...(room.presence === false ? {} : { onPresence: (event) => rosters.push(event) }),
+    },
   );
   return {
     node,
@@ -137,6 +141,21 @@ export async function outageRig(input: OutageRigInput) {
       pipe.fromNode.flatMap((frame) =>
         frame.type === 'ack' && frame.error !== null ? [frame.error.code] : [],
       ),
+    /** Who each roster that answered the page named: one for a join, and one for each beat. */
+    answers: (): string[][] =>
+      pipe.fromNode.flatMap((frame) => {
+        const roster = frame.type === 'events' ? readPresence(frame.event) : null;
+        return roster?.presence === 'sync' ? [roster.members.map((member) => member.id)] : [];
+      }),
+    /**
+     * The page leaves and comes back. One topic's frames are taken in turn, so the answer to the second
+     * join says that all the node does for the leave is done.
+     */
+    leaveAndReturn: async (): Promise<void> => {
+      membership.release();
+      const again = client.holdChannel(room, { orgId: 'o1' });
+      await waitFor(() => again.state() === 'live', input.answerPolls);
+    },
     /** An event from another process: its own connection to the same bus. */
     publish: (event: JsonObject): Promise<void> =>
       new ChannelHub({ transport: publisher, sockets: new SocketRegistry({ clock }) }).publishEvent(

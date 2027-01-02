@@ -236,6 +236,7 @@ export function frameworkSources(input: FrameworkSourcesInput): ManifestSources 
       catchUp: channel.catchUp,
       records: channel.records,
       events: channel.events,
+      ...(channel.presence === false ? { presence: channel.presence } : {}),
       policy: channel.policy,
       permissions: channel.permissions,
       ...policyTreeFact(channelPolicies.get(channel.name)),

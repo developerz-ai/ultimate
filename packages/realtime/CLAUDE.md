@@ -173,7 +173,7 @@ Tier 3 package. Channels, live queries, local-first sync. One protocol for all t
   (`channel_replay_gaps_total`). The client re-runs `catchUp`, holding frames meanwhile.
 - **A channel is a DECLARATION, no primitive** (docs/history/primitive-factories.md):
   `channel(name, { params, policy, catchUp, records?, events? })`, deny by default; `policy`
-  REQUIRED (`X_CHANNEL_DECLARATION_INVALID`; public: `allow('public')`). Presence: `events`.
+  REQUIRED (`X_CHANNEL_DECLARATION_INVALID`; public: `allow('public')`). Presence: `keepsRoster`.
 - **A `$tenantColumn` param is the subscriber's org; elsewhere a tenanted row reaches only its
   tenant** (`channel-tenant.ts`); a channel listing no `records` only warns (33.x). †
 - **A guard that FAILS on re-auth SUSPENDS the seat** (`guardFailures`): kept, silent until a pass.

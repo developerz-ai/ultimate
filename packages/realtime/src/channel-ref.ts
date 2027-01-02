@@ -55,6 +55,13 @@ export interface ChannelRefInit<K extends string> {
    * the cursor and reads nothing — and `channel(ref, { records })` refuses a ref without one.
    */
   readonly catchUp?: CatchUpRead | undefined;
+  /**
+   * `false`: a channel with `events` keeps nobody as being there, so a join, a beat and a leave write and
+   * read no roster on the bus. The subscription to the topic stays, and so does the comparison of a page's
+   * `position`. Said here, on the half both sides hold: `usePresence` refuses such a ref,
+   * and would else show an empty room. Default: `true`.
+   */
+  readonly presence?: boolean | undefined;
 }
 
 /**
@@ -74,6 +81,8 @@ export interface ChannelHandle<K extends string = string> {
   readonly params: readonly K[];
   /** The catch-up query's name; `''` for an events-only ref, which reads nothing on a gap. */
   readonly catchUp: string;
+  /** `false`: nobody is kept as being there, and `usePresence` refuses it. */
+  readonly presence?: boolean;
   /** The topic for one set of params — the one spelling both halves use. */
   topic(params: ChannelParams<K>): Topic;
 }
@@ -116,6 +125,7 @@ export function channelRef<const K extends string>(
     get catchUp(): string {
       return init.catchUp?.name ?? '';
     },
+    presence: init.presence !== false,
     topic: topicOf,
   });
   if (init.catchUp !== undefined) READS.set(ref, init.catchUp);

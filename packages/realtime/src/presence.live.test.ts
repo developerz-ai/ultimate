@@ -8,9 +8,16 @@
 //   docker run -d --name x-nats -p 4222:4222 nats:2.11-alpine -js
 //   TEST_NATS_URL=nats://localhost:4222 bun test ./packages/realtime/src/presence.live.test.ts
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { frozenClock } from '@ultimat3/core';
 import { topic } from './channel';
+import { channel } from './channel-decl';
+import { clearChannels } from './channel-registry';
+import { openNatsClient } from './nats-lib-client';
+import { NatsTransport } from './nats-transport';
+import { OPEN_POLICY } from './policy-fake-fixture';
 import { PresenceRegistry } from './presence';
+import { outageRig, waitFor } from './sync-outage-rig-fixture';
 import { selectTransport, type TransportSelection } from './transport-env';
 
 const url = Bun.env['TEST_NATS_URL'];
@@ -40,6 +47,7 @@ async function node(ttlMs?: number): Promise<PresenceRegistry> {
 }
 
 afterAll(async () => {
+  clearChannels();
   for (const selection of selected) await selection.transport.close();
 });
 
@@ -101,5 +109,53 @@ describe.skipIf(url === undefined)('presence over a real bus', () => {
     expect(gone.map((member) => member.id)).toEqual(['lost']);
     expect((await survivor.list(room)).map((member) => member.id)).toEqual(['watcher']);
     await survivor.leave(room, 'watcher');
+  }, 30_000);
+});
+
+/** How many messages its node sent the server for one page's join, two beats, leave and return. */
+async function visitCost(name: string, presence: boolean): Promise<number> {
+  const room = channel(name, { params: ['orgId'], policy: OPEN_POLICY, events: true, presence });
+  /** Every way a message leaves: a KV write, a KV read and an event are each one of them. */
+  const ways: { readonly mock: { readonly calls: readonly unknown[] } }[] = [];
+  const transport = new NatsTransport({
+    url: url ?? '',
+    bucket: `xlivequiet${RUN}`,
+    connect: async (options) => {
+      const client = await openNatsClient(options);
+      ways.push(spyOn(client, 'publish'), spyOn(client, 'request'), spyOn(client, 'requestMany'));
+      return client;
+    },
+  });
+  const sent = (): number => ways.reduce((sum, { mock }) => sum + mock.calls.length, 0);
+  try {
+    await transport.connect();
+    const before = sent();
+    const clock = frozenClock(1_700_000_000_000);
+    const page = await outageRig({
+      transport,
+      publisher: transport,
+      clock,
+      room,
+      answerPolls: 2_000,
+    });
+    await waitFor(() => page.membership.state() === 'live', 2_000);
+    await page.beat();
+    await page.beat();
+    const member = presence ? ['sock-1'] : [];
+    expect(page.answers()).toEqual([member, member, member]);
+    await page.leaveAndReturn();
+    const cost = sent() - before;
+    await page.stop();
+    return cost;
+  } finally {
+    await transport.close();
+  }
+}
+
+describe.skipIf(url === undefined)('a channel with no presence, over a real bus', () => {
+  test('a join, a beat and a leave send nothing, where one with presence writes and reads', async () => {
+    expect(await visitCost(`quiet-${RUN}`, false)).toBe(0);
+    // The same visit, counted the same way: what is sent is seen.
+    expect(await visitCost(`shown-${RUN}`, true)).toBeGreaterThan(6);
   }, 30_000);
 });

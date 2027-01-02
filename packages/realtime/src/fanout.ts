@@ -44,6 +44,11 @@ export interface Transport {
    */
   readonly maxPayloadBytes?: number | undefined;
   /**
+   * `false` while the connection is known to be away: what this process knows, asked of nobody. Absent
+   * for a transport with no connection to lose.
+   */
+  readonly connected?: boolean | undefined;
+  /**
    * Told each time the connection behind this transport comes back from a drop. Fanout is
    * at-most-once, so whatever was published in between never arrived — and with no later message
    * there is no sequence number to notice it by. A subscriber that keeps derived state (a `sync`

@@ -2,6 +2,8 @@
 // `events: true` joins its presence set, and a roster change is one `events` frame on that topic.
 // Browser-safe — the client reads the same shape back out with `readPresence`.
 
+import type { Channel } from './channel-decl';
+import { refuseChannel } from './channel-ref';
 import { isParsedJsonObject, type JsonObject } from './json';
 import { FRAME_LIMITS, type PresenceMember } from './sync-protocol';
 
@@ -15,6 +17,23 @@ export interface PresenceEvent {
   readonly members: readonly PresenceMember[];
   /** Members in the whole set behind a capped `sync`; never on a delta. */
   readonly total?: number;
+}
+
+/** Whether joining it is being there: its seats are written to the bus and shown to the room. */
+export const keepsRoster = (declared: Channel | undefined): boolean =>
+  declared?.events === true && declared.presence !== false;
+
+/** An empty roster reads as "nobody is here", so a channel that keeps none is refused, not answered. */
+export function assertRoster(
+  { name, presence }: { readonly name: string; readonly presence?: boolean },
+  asked: string,
+): void {
+  if (presence !== false) return;
+  refuseChannel(
+    name,
+    `is declared with presence: false, so nobody is kept as being there and ${asked} has nothing to show`,
+    `drop presence: false from '${name}' where it is declared, or drop ${asked}`,
+  );
 }
 
 export function presenceEvent(

@@ -4,7 +4,7 @@
 
 import { holdCatchUp } from './catch-up-hold';
 import type { CatchUpRecords } from './channel-catch-up';
-import { readPresence } from './channel-presence';
+import { assertRoster, readPresence } from './channel-presence';
 import {
   type ChannelEntry,
   type ChannelHandlers,
@@ -71,6 +71,7 @@ export class ChannelBook {
     params: Readonly<Record<K, string>>,
     handlers: ChannelHandlers = {},
   ): ChannelMembership {
+    if (handlers.onPresence !== undefined) assertRoster(ref, 'onPresence');
     const topic = ref.topic(params);
     let entry = this.#byTopic.get(topic);
     if (entry === undefined) {

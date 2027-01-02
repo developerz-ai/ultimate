@@ -49,6 +49,13 @@ export function diffChannels(
         path: `${path}.events`,
         detail: `events ${String(channel.events)} -> ${String(next.events)}`,
       });
+    } else if (channel.presence !== next.presence) {
+      // A page of the last deploy that shows who is there would show nobody, and no error.
+      changes.push({
+        kind: next.presence === false ? 'breaking' : 'additive',
+        path: `${path}.presence`,
+        detail: next.presence === false ? 'keeps no roster any more' : 'keeps a roster now',
+      });
     }
     if (channel.catchUp !== next.catchUp) {
       changes.push({

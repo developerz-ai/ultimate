@@ -3,6 +3,7 @@
 // its `records` land in the store (read them with `useRecord` / `useQuery`), and only `events`
 // and presence reach the handlers given here.
 
+import { assertRoster } from './channel-presence';
 import type { ChannelHandlers, ChannelRef, ChannelState } from './client-channels';
 import { installedPage } from './page-store';
 import { isServerRender, ownedRelease, signalFor } from './reactivity';
@@ -69,12 +70,14 @@ export type PresenceAccessor = (() => readonly PresenceMember[]) & {
 /**
  * The roster of a channel declared with `events: true`: a `sync` replaces it, `join` / `update`
  * upsert a member, `leave` removes one. It is a membership of the channel like any other — the
- * same one `useChannel` holds, shared on the page — so holding both costs one subscribe.
+ * same one `useChannel` holds, shared on the page — so holding both costs one subscribe. A channel
+ * declared with `presence: false` has none to show and is refused, on a server render too.
  */
 export function usePresence<K extends string>(
   declared: ChannelRef<K>,
   params: Readonly<Record<K, string>>,
 ): PresenceAccessor {
+  assertRoster(declared, 'usePresence()');
   const signal = signalFor('usePresence');
   if (isServerRender()) {
     return Object.assign((): readonly PresenceMember[] => [], {

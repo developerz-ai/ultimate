@@ -13,6 +13,8 @@ export interface ChannelDescription {
   /** Record types (entity names) the channel carries, sorted. */
   readonly records: readonly string[];
   readonly events: boolean;
+  /** Only on a channel with `events` that keeps no roster, so every other keeps its manifest bytes. */
+  readonly presence?: false;
   /**
    * The policy's display label. Never absent since 22.0.0 — `channel()` requires a policy, and a
    * channel any socket may join reads `allow('public')`'s label, said out loud.
@@ -29,6 +31,7 @@ export function describeChannels(): readonly ChannelDescription[] {
     catchUp: declared.catchUp,
     records: declared.records.map((projection) => projection.type).sort(),
     events: declared.events,
+    ...(declared.presence === false ? { presence: false as const } : {}),
     policy: policyCapability(declared.policy),
     permissions: [...policyPermissions(declared.policy)].sort(),
   }));

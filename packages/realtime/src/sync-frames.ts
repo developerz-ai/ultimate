@@ -5,9 +5,11 @@
 import { logger } from '@ultimat3/core';
 import type { ChannelHub } from './channel';
 import type { Topic } from './channel-decl';
+import { keepsRoster } from './channel-presence';
 import { ChannelSids } from './channel-sids';
 import type { ChannelEventsFrame } from './channel-wire';
-import { FrameRateLimitError, ProtocolVersionError } from './errors';
+import { FrameRateLimitError, ProtocolVersionError, TransportUnavailableError } from './errors';
+import type { Transport } from './fanout';
 import { FrameLanes, laneKeyOf } from './frame-lanes';
 import type { LiveQueryRegistry } from './live-query';
 import { type PresenceRegistry, type PresenceRoster, presenceFrame } from './presence';
@@ -19,6 +21,8 @@ export interface FrameRouterOptions {
   readonly registry: LiveQueryRegistry;
   readonly buildId: string;
   readonly presence?: PresenceRegistry | undefined;
+  /** The hub's bus, which a beat of a channel that keeps no roster says nothing to. */
+  readonly transport?: Pick<Transport, 'name' | 'connected'> | undefined;
   /** What the `hello` reply tells a client to beat at — `clientHeartbeatMs` on a real node. */
   readonly heartbeatMs?: number | undefined;
   /** Shared with the node, which names a seat's sid when a re-auth drops it. */
@@ -65,9 +69,11 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
    * beat brings back is what repairs a client that lost one. A member that had already expired is
    * joined again in full.
    *
-   * A node built WITHOUT presence still answers: an events-only channel is sent nothing else, so
-   * unanswered its subscriber read `joining` until the first app event. The answer is the roster
-   * this node can vouch for — nobody.
+   * A node built WITHOUT presence still answers, and so does a channel that keeps none (`presence:
+   * false`), at no cost to the bus: an events-only channel is sent nothing else, so unanswered its
+   * subscriber read `joining` until the first app event. The answer is the roster this node can vouch
+   * for — nobody. Such a beat cannot fail on a bus that is away, so that is asked of the connection: a
+   * page that reads `live` while no event can reach it would not know to poll.
    */
   const joinPresence = async (
     socket: SyncSocket,
@@ -77,9 +83,17 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
       Pick<ChannelEventsFrame, 'eventPosition' | 'comparisonSid' | 'comparisonVerdict'>
     >,
   ): Promise<void> => {
-    if (options.hub.channelOf(name)?.channel.events !== true) return;
+    const declared = options.hub.channelOf(name)?.channel;
+    if (declared?.events !== true) return;
     let roster: PresenceRoster = { members: [], total: 0 };
-    if (presence) {
+    if (!keepsRoster(declared)) {
+      if (options.transport?.connected === false) {
+        throw new TransportUnavailableError({
+          transport: options.transport.name,
+          reason: `no event reaches "${name}" until it is connected again`,
+        });
+      }
+    } else if (presence) {
       await presence.seats.settle(socket, name, { beat });
       // Asked after each await, because the race IS the awaits: a socket that closed, a seat that was
       // refused or is held for another actor now is nobody in the room, and is sent no roster.
@@ -166,9 +180,9 @@ export function frameRouter(options: FrameRouterOptions): FrameRouter {
             const name = channelSids.topicOf(socket, frame.sid);
             if (name === undefined) return;
             channelSids.delete(socket, name);
-            const events = options.hub.channelOf(name)?.channel.events === true;
+            const shown = keepsRoster(options.hub.channelOf(name)?.channel);
             options.hub.unsubscribe(socket, name);
-            if (presence && events) await presence.seats.settle(socket, name);
+            if (presence && shown) await presence.seats.settle(socket, name);
             return;
           }
           // A seat this sid already names may be DENIED by this ask (a suspended seat re-decided):

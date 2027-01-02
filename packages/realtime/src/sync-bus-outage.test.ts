@@ -13,7 +13,7 @@ import {
 } from '@ultimat3/core';
 import { installErrorReporter } from '@ultimat3/core/adapter';
 import { ChannelHub } from './channel';
-import { channel } from './channel-decl';
+import { type Channel, channel } from './channel-decl';
 import { clearChannels } from './channel-registry';
 import type { NatsClient, NatsClientOptions, NatsConnect } from './nats-client';
 import { FakeNatsBroker, fakeNatsConnect } from './nats-fake';
@@ -32,6 +32,12 @@ const room = channel('outage-room', {
   policy: OPEN_POLICY,
   events: true,
 });
+const quiet = channel('outage-quiet', {
+  params: ['orgId'],
+  policy: OPEN_POLICY,
+  events: true,
+  presence: false,
+});
 const NO_WAIT: ReconnectBackoff = { base: 0, max: 0, factor: 1, jitter: 'none' };
 
 afterAll(() => {
@@ -43,7 +49,7 @@ afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
-async function rig() {
+async function rig(of: Channel<'orgId'> = room) {
   const clock = frozenClock(1_700_000_000_000);
   const broker = new FakeNatsBroker({ clock });
   const open = fakeNatsConnect(broker);
@@ -66,7 +72,7 @@ async function rig() {
   await transport.connect();
   const publisher = bus();
   await publisher.connect();
-  const seated = await outageRig({ transport, publisher, clock, room });
+  const seated = await outageRig({ transport, publisher, clock, room: of });
   return {
     ...seated,
     broker,
@@ -165,6 +171,29 @@ describe('a seated socket through a bus outage', () => {
       await t.publish({ typing: 'ana' });
       await waitFor(() => t.events.length > 0);
       expect(t.events).toEqual([{ typing: 'ana' }]);
+    } finally {
+      await t.stop();
+    }
+  });
+
+  test('…and so does a channel with no presence, whose beat asks the bus for nothing', async () => {
+    spies.push(spyOn(logger, 'error').mockImplementation(() => undefined));
+    const t = await rig(quiet);
+    try {
+      await waitFor(() => t.membership.state() === 'live');
+      t.broker.drop();
+      await t.beat();
+      // No event can reach this page: one that read `live` would not know to poll.
+      expect(t.membership.state()).toBe('joining');
+      expect(t.acks()).toEqual(['X_TRANSPORT_UNAVAILABLE']);
+
+      t.broker.restore();
+      await t.beat();
+      await waitFor(() => t.membership.state() === 'live');
+      expect(t.membership.state()).toBe('live');
+      await t.publish({ changed: 'rows' });
+      await waitFor(() => t.events.length > 0);
+      expect(t.events).toEqual([{ changed: 'rows' }]);
     } finally {
       await t.stop();
     }
