@@ -68,8 +68,8 @@ function probes(facts: DeployFacts, role: ContainerRole): Json {
     livenessProbe: {
       httpGet: { path: '/healthz', port: 'metrics' },
       // All the time a restart by the probe may take, a worker's preStop included. The pod's own grace
-      // has the worker's retire in it, an hour by default.
-      terminationGracePeriodSeconds: drainSeconds(facts, role.name),
+      // has the worker's retire in it, an hour by default. A pod's may be 0, and a probe's may not.
+      terminationGracePeriodSeconds: Math.max(1, drainSeconds(facts, role.name)),
       periodSeconds: 15,
       failureThreshold: 4,
     },
