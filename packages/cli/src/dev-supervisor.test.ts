@@ -3,7 +3,7 @@
 // `cmd-dev-restart.live.test.ts`.
 
 import { describe, expect, jest, test } from 'bun:test';
-import { tempTree } from '@ultimat3/testing';
+import { bindFreePorts, tempTree } from '@ultimat3/testing';
 import { DEV_SUPERVISOR_PID_ENV } from './dev-child-watch';
 import { writeLock, writtenLock } from './dev-lock-file';
 import { DEV_PORT_TAKEN_EXIT_CODE, PORT_PICKED } from './dev-port-taken';
@@ -21,6 +21,7 @@ import {
   superviseDev,
 } from './dev-supervisor';
 import { settled } from './dev-turns-fixture';
+import { DEV_BINDING } from './web-binding';
 
 describe('unit · devSupervision', () => {
   test('`x dev` is supervised with its argv as typed', () => {
@@ -88,11 +89,18 @@ describe('unit · freeDevPort picks a free PAIR', () => {
     }
   });
 
-  test('a real call answers a port whose neighbour binds', () => {
-    const port = freeDevPort();
+  // A try and never a promise: another process may take either one before it is bound here, as before
+  // the child binds it in `superviseDev`. A lost one is asked for again, there and here.
+  test('a real call answers a port whose neighbour binds', async () => {
+    const port = await bindFreePorts(() => {
+      const picked = freeDevPort();
+      for (const each of [picked, picked + 1]) {
+        const { hostname } = DEV_BINDING;
+        Bun.serve({ hostname, port: each, fetch: () => new Response() }).stop(true);
+      }
+      return picked;
+    });
     expect(port).toBeGreaterThan(0);
-    const pair = Bun.serve({ port: port + 1, fetch: () => new Response() });
-    pair.stop(true);
   });
 });
 
