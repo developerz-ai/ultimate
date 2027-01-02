@@ -736,13 +736,13 @@ Remote MCP tools as this app's actions — the app's `policy`, rate limit, confi
 |---|---|
 | success, text only | `{ isError: false, text }`. No `structuredContent` and no output schema is still a success |
 | the tool's own `isError: true` | a RESULT `{ isError: true, text }`, handed to the model like any tool result |
-| no answer (DNS, connect, deadline) | `X_MCP_REMOTE_REFUSED`, `meta.failure: 'transport'`. An abort from the caller's own signal passes through as `X_ABORTED` |
+| no answer (DNS, connect, deadline) | `X_MCP_REMOTE_REFUSED`, `meta.failure: 'transport'`. After a deadline the cause says that the call may have run. An abort from the caller's own signal passes through as `X_ABORTED` |
 | an HTTP status | `X_MCP_REMOTE_REFUSED`, `meta.failure: 'status'`, `meta.status` |
 | a JSON-RPC `error` | `X_MCP_REMOTE_REFUSED`, `meta.failure: 'rpc'`, `meta.rpcCode` |
 | a body that is no JSON-RPC answer, or a protocol version this client does not speak | `X_MCP_REMOTE_REFUSED`, `meta.failure: 'malformed'` |
 | `401` | `X_MCP_REMOTE_AUTH_REQUIRED`, `meta.resourceMetadata` from the `WWW-Authenticate` challenge (RFC 9728) when the server sent one |
 
-**Streaming.** A server may answer any POST as JSON or as `text/event-stream`. The client reads the answer with its own id out of the stream, and acts on any `notifications/tools/list_changed` riding with it. A legacy (2025-era) session also gets one long-lived `GET` stream for the server's own messages. It is opened after `initialize`, detached from the request that opened it, and lives `listenMs` (default 5 minutes) before the next call opens another. A `405` means the server offers no such stream, and the client never asks again. `client.close()` ends it, and so does one event of more than 1,048,576 characters. A modern server is stateless, so its changes ride response streams only. Either way, a change makes the next call re-list and hold the list to the lock again.
+**Streaming.** A server may answer any POST as JSON or as `text/event-stream`. The client takes the answer as soon as the message with its own id is in the stream, whether or not the server ends the stream then, and acts on any `notifications/tools/list_changed` that came before it. A legacy (2025-era) session also gets one long-lived `GET` stream for the server's own messages. It is opened after `initialize`, detached from the request that opened it, and lives `listenMs` (default 5 minutes) before the next call opens another. A `405` means the server offers no such stream, and the client never asks again. `client.close()` ends it, and so does one event of more than 1,048,576 characters. A modern server is stateless, so its changes ride response streams only. Either way, a change makes the next call re-list and hold the list to the lock again.
 
 **OAuth to the upstream.** `mcpOAuthClient({ clientId, clientName, redirectUri, scopes? })` is the client half of the MCP authorization spec:
 
