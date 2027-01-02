@@ -71,12 +71,16 @@ describe('an event stream left open after the answer', () => {
     expect(ran).toBe(1);
   });
 
-  test('cut anywhere, in the middle of a letter too', async () => {
+  test.each([
+    ['LF', '\n'],
+    ['CR', '\r'],
+    ['CR LF', '\r\n'],
+  ])('cut anywhere, in the middle of a letter too, its lines ended by %s', async (_, end) => {
     const text = 'größer – ✓';
     // Not over the socket, which may join what was written apart.
     const everyByte = async (_url: string, init: { readonly body?: unknown }) => {
       const { id } = JSON.parse(String(init.body)) as Asked;
-      const whole = bytes.encode(frame(answerTo(id, text)));
+      const whole = bytes.encode(frame(answerTo(id, text)).replaceAll('\n', end));
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           for (const byte of whole) controller.enqueue(Uint8Array.of(byte));
@@ -94,6 +98,22 @@ describe('an event stream left open after the answer', () => {
       expect((await client({ maxBytes: 2_000 }).callTool('write', {})).text).toBe('done');
     }
   });
+
+  test.each([
+    ['CR', '\r'],
+    ['CR LF', '\r\n'],
+  ])(
+    'lines that end in %s are lines, cut between the two or not, and nothing after is counted',
+    async (_, end) => {
+      const ended = (text: string) => text.replaceAll('\n', end);
+      const more = ended(`: ${'x'.repeat(4_000)}\n\n`);
+      for (const cut of [(whole: string) => [whole], (whole: string) => whole.split(/(?<=\r)/)]) {
+        pieces = ({ id }) =>
+          cut(`${ended(': keep-alive\n\n')}${ended(frame(answerTo(id)))}${more}`);
+        expect((await client({ maxBytes: 2_000 }).callTool('write', {})).text).toBe('done');
+      }
+    },
+  );
 
   test('what comes before the answer is heard, and is not taken for it', async () => {
     let changed = 0;

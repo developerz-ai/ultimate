@@ -163,6 +163,29 @@ function blockText(block: Record<string, unknown>): string {
 }
 
 const LINE_FEED = 0x0a;
+const RETURN = 0x0d;
+
+/**
+ * Each piece with every line ended by one LF, which is what the frame reader knows. An event stream may end
+ * them in CR, or in both, and a piece may end between the two. Nothing else is touched: in UTF-8 these bytes
+ * are no part of a letter, and JSON writes them escaped.
+ */
+function lineFeeds(): (piece: Uint8Array) => Uint8Array {
+  let returned = false;
+  return (piece) => {
+    if (!returned && !piece.includes(RETURN)) return piece;
+    const out = new Uint8Array(piece.length);
+    let length = 0;
+    for (const byte of piece) {
+      const second = returned && byte === LINE_FEED;
+      returned = byte === RETURN;
+      if (second) continue;
+      out[length] = returned ? LINE_FEED : byte;
+      length += 1;
+    }
+    return out.subarray(0, length);
+  };
+}
 
 /** The platform's own, looked up at the call: a sealed test network replaces it. */
 const platformFetch: OutboundFetch = (url, init) =>
@@ -176,9 +199,11 @@ function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableSt
   const decoder = new TextDecoder();
   // No cap of its own: whoever reads what comes out of here holds all of it to `maxBytes`.
   const reader = sseFrameReader(Number.MAX_SAFE_INTEGER);
+  const ended = lineFeeds();
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
-      transform(piece, controller) {
+      transform(written, controller) {
+        const piece = ended(written);
         for (let end = 0; end < piece.length; ) {
           const from = end;
           end = piece.indexOf(LINE_FEED, from) + 1 || piece.length;
