@@ -18,6 +18,7 @@ import { defineHttpConfig, type HttpConfig } from './config';
 import { asCtx, elapsedMs, type RequestContext, requestContext } from './context';
 import { readCorrelation } from './correlation';
 import { type Deadline, startDeadline } from './deadline';
+import { metBeforeWork } from './error-facts';
 import { pipelineNoResponse } from './errors';
 import { answerableError, bindLateFault } from './fault-report';
 import { recoverWith, runFinalize } from './finalize';
@@ -192,9 +193,13 @@ export const httpPipeline = (deps: PipelineDeps): Pipeline => {
     request: UltimateRequest,
     ctx: RequestContext,
   ): Promise<Response | undefined> => {
-    for (const stage of requestStages) {
-      const short = await stage.run(request, ctx);
-      if (short !== undefined) return short;
+    try {
+      for (const stage of requestStages) {
+        const short = await stage.run(request, ctx);
+        if (short !== undefined) return short;
+      }
+    } catch (error) {
+      throw metBeforeWork(error);
     }
     if (ctx.response !== undefined || terminal === undefined) return ctx.response;
     return (await terminal.run(request, ctx)) ?? new Response(null, { status: 204 });

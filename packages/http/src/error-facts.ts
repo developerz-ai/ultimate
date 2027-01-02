@@ -18,11 +18,55 @@ import {
 } from '@ultimat3/core';
 import type { ValidationIssue } from '@ultimat3/schema';
 import { issueRuleFacts, MAX_ISSUES } from '@ultimat3/schema';
+import { retryAfterOf } from './error-log-level';
 import { declaredStatusFor, statusFor } from './error-status';
 import { HTTP_ERROR_TITLES } from './errors';
 import { type ProblemMeta, problemMetaKeysFor, wireMeta } from './problem-meta';
 
-export { retryAfterOf } from './error-log-level';
+export { retryAfterOf };
+
+/**
+ * What a caller is told when the database was away: 503, when to come back, and that nothing ran where
+ * this process knows it. `@ultimat3/db` says on the error whether its statement had been sent
+ * (`meta.unsent`); what had run before it only the surface can tell (`metBeforeWork`).
+ */
+const early = new WeakSet<object>();
+
+/** Marks `error` as met before the work that was asked for began, and hands it back to be thrown. */
+export const metBeforeWork = <E>(error: E): E => {
+  if (typeof error === 'object' && error !== null) early.add(error);
+  return error;
+};
+
+/** For a statement that names no delay, having been sent: what an unsent one names (`@ultimat3/db`). */
+const LOST_SECONDS = 5;
+
+/** `meta.unsent`, read totally, as `retryAfterOf` reads its key: a getter must not take the answer down. */
+function unsentOf(error: unknown): unknown {
+  try {
+    return isUltimateError(error) ? error.meta?.['unsent'] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The seconds to come back after, or `undefined`: no outage, or one in which something may have run. */
+export function outageDelay(error: unknown): number | undefined {
+  const unsent = unsentOf(error);
+  if (unsent === true) return retryAfterOf(error);
+  // Sent, but before the work began: what was lost is a look at a session or a token.
+  return unsent === false && early.has(error as object) ? LOST_SECONDS : undefined;
+}
+
+/** What a caller does about an outage, or `undefined` for any other error. */
+export function outageFix(error: unknown): string | undefined {
+  const seconds = outageDelay(error);
+  if (seconds === undefined) return undefined;
+  const again = `send the same request again in ${String(seconds)} s`;
+  return early.has(error as object)
+    ? `nothing ran: ${again}`
+    : `${again}; if it changes something, look first at what it has already done`;
+}
 
 /** Everything a renderer (problem+json, overlay, terminal) needs from a throwable. */
 export interface ErrorFacts {
@@ -111,11 +155,13 @@ export const factsOf = (error: unknown): ErrorFacts => {
           ? `x errors explain ${renderFixShellArg(code, '<the code above>')} --json   # then fix the throwing call site`
           : 'x errors list --json   # then fix the throwing call site'),
     ),
-    callerFix: isUltimateError(error) ? str(error, 'callerFix') : undefined,
+    callerFix: outageFix(error) ?? (isUltimateError(error) ? str(error, 'callerFix') : undefined),
     // An `UltimateError` already resolved this at construction, so the fallback only fires for a
     // throwable the framework did not build: the registry's answer, a docs-site page for a framework code.
     docs: str(error, 'docs') ?? describeErrorCode(code).docs,
-    status: statusFor(code),
+    // By the error and not by its code, here alone: `X_DB_UNAVAILABLE` is a wrong url too, and a
+    // write whose answer was lost. Only an outage in which nothing can have run asks to come back.
+    status: outageDelay(error) === undefined ? statusFor(code) : 503,
     // Its header restored when Bun dropped it (#773); an empty one is dropped, as `str` does.
     get stack(): string | undefined {
       stack ??= { value: failureStack(error) || undefined };
@@ -344,7 +390,8 @@ export const toProblem = (
   meta: { instance?: string; requestId?: string; dev?: boolean } = {},
 ): ProblemDocument => {
   const facts = factsOf(error);
-  const opaque = meta.dev !== true && isUnclassifiedFailure(facts.code, facts.status);
+  const outage = outageDelay(error) !== undefined;
+  const opaque = meta.dev !== true && !outage && isUnclassifiedFailure(facts.code, facts.status);
   // Wider than `opaque`: EVERY 5xx cause is the server's own business unless its code declared it
   // public (`hasPublicCause`). A status row made `X_DB_STATEMENT_FAILED` "classified", so its cause
   // — the Postgres message and the statement — was served in production 500 bodies. The title
@@ -380,7 +427,7 @@ export const toProblem = (
       meta.dev === true ? facts.fix : (facts.callerFix ?? (hidden ? explainFix(code) : facts.fix)),
     // The served code's page: a foreign code served as `X_INTERNAL` must not leak in its link.
     docs: code === facts.code ? facts.docs : describeErrorCode(code).docs,
-    retry: retryOf(error),
+    retry: outage ? 'retryable' : retryOf(error),
     requestId: meta.requestId,
     ...(issues === undefined ? {} : { issues }),
     ...(truncated ? { issuesTruncated: true as const } : {}),

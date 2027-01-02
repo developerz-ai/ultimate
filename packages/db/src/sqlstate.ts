@@ -36,6 +36,11 @@ export const SQLSTATE = Object.freeze({
   /** `idle_in_transaction_session_timeout` — the server closed a transaction nobody was using. */
   idleInTransactionTimeout: '25P03',
   tooManyConnections: '53300',
+  /** `admin_shutdown`, `crash_shutdown`: the server ended the session, whatever it was doing. */
+  adminShutdown: '57P01',
+  crashShutdown: '57P02',
+  /** `cannot_connect_now` — starting up, shutting down or in recovery: it refuses the connection. */
+  cannotConnectNow: '57P03',
   outOfMemory: '53200',
 } as const);
 
@@ -150,4 +155,46 @@ export function sqlStateCode(error: unknown): DbSqlStateCode | undefined {
 export function isRetryableState(error: unknown): boolean {
   const state = sqlState(error);
   return state === SQLSTATE.serializationFailure || state === SQLSTATE.deadlockDetected;
+}
+
+/**
+ * What an error says when the database was away: `retry` for everybody, `meta` for the surface that
+ * answers. `unsent` is the point: a statement that never left may be asked again by anybody, and one that
+ * had may have run, so only a surface that knows what it was for can say more (`@ultimat3/http`).
+ */
+export interface Outage {
+  readonly retry?: 'retryable';
+  readonly meta?: { readonly unsent: boolean; readonly retryAfterSeconds?: number };
+}
+
+/** `Bun.SQL`'s codes (1.5.0) for a connection refused, closed in the handshake, or never answered. */
+const NEVER_OPENED: ReadonlySet<string> = new Set([
+  'ERR_POSTGRES_CONNECTION_REFUSED',
+  'ERR_POSTGRES_CONNECTION_FAILED',
+  'ERR_POSTGRES_CONNECTION_TIMEOUT',
+]);
+const CLOSED = 'ERR_POSTGRES_CONNECTION_CLOSED';
+
+const comeBackIn = (retryAfterSeconds: number): Outage => ({
+  retry: 'retryable',
+  meta: { unsent: true, retryAfterSeconds },
+});
+
+/** A database that restarts or fails over is back within seconds, seldom within one. */
+const AWAY = comeBackIn(5);
+/** No connection to be had: one comes free as soon as a statement ends. */
+export const POOL_FULL = comeBackIn(1);
+/** Sent, and no answer: it promises nothing by itself. */
+export const LOST: Outage = { meta: { unsent: false } };
+
+/** The outage `error` is, or nothing: a refusal of the statement, a missing url. */
+export function outageOf(error: unknown): Outage {
+  const code = stringField(error, 'code') ?? '';
+  if (NEVER_OPENED.has(code)) return AWAY;
+  if (code === CLOSED) return LOST;
+  const state = sqlState(error);
+  if (state === SQLSTATE.cannotConnectNow) return AWAY;
+  if (state === SQLSTATE.tooManyConnections) return POOL_FULL;
+  const ended = state === SQLSTATE.adminShutdown || state === SQLSTATE.crashShutdown;
+  return ended || state?.startsWith('08') === true ? LOST : {};
 }

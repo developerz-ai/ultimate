@@ -16,7 +16,7 @@ import { type HttpConfig, stripBasePath } from './config';
 import { elapsedMs, type RequestContext } from './context';
 import { corsHeaders, preflight } from './cors';
 import { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
-import { callerCode, retryAfterOf } from './error-facts';
+import { callerCode, outageDelay, retryAfterOf } from './error-facts';
 import { errorPageResponse } from './error-page';
 import {
   bodyInvalid,
@@ -325,7 +325,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
     'error-map': async (request, ctx) => {
       const error = ctx.error;
       // Capture even an absent delay: a getter must not disagree between logging and the header.
-      const delay = { seconds: retryAfterOf(error) };
+      const delay = { seconds: outageDelay(error) ?? retryAfterOf(error) };
       // Reported, handed to the app's `onError` and logged in `fault-report.ts`: one recording,
       // shared with a fault that arrives after the response left (`reportLateFault`).
       const facts = recordFault(hooks, error, ctx, delay);
