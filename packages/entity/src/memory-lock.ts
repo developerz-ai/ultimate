@@ -174,7 +174,8 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   /**
    * A key a root is still waiting for: a second call on it in the same root joins that wait
    * instead of queueing behind a holder only that root's end releases, which nothing inside the
-   * root can reach.
+   * root can reach. In either mode, as a Postgres session asks one thing at a time: asked for shared
+   * and alone at once, the second would stand in line behind a caller that waits for the first.
    */
   const pendingByTx = new WeakMap<Tx, Map<string, Promise<void>>>();
 
@@ -280,7 +281,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     }
     const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
     pendingByTx.set(root, pending);
-    const joined = pending.get(filed);
+    const joined = pending.get(name);
     if (joined !== undefined) {
       await joined;
       return take(outer, onCommit, name, mode);
@@ -290,11 +291,11 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       byName.set(filed, { release, scopes: 0 });
       heldByTx.set(root, byName);
     });
-    pending.set(filed, taking);
+    pending.set(name, taking);
     try {
       await taking;
     } finally {
-      pending.delete(filed);
+      pending.delete(name);
     }
     return take(outer, onCommit, name, mode);
   };

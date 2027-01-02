@@ -178,6 +178,32 @@ export function sharedKeyTests(rig: SharedKeyRig): void {
     ]);
   });
 
+  test('asked for shared and alone at once, with another in line between the two: no one waits in a circle', async () => {
+    const log: string[] = [];
+    const inLine = gate();
+    const first = open(log, 'first', () => rig.things().holdKey('circle'));
+    await first.held;
+    const both = open(log, 'both', () =>
+      Promise.all([
+        rig.things().holdKey('circle', shared),
+        inLine.promise.then(() => rig.things().holdKey('circle')),
+      ]),
+    );
+    await rig.parked('circle', 1);
+    const between = open(log, 'between', () => rig.things().holdKey('circle'));
+    await rig.parked('circle', 2);
+    inLine.resolve();
+    // One session asks one thing at a time, so its second wait is not in line yet.
+    await rig.parked('circle', 2);
+    await first.end();
+    await both.held;
+    await rig.parked('circle', 1);
+    await both.end();
+    await between.held;
+    await between.end();
+    expect(log).toEqual(['first', 'first ends', 'both', 'both ends', 'between', 'between ends']);
+  });
+
   test('a holder that wants it alone waits for the others that hold it shared', async () => {
     const log: string[] = [];
     const other = open(log, 'other', () => rig.things().holdKey('rest', shared));
