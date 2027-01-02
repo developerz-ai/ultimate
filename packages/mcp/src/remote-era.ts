@@ -1,11 +1,10 @@
 // What a remote server's refusal says about the ERA it speaks — the modern revision, or the
-// `initialize` handshake before it — as opposed to what it says about the call. Pure reads of a
-// refusal; `remote-client.ts` holds the era and acts on them.
+// `initialize` handshake before it — as opposed to what it says about the call, and which legacy
+// revision it settled on. Pure reads of an answer; `remote-client.ts` holds the era and acts on them.
 
-import { isJsonObject } from '@ultimat3/core';
-import type { McpRemoteRefusedError } from './remote-errors';
-import { McpRemoteListTooLargeError } from './remote-errors';
-import { HEADER_MISMATCH, INVALID_PARAMS } from './wire';
+import { isJsonObject, renderCauseValue } from '@ultimat3/core';
+import { McpRemoteListTooLargeError, McpRemoteRefusedError } from './remote-errors';
+import { HEADER_MISMATCH, INVALID_PARAMS, MCP_LEGACY_VERSIONS } from './wire';
 
 /**
  * Whether a first modern request was refused for its ERA — the 400/404/405 a legacy server gives an
@@ -52,4 +51,35 @@ export function statedErrorCode(body: unknown): number | undefined {
   const code = isJsonObject(error) ? error['code'] : undefined;
   if (typeof code !== 'number') return undefined;
   return code === INVALID_PARAMS || (code <= -32_020 && code >= -32_099) ? code : undefined;
+}
+
+/**
+ * The legacy revisions this client speaks, newest first: those `@ultimat3/mcp` serves, and the two
+ * before them, in which `tools/list` and `tools/call` read the same. The official SDK's own list.
+ */
+const SPOKEN: readonly string[] = [...MCP_LEGACY_VERSIONS, '2024-11-05', '2024-10-07'];
+
+/**
+ * The revision an `initialize` result settles on, which every later request has to name: a server
+ * refuses one it does not know, `offered` among them. One this client does not speak ends the
+ * handshake, as the specification says; a server that states none is taken to have taken the offer.
+ */
+export function negotiatedVersion(
+  result: Readonly<Record<string, unknown>>,
+  offered: string,
+  { name, url }: { readonly name: string; readonly url: string },
+): string {
+  const answered = result['protocolVersion'];
+  if (answered === undefined) return offered;
+  const spoken = SPOKEN.find((version) => version === answered);
+  if (spoken !== undefined) return spoken;
+  const list = SPOKEN.join(', ');
+  throw new McpRemoteRefusedError({
+    server: name,
+    url,
+    failure: 'malformed',
+    reason: `answered initialize with the protocol version ${renderCauseValue(answered)}, and this client speaks ${list}`,
+    fix: `x upgrade --json   # a newer @ultimat3/mcp may speak it; if not, the server has to answer one of ${list}`,
+    callerFix: `ask whoever runs the MCP server ${renderCauseValue(name)} to answer initialize with one of ${list}`,
+  });
 }

@@ -98,6 +98,32 @@ describe('unit · health · a release on its way to npm', () => {
     }
   });
 
+  // The tag runs are read first: one that started since is in neither list, and a release on its way
+  // was filed as one nobody tagged.
+  test('its ci.yml passed a moment ago and no tag run is listed: no verdict, for five minutes', async () => {
+    const passed = (minutes: number) => ({
+      ...ended(RELEASE, 'success'),
+      updatedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+    });
+    for (const [minutes, verdict] of [
+      [0, 'unverdicted'],
+      [4, 'unverdicted'],
+      [6, 'unhealthy'],
+    ] as const) {
+      const row = await world({
+        'stamped-version-tagged': awaitingTag(passed(minutes)),
+        'npm-serves-tree': async () => behind(false),
+      });
+      expect(row('stamped-version-tagged')?.verdict).toBe(verdict);
+      expect(row('npm-serves-tree')?.verdict).toBe(verdict);
+    }
+    // A red one hands nothing on, however fresh.
+    const row = await world({
+      'stamped-version-tagged': awaitingTag({ ...passed(0), conclusion: 'failure' }),
+    });
+    expect(row('stamped-version-tagged')?.verdict).toBe('unhealthy');
+  });
+
   // Re-run by hand, or red the first time: it tags the release before, if anything.
   test('the ci.yml that runs is an older release`s: 3.1.0 has none that would tag it', async () => {
     for (const title of ['chore: release 3.0.0 (#1)', 'chore: release 3.1.01 (#1)']) {

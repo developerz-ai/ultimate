@@ -106,9 +106,8 @@ export interface PurgeDefinition {
 export const DEFAULT_PURGE_CRON = '23 * * * *';
 
 /**
- * How often a target's UPKEEP runs inside the hourly pass: a scan that only repairs what a dead
- * sweep stranded (`jobsPurgeTarget`'s orphan steps) and reads no index, so hourly it was a full
- * table scan 24 times a day for a failure that is rare.
+ * How often a target's UPKEEP runs inside the hourly pass: it only repairs what a dead sweep
+ * stranded (`jobsPurgeTarget`'s orphan steps), a failure that is rare.
  */
 export const PURGE_UPKEEP_EVERY_MS = 86_400_000;
 

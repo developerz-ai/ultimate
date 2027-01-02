@@ -22,6 +22,7 @@ import { isPinnedCertificateUrl, snsTopicRegion } from '../../packages/mail/src/
 import { decodeHeader } from '../../packages/mcp/src/protocol-era';
 import { assertReadOnlyQuery } from '../../packages/mcp/src/readonly-sql';
 import { partAt, partsOf, rankRecipes } from '../../packages/mcp/src/recipe-search';
+import { negotiatedVersion } from '../../packages/mcp/src/remote-era';
 import { MAX_LISTEN_EVENT_CHARS } from '../../packages/mcp/src/remote-listen';
 import {
   parseJson,
@@ -118,6 +119,7 @@ export const WIRE_ROWS: readonly InputRow[] = [
     name: "An MCP header and another MCP server's answer",
     reads: [
       'packages/mcp/src/protocol-era.ts#decodeHeader',
+      'packages/mcp/src/remote-era.ts#negotiatedVersion',
       'packages/mcp/src/remote-wire.ts#parseJson',
       'packages/mcp/src/remote-wire.ts#readRpcAnswer',
       'packages/mcp/src/remote-wire.ts#readNotifications',
@@ -128,6 +130,7 @@ export const WIRE_ROWS: readonly InputRow[] = [
     run: (text) => {
       decodeHeader(text);
       resourceMetadataOf(text);
+      settle(() => negotiatedVersion({ protocolVersion: text }, '', { name: '', url: '' }));
       parseJson(text);
       readRpcAnswer('text/event-stream', text, 1);
       readNotifications('text/event-stream', text);

@@ -205,6 +205,36 @@ describe.skipIf(LIVE_URL === '')('live · one write ends the sessions before it'
     expect(await refusal(authenticate(auth, other.token))).toBe('X_UNAUTHENTICATED');
   });
 
+  // Whoever keeps one session has to take it in its turn: taken last, each of the two held what the other waited
+  // for, and Postgres broke one off.
+  test('a password change beside a sign-out everywhere: one waits for the other, and both are answered', async () => {
+    const [mine, other] = [await signIn(), await signIn()];
+    const ends = (tx: DbTx, one: string) =>
+      tx.execute(sql`delete from x_sessions where id = ${one}`);
+    const [taken, go] = [gate(), gate()];
+    // Row by row, as one DELETE over the person's sessions takes them: the older first.
+    const sweep = withTransaction(
+      async (tx) => {
+        await ends(tx, mine.session.id);
+        taken.open();
+        await go.opened;
+        await ends(tx, other.session.id);
+      },
+      { client: elsewhere },
+    );
+    await taken.opened;
+    const change = refusal(
+      updatePrivileges(over(postgresAuthAdapter(app)), id, { passwordHash: newHash }, mine.session),
+    );
+    expect(await untilBlocked(elsewhere, 'app')).toBe(true);
+    go.open();
+    await sweep;
+    // The session it was to keep was signed out meanwhile, so there is none to renew. The password is the new one.
+    expect(await change).toBe('X_UNAUTHENTICATED');
+    expect((await auth.adapter.findUserById(id))?.passwordHash).toBe(newHash);
+    expect(await live()).toEqual([]);
+  });
+
   describe('a sign-in stored in the very moment of the write is over with the rest', () => {
     interface Change {
       write(on: Auth, actor: LoginResult['actor']): Promise<unknown>;

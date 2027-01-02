@@ -77,7 +77,7 @@ export interface NatsTransportOptions {
 
 /** The library's reconnect budget per client, before the transport's own re-dial takes over. */
 export const DEFAULT_ATTEMPTS = 10;
-export const DEFAULT_PRESENCE_TTL_MS = 30_000;
+export { DEFAULT_PRESENCE_TTL_MS } from './shared-ttl';
 
 /** The dial's options with every default applied and every number screened, once, at construction. */
 export interface NatsDialSettings {

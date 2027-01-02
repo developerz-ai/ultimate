@@ -4,7 +4,7 @@ import { ActionErrorsInvalidError, checkDeclaredErrors, isUltimateError } from '
 import { declaredStatusFor } from '@ultimat3/http';
 import type { StandardSchemaV1 } from '@ultimat3/schema';
 import type { ActionRowArgs, AnyActionDef } from './action';
-import { judgedHandler } from './declared-errors';
+import { checkShownOutages, judgedHandler } from './declared-errors';
 
 export interface IdempotencyRelease<TInput extends StandardSchemaV1> {
   readonly release: readonly string[];
@@ -12,9 +12,10 @@ export interface IdempotencyRelease<TInput extends StandardSchemaV1> {
 }
 
 export function normalizeActionRefusals<
-  D extends Pick<AnyActionDef, 'errors' | 'idempotent' | 'idempotencyRelease'>,
+  D extends Pick<AnyActionDef, 'errors' | 'idempotent' | 'idempotencyRelease' | 'native'>,
 >(def: D): D {
   const errors = checkDeclaredErrors(def.errors, declaredStatusFor, 'this action');
+  checkShownOutages(def.native?.shows);
   const preflight = def.idempotencyRelease;
   if (preflight === undefined) return errors === undefined ? def : normalizedCopy(def, { errors });
 

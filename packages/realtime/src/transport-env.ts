@@ -14,7 +14,10 @@ import { InProcessTransport } from './fanout';
 import type { NatsConnect } from './nats-client';
 import { assertBucket } from './nats-jetstream';
 import { NatsTransport } from './nats-transport';
+import { DEFAULT_PRESENCE_TTL_MS } from './shared-ttl';
 import type { ReconnectBackoff, Scheduler } from './thundering-herd';
+
+export { DEFAULT_PRESENCE_TTL_MS } from './shared-ttl';
 
 /**
  * The keys read here, and nothing else. Named once so docs and tests cannot drift from the code.
@@ -36,9 +39,6 @@ const RUNTIME_FILE = 'apps/<app>/runtime.ts';
  * one presence namespace, and a room name that collided would list the other app's members.
  */
 export const DEFAULT_PRESENCE_BUCKET = 'x_presence';
-
-/** Member TTL. A client heartbeats at a third of it, so one lost beat is never a false leave. */
-export const DEFAULT_PRESENCE_TTL_MS = 30_000;
 
 export type TransportEnvironment = Readonly<Record<string, string | undefined>>;
 
@@ -171,9 +171,10 @@ export function selectTransport(
   const legacyFromEnv = legacySubjectsFromEnv(env);
 
   if (url === undefined) {
-    const transport = new InProcessTransport(
-      options.clock === undefined ? {} : { clock: options.clock },
-    );
+    const transport = new InProcessTransport({
+      presenceTtlMs,
+      ...(options.clock === undefined ? {} : { clock: options.clock }),
+    });
     return {
       transport,
       mode: 'embedded',

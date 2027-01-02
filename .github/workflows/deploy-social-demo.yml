@@ -20,8 +20,8 @@ name: deploy-social-demo
 run-name: deploy-social-demo ${{ github.event.workflow_run.head_sha || github.sha }}
 
 on:
-  # Not the insecure shape: every job is gated on `workflow_run.event == 'push'`
-  # from this repository, so no fork's pull request reaches it.
+  # Not the insecure shape: every job is gated on a ci run started by a push or a dispatch of
+  # THIS repository, so no fork's pull request reaches it.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [ci]
     types: [completed]
@@ -70,13 +70,14 @@ jobs:
   # What protects production past that is the tag contract: the image updater only rolls a
   # `sha-<7>` tag, and this workflow only pushes one for a commit that is already on main.
   build:
-    # A completed ci.yml run on main that passed, from a push to THIS repository — never a fork's
-    # pull_request run, whose head this job would otherwise check out with the registry secret in
-    # scope. A dispatch has no workflow_run and is gated by the verdict step below alone.
+    # A completed ci.yml run on main that passed, from a push to or a dispatch in THIS repository —
+    # never a fork's pull_request run, whose head this job would otherwise check out with the registry
+    # secret in scope. A dispatch of this workflow has no workflow_run; `ci passed it` below asks for one.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.event == 'push' ||
+        github.event.workflow_run.event == 'workflow_dispatch') &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -121,11 +122,25 @@ jobs:
             exit 1
           fi
 
+      # Started by hand, nothing has said that ci passed: the app's own check may be green while the rest
+      # of ci is still running, or red. Fails closed on an API error.
+      - name: ci passed it
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.built.outputs.sha }}
+        run: |
+          set -euo pipefail
+          passed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&head_sha=${SHA}&status=success&per_page=50" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length' || echo 0)"
+          if [ "$passed" = 0 ]; then
+            echo "::error::no ci run on main has passed ${SHA} — not publishing. Run ci for it, which publishes it when it is green: gh workflow run ci.yml --ref main"
+            exit 1
+          fi
+
       # The gate's verdict on THIS commit, read once, before a single layer is pushed. Under
       # `workflow_run` ci.yml has already concluded, so the answer is final and this is the check
-      # that this app's `reference-app-verify` in particular passed; under a dispatch it is the
-      # only gate, and a commit ci.yml never judged — an ungated ref — has no verdict and does not
-      # publish. No polling: nothing here is waiting for a run that might still be going.
+      # that this app's `reference-app-verify` in particular passed; under a dispatch the step above
+      # asked for the whole run. No polling: nothing here is waiting for a run that might still be going.
       #
       # CHECK is the `name:` ci.yml gives the matrix job for this app, spaces and parentheses
       # included, so the check runs are read once and matched by name in jq rather than in a query
@@ -172,7 +187,8 @@ jobs:
 
       # ci runs end in any order, so an older commit's deploy may start after the newer one's, and the
       # updater rolls whatever was pushed last. Asked inside the group: one that turns green after this
-      # answer waits its turn, and is published next.
+      # answer waits its turn, and is published next. Of every run that publishes: a push's, and one
+      # dispatched by hand for a commit whose push run was red.
       - name: the newest commit of main that ci passed
         id: due
         env:
@@ -180,7 +196,7 @@ jobs:
           SHA: ${{ steps.built.outputs.sha }}
         run: |
           set -euo pipefail
-          newest="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')"
+          newest="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=50" --jq 'first(.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")).head_sha')"
           status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${newest}...${SHA}" --jq .status)"
           due=true
           if [ "$status" = behind ]; then due=false; fi

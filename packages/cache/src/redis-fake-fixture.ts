@@ -7,7 +7,7 @@ import { CacheDriverUnavailableError } from './errors';
 import type { RedisLike, RedisTierOptions } from './redis';
 import { redisTier } from './redis';
 import { REDIS_TAG_LEASE_SCRIPT } from './redis-buckets';
-import { REDIS_BUST_SCRIPT } from './redis-fence';
+import { REDIS_BEGIN_SCRIPT, REDIS_BUST_SCRIPT } from './redis-fence';
 import type { CacheTier } from './tiers';
 
 export interface FakeRedis extends RedisLike {
@@ -186,6 +186,15 @@ export function fakeRedis(): FakeRedis {
           if (args[0] === REDIS_BUST_SCRIPT) {
             for (const moved of keysOf([command, ...args])) values.set(moved, String(args.at(-2)));
             return Promise.resolve(1);
+          }
+          if (args[0] === REDIS_BEGIN_SCRIPT) {
+            const begun = keysOf([command, ...args]);
+            for (const one of begun) {
+              if (values.has(one)) continue;
+              values.set(one, String(args.at(-2)));
+              expiries.set(one, Number(args.at(-1)));
+            }
+            return Promise.resolve(begun.map((one) => values.get(one) ?? null));
           }
           // Nothing reads the lease script's reply, so a constant here asserts nothing about it.
           // Any other script is a claim this fake cannot check — refused, loudly, with a code.

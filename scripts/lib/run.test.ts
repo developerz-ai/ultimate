@@ -156,10 +156,10 @@ describe('unit · run() deadline', () => {
         return false;
       }
     };
-    // The kill and the reap are the kernel's and the runtime's: awaited across event-loop turns,
-    // bounded by a count — a child nobody killed stays alive through every one of them.
-    for (let turn = 0; turn < 50_000 && alive(); turn += 1) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+    // A child nobody killed stays alive through every look.
+    for (let look = 0; look < 300 && alive(); look += 1) {
+      // real-clock: the kill and the reap are the kernel's and the runtime's, on their own time
+      await Bun.sleep(10);
     }
     expect(alive()).toBe(false);
   });

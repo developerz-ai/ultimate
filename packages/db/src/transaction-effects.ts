@@ -1,9 +1,10 @@
 // Single responsibility: what one transaction scope runs once it has ended, `onCommit` and `onRollback`,
 // and whose they are by then. A promise the body forgot to await still registers on its scope later on:
-// a released savepoint's are its parent's, and one rolled back has no commit to follow.
+// a released savepoint's are its parent's, and one cut off (`isCutOff`) has no commit to follow. A scope
+// such a promise OPENS is no scope of the ended one (`openScope`), so its effects run.
 
 import { logger, renderThrowable } from '@ultimat3/core';
-import { storage, type TxOutcome } from './transaction-guard';
+import { isCutOff, type ScopeEnd, storage, type TxOutcome } from './transaction-guard';
 
 type Effect = () => void;
 
@@ -29,14 +30,18 @@ function run(after: 'commit' | 'rollback', effects: readonly Effect[]): void {
   }
 }
 
-/** `outcome` is the root's, shared by every scope in it; `parent` is absent on the root itself. */
-export function scopeEffects(outcome: TxOutcome, parent?: ScopeEffects): ScopeEffects {
+/** `outcome` is the root's, shared by every scope in it; `parent` and `over` are a savepoint's. */
+export function scopeEffects(
+  outcome: TxOutcome,
+  parent?: ScopeEffects,
+  over?: ScopeEnd,
+): ScopeEffects {
   const commits: Effect[] = [];
   const undos: Effect[] = [];
   let ended: 'released' | 'rolled-back' | undefined;
   return {
     onCommit(effect) {
-      if (ended === 'rolled-back') return;
+      if (isCutOff(over)) return;
       if (ended === 'released') return parent?.onCommit(effect);
       // Off the straggler's dead store: the effect is after the COMMIT, so `db()` in it is the pool.
       if (outcome.value === 'committed') storage.exit(() => run('commit', [effect]));
@@ -44,9 +49,11 @@ export function scopeEffects(outcome: TxOutcome, parent?: ScopeEffects): ScopeEf
       else if (outcome.value === 'open' || outcome.value === 'ending') commits.push(effect);
     },
     onRollback(undo) {
-      // Whatever a straggler still writes on this scope is the parent's, so its undo is as well.
       if (ended === undefined) undos.push(undo);
-      else parent?.onRollback(undo);
+      // Whatever a straggler still writes on a released scope is the parent's, so its undo is as well.
+      else if (ended === 'released') parent?.onRollback(undo);
+      // The list has run: this one is due now, as an effect is once the COMMIT has answered.
+      else run('rollback', [undo]);
     },
     released() {
       ended = 'released';

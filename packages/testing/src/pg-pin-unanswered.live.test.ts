@@ -10,9 +10,13 @@ import { testName } from './test-types';
 
 const adminUrl = Bun.env['TEST_DATABASE_URL'] ?? '';
 const STATEMENT_MS = 300;
-/** `UNANSWERED_GRACE_MS` and one sweep tick past the bound, plus a margin for a loaded runner. */
+/** `UNANSWERED_GRACE_MS` past the statement's own bound. */
 const BOUND_MS = STATEMENT_MS + 5_000;
-const CEILING_MS = BOUND_MS + 2_500;
+/**
+ * Under two bounds, which is what a ROLLBACK sent on the dead connection would take. One bound is seen
+ * by its seventh sweep, each a second after the last: 7 s, and later on a loaded runner.
+ */
+const CEILING_MS = 2 * BOUND_MS;
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {

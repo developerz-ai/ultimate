@@ -8,6 +8,7 @@ import type { PgExecutor } from '@ultimat3/core';
 import { probeDatabaseName, sweepProbeDatabases } from '@ultimat3/core';
 import { SQL } from 'bun';
 import { postgresInboxStore, SQL_NOTIFY_INBOX_MARK_READ, SQL_NOTIFY_INBOX_TABLE } from './inbox-pg';
+import { PURGE_BATCH } from './purge-batches';
 
 const url = Bun.env['TEST_DATABASE_URL'];
 const hasPostgres = typeof url === 'string' && url.length > 0;
@@ -105,5 +106,33 @@ describe.skipIf(!hasPostgres)('live · postgres · the inbox under a concurrent 
     expect(await purged).toBe(1);
     const left = await store.list({ recipient: 'eve' });
     expect(left.map((row) => [row.key, row.readAt])).toEqual([['opened', opened]]);
+  });
+
+  // One less than a full batch read as "that was all": a backlog of months then lost the rest of the
+  // hour's pass to the first person who opened a message. Two are opened, of one more than a batch: it may
+  // take the rows in any order, and can leave one of them out but not both.
+  test('a message opened in the middle of a full batch does not end the pass', async () => {
+    const before = new Date('2026-11-01T00:00:00Z');
+    await writer.unsafe(
+      `insert into x_notify_inbox (id, recipient, notifier, key, params, created_at)
+       select gen_random_uuid(), 'zoe', 'post.liked', n::text, '{}', '2026-10-01T09:00:00Z'
+       from generate_series(0, $1::int) n`,
+      [PURGE_BATCH],
+    );
+    const opened = (await writer.unsafe(
+      "select id from x_notify_inbox where recipient = 'zoe' and key in ('0', '1')",
+    )) as { id: string }[];
+    const ids = `{${opened.map(({ id }) => id).join()}}`;
+    const tx = await writer.reserve();
+    await tx.unsafe('begin');
+    await tx.unsafe(SQL_NOTIFY_INBOX_MARK_READ, ['zoe', ids, before]);
+    const store = postgresInboxStore({ executor: executorOf(racer) });
+    const purged = store.purgeBefore({ unread: before });
+    await racerWaits();
+    await tx.unsafe('commit');
+    tx.release();
+    expect(await purged).toBe(PURGE_BATCH - 1);
+    const left = await store.list({ recipient: 'zoe' });
+    expect(left.map((row) => row.key).sort()).toEqual(['0', '1']);
   });
 });

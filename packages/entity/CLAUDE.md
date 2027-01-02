@@ -155,9 +155,9 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   **Both repositories parse a patch at the door** (`$parsePatch`): `$parse`'s issues, no default, a fragment refused.
 - **A many-row write is one statement** (`bulk-write.ts`); the conflict target is a declared
   non-partial unique; `upsertAll` overwrites what the caller NAMED. †
-- **`memoryTransactor().run` is ambient** (`memory-journal.ts`): a write naming no `tx` joins it; a nested
-  commit hands its undos and effects up; a write after the root ended is `X_DB_TRANSACTION_CLOSED`; a
-  row lock taken with no tx is held to the root. `memory-journal.test.ts`, `memory-transactor.test.ts`.
+- **`memoryTransactor().run` is ambient** (`memory-journal.ts`): a write naming no `tx` joins it; one list of
+  undos per root, a rollback takes those of every scope inside; past its end `X_DB_TRANSACTION_CLOSED`; a
+  row lock taken with no tx is held to the root. `outlived-savepoint.test.ts` runs one script on both.
 - **Every tenant table is indexed `(tenant, pk)`** (`tenant-index.ts`, `concurrently`), inferred or
   declared; it replaces the tenant column's own index; none when the PK, an index, a unique or a
   same-tenant key already starts with it.

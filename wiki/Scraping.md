@@ -185,7 +185,7 @@ export const exportStatement = async (page: Required<ScrapePage>) => {
 
 | | |
 |---|---|
-| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. One that loads slowly and arrives after the next click is still the click's before it, and answers nothing |
+| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. A call keeps to the click it came after: one that is waiting still answers that click's tab if you click again, and the next click's where its own opened none, so you may call it before the click. Called after the next click, it never answers the tab of the one before |
 | What it is | a whole page: every verb on this list, and `close()`. Leaving the `await using` block closes it |
 | What it shares | cookies, `allowHosts`, `rate`, robots, secrets, `network()`, `dialogs()`. A secret typed in one tab refuses a picture of any |
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
@@ -225,6 +225,13 @@ launcher that listens for dialogs itself keeps answering them until the run call
 run is the only one that does, and the launcher's listeners are removed; where they cannot be, the call
 is `X_SCRAPE_LAUNCHER_INCOMPLETE`. Before that they are
 listed with no `answer`, and one that only listens leaves the dialog open: call `answerDialogs({})`.
+
+**A launcher that puts a rule of its own on every target** meets one session that takes no commands: the
+one the driver opens on each tab a site opened, to answer its dialogs before the library has a page for
+it. Chrome announces every session to the connection, so this one cannot be hidden. You know it at once by its
+parent (puppeteer 25, `As of 2027-01`): keep the `sessionId` of each `Target.attachedToTarget` whose
+`targetInfo.type` is `'browser'`, and in your `sessionattached` listener leave out a session whose
+`parentSession()` is another session, with one of those ids. A page's parent is its tab, and a frame's its page.
 
 ## Two transports, one session
 
@@ -300,12 +307,12 @@ A collapsed run is **not recorded**. Three broken runs at 2 rows would make the 
 
 **A wildcard admits names, then checks where they lead.** It never admits `localhost` or `*.localhost` — loopback by name, and a name Chrome would send around an egress proxy; `allowHosts: ['*', 'localhost']` is the opt-in. A browser launched with an exit gets `--proxy-bypass-list=<-loopback>`, so loopback goes through the proxy too. On the two legs this package dials itself — the HTTP leg and the robots read — a host admitted only by `'*'` or `'*.example.com'` is resolved, and an answer that is loopback, private, link-local or the metadata address is `X_SCRAPE_HOST_BLOCKED`; the request is then pinned to the approved address. An exact rule (`'intranet.example'`) is the decision to reach that host and is not resolved. Through a proxy the proxy resolves, so nothing is checked locally. The browser leg screens the same way before it releases a request — the page's own and a popup's: an inward or unresolvable answer fails the request and lands in `page.network()` as `refused: 'host'`. It cannot pin, because the browser resolves again for itself, so a name that rebinds between the two is open → [Known gaps](Known-Gaps).
 
-**What a page opens without a request to screen**, a `WebSocket` and the pages a `<script type="speculationrules">` has loaded ahead of a click, is held to the list by the browser's own resolver (`As of 33.5`): `localBrowser()` starts Chrome with `--host-resolver-rules`, so a host off the list has no address there. A rule only Chrome would read as a pattern (`shop*.test`) lists nothing in either place.
+**What a page opens without a request to screen**, a `WebSocket` and the pages a `<script type="speculationrules">` has loaded ahead of a click, is held to the list by the browser's own resolver (`As of 33.5`): `localBrowser()` starts Chrome with `--host-resolver-rules`, so a host off the list has no address there. A rule only Chrome would read as a pattern (`shop*.test`) lists nothing in either place. The session's first page does not prerender ahead of a click at all (`As of 33.5`): the driver keeps a session of its own on it, for its dialogs, and the click loads the next page then.
 
 | Session | A WebSocket or a load ahead of a click |
 |---|---|
 | `localBrowser()`, hosts by name | reaches the listed hosts and no other |
-| `localBrowser()`, with `'*'` | reaches any host but `localhost` and the names under it, with a dot at the end or not, `127.0.0.1`, `0.0.0.0`, `::1` and `169.254.169.254`. Another private address is open: list the hosts by name |
+| `localBrowser()`, with `'*'` | reaches any host but `localhost` and the names under it, with a dot at the end or not, `127.0.0.1`, `0.0.0.0`, `::1` and `169.254.169.254`, but for one you list beside it (`app.localhost`). Another private address is open: list the hosts by name |
 | `options: { args }` with a `--host-resolver-rules` or `--host-rules` of your own | yours is kept, and this one is not added |
 | through an exit, or `remoteBrowser()` | open: the exit's network, or the browser's, is the boundary |
 
@@ -358,15 +365,25 @@ run: async ({ page, secrets }) => {
 `cause` and from there a dead-letter row that `x jobs show` prints. A value is found when each of its
 characters stands there in one of these forms, mixed or not:
 
-| Form | `/` is |
+| Form | `é` is |
 |---|---|
-| as it is | `/` |
-| percent-encoded, in either case; `+` for a space | `%2F` |
-| an HTML number, decimal or hex, with any zeros in front; `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` `&nbsp;` | `&#47;` `&#0047;` `&#x2F;` |
-| a JSON or script escape: `\u` and four digits, a backslash before a quote, a slash or a backslash, `\n` and its kind | `\u002F` `\/` |
+| as it is | `é` |
+| the bytes of an address, in either case; `+` for a space | `%C3%A9`, and on a page from before UTF-8 `%E9` |
+| a name of HTML, or a number with any zeros in front, the `;` left out as well where HTML allows it | `&eacute;` `&#233;` `&#0233;` `&#xE9;` |
+| an escape of JSON or JavaScript; a backslash before a sign, as in `\'` or `\/`; `\n` and its kind; a line of a script that goes on in the next | `\u00e9` `\u{e9}` `\xe9` `\351` `\xC3\xA9` |
+| what a style or `CSS.escape()` writes, the blank behind it a part of it | `\e9 ` `\0000e9` |
+| what JavaScript's `escape()` writes | `%u00E9` |
 
-Escaped twice is found too: an address in the query of another, JSON in an attribute. So is the value
-inside base64, as in a `Basic` header or a token's claims. **No other encoding is.**
+Up to three of these in one another are found: an address in the query of another, JSON in an attribute.
+Each character is read as an address, HTML and a script read it, one behind the other in any order, so an
+escape with only a part of it escaped again is found as well: `%%34%31` is `%41`, and that is `A`.
+A style is the last of the three: an address written in a style's escapes is not read on.
+So is the value inside base64, as in a `Basic` header or a token's claims, with the characters beside it
+that hold some of its bits. **No other encoding is**, nor a value with markup or a line break put inside
+it, nor one whose letters changed case.
+
+The value is the one you declared: a `+` in it is a plus, and `abcd ef` stays readable beside the secret
+`abcd+ef`. One you declared as an address writes it, `p%40ss`, is looked for as `p@ss` too.
 
 **So is the error the run ends with** (`As of 33.5`), whoever threw it. A refusal quotes the address it refused, and a key in a query string was in the log line, the dead-letter row and what a `recover` hook reads. An error your body catches and writes down itself is not: log its `code`.
 
@@ -392,12 +409,14 @@ letters-and-digits run; or the id after `/devtools/browser/` or `/devtools/page/
 A `Secret` the run makes itself, `secret(code)`, is redacted from the moment it is typed or accepted
 into a prompt, whether or not `secrets:` names it.
 
-**What is not found:**
+**What is not found.** Redaction looks for the value you declared in the ways software writes one. It keeps a
+secret out of a log that quotes a page by accident; it does not hold against a site that means to hide the
+value from it, which has all of these:
 
 | | |
 |---|---|
 | a secret shorter than 4 characters | it would match too much ordinary page text to be safe to blank: declare a longer one |
-| any other name of a character in HTML | `&copy;`, `&eacute;` |
+| an escape in an escape, four deep or more | `%25252541` for `A` |
 | what an address rewrites | a tab or a line break inside the value, which `new URL()` drops, and a `\` that it turns into `/` in a path |
 | a value typed in pieces, a code over six inputs | in a page that shows the pieces |
 | a value made into another one | hashed, encrypted, compressed, in hex, base64 of base64, or in other letters, as a host name is lower-cased |

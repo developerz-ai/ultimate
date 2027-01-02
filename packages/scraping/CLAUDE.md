@@ -95,7 +95,7 @@ It leaks into concurrently running test files. Inject the launcher: `cdp-fake.ts
 | a file, a trigger, the front: per TAB | `cdp-tab-book.ts`: one record a tab. A corner is a row in `cdp-tab-book.test.ts` |
 | new `ScrapeTarget` and `ScrapePage` members are OPTIONAL until a major | `popup`, `dialogs`, `answerDialogs` (33.5): an app's own compile; a callback gets `RunPage`: `asRunPage()` gives a page without them refusals (`scrape-run.test.ts`). Ours have every one (`port-complete.test.ts`) |
 | a run's error carries no secret | `safe-failure.ts`, where it LEAVES the run, before `recover`: built AGAIN from redacted text, never cleaned (`safe-failure.test.ts`) |
-| one failed run, one line | `scrape.failed`, with its `step`, a failed `open` too. `failure-level.ts`: a stop, read off the run's SIGNAL, is `info`; else the code's row in `failureLogLevels`, or `error` (`failure-level.test.ts`) |
+| one failed run, one line | `scrape.failed`, its `step`, a failed `open` too; none for a suspension. `failure-level.ts`: a stop, by the run's SIGNAL, is `info`; else the code's row in `failureLogLevels`, or `error` (`failure-level.test.ts`) |
 | no port method of OUR two targets is refused | `port-complete.test.ts`, page and frame. `cdpTarget` checks the launcher's page/browser first (`cdp-complete.ts`, `X_SCRAPE_LAUNCHER_INCOMPLETE`); `CompleteLauncher` types the built-ins. `download()` is off the wire, byte-capped (`cdp-download*.ts`); offline `accessibility()` is HTML-AAM (`html-a11y.ts`), offline `offline()` fails navigations |
 | Chrome is never needed for `bun test` | `fakeBrowser`/`fakePage` read markup (`html-*.ts`) |
 
@@ -152,7 +152,7 @@ never a value.
   host) and what may not (`urlSecretValues`: credential-shaped query values and path segments only). `X_SCRAPE_CDP_ATTACH_FAILED` prints the label for a
   fixed URL as for a resolved one, and cuts those values out of the launcher's own message
   (`cdp-redaction.test.ts`).
-- **Redaction is by VALUE, both sides read as an address, HTML and JSON (`secret-spellings.ts`), on five surfaces, each with a caller**: `safeHtml`,
+- **Redaction is by VALUE, each character in any spelling (`secret-spellings.test.ts`), on five surfaces, each with a caller**: `safeHtml`,
   `safeConsole`, `safeNetwork`, `safePageErrors`, `safeDialogs`, plus `X_SCRAPE_HTTP_FAILED`'s cause (redacted at
   its throw site; `HttpTransportInit.secrets` / `RecordedHttpInit.secrets` carry the bag), and the error a run ends with. Not
   redacted, deliberately: an error the body caught itself, values shorter than

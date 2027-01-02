@@ -95,6 +95,23 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
       expect(await moves()).toBe(1);
     });
 
+    test('a client that stands on the old node whole follows its address, and never wrote', async () => {
+      const [client, address] = behind(standbyUrl);
+      const pooled = async (): Promise<unknown> =>
+        (await client.one<{ standby: unknown }>(sql`select pg_is_in_recovery() as standby`))
+          ?.standby;
+      expect(client.keepForFramedReads()).toBe(true);
+      // Every connection of the pool is open, so none of them is ever dialled to where the address
+      // leads next, and the reads kept apart take theirs on the old node as well.
+      const all = Array.from({ length: 6 }, () => client.query(sql`select pg_sleep(0.2)`));
+      await Promise.all(all);
+      address.afterNext = primaryUrl;
+      expect(await until(true, 3_000, () => framed(client))).toBe(true);
+      expect(await until(false, 3_000, () => framed(client))).toBe(false);
+      expect(await until(false, 3_000, pooled)).toBe(false);
+      expect(logged.filter((line) => line.includes('db.pool.moved_off_standby'))).toHaveLength(1);
+    });
+
     test('an app that reads a standby on purpose keeps its connections', async () => {
       const [client, address] = behind(standbyUrl);
       expect(client.keepForFramedReads()).toBe(true);
@@ -192,6 +209,32 @@ describe.skipIf(primaryUrl === '' || standbyUrl === '')(
       };
       expect(await until(true, 8_000, notified)).toBe(true);
       expect(cues).toBeGreaterThan(1);
+    }, 15_000);
+
+    test('a subscription being dialled when the peer goes silent keeps no other there', async () => {
+      const [client, address] = behind(primaryUrl, 10);
+      const heard: string[] = [];
+      await client.listen(CHANNEL, (payload) => heard.push(payload));
+      // real-clock: the client's own channel is one more round trip, and says nothing when it is there
+      await Bun.sleep(300);
+      address.freeze();
+      // The driver sends this one on the silent connection, and until it is answered ends none there.
+      const late = client.listen(`${CHANNEL}_b`, (payload) => heard.push(payload));
+      await client.query(sql`select pg_terminate_backend(pg_backend_pid())`).catch(() => undefined);
+      let sent = 0;
+      const notified = async (): Promise<boolean> => {
+        sent += 1;
+        await client.query(
+          sql`select pg_notify(${CHANNEL}, ${`one ${sent}`}), pg_notify(${`${CHANNEL}_b`}, ${`two ${sent}`})`,
+        );
+        // real-clock: a notification crosses a real server, and one that is lost has no event
+        await Bun.sleep(50);
+        return heard.includes(`one ${sent}`) && heard.includes(`two ${sent}`);
+      };
+      expect(await until(true, 8_000, notified)).toBe(true);
+      // Who asked for it is told, and no payload came twice.
+      await late;
+      expect(new Set(heard).size).toBe(heard.length);
     }, 15_000);
   },
 );

@@ -137,3 +137,45 @@ puppeteer type, so the puppeteer rule below does not reach them.
 serialise test files, and a mock installed in one file leaked into a concurrently-running file's
 assertions. Use the **injected launcher** instead — `cdp-fake.ts`'s `fakeCdpLauncher()` is a value,
 and a value cannot leak. `driver-parity.test.ts` runs the real driver's code path through it.
+
+## Where a secret stands in a text: 2027-01 (33.6)
+
+Until 33.6 the text was read as a whole, up to three times, and so was the value, and the two compared
+after each. Five leads were one mistake, that the whole text takes one reading:
+
+| Text | Value | What went wrong |
+|---|---|---|
+| `100%41caf%C3%A9` | `41café` | `%41` was an `A` before anybody asked where the value begins |
+| `abcd ef` | `abcd+ef` | the value's own plus was read as a space |
+| `caf&eacute;-42`, `it\'s`, `caf%E9` | `café…`, `it's` | the readings were one pattern, and it held six names |
+
+Now each character of the text is asked what it may stand for (`secret-spellings.ts`, one table), and the
+value is followed from the place its own first character is at (`secret-search.ts`), one sweep over the
+escapes. CPU for 1 MB with three secrets, before and after: a page 14 and 32 ms, a page made of nothing but
+escapes 0.3 and 1 s. The worst is a secret with two backslashes side by side on a page of nothing but
+backslashes, 6 s a megabyte; it grows with the length, not with its square.
+
+Before the release a review found two places that looked only so far. A `%` with no hex digit behind it was
+passed over, so `ab%%34%31xyz` kept `abAxyz`; and the base64 character in front of the value was looked for 18
+characters back, so one written with more zeros than that stayed. Both lengths are gone. The readings are
+now each reader's own, an address, HTML and a script in every order up to three, because a shared one took `&#6`
+out of `&#6%35;` before the address had its turn; and where an escape ends is kept from the one sweep.
+`secret-readers.test.ts` draws texts and decodes them with other decoders: what those make the value of is found. It
+costs up to twice the CPU above on a page or a text of escapes, and 2.6 s for a megabyte of bare `%`, which was
+skipped before. Measured on a busy machine.
+
+A second review found `\v` missing. The table then held what JSON has, `\x`, `\u{}` and the signs, so it was settled
+against the grammars: JavaScript's single escapes, `\0`, octal, a letter or sign that means nothing there, and a
+line that goes on in the next, which stands for no character and is a step of the value's that takes none (a
+key on several lines of a script is `\n\` and a line break after each). JSON has a subset, HTML and addresses
+had all of theirs. `CSS.escape('4x')` is `\34 x`, and a page prints that in the error of a selector, so a style's
+hex digits are read as well, as the last reader only: a reader of its own would double the work on every
+backslash. Not taken: a style's `\n` for `n`, which no writer writes, and `\1` to `\7`, controls in either. An
+inner address no longer makes a space of a `+`; only the last reading does.
+
+## The traffic of an idle Chrome: 2027-01 (33.6)
+
+Chrome 159, a fresh profile, 35 s on `about:blank` behind a counting proxy: 41.6 MB with the flags of 33.5,
+41.0 of it from `optimizationguide-pa.googleapis.com`; 0.51 MB with the three of `NO_TRAFFIC_OF_ITS_OWN`
+(`cdp-launch.ts`). `localBrowser()` on puppeteer 25.19 was 0.05 MB already: the library passes its own
+`--disable-features` and joins an app's to it, so `launch-args.ts` adds none.

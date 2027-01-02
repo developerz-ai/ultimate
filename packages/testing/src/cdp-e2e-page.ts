@@ -8,7 +8,7 @@
 // `puppeteer-core`, and an e2e driver needs none of it.
 
 import type { CdpConnection } from '@ultimat3/scraping/cdp';
-import { CdpCallFailedError, CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import { CdpCallFailedError, CdpTimeoutError, navigatedAway } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
 import { axRecord, toAxTreeNodes } from './ax-node';
 import { captureConsole } from './cdp-console-capture';
@@ -30,23 +30,6 @@ const literalOf = (selector: string): string =>
     .replaceAll('<', '\\u003c')
     .replaceAll('\u2028', '\\u2028')
     .replaceAll('\u2029', '\\u2029');
-
-/**
- * What Chrome answers a `Runtime.evaluate` that was in flight when the document committed (#774):
- * the call is refused at the protocol level, not thrown in the page. The same first text is also
- * what a CLOSED tab answers, which is why `waitFor` asks for the target before it polls again.
- */
-const NAVIGATED_AWAY = [
-  'Inspected target navigated or closed',
-  'Execution context was destroyed',
-  'Cannot find context with specified id',
-  // A tree node's DOM id from the document that was just replaced (`DOM.resolveNode`).
-  'No node with given id found',
-] as const;
-
-/** A call refused because the document it addressed is gone: "not this document", not a failure. */
-export const navigatedAway = (error: unknown): error is CdpCallFailedError =>
-  error instanceof CdpCallFailedError && NAVIGATED_AWAY.some((text) => error.cause.includes(text));
 
 /** One tab: the port the driver drives, plus what a multi-tab acceptance suite asks of one. */
 export interface E2eTab extends E2eBrowserPage {

@@ -42,6 +42,12 @@ const TENANT = `case when g % 7 = 0 then null else 'org-' || (g % 20) end`;
 const spread = (count: number, ageSeconds: number): string =>
   `now() - (g::bigint * ${ageSeconds} / ${count}) * interval '1 second'`;
 
+/** A run id as an enqueue mints one (`uuidV7`): its first 48 bits are the unix ms of `instant`. */
+export const runIdAt = (instant: string): string =>
+  `overlay(overlay(gen_random_uuid()::text placing '7' from 15)
+     placing regexp_replace(lpad(to_hex((extract(epoch from ${instant}) * 1000)::bigint), 12, '0'),
+                            '(.{8})', '\\1-') from 1)::uuid`;
+
 /**
  * Bulk rows of one state: `count` of them, created and last moved over the last `ageSeconds`.
  * `runAt` is an expression over `g`; `AGE` in it stands for the row's own instant.
@@ -51,7 +57,7 @@ insert into x_jobs
   (id, name, queue, input, idempotency_key, run_id, attempt, max_attempts, state, run_at,
    tenant_id, created_at, updated_at, last_error, claimed_by, visible_at, claims)
 select gen_random_uuid(), ${NAMES}, ${QUEUES}, '{"n":1}'::jsonb, '${state}:' || g,
-       gen_random_uuid(), 1, 3, '${state}', ${runAt.replace('AGE', spread(count, ageSeconds))},
+       ${runIdAt(spread(count, ageSeconds))}, 1, 3, '${state}', ${runAt.replace('AGE', spread(count, ageSeconds))},
        ${TENANT}, ${spread(count, ageSeconds)}, ${spread(count, ageSeconds)},
        case when '${state}' in ('dead', 'failed') then 'boom' end,
        case when '${state}' = 'running' then 'worker-' || (g % 6) end,

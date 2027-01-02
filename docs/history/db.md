@@ -1968,6 +1968,17 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
 - **`client.listen` is ONE session beside the pool** (`listen.ts`; `Bun.SQL.listen`, PGlite's
   `listen` under a turn), never a reserved pin. `onListening` fires on every re-dial; a channel is
   refused unless it is a plain identifier. `listen.test.ts`, `listen.live.test.ts`.
+- **The sessions of a silent connection get `END_MS` to end, then go with their pool** (2027-01-01,
+  `takeOver` in `pool-listeners.ts`). Measured on Bun 1.5.0 behind a relay that stops forwarding: with
+  every session standing, `unlisten()` of the last one closes the connection at once; with one `LISTEN`
+  still unanswered on it, none of them settles and the driver dials no second connection. A
+  subscription being dialled at the cut: no notification in 40 s before, the next after 11 s since.
+  The pool is replaced (`replacePool`), not only the `LISTEN` connection: the driver closes no single one.
+  The same where the last subscription does not end and nobody is left to ask about (`release`): the next
+  `listen` would be dialled on that connection, and wait there.
+- **A session that was left is not heard** (`isHeard`), so one that comes back with what it missed is no
+  second delivery. **A proof's answer is void once other sessions stand** (`round`): a move, a redial, a
+  closed client.
 
 ### `-- transaction: false`
 
@@ -2024,3 +2035,40 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   the migration, so the file's first line and that code's page say what is really missing: the install.
 - **`needs` is compared as a whole.** Another value is a form this release does not know, and is refused as
   a newer release's, so the next change of form has a message of its own from the start.
+
+## A task that outlives its savepoint (2027-01-01)
+
+- **What it OPENS stands in the innermost scope with nothing ended around it** (`openScope`,
+  `transaction-guard.ts`): its turn, its savepoint, its effects. Under an ended one it took its turn in a
+  queue nobody else was in, so two savepoints interleaved and the transaction was lost (`3B001`, then
+  `25P02`), and after a rollback its `onCommit` effects were dropped while its rows committed. The whole
+  chain is asked: a scope still running inside one that ended has no savepoint either. `over` is set before
+  the `RELEASE` or `ROLLBACK TO` is sent: a sibling still waiting for its turn moves out as well.
+- **Not refused**, as a finished root refuses: it is a unit of its own, whole, those rows commit today, and
+  refusing them is a break.
+- **A scope that rolled back, or that one around it took along, is cut off** (`isCutOff`, one question for
+  all of it): a statement on its handle and, where it still runs, its own end are `X_DB_TRANSACTION_CLOSED`;
+  an `onCommit` is dropped and an `onRollback` registered after its list has run is run at once. Its first
+  rows were undone, so the rest would be half a unit of work. First only the scope still running was asked:
+  a task left behind by one that had rolled back wrote on, and its rows were committed with the root. That
+  stood as a break to keep for a major, but the README and the code's own page had promised the refusal
+  since 2026-11-02, and no code can want half of what it rolled back. A RELEASED scope's handle stays the
+  parent's: those rows were kept.
+- **Still running when one around it was RELEASED, it sends nothing at its end**, for the same `3B001`.
+  Failing then, it spoils the scope its rows are in (`ScopeEnd.spoiled`): that one may not commit. The
+  doomed `ROLLBACK TO` used to say it, and the `ROLLBACK TO` of any savepoint taken since cleared that
+  abort again: the rows of a scope that had failed were committed, their effects dropped.
+- **A nested scope still running at the root's COMMIT hands both its lists up**: that COMMIT kept its rows.
+  Not one whose `ROLLBACK TO` was sent before the COMMIT: `over` says so, the root's state does not.
+- The memory driver has the same rules (`memory-journal.ts`), and one script runs on both
+  (`packages/entity/src/outlived-savepoint.test.ts`). A key a straggler took was filed under the ended
+  scope, which told it of no commit, and was held for good.
+
+## Keys a swap did not touch (2027-01-01)
+
+- **`x.swapped_keys` carries the keys a swap took off valid to the validate after it**, a session setting
+  because `migrate()` holds one session. A re-run finds the swap done, by the index gone or standing with
+  the staged one's definition, and then tries every key to those columns, as it always did. Nothing durable
+  is written: a comment on a key is its owner's.
+- **The staged index's name carries the crc32 of its definition**: `if not exists` reads any relation of
+  the name as built, and the swap then gave a hand-made index the declared one's name.

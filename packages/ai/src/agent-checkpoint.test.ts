@@ -263,6 +263,17 @@ describe('`appended`: what one turn added, for an app that shows the run live', 
   });
 });
 
+// What a provider of the app's own hands back is not always JSON. The handle and the next request are,
+// so the event is too: a copy that could not be made failed the run after its tool had acted.
+test('a tool argument JSON leaves out fails nothing: the event says what the next request sends', async () => {
+  const { seen } = model({ call: 'readDoc', input: { id: 'kb-1', onDone: () => 'x' } }, ANSWER);
+  const events: AgentCheckpoint[] = [];
+  await declare((event) => void events.push(event))(INPUT, { ctx: ctx() });
+  const sent = JSON.parse(JSON.stringify(seen[1]?.messages.slice(1))) as AiMessage[];
+  expect(events[0]?.appended).toEqual(sent);
+  expect(ran).toBe(1);
+});
+
 describe('after a compaction', () => {
   test('the next checkpoint holds the compacted messages and the signed count', async () => {
     scripted([...Array.from({ length: 7 }, () => COMPACT_READ), COMPACT_ANSWER]);

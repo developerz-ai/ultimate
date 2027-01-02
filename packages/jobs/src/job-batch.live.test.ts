@@ -37,5 +37,6 @@ describe.skipIf(url === '')('a batch of jobs', () => {
       clock.advance(ms);
       return Promise.resolve();
     },
+    purge: async (_driver, id) => void (await client?.del(`{${prefixes.at(-1) ?? ''}}:job:${id}`)),
   });
 });

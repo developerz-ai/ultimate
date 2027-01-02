@@ -7,6 +7,12 @@ import { type CodedErrorInit, UltimateError } from './errors';
 
 export type RedactionPath = readonly (string | number)[];
 
+/**
+ * What a value was before it was matched as text: `'number'` for a number or a bigint, `'text'` for
+ * everything else, a date and a count of bytes among them. `1650` and `"1650"` are one text.
+ */
+export type RedactValueKind = 'text' | 'number';
+
 /** One value matcher: every match of `pattern` (which carries `g`) becomes `replace`. */
 export interface RedactValueMatcher {
   readonly pattern: RegExp;
@@ -18,6 +24,11 @@ export interface RedactValueMatcher {
    * If the selector throws, the pattern still applies.
    */
   readonly when?: (text: string, path: readonly (string | number)[]) => boolean;
+  /**
+   * The only kind of value the matcher is for, asked before `when`: `'text'` leaves every number as it
+   * is, whatever its digits. Absent, both are matched, and so they are under a word that is no kind.
+   */
+  readonly kind?: RedactValueKind;
 }
 
 export class RedactPatternUnsafeError extends UltimateError {
@@ -126,6 +137,10 @@ export function addValueMatchers(list: readonly RedactValueMatcher[]): void {
   hasSelectors = nextHasSelectors;
 }
 
+/** Whether a matcher is for the other kind alone. A word that is neither masks, and never leaks. */
+const passesOver = (only: RedactValueMatcher['kind'], kind: RedactValueKind): boolean =>
+  kind === 'number' ? only === 'text' : only === 'number';
+
 function selected(when: RedactValueMatcher['when'], text: string, path: RedactionPath): boolean {
   try {
     return when?.(text, path) !== false;
@@ -136,10 +151,15 @@ function selected(when: RedactValueMatcher['when'], text: string, path: Redactio
 }
 
 /** Replace matches in registration order, but let all selectors see the original text. */
-export function redactedValue(text: string, path: RedactionPath = EMPTY_REDACTION_PATH): string {
+export function redactedValue(
+  text: string,
+  path: RedactionPath = EMPTY_REDACTION_PATH,
+  kind: RedactValueKind = 'text',
+): string {
   if (matchers.length === 0) return text;
   let out = text;
-  for (const { pattern, replace, when } of matchers) {
+  for (const { pattern, replace, when, kind: only } of matchers) {
+    if (passesOver(only, kind)) continue;
     if (when === undefined || selected(when, text, path)) out = out.replace(pattern, replace);
   }
   return out;
@@ -150,6 +170,6 @@ export function redactedScalar(value: string | number, path: RedactionPath): str
   if (typeof value === 'string') return redactedValue(value, path);
   if (matchers.length === 0) return value;
   const text = String(value);
-  const out = redactedValue(text, path);
+  const out = redactedValue(text, path, 'number');
   return out === text ? value : out;
 }
