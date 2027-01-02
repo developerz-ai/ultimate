@@ -156,7 +156,7 @@ export async function editFile(edit: TutorialEdit, cwd: string): Promise<StepRun
 function inPlaceOf(shown: string, printed: readonly string[]): readonly string[] | undefined {
   const words = new Set(shown.split(/\s+/));
   const alike = (line: string): number =>
-    line.split(/\s+/).filter((word) => words.has(word)).length;
+    [...new Set(line.split(/\s+/))].filter((word) => words.has(word)).length;
   const best = printed.toSorted((a, b) => alike(b) - alike(a))[0];
   return best === undefined || alike(best) < 3 ? undefined : [best];
 }
@@ -176,7 +176,12 @@ export function divergence(step: TutorialStep, ran: StepRun): string | undefined
     // What went red says more than what came last: a gate goes on to its last step all the same.
     const red = printed.filter((line) => line.startsWith('✗'));
     const cause = /^[ \t]*cause:[ \t]*(\S.*)$/m.exec(output)?.[1]?.slice(0, 400);
-    const like = inPlaceOf(redactedText(missing[0] ?? ''), printed);
+    // Not one that is there for another line of the page.
+    const met = step.expected.filter((line) => !missing.includes(line));
+    const others = printed.filter(
+      (line) => !met.some((other) => matchesSummary(redactedText(other), [line])),
+    );
+    const like = inPlaceOf(redactedText(missing[0] ?? ''), others);
     const lines = (red.length > 0 ? red.slice(0, 3) : (like ?? printed.slice(-3))).join(' | ');
     const shown = printed.length === 0 ? 'no ✓/✗ line' : lines;
     return `the page shows "${redactedText(missing[0] ?? '')}", and the run ended with ${String(ran.code)} and printed ${shown}${cause === undefined ? '' : `, its first cause: ${cause}`}`;
