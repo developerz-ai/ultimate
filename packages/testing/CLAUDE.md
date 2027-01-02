@@ -41,7 +41,7 @@ the off-barrel entry points `registry-isolation.ts`, `conformance.ts`. Full rule
 | A `runJobs` pass is a real worker's `tick()` | `fixture-jobs.ts`: an unstarted `jobWorker` per pass, so admission runs as in a fleet † |
 | One test double per need | `stub(action \| llm() \| query \| job)` replaces the BODY only; `swapAdapter(port, impl)` borrows a port's installer; both undone by `test-scope.ts` † |
 | A port is swappable or says why not | `swap-adapter.ts`: `BINDINGS` + `UNSWAPPED` cover `ADAPTER_PORTS` as a `Record` — a new core row is a compile error here |
-| `toHaveBeenCalledWith` is bun's name | on a `stub()` it parses the expected input by the primitive's schema (`X_TEST_EXPECTED_INPUT_INVALID`); any other receiver is compared once, and a failure told in bun's words (`matcher-stub.ts`) |
+| Two matchers wrap bun's own | `matcher-stub.ts`: `toHaveBeenCalledWith` parses a `stub()`'s expected input (`X_TEST_EXPECTED_INPUT_INVALID`). `matcher-object.ts`: `toMatchObject` reads a Date, Set, Map, RegExp as `toEqual` does |
 | Per-test state is `per-test-reset.ts` | the app preload's `beforeEach`; `installPerTestReset` installs the test-double scope † |
 | A file reruns in one process | `rerun-declarations.ts`: what the file declared (body, hooks, tests) is forgotten as it loads again; a new registry joins `rerun-registries.ts` with its package's lister + exact restore, never a `reset*` |
 | A `mock.module` ends with its file | `module-mock-boundary.ts` restores the real namespace at the boundary (`X_TEST_MODULE_MOCK_UNRESTORABLE`) † |

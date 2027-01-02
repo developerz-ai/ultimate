@@ -14,9 +14,11 @@ import { type PgliteClient, pgliteClient, raw } from '@ultimat3/db';
 import { type AuditDraft, auditCursorOf, memoryAuditLog } from './audit';
 import { postgresAuditLog } from './audit-pg';
 import {
+  AUDIT_CALL_CASES,
   AUDIT_QUERY_CASES,
   AUDIT_QUERY_REFUSALS,
   answerAuditCase,
+  answerCallCase,
   auditCaseClock,
   seedAuditCases,
 } from './audit-query-fixture';
@@ -251,6 +253,17 @@ describe('contract · outcome, since, until and before answer as the memory log 
       const seeded = await log.entries({ entity: 'audit_cases' });
       if (seeded.length === 0) await seedAuditCases(log);
       expect(await answerAuditCase(log, one)).toEqual([...one.expected]);
+    },
+    PGLITE_BOOT_MS,
+  );
+
+  test.each(AUDIT_CALL_CASES.map((one) => [one.name, one] as const))(
+    '%s',
+    async (_, one) => {
+      const log = postgresAuditLog({ client, reads: true, now: auditCaseClock() });
+      const seeded = await log.entries({ entity: 'audit_cases' });
+      if (seeded.length === 0) await seedAuditCases(log);
+      expect(await answerCallCase(log, one.query)).toEqual(one.expected);
     },
     PGLITE_BOOT_MS,
   );

@@ -10,7 +10,7 @@
  */
 
 import { CLIENT_BUILD_META } from '@ultimat3/core';
-import { matches } from './navigation-selector-fixture';
+import { compile } from './navigation-selector-fixture';
 import { HeldTimers } from './navigation-timers-fixture';
 
 type Attrs = Readonly<Record<string, string>>;
@@ -200,14 +200,15 @@ export class FakeElement extends EventTarget {
     return this.children.flatMap((child) => [child, ...child.descendants()]);
   }
   querySelectorAll(selector: string): FakeElement[] {
-    return this.descendants().filter((el) => matches(el, selector));
+    return this.descendants().filter(compile(selector));
   }
   querySelector(selector: string): FakeElement | null {
     return this.querySelectorAll(selector)[0] ?? null;
   }
   closest(selector: string): FakeElement | null {
+    const named = compile(selector);
     for (let at: FakeElement | null = this; at !== null; at = at.parentElement) {
-      if (matches(at, selector)) return at;
+      if (named(at)) return at;
     }
     return null;
   }

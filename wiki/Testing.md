@@ -584,6 +584,12 @@ Installed by the preload on `expect`.
 | `toEqualRow(expected)` | equality over every OWN property — the one that sees a `.sealed()` column |
 | `toBeVisible(options?)` | waits for a locator to show; `.not` waits for it to go |
 
+Bun's own `toMatchObject` walks the expected value by its keys, and a `Date`, a `Set`, a `Map`, a `RegExp`, an
+`Error` or a function has none it looks at: in Bun 1.5.0 any two of them match, and so does `{}`
+([oven-sh/bun#44405](https://github.com/oven-sh/bun/issues/44405)). With the preload, or `expect` from
+`@ultimat3/testing`, each is compared as `toEqual` compares it, at any depth. The match stays partial: what you do
+not name is not asked. Two invalid dates never equal each other; ask `Number.isNaN(at.getTime())`.
+
 `toEqualRow` exists because `toEqual` walks enumerable properties and a repository row does not
 enumerate a sealed column ([Sealed columns](Entities-And-Migrations#sealed-columns)):
 

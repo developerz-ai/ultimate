@@ -3,7 +3,14 @@
 // `?org=` among them, because the tenant is the actor's and never the URL's.
 
 import { describe, expect, test } from 'bun:test';
-import { type AuditRequest, auditHref, auditRequestOf, historyCursorOf } from './audit-request';
+import {
+  type AuditRequest,
+  auditHref,
+  auditPageHref,
+  auditPageRequestOf,
+  auditRequestOf,
+  historyCursorOf,
+} from './audit-request';
 
 const PATH = '/admin/audit';
 const at = (search: string): URL => new URL(`http://localhost${PATH}${search}`);
@@ -84,6 +91,18 @@ describe('unit · the audit trail’s URL', () => {
       const answered = fix.slice(0, fix.indexOf(' '));
       expect(auditRequestOf(new URL(`http://localhost${answered}`)).outcome).toBe('denied');
     }
+  });
+
+  test('one request, and the starts with no end, are parameters both ways', () => {
+    const asked = { requestId: 'r-1', outcome: 'allowed', unfinished: true } as const;
+    const href = auditPageHref('/admin/audit', asked);
+    expect(href).toBe('/admin/audit?outcome=allowed&request=r-1&unfinished=1');
+    expect(auditPageRequestOf(new URL(href, 'http://localhost'))).toEqual(asked);
+    // The published pair carries them, under the type it was published with.
+    expect(auditHref('/admin/audit', auditRequestOf(new URL(href, 'http://localhost')))).toBe(href);
+    expect(() => auditRequestOf(new URL('http://localhost/admin/audit?unfinished=yes'))).toThrow(
+      'unfinished=yes',
+    );
   });
 
   test('a row history cursor that is not one is page one there, never an error', () => {

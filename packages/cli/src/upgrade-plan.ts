@@ -3,7 +3,7 @@
 // hop's; `planWalk` lists the hops after it, for `--plan` alone. No I/O: `cmd-upgrade.ts` reads, this
 // decides, and every refusal is thrown from here.
 
-import { UltimateError } from '@ultimat3/core';
+import { UltimateError, upgradeSectionFor } from '@ultimat3/core';
 import { quoteArg } from './shell-quote';
 
 export interface UpgradePin {
@@ -31,15 +31,6 @@ export interface UpgradeHop {
   /** Null when no major is crossed: a walkthrough exists per major and nothing under one. */
   readonly section: UpgradeSection | null;
 }
-
-const WIKI_PAGE = 'https://github.com/developerz-ai/ultimate/wiki/Upgrading';
-
-/** The walkthroughs whose heading names one release rather than `<major-1>.x`, as recorded. */
-const RECORDED_FROM: ReadonlyMap<number, string> = new Map([
-  [5, '4.1.0'],
-  [4, '3.0.0'],
-  [3, '2.0.0'],
-]);
 
 const PIN = /^(?:\^|~|>=)?(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?$/;
 const RELEASE = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -84,15 +75,7 @@ export const pinMoves = (spec: string, to: string): boolean => {
 
 /** The walkthrough that gets an app into `major`, built from the heading rule. */
 export function sectionFor(major: number): UpgradeSection {
-  const from = RECORDED_FROM.get(major) ?? `${String(major - 1)}.x`;
-  const title = `${from} → ${String(major)}.0.0, entry by entry`;
-  // GitHub's slug, read off the live page: lowercase, every other character dropped, then one
-  // hyphen per space — the arrow leaves two spaces, so `28x--2900-entry-by-entry`.
-  const anchor = title
-    .toLowerCase()
-    .replace(/[^a-z0-9 _-]/g, '')
-    .replaceAll(' ', '-');
-  return { title, url: `${WIKI_PAGE}#${anchor}`, local: `wiki.Upgrading#${anchor}` };
+  return upgradeSectionFor(major);
 }
 
 const newestOfMajor = (major: number, released: readonly string[]): string | undefined =>

@@ -1,13 +1,31 @@
 import { describe, expect, test } from 'bun:test';
+// why: Bun ships no path joiner, and `Bun.file` reads the wiki page at a joined path.
+import { join } from 'node:path';
 import { type AppConfigInput, defineConfig } from './config';
-import { REMOVED_CONFIG_KEYS } from './config-removed';
+import { REMOVED_CONFIG_KEYS, removedKeyUpgradePage } from './config-removed';
 import { isUltimateError, type UltimateError } from './errors';
+import { upgradeSectionFor } from './index';
+
+test.each([
+  [3, '2.0.0', '200--300'],
+  [4, '3.0.0', '300--400'],
+  [5, '4.1.0', '410--500'],
+  [25, '24.x', '24x--2500'],
+  [99, '98.x', '98x--9900'],
+] as const)('core publishes the upgrade section for major %s', (major, from, slug) => {
+  expect(upgradeSectionFor(major)).toEqual({
+    title: `${from} → ${major}.0.0, entry by entry`,
+    url: `https://github.com/developerz-ai/ultimate/wiki/Upgrading#${slug}-entry-by-entry`,
+    local: `wiki.Upgrading#${slug}-entry-by-entry`,
+  });
+  expect(removedKeyUpgradePage(`${major}.0.0`)).toBe(upgradeSectionFor(major).url);
+});
 
 /**
  * 25.0.0 deleted six `app.config.ts` keys. An app upgrading carries them in a file the compiler
  * may not see (a JS config, an overlay cast through `never`), and a key that is silently ignored
  * is the defect the deletion exists to end — so each one is REFUSED, by name, with its
- * replacement in the `fix:`.
+ * replacement in the `fix:`, and the upgrade page of the major that removed it.
  */
 const refusalOf = (...layers: readonly unknown[]): UltimateError => {
   const [base, ...overlays] = layers;
@@ -18,6 +36,23 @@ const refusalOf = (...layers: readonly unknown[]): UltimateError => {
   }
   return expect.unreachable(`defineConfig accepted ${JSON.stringify(layers)}`);
 };
+
+// Bun identifies headings rather than code examples; the fragment follows GitHub's wiki spelling.
+function wikiHeadingTargets(page: string): ReadonlyMap<string, { title: string; level: number }> {
+  const targets = new Map<string, { title: string; level: number }>();
+  Bun.markdown.render(page, {
+    heading: (title, { level }) => {
+      const slug = title
+        .toLowerCase()
+        .replace(/[^a-z0-9 _-]/g, '')
+        .replaceAll(' ', '-');
+      const fragment = `#${slug}`;
+      if (!targets.has(fragment)) targets.set(fragment, { title, level });
+      return '';
+    },
+  });
+  return targets;
+}
 
 const CASES: readonly (readonly [string, Record<string, unknown>, string])[] = [
   ['locales', { locales: ['en', 'es'] }, 'defineCatalogs'],
@@ -56,6 +91,7 @@ describe('a key an earlier major removed', () => {
     expect(error.cause).toContain(`${key} was removed in ${major}`);
     expect(error.fix).toContain(`delete ${key} from app.config.ts`);
     expect(error.fix).toContain(by);
+    expect(error.fix).toContain(removedKeyUpgradePage(major));
   });
 });
 
@@ -68,6 +104,7 @@ describe('a key 25.0.0 removed', () => {
       expect(error.cause).toContain(`${key} was removed in 25.0.0`);
       expect(error.fix).toContain(by);
       expect(error.fix).toContain(`delete ${key} from app.config.ts`);
+      expect(error.fix).toContain(removedKeyUpgradePage('25.0.0'));
       expect(error.meta).toEqual({ issues: [expect.stringContaining(key)], removed: [key] });
     },
   );
@@ -117,6 +154,34 @@ describe('the config an app gets carries none of them', () => {
     expect(Object.keys(config.ai.mcp)).toEqual(['expose']);
     expect(Object.keys(config.realtime)).not.toContain('transport');
     expect(Object.keys(config.realtime)).not.toContain('urlEnv');
+  });
+
+  test.each(['```', '~~~'])('a walkthrough inside a %s code fence has no target', (fence) => {
+    const title = '4.1.0 → 5.0.0, entry by entry';
+    const fragment = '#410--500-entry-by-entry';
+    expect(wikiHeadingTargets(`## ${title}\n`).get(fragment)).toEqual({ title, level: 2 });
+    expect(wikiHeadingTargets(`${fence}md\n## ${title}\n${fence}\n`).has(fragment)).toBe(false);
+  });
+
+  test('every removedIn names a walkthrough wiki/Upgrading.md carries', async () => {
+    const page = await Bun.file(join(import.meta.dir, '../../../wiki/Upgrading.md')).text();
+    const targets = wikiHeadingTargets(page);
+    for (const [key, { removedIn }] of Object.entries(REMOVED_CONFIG_KEYS)) {
+      const layer = key
+        .split('.')
+        .reduceRight<object | boolean>((value, name) => ({ [name]: value }), true);
+      const error = refusalOf({ name: 'myapp' }, layer);
+      const fragment =
+        /https:\/\/github\.com\/developerz-ai\/ultimate\/wiki\/Upgrading(#\S+?)(?=\. |\s|$)/.exec(
+          error.fix,
+        )?.[1];
+      const target = fragment === undefined ? undefined : targets.get(fragment);
+      expect([key, target?.level, target?.title.split(' → ')[1]]).toEqual([
+        key,
+        2,
+        `${removedIn}, entry by entry`,
+      ]);
+    }
   });
 
   // The fix of a deleted setter names the line that replaces it, never the setter.

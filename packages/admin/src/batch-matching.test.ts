@@ -3,6 +3,7 @@
 // never reached by a checked selection, which still runs row by row through the button's gate.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { UltimateError } from '@ultimat3/core';
 import { clearRegistry, database, entity, memoryDriver, text, uuid } from '@ultimat3/entity';
 import type { AdminApp } from './admin';
 import { staticAuthz } from './authz';
@@ -139,6 +140,23 @@ describe('unit · a set-based "all matching"', () => {
     });
     expect(checked.ok && checked.done).toBe(1);
     expect(calls).toHaveLength(1);
+  });
+
+  test('one that saves as it goes says at its start that it was let through, not that it ran', async () => {
+    const log = ctx();
+    const refused = new UltimateError({ code: 'X_FORBIDDEN', cause: 'not now', fix: 'x doctor' });
+    const run = runAdminBatch({
+      resource,
+      action: { ...ship, savesAsItGoes: true, matching: () => Promise.reject(refused) },
+      ctx: { ...log, requestId: 'r-stopped' },
+      selection: { kind: 'all', request: {} },
+    });
+    await expect(run).rejects.toBe(refused);
+    const entries = await log.audit.entries({ requestId: 'r-stopped' });
+    expect(entries.map((entry) => [entry.started, entry.reason])).toEqual([
+      [undefined, 'admin.error.action-failed'],
+      [true, 'admin.audit.let-through'],
+    ]);
   });
 
   test('a destructive one asks for "all matching" to be typed, then runs', async () => {

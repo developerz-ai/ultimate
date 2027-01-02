@@ -13,7 +13,7 @@ import {
   renderNodes,
   withAttr,
 } from '@ultimat3/core/render-nodes';
-import { registerCatalog, resetCatalogs } from '@ultimat3/i18n';
+import { FRAMEWORK_CATALOGS, registerCatalog, resetCatalogs } from '@ultimat3/i18n';
 import { iconMenu } from '@ultimat3/ui/icons/menu';
 import type { AdminApp } from './admin';
 import type { NavGroup } from './nav';
@@ -351,5 +351,17 @@ describe('the panel’s no-popover fallback is in the stylesheet', () => {
     expect(search).toContain('grid-template-columns: minmax(0, 1fr)');
     expect(search).toContain('min-inline-size: 0');
     expect(css).toMatch(/\.search > form\s*\{\s*min-inline-size: 0/);
+  });
+
+  // The column leaves the text about 190 px, some 22 characters of it: a longer prompt is cut in the
+  // middle of a word, and nobody can scroll to the rest of it.
+  test('what it says inside fits that box in every language the framework ships', () => {
+    const prompts = Object.entries(FRAMEWORK_CATALOGS).map(
+      ([locale, catalog]) => [locale, catalog['admin.search.placeholder'] ?? ''] as const,
+    );
+    expect(prompts.length).toBeGreaterThan(3);
+    for (const [locale, prompt] of prompts) {
+      expect(`${locale}: ${prompt}`).toMatch(/^[\w-]+: .{4,22}$/u);
+    }
   });
 });

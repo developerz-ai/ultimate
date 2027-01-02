@@ -176,8 +176,7 @@
       "unknown": "Acțiunea nu este declarată de acest panou.",
       "back": "Înapoi la rând",
       "subject": {
-        "row": "Rulează pe {id}.",
-        "app": "Rulează o dată, pentru toată aplicația."
+        "row": "Rulează pe {id}."
       }
     },
     "ai": {
@@ -204,15 +203,23 @@
         "entity": "Entitate",
         "actor": "Actor",
         "outcome": "Rezultat",
+        "request": "Cerere",
         "since": "De la",
         "until": "Înainte de",
-        "changes": "Doar modificări și refuzuri"
+        "changes": "Doar modificări și refuzuri",
+        "unfinished": "Doar cele începute și neterminate"
       },
       "outcome": {
+        "started": "Început",
+        "unfinished": "Început, fără sfârșit înregistrat: încă rulează sau s-a oprit",
         "allowed": "Permis",
         "denied": "Refuzat",
         "failed": "Eșuat"
       },
+      "request": "Cererea {id}",
+      "let-through": "A fost lăsată să treacă. Cum s-a încheiat este o înregistrare separată.",
+      "not-begun": "Nu a rulat: nu s-a putut scrie o copie a începutului.",
+      "write-failed": "Scrierea a eșuat.",
       "older": "Intrări mai vechi"
     },
     "brand": {
@@ -363,6 +370,7 @@
       "impersonate": "Acționează ca alt cont"
     },
     "policy": {
+      "none-declared": "pagina nu declară nicio permisiune de citire",
       "all-granted": "toate permisiunile necesare sunt acordate",
       "granted": "lista de acordări conține această permisiune",
       "missing": "nicio politică nu este înregistrată pentru această permisiune",
@@ -375,7 +383,7 @@
     "search": {
       "title": "Căutare",
       "label": "Caută",
-      "placeholder": "Caută în toate entitățile",
+      "placeholder": "Caută peste tot",
       "skipped": {
         "forbidden": "contul nu are voie să caute în această entitate",
         "no-text-fields": "entitatea nu are niciun câmp text în care să caute",
@@ -428,7 +436,8 @@
         "all": "Rulează pe toate rândurile din această listă.",
         "count": "Rulează pe {count} rânduri."
       },
-      "matching": "A rulat o dată pe toate rândurile potrivite"
+      "matching": "A rulat o dată pe toate rândurile potrivite",
+      "fact-withheld": "O regulă citește un fapt despre operator pe care un lot din coadă nu îl poartă."
     },
     "x_jobs": {
       "title": "Rulări de joburi",

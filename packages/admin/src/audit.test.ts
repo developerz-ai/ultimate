@@ -3,9 +3,11 @@ import { REDACTED } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
 import { type AuditEntry, diffRows, memoryAuditLog } from './audit';
 import {
+  AUDIT_CALL_CASES,
   AUDIT_QUERY_CASES,
   AUDIT_QUERY_REFUSALS,
   answerAuditCase,
+  answerCallCase,
   auditCaseClock,
   seedAuditCases,
 } from './audit-query-fixture';
@@ -209,6 +211,11 @@ describe('memoryAuditLog · outcome, since, until and before answer as the durab
   test.each(AUDIT_QUERY_CASES.map((one) => [one.name, one] as const))('%s', async (_, one) => {
     await seeded;
     expect(await answerAuditCase(log, one)).toEqual([...one.expected]);
+  });
+
+  test.each(AUDIT_CALL_CASES.map((one) => [one.name, one] as const))('%s', async (_, one) => {
+    await seeded;
+    expect(await answerCallCase(log, one.query)).toEqual(one.expected);
   });
 
   test('a bound that is not an instant with a zone is refused, never read as no bound', async () => {

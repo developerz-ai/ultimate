@@ -42,12 +42,16 @@ export const withoutFacts = (log: AuditLog): AuditLog => ({
   },
   entries: (query) => log.entries(query),
   atomic: (run) => log.atomic(run),
-  append: (draft) => log.append({ ...draft, actor: whoActed(draft.actor) }),
+  append: (draft, stored) => log.append({ ...draft, actor: whoActed(draft.actor) }, stored),
 });
 
 export interface WatchedAudit {
   readonly log: AuditLog;
-  /** The first entry the log refused, once there is one. */
+  /**
+   * The first entry the log refused, once there is one. Never the end of a call that saves as it
+   * goes: what it did stays done, and its row must not run again for want of a line. Its next row
+   * does not begin where its start cannot be written, which stops a run with no record as well.
+   */
   lost(): { readonly error: unknown } | undefined;
 }
 
@@ -64,11 +68,11 @@ export const watched = (log: AuditLog): WatchedAudit => {
       kind: log.kind,
       entries: (query) => log.entries(query),
       atomic: (run) => log.atomic(run),
-      append: async (draft) => {
+      append: async (draft, stored) => {
         try {
-          return await log.append(draft);
+          return await log.append(draft, stored);
         } catch (error) {
-          lost ??= { error };
+          if (draft.startId === undefined) lost ??= { error };
           throw error;
         }
       },

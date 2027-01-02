@@ -134,13 +134,54 @@ export function removedKeysIn(layer: unknown): readonly string[] {
   return Object.keys(REMOVED_CONFIG_KEYS).filter((path) => said(layer, path));
 }
 
+const removedKeyRow = (path: string): RemovedConfigKey | undefined =>
+  Object.hasOwn(REMOVED_CONFIG_KEYS, path) ? REMOVED_CONFIG_KEYS[path] : undefined;
+
 /** One cause line per removed key, naming the major. */
 export const removedKeyIssue = (path: string): string =>
-  `${path} was removed in ${REMOVED_CONFIG_KEYS[path]?.removedIn ?? 'a major'} and is no longer read`;
+  `${path} was removed in ${removedKeyRow(path)?.removedIn ?? 'a major'} and is no longer read`;
 
-/** One instruction per removed key: delete the line, and what replaces it. */
-export const removedKeyFix = (path: string): string =>
-  `delete ${path} from app.config.ts — ${REMOVED_CONFIG_KEYS[path]?.instead ?? ''}`;
+const UPGRADE_PAGE = 'https://github.com/developerz-ai/ultimate/wiki/Upgrading';
+
+/** The walkthroughs whose heading names one release rather than `<major-1>.x`, as recorded. */
+const RECORDED_FROM: Readonly<Partial<Record<number, string>>> = {
+  3: '2.0.0',
+  4: '3.0.0',
+  5: '4.1.0',
+};
+
+/** One heading rule for config refusals and `x upgrade`, including its offline docs topic. */
+export function upgradeSectionFor(major: number): {
+  readonly title: string;
+  readonly url: string;
+  readonly local: string;
+} {
+  const recorded = Object.hasOwn(RECORDED_FROM, major) ? RECORDED_FROM[major] : undefined;
+  const from = recorded ?? `${major - 1}.x`;
+  const title = `${from} → ${major}.0.0, entry by entry`;
+  // GitHub's slug leaves two hyphens where removing the arrow leaves two spaces.
+  const anchor = title
+    .toLowerCase()
+    .replace(/[^a-z0-9 _-]/g, '')
+    .replaceAll(' ', '-');
+  return { title, url: `${UPGRADE_PAGE}#${anchor}`, local: `wiki.Upgrading#${anchor}` };
+}
+
+/** The upgrade-page section of the major that removed a key. */
+export function removedKeyUpgradePage(removedIn: string): string {
+  const match = /^(\d+)\.0\.0$/.exec(removedIn);
+  return upgradeSectionFor(match === null ? 0 : Number(match[1])).url;
+}
+
+/** One instruction per removed key: delete the line, what replaces it, and that major's upgrade page. */
+export const removedKeyFix = (path: string): string => {
+  const row = removedKeyRow(path);
+  const page =
+    row === undefined
+      ? ''
+      : `. Upgrading ${row.removedIn}: ${removedKeyUpgradePage(row.removedIn)}`;
+  return `delete ${path} from app.config.ts — ${row?.instead ?? ''}${page}`;
+};
 
 /**
  * FIRST, before shape: a removed key is an instruction the app is still giving, and the answer is

@@ -43,7 +43,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | `@ultimat3/cache` | [Error-Codes-cache](Error-Codes-cache) | 9 |
 | `@ultimat3/cli` | [Error-Codes-cli](Error-Codes-cli) | 259 |
 | `@ultimat3/core` | [Error-Codes-core](Error-Codes-core) | 78 |
-| `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 44 |
+| `@ultimat3/db` | [Error-Codes-db](Error-Codes-db) | 45 |
 | `@ultimat3/effects` | [Error-Codes-effects](Error-Codes-effects) | 1 |
 | `@ultimat3/entity` | [Error-Codes-entity](Error-Codes-entity) | 45 |
 | `@ultimat3/flags` | [Error-Codes-flags](Error-Codes-flags) | 6 |
@@ -347,6 +347,7 @@ Generated from the owner pages by `bun run scripts/error-code-pages.ts --write`;
 | X_DB_STATEMENT_FAILED | [db](Error-Codes-db) |
 | X_DB_STATEMENT_TIMEOUT | [db](Error-Codes-db) |
 | X_DB_STUDIO_FAILED | [cli](Error-Codes-cli) |
+| X_DB_TENANT_CHANGED | [db](Error-Codes-db) |
 | X_DB_TRANSACTION_ABORTED | [db](Error-Codes-db) |
 | X_DB_TRANSACTION_CLOSED | [db](Error-Codes-db) |
 | X_DB_UNAVAILABLE | [db](Error-Codes-db) |

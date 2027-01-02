@@ -72,8 +72,13 @@ async function stopped(
     const said = await Promise.all(marks.map((mark) => Bun.file(mark).exists()));
     return hang.filter((_name, at) => said[at]);
   };
+  // Each that prints one, not the last alone: with two workers a later file may be done before the first.
+  const verdicts = ['(pass) one', '(fail) two', '(skip) three'].filter((_verdict, at) =>
+    Object.keys(quick).some((name) => name === Object.keys(QUICK)[at]),
+  );
+  const told = (): boolean => verdicts.every((verdict) => seen.includes(verdict));
   let ran = await saying();
-  for (let i = 0; i < 2_400 && !(seen.includes('(skip) three') && ran.length === running); i += 1) {
+  for (let i = 0; i < 2_400 && !(told() && ran.length === running); i += 1) {
     // real-clock: a `bun test`, another process, gets to its hanging files on its own time
     await Bun.sleep(25);
     ran = await saying();
