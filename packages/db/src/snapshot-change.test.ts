@@ -180,6 +180,36 @@ describe('a chain read back', () => {
     expect(migrationFork(chain([INITIAL, ALPHAS, repaired], UPS))).toBeUndefined();
   });
 
+  // By name instead, every table of the app was a change of the merge, and again of the next migration.
+  test('a merged fork leaves the parts of a table in the order its sidecar has them', () => {
+    const index = (name: string) => ({
+      ...{ name, columns: ['id'], unique: false, primary: false },
+      ...{ where: null, order: null },
+    });
+    const check = (name: string) => ({ name, expression: 'id is not null' });
+    const users: TableDescription = {
+      ...table('users'),
+      indexes: [index('users_z'), index('users_a')],
+      checks: [check('users_y'), check('users_b')],
+    };
+    const base = schema(table('base'), users);
+    const alphas = schema(table('alphas'), ...base.tables);
+    const betas = schema(table('betas'), ...base.tables);
+    const first = written('1_initial', base);
+    const fork = migrationFork(
+      chain([first, after('2_alphas', first, base, alphas), after('3_betas', first, base, betas)], {
+        ...UPS,
+        '1_initial': `create table "base" (id text); create table "users" (id text,
+          constraint "users_y" check (id is not null), constraint "users_b" check (id is not null));
+          create index "users_z" on "users" (id); create index "users_a" on "users" (id);`,
+      }),
+    );
+    const merged = fork?.merged ?? expect.unreachable('two branches from one parent are a fork');
+    expect(snapshotChange(betas, merged, { after: 'a', base: 'b' }).changed).toEqual([
+      table('alphas'),
+    ]);
+  });
+
   test('a copy beside a hand-written migration means the same state', () => {
     const states = snapshotStates([INITIAL, ALPHAS, { id: '3_by_hand', json: ALPHAS.json }]);
     expect(states.get('3_by_hand')).toEqual({ snapshot: WITH_ALPHAS, parent: '1_initial' });
