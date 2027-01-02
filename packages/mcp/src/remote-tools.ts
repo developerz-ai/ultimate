@@ -14,8 +14,8 @@ import type { KnownPermission } from '@ultimat3/policy';
 import { can } from '@ultimat3/policy';
 import type { AnySchema } from '@ultimat3/schema';
 import { t } from '@ultimat3/schema';
-import type { McpClient, RemoteTool } from './remote-client';
 import { mcpClient } from './remote-client';
+import type { McpClient, RemoteTool } from './remote-contract';
 import { assertLocked, readToolsLock } from './remote-lock';
 import { schemaFromJson } from './remote-schema';
 
