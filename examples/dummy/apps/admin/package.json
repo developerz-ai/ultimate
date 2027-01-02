@@ -18,11 +18,11 @@
   "dependencies": {
     "@postly/db": "0.0.1",
     "@postly/web": "0.0.1",
-    "@ultimat3/action": "33.5.1",
-    "@ultimat3/admin": "33.5.1",
-    "@ultimat3/core": "33.5.1",
-    "@ultimat3/mcp": "33.5.1",
-    "@ultimat3/policy": "33.5.1",
-    "@ultimat3/schema": "33.5.1"
+    "@ultimat3/action": "33.6.0",
+    "@ultimat3/admin": "33.6.0",
+    "@ultimat3/core": "33.6.0",
+    "@ultimat3/mcp": "33.6.0",
+    "@ultimat3/policy": "33.6.0",
+    "@ultimat3/schema": "33.6.0"
   }
 }
