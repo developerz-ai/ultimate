@@ -116,10 +116,6 @@ export interface Channel<K extends string = string> {
   paramsOf(row: Row): ChannelParams<K> | null;
 }
 
-/** Whether joining it is being there: its seats are written to the bus and shown to the room. */
-export const keepsRoster = (declared: Channel | undefined): boolean =>
-  declared?.events === true && declared.presence !== false;
-
 /**
  * Registers the declaration (`channel-registry.ts`) — a second one of the same name is refused.
  *

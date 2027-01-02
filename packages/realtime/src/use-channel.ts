@@ -3,7 +3,7 @@
 // its `records` land in the store (read them with `useRecord` / `useQuery`), and only `events`
 // and presence reach the handlers given here.
 
-import { refuseChannel } from './channel-ref';
+import { assertRoster } from './channel-presence';
 import type { ChannelHandlers, ChannelRef, ChannelState } from './client-channels';
 import { installedPage } from './page-store';
 import { isServerRender, ownedRelease, signalFor } from './reactivity';
@@ -22,16 +22,6 @@ export type ChannelAccessor = (() => ChannelState) & {
 
 const nothing = (): void => undefined;
 
-/** An empty roster reads as "nobody is here", so a channel that keeps none is refused, not answered. */
-function assertRoster({ name, presence }: ChannelRef, asked: string): void {
-  if (presence !== false) return;
-  refuseChannel(
-    name,
-    `is declared with presence: false, so nobody is kept as being there and ${asked} has nothing to show`,
-    `drop presence: false from '${name}' where it is declared, or drop ${asked}`,
-  );
-}
-
 /**
  * Takes the `channel()` DECLARATION (any `ChannelRef` — a declaration is one), never a topic
  * string: the declaration is the only thing that may spell a topic (`bun run channel-literals`
@@ -42,7 +32,6 @@ export function useChannel<K extends string>(
   params: Readonly<Record<K, string>>,
   handlers?: ChannelHandlers,
 ): ChannelAccessor {
-  if (handlers?.onPresence !== undefined) assertRoster(declared, 'onPresence');
   const signal = signalFor('useChannel');
   if (isServerRender()) {
     return Object.assign((): ChannelState => 'joining', {

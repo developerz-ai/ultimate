@@ -4,7 +4,8 @@
 
 import { logger } from '@ultimat3/core';
 import type { ChannelHub } from './channel';
-import { keepsRoster, type Topic } from './channel-decl';
+import type { Topic } from './channel-decl';
+import { keepsRoster } from './channel-presence';
 import { ChannelSids } from './channel-sids';
 import type { ChannelEventsFrame } from './channel-wire';
 import { FrameRateLimitError, ProtocolVersionError, TransportUnavailableError } from './errors';

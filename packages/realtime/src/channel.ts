@@ -15,11 +15,11 @@ import {
 import type { ChangeEvent } from './changefeed';
 import { authorizeChannel, channelParams, sameAuthority } from './channel-authz';
 import { TopicBridges } from './channel-bridge';
-import { type Channel, keepsRoster, type Topic } from './channel-decl';
+import type { Channel, Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
 import { comparePosition, type OnComparison, SeatPages, type Verdict } from './channel-position';
-import { readPresence } from './channel-presence';
+import { keepsRoster, readPresence } from './channel-presence';
 import { sendChannelEvent } from './channel-publish';
 import { getChannel, registeredChannels } from './channel-registry';
 import type { ChannelSince, ChannelSubscribeTarget } from './channel-wire';

@@ -120,7 +120,11 @@ export async function outageRig(input: OutageRigInput) {
   const membership = client.holdChannel(
     room,
     { orgId: 'o1' },
-    { onEvent: (event) => events.push(event), onPresence: (event) => rosters.push(event) },
+    {
+      onEvent: (event) => events.push(event),
+      // Asked of a channel that keeps no roster, it is refused.
+      ...(room.presence === false ? {} : { onPresence: (event) => rosters.push(event) }),
+    },
   );
   return {
     node,
