@@ -2,7 +2,7 @@
 // directions: a long title wraps beside the close button and never runs under it, one unbreakable
 // word included, and the button keeps its size. Found by an app's UI QA: "Redenumește acest PC"
 // ran under the ×. Real component CSS, as `ui-mobile-frame.e2e.test.ts` builds it. Skips with no
-// Chrome, unless E2E_BROWSER_REQUIRED=1.
+// Chrome, unless E2E_BROWSER_REQUIRED=1. Also pins input during an accepting owner's close handoff.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 // why: Bun exposes no path API — nothing native joins paths.
 import { join } from 'node:path';
@@ -32,6 +32,7 @@ const ISLAND = `import {
   createMemo,
   createRoot,
   createSignal,
+  flush,
   getOwner,
   onCleanup,
   runWithOwner,
@@ -46,19 +47,48 @@ export function mount(el: HTMLElement): void {
   const params = new URLSearchParams(location.search);
   const title = params.get('title') ?? '';
   const kind = params.get('kind');
+  const accepting = params.has('accept');
+  const [open, setOpen] = createSignal(true);
+  const close = () => {
+    if (!accepting) return;
+    setOpen(false);
+    // The native dismissal must release inertness before the owner's field can take focus.
+    queueMicrotask(() => {
+      flush();
+      document.getElementById('outside')?.focus();
+    });
+  };
   render(
     () =>
       kind === 'drawer' ? (
-        <Drawer open title={title} onClose={() => undefined}>
+        <Drawer open={open()} title={title} onClose={close}>
           <p>Body</p>
         </Drawer>
       ) : (
-        <Dialog open title={title} onClose={() => undefined}>
+        <Dialog open={open()} title={title} onClose={close}>
           <p>Body</p>
         </Dialog>
       ),
     el,
   );
+  if (accepting) {
+    const page = window as unknown as Record<string, unknown>;
+    const dialog = document.querySelector('dialog');
+    const field = document.getElementById('outside') as HTMLInputElement;
+    let closes = 0;
+    field.addEventListener('input', () => {
+      page['__input'] = { value: field.value, closes, focused: document.activeElement === field };
+    });
+    dialog?.addEventListener('close', () => { closes += 1; page['__closes'] = closes; });
+    dialog?.addEventListener('cancel', (event) => {
+      page['__cancelable'] = event.cancelable;
+      // Deterministic editing in the gap, before the browser can deliver its queued close task.
+      queueMicrotask(() => {
+        flush();
+        document.execCommand('insertText', false, 'ab');
+      });
+    });
+  }
 }
 `;
 
@@ -79,7 +109,7 @@ const documentFor = (url: string, css: string, dir: 'ltr' | 'rtl'): string => `<
 window.__errors = [];
 addEventListener('error', (event) => window.__errors.push(String(event.message)));
 </script></head>
-<body><div id="root"></div><script type="module">
+<body><input id="outside" aria-label="Outside"><div id="root"></div><script type="module">
 import(${JSON.stringify(url)})
   .then((island) => island.mount(document.getElementById('root'), {}))
   .catch((error) => window.__errors.push(String(error && error.stack ? error.stack : error)))
@@ -179,6 +209,29 @@ describe.skipIf(chrome === undefined && !required)('a modal header at 320px', ()
   }, E2E_BROWSER_OPEN_MS);
 
   for (const kind of ['dialog', 'drawer'] as const) {
+    test(
+      `${kind}: an accepting owner hands input outside before the native close event`,
+      async () => {
+        const query = new URLSearchParams({ kind, title: 'Upload', accept: '1' });
+        await page().goto(`http://localhost:${String(server?.port)}/ltr?${query}`);
+        await until(
+          'window.__done === true && document.querySelector("dialog").open',
+          'the modal to open',
+        );
+        // No pointer or other key before Escape: Chrome must send a non-cancelable notice.
+        await page().press('Escape');
+        await until('window.__closes === 1', 'the native close');
+        expect(await read('window.__cancelable')).toBe(false);
+        expect(JSON.parse(String(await read('JSON.stringify(window.__input)')))).toEqual({
+          value: 'ab',
+          closes: 0,
+          focused: true,
+        });
+        expect(JSON.parse(String(await read('JSON.stringify(window.__errors)')))).toEqual([]);
+      },
+      STEP_MS,
+    );
+
     for (const dir of ['ltr', 'rtl'] as const) {
       test(
         `${kind}, ${dir}: every title stays beside the close button, which keeps its size`,
