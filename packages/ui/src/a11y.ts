@@ -6,7 +6,8 @@ import { keyReaches } from './modal-over';
 import { handlesOwnArrowKeys } from './roving';
 
 // `:disabled`, not `[disabled]`: a `<fieldset disabled>` disables what is in it, and says so nowhere.
-export const FOCUSABLE_SELECTOR = [
+// Marked pure: a call at a module's top is kept by the bundler where nobody reads what it made.
+export const FOCUSABLE_SELECTOR = /* @__PURE__ */ [
   'a[href]',
   'area[href]',
   'button:not(:disabled)',
