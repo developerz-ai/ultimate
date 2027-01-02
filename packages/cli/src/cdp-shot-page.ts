@@ -72,7 +72,7 @@ export function cdpShotPage(input: CdpShotPageInput): ShotPage {
       .result;
     const threw = thrownIn(answer);
     if (threw !== undefined) {
-      throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw });
+      throw new CdpCallFailedError({ method: 'Runtime.evaluate', detail: threw, inPage: true });
     }
     return record(answer?.['result'])?.['value'];
   };

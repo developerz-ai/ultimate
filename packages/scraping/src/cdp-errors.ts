@@ -86,11 +86,17 @@ export class CdpLaunchFailedError extends UltimateError {
 
 /** A CDP call answered with an error frame, or the connection died under it. */
 export class CdpCallFailedError extends UltimateError {
-  constructor(input: { readonly method: string; readonly detail: string }) {
+  /** `inPage`: the browser answered, and the expression threw: `detail` is the page's own text. */
+  constructor(input: {
+    readonly method: string;
+    readonly detail: string;
+    readonly inPage?: boolean;
+  }) {
     super({
       code: 'X_CDP_CALL_FAILED',
       cause: `the browser refused ${renderCauseValue(input.method)}: ${renderCauseValue(input.detail)}`,
       fix: 'await page.evaluate(() => document.body.innerHTML)   # what the page had; a call that refuses the same way means the browser itself is gone, so read the launch above it',
+      ...(input.inPage === true ? { meta: { inPage: true } } : {}),
     });
   }
 }
@@ -108,9 +114,14 @@ const NAVIGATED_AWAY = [
   'No node with given id found',
 ] as const;
 
-/** A call refused because the document it addressed is gone: "not this document", not a failure. */
+/**
+ * A call refused because the document it addressed is gone: "not this document", not a failure. Never by
+ * what the page threw: it may quote anything, a selector somebody asked for included.
+ */
 export const navigatedAway = (error: unknown): error is CdpCallFailedError =>
-  error instanceof CdpCallFailedError && NAVIGATED_AWAY.some((text) => error.cause.includes(text));
+  error instanceof CdpCallFailedError &&
+  error.meta?.['inPage'] !== true &&
+  NAVIGATED_AWAY.some((text) => error.cause.includes(text));
 
 /** How a call's target went away: its session detached, its target was destroyed, or it crashed. */
 export type CdpTargetGone = 'detached' | 'destroyed' | 'crashed';

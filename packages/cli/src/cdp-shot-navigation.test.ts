@@ -35,14 +35,22 @@ const over = async (going: Promise<unknown>): Promise<boolean> => {
 
 describe('unit · a wait across a navigation', () => {
   const REPLACED = 'Inspected target navigated or closed';
-  const found = JSON.stringify([{ tag: 'p', attrs: [['id', 'old']], text: 'old', visible: true }]);
+  const found = JSON.stringify([
+    {
+      ...{ tag: 'p', attrs: [['id', 'old']], text: 'old', value: '' },
+      ...{ visible: true, enabled: true, hitTarget: true },
+      box: { x: 10, y: 20, width: 100, height: 40 },
+    },
+  ]);
 
   /** A page whose first questions are refused as `first` says, and whose tab is `there` or not. */
   const replaced = (first: readonly string[], there = true) => {
     const refusals = [...first];
     return opened((call) => {
       if (call.method === 'Target.getTargetInfo') {
-        return there ? { targetInfo: {} } : refusal('Session with given id not found.');
+        // Of this very tab: another one's answer says nothing about it.
+        const isIts = call.sessionId === 'S1';
+        return there && isIts ? { targetInfo: {} } : refusal('Session with given id not found.');
       }
       const said = call.method === 'Runtime.evaluate' ? refusals.shift() : undefined;
       return said === undefined ? evaluating(() => found)(call) : refusal(said);
@@ -71,11 +79,37 @@ describe('unit · a wait across a navigation', () => {
     expect(asked(session)).toBe(1);
   });
 
-  test('any other refusal is no navigation', async () => {
+  test('any other refusal is no navigation, and the tab is not asked for', async () => {
     const session = await replaced(['Internal error']);
     const error = await session.page.waitFor('#old').catch((thrown: unknown) => thrown);
     expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
     expect(asked(session)).toBe(1);
+    expect(session.wire.methods()).not.toContain('Target.getTargetInfo');
+  });
+
+  test('what the page itself throws is no navigation, whatever it says', async () => {
+    const selector = 'Execution context was destroyed [';
+    const thrown = {
+      exceptionDetails: {
+        text: 'Uncaught',
+        exception: { description: `"${selector}" is no selector` },
+      },
+    };
+    const session = await opened((call) =>
+      call.method === 'Runtime.evaluate' ? thrown : attach(call),
+    );
+    const error = await session.page.waitFor(selector).catch((caught: unknown) => caught);
+    expect(error).toBeUltimateError('X_CDP_CALL_FAILED');
+    expect(asked(session)).toBe(1);
+  });
+
+  test('a click whose scroll met the page on its way presses once, on the page that came', async () => {
+    const session = await replaced([REPLACED]);
+    await session.page.click('#old');
+    const pressed = session.wire.calls.filter(({ params }) => params['type'] === 'mousePressed');
+    expect(pressed).toHaveLength(1);
+    // The scroll that was refused, then a scroll and a question, twice: it has to stand still.
+    expect(asked(session)).toBe(5);
   });
 });
 
