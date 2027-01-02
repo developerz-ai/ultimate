@@ -3,7 +3,7 @@
 // state a pod sits in after a failover, wedged for the kernel's retransmit window. Skips unless
 // `TEST_DATABASE_URL` is set.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { Scheduler } from '@ultimat3/core';
 import type { Socket } from 'bun';
 import { type PostgresClient, postgresClient } from './client';
@@ -94,15 +94,24 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
   /**
    * The upper bound is counted in sweeps, as the pool counts it: seven timers of a second each come
    * later on a loaded machine, and a ceiling on the clock half a second above them failed there.
+   * Each pool its own count: a closed one has a last timer to fire, and it does so in the next test.
    */
-  let sweeps = 0;
-  const schedule: Scheduler = (fire, ms) =>
-    unrefSchedule(() => {
-      if (ms === SWEEP_INTERVAL_MS) sweeps += 1;
-      fire();
-    }, ms);
+  const sweepCount = (): { readonly schedule: Scheduler; readonly sweeps: () => number } => {
+    let fired = 0;
+    const schedule: Scheduler = (fire, ms) =>
+      unrefSchedule(() => {
+        if (ms === SWEEP_INTERVAL_MS) fired += 1;
+        fire();
+      }, ms);
+    return { schedule, sweeps: () => fired };
+  };
 
-  const wedged = async (): Promise<{ client: PostgresClient; proxy: Blackhole }> => {
+  const wedged = async (): Promise<{
+    client: PostgresClient;
+    proxy: Blackhole;
+    sweeps: () => number;
+  }> => {
+    const { schedule, sweeps } = sweepCount();
     const proxy = blackholeProxy(new URL(url ?? ''));
     proxies.push(proxy);
     const client = postgresClient({
@@ -113,12 +122,8 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
     });
     clients.push(client);
     await client.query(sql`select 1`);
-    return { client, proxy };
+    return { client, proxy, sweeps };
   };
-
-  beforeEach(() => {
-    sweeps = 0;
-  });
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => undefined)));
@@ -126,10 +131,11 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
   });
 
   test('the hung statement rejects inside the bound plus 7 s, and the next one answers', async () => {
-    const { client, proxy } = await wedged();
+    const { client, proxy, sweeps } = await wedged();
     const openedBefore = proxy.opened();
     proxy.swallowOpenConnections();
 
+    const sweptBefore = sweeps();
     const started = performance.now();
     const caught = (await client.query(sql`select 2`).catch((error: unknown) => error)) as DbError;
     const elapsed = performance.now() - started;
@@ -137,7 +143,7 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
     expect(caught.code).toBe('X_DB_UNAVAILABLE');
     expect(caught.cause).toContain('select 2');
     expect(elapsed).toBeGreaterThanOrEqual(statementTimeoutMs + UNANSWERED_GRACE_MS - 1);
-    expect(sweeps).toBeLessThanOrEqual(LAST_SWEEP);
+    expect(sweeps() - sweptBefore).toBeLessThanOrEqual(LAST_SWEEP);
 
     const rows = await client.query<{ ok: number }>(sql`select 3 as ok`);
     expect(rows[0]?.ok).toBe(3);
@@ -167,6 +173,7 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
   test('transactions hung on every slot: their own bound replaces the pool', async () => {
     const proxy = blackholeProxy(new URL(url ?? ''));
     proxies.push(proxy);
+    const { schedule, sweeps } = sweepCount();
     const client = postgresClient({
       url: proxy.url,
       role: 'worker',
@@ -176,13 +183,14 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
     clients.push(client);
     const pins = [await client.reserve(), await client.reserve()];
     proxy.swallowOpenConnections();
+    const sweptBefore = sweeps();
     const hung = pins.map((pin) => pin.query(sql`select 'pinned'`).catch(() => undefined));
 
     let askedAt = 0;
     let rows: readonly { ok: number }[] = [];
     // Each refusal before the bound is the pool being busy; past it the pins' own misses retired it.
     while (rows.length === 0) {
-      askedAt = sweeps;
+      askedAt = sweeps() - sweptBefore;
       rows = await client.query<{ ok: number }>(sql`select 4 as ok`).catch((error: unknown) => {
         expect((error as DbError).code).toBe('X_DB_POOL_EXHAUSTED');
         return [];
