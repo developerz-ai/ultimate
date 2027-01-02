@@ -3,12 +3,23 @@
 // read out of it. No state lives here — `remote-client.ts` holds the era and the session.
 
 import { isJsonObject } from '@ultimat3/core';
-import { takeFrames } from '@ultimat3/core/internal/sse-frames';
+import { sseFrameReader, takeFrames } from '@ultimat3/core/internal/sse-frames';
+import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { defaultServerInfo, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION } from './wire';
 
 /** Each frame's data of a whole SSE body, parsed: core's frame reader, the last frame unterminated. */
 const sseData = (text: string): readonly unknown[] =>
-  takeFrames(`${text}\n\n`).frames.map((frame) => parseJson(frame.data));
+  takeFrames(`${text.replaceAll(/\r\n?/g, '\n')}\n\n`).frames.map((frame) => parseJson(frame.data));
+
+export const isEventStream = (contentType: string | null): boolean =>
+  contentType?.toLowerCase().startsWith('text/event-stream') === true;
+
+/**
+ * Whether `message` is the response to our request `id`. A request of the server's own has a `method`,
+ * and ids that it counts itself, so the number alone may be ours by chance.
+ */
+export const isAnswerTo = (message: unknown, id: number): message is Record<string, unknown> =>
+  isJsonObject(message) && message['id'] === id && message['method'] === undefined;
 
 /** The answer body a streamable-HTTP server may send: a JSON-RPC response, or SSE carrying one. */
 export function readRpcAnswer(
@@ -16,20 +27,15 @@ export function readRpcAnswer(
   text: string,
   id: number,
 ): Record<string, unknown> | undefined {
-  if (contentType?.toLowerCase().startsWith('text/event-stream') === true) {
-    for (const parsed of sseData(text)) {
-      // A server may interleave its own requests and notifications; only OUR answer counts.
-      if (isJsonObject(parsed) && parsed['id'] === id) return parsed;
-    }
-    return undefined;
-  }
+  // A server may interleave its own requests and notifications; only OUR answer counts.
+  if (isEventStream(contentType)) return sseData(text).find((each) => isAnswerTo(each, id));
   const parsed = parseJson(text);
   return isJsonObject(parsed) ? parsed : undefined;
 }
 
 /** The `method` of every notification (no `id`) on an SSE answer; a JSON answer carries none. */
 export function readNotifications(contentType: string | null, text: string): readonly string[] {
-  if (contentType?.toLowerCase().startsWith('text/event-stream') !== true) return [];
+  if (!isEventStream(contentType)) return [];
   const methods: string[] = [];
   for (const parsed of sseData(text)) {
     if (
@@ -155,3 +161,70 @@ function blockText(block: Record<string, unknown>): string {
   const text = textOf(resource, 'text');
   return text === undefined ? head : `${head}\n${text}`;
 }
+
+/** In UTF-8 no part of a letter, and JSON writes both escaped: each ends a line of an event stream. */
+const LINE_FEED = 0x0a;
+const RETURN = 0x0d;
+
+/** Behind the line that starts at `from`, or the end of `piece` where it goes on in the next one. */
+function lineEnd(piece: Uint8Array, from: number): number {
+  for (let at = from; at < piece.length; at += 1) {
+    if (piece[at] === LINE_FEED || piece[at] === RETURN) return at + 1;
+  }
+  return piece.length;
+}
+
+/** The platform's own, looked up at the call: a sealed test network replaces it. */
+const platformFetch: OutboundFetch = (url, init) =>
+  fetch(url, { ...init, signal: init.signal ?? null });
+
+/**
+ * `body` up to the line that completes the answer to `id`; the rest is cancelled at the server. Not up to the
+ * piece: what stands in one with the answer would count towards `maxBytes`, by how the wire cut it. What goes on
+ * is as it was sent, since that is what `maxBytes` counts; only the frame reader is handed each line's end as LF.
+ */
+function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableStream<Uint8Array> {
+  const decoder = new TextDecoder();
+  // No cap of its own: whoever reads what comes out of here holds all of it to `maxBytes`.
+  const reader = sseFrameReader(Number.MAX_SAFE_INTEGER);
+  let returned = false;
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(piece, controller) {
+        for (let end = 0; end < piece.length; ) {
+          const from = end;
+          end = lineEnd(piece, from);
+          // The LF of a CR LF, in one piece with it or not: the line ended at the CR.
+          const second = returned && piece[from] === LINE_FEED;
+          returned = piece[end - 1] === RETURN;
+          if (second) continue;
+          const line = decoder.decode(piece.subarray(from, end), { stream: true });
+          const frames = reader.push(line.replaceAll('\r', '\n'));
+          if (!frames.some(({ data }) => isAnswerTo(parseJson(data), id))) continue;
+          // Its last line is whole with the LF after the CR, where the two came in one piece.
+          if (returned && piece[end] === LINE_FEED) end += 1;
+          controller.enqueue(piece.subarray(0, end));
+          controller.terminate();
+          return;
+        }
+        controller.enqueue(piece);
+      },
+    }),
+  );
+}
+
+/**
+ * `send`, whose event stream ends with the answer to `id`. A server may leave it open after that one:
+ * read to its end, it was given up at the deadline as "not reachable", and a caller was told that a call
+ * failed which had run. Any other answer is handed on as it came: a redirect that `send` followed itself
+ * is refused by what `outbound()` reads off that very response.
+ */
+export const fetchUntilAnswered =
+  (send: OutboundFetch | undefined, id: unknown): OutboundFetch =>
+  async (url, init) => {
+    const response = await (send ?? platformFetch)(url, init);
+    const { body, headers, ok, redirected, status } = response;
+    if (typeof id !== 'number' || body === null || !ok || redirected) return response;
+    if (!isEventStream(headers.get('content-type'))) return response;
+    return new Response(untilAnswered(body, id), { status, headers });
+  };
