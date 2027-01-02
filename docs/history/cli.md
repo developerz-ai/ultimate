@@ -461,9 +461,10 @@ preference: `startWeb` computes a `script-src` sha256 per inline script, so an u
 blocked in the container while passing report-only under `x dev` — which is how the hydration
 runtime shipped broken once already.
 
-**`sw.js` is served `no-store` with `Service-Worker-Allowed: /`.** A cached `sw.js` is a worker that
-cannot be replaced: the browser re-fetches it to decide whether an update exists, and an
-intermediary answering the old bytes pins every client to the deploy that shipped them. Without the
+**`sw.js` is served `public, max-age=0, must-revalidate` with a strong ETag and `Service-Worker-Allowed: /`.**
+A `sw.js` used unasked is a worker that cannot be replaced: the browser re-fetches it to decide
+whether an update exists, and an intermediary answering the old bytes pins every client to the deploy
+that shipped them. Asked about each time, a 304 says there is none (`As of 2027-01`; `private` before). Without the
 header the browser refuses to let a worker served from `/` control `/` — the failure `assertScope`
 cannot see, because the scope a REGISTRATION asks for has to be allowed by the script's own response
 and not only by its path.
