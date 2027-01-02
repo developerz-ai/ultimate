@@ -4,8 +4,9 @@
 
 import { type Role, resolveRole } from '@ultimat3/core';
 import type { PoolerMode, StatementBound } from '@ultimat3/db';
-import { DbError, lostStatementBound, postgresClient, statementBound } from '@ultimat3/db';
+import { DbError, lostStatementBound, statementBound } from '@ultimat3/db';
 import { IDLE_POLL_CEILING_MS } from '@ultimat3/jobs';
+import { doctorClient } from './doctor-client';
 import { msg } from './messages';
 import type { CommandResult, Finding, JsonValue } from './output';
 import { findingFrom } from './output';
@@ -36,10 +37,10 @@ export async function poolerProbe(
 ): Promise<PoolerFact> {
   if (url === undefined || url.trim() === '') return NO_POOLER_FACT;
   let role: Role;
-  let client: ReturnType<typeof postgresClient>;
+  let client: ReturnType<typeof doctorClient>;
   try {
     role = resolveRole({ env });
-    client = postgresClient({ url, role, env, applicationName: 'x-doctor' });
+    client = doctorClient(url, env, role);
   } catch (error) {
     return { ...NO_POOLER_FACT, refused: findingFrom(error) };
   }
