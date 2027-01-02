@@ -180,17 +180,23 @@ describe('a chain read back', () => {
     expect(migrationFork(chain([INITIAL, ALPHAS, repaired], UPS))).toBeUndefined();
   });
 
+  const index = (name: string) => ({
+    ...{ name, columns: ['id'], unique: false, primary: false },
+    ...{ where: null, order: null },
+  });
+
   // By name instead, every table of the app was a change of the merge, and again of the next migration.
   test('a merged fork leaves the parts of a table in the order its sidecar has them', () => {
-    const index = (name: string) => ({
-      ...{ name, columns: ['id'], unique: false, primary: false },
-      ...{ where: null, order: null },
-    });
     const check = (name: string) => ({ name, expression: 'id is not null' });
+    const foreignKey = (name: string) => ({
+      ...{ name, columns: ['id'], referencedTable: 'base', referencedColumns: ['id'] },
+      onDelete: null,
+    });
     const users: TableDescription = {
       ...table('users'),
       indexes: [index('users_z'), index('users_a')],
       checks: [check('users_y'), check('users_b')],
+      foreignKeys: [foreignKey('users_x'), foreignKey('users_c')],
     };
     const base = schema(table('base'), users);
     const alphas = schema(table('alphas'), ...base.tables);
@@ -200,7 +206,9 @@ describe('a chain read back', () => {
       chain([first, after('2_alphas', first, base, alphas), after('3_betas', first, base, betas)], {
         ...UPS,
         '1_initial': `create table "base" (id text); create table "users" (id text,
-          constraint "users_y" check (id is not null), constraint "users_b" check (id is not null));
+          constraint "users_y" check (id is not null), constraint "users_b" check (id is not null),
+          constraint "users_x" foreign key (id) references "base" (id),
+          constraint "users_c" foreign key (id) references "base" (id));
           create index "users_z" on "users" (id); create index "users_a" on "users" (id);`,
       }),
     );
@@ -208,6 +216,43 @@ describe('a chain read back', () => {
     expect(snapshotChange(betas, merged, { after: 'a', base: 'b' }).changed).toEqual([
       table('alphas'),
     ]);
+  });
+
+  // The newest sidecar is of a branch that never saw them. What the entity declares is where the older
+  // branch put each: before the part it stands before, or after all that the newest one has.
+  test.each([
+    [
+      'before one that was there',
+      ['users_b', 'users_a', 'users_z'],
+      ['users_z'],
+      ['users_b', 'users_a', 'users_z'],
+    ],
+    ['after the last one', ['users_z', 'users_a'], ['users_z'], ['users_z', 'users_a']],
+    [
+      'beside one the newest branch made',
+      ['users_a', 'users_z', 'users_d', 'users_c'],
+      ['users_z', 'users_b'],
+      ['users_a', 'users_z', 'users_b', 'users_d', 'users_c'],
+    ],
+  ])('an index of the older branch alone keeps its place: %s', (_, older, newer, both) => {
+    const users = (names: readonly string[]) => ({ ...table('users'), indexes: names.map(index) });
+    const create = (names: readonly string[]) =>
+      names.map((name) => `create index "${name}" on "users" (id);`).join(' ');
+    const base = schema(table('base'), users(['users_z']));
+    const first = written('1_initial', base);
+    const alphas = schema(table('base'), users(older));
+    const betas = schema(table('base'), users(newer), table('betas'));
+    const isNew = (name: string) => name !== 'users_z';
+    const fork = migrationFork(
+      chain([first, after('2_alphas', first, base, alphas), after('3_betas', first, base, betas)], {
+        '1_initial': `create table "base" (id text); create table "users" (id text); ${create(['users_z'])}`,
+        '2_alphas': create(older.filter(isNew)),
+        '3_betas': `create table "betas" (id text); ${create(newer.filter(isNew))}`,
+      }),
+    );
+    const merged = fork?.merged ?? expect.unreachable('two branches from one parent are a fork');
+    const held = merged.tables.find(({ name }) => name === 'users');
+    expect(held?.indexes.map(({ name }) => name)).toEqual(both);
   });
 
   test('a copy beside a hand-written migration means the same state', () => {

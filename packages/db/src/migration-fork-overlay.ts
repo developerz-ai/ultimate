@@ -134,9 +134,16 @@ function merged<T extends Named>(
   for (const { name } of added) {
     if (fold.gone.delete(ownOf(name))) fold.settled.set(ownOf(name), up.id);
   }
-  // As the sidecar has them, which is as the entity declares them, and those it has not at the end: by
-  // name, each table of a merged fork "changed", and changed back in the migration after it.
+  // As the sidecar has them, which is as the entity declares them: by name, each table of a merged fork
+  // "changed", and changed back in the migration after it. One it has not stands before the part it stood
+  // before, or at the end.
   const places = new Map(stated.map(({ name }, at) => [name, at]));
+  let next = places.size;
+  for (const { name } of kept.toReversed()) {
+    const place = places.get(name);
+    if (place === undefined) places.set(name, next - 0.5);
+    else next = place;
+  }
   const placeOf = ({ name }: T): number => places.get(name) ?? places.size;
   return [...kept, ...added].sort((a, b) => placeOf(a) - placeOf(b));
 }
