@@ -170,15 +170,9 @@ in values.yaml, where the two numbers would drift.
   readinessProbe:
     httpGet: { path: /readyz, port: http }
     periodSeconds: 5
-  {{- /*
-  A process `/healthz` calls stuck is ended within 30 s. Without a grace of its own a probe uses the
-  pod's, and a restart by the probe runs the `preStop` too: a wedged worker then had its whole retire,
-  an hour by default, before the kubelet put a working one in its place.
-  */}}
   livenessProbe:
     httpGet: { path: /healthz, port: http }
     periodSeconds: 15
-    terminationGracePeriodSeconds: 30
   {{- /*
   The endpoint-removal race, closed from the kubelet's side where the cluster can express it. A
   `preStop` sleep holds SIGTERM back while the pod is already out of the Service's Endpoints, so a
@@ -212,13 +206,16 @@ in values.yaml, where the two numbers would drift.
   Liveness is `/healthz`, never `/metrics`: the scrape path answers 200 for as long as the listener is
   up, and `/healthz` is the one path on it that reads the loops' heartbeats (livenessPayload(),
   packages/cli/src/metrics-endpoint.ts) — 503 once a claim loop, the scheduler or the replicator
-  stops stamping, so a wedged loop is restarted rather than scraped forever.
+  stops stamping, so a wedged loop is restarted rather than scraped forever. With a grace of its own,
+  the drain's without the retire: a probe has the pod's otherwise, and a restart by the probe runs the
+  preStop below too, so a wedged worker had its whole retire, an hour by default, before the kubelet
+  put a working one in its place.
   */}}
   livenessProbe:
     httpGet: { path: /healthz, port: metrics }
     periodSeconds: 15
+    terminationGracePeriodSeconds: {{ add (int $root.Values.drain.deadlineSeconds) (int $root.Values.drain.teardownMarginSeconds) }}
     failureThreshold: 4
-    terminationGracePeriodSeconds: 30
   {{- /*
   The worker's retire, on by default: `roles.worker.retireSeconds` > 0. The preStop sends PID 1 SIGUSR2 —
   the framework's retire (packages/cli/src/serve-retire.ts): stop claiming, finish every held job

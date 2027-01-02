@@ -52,6 +52,12 @@ const helperLines = (): readonly string[] =>
  * The probe block of one branch, its one `if eq $role "replicator"` resolved for `role`, parsed.
  * `nth` 0 is the HTTP-role branch, 1 the socketless one.
  */
+const graced = (line: string): string =>
+  line.replace(
+    /\{\{ add \(int \$root\.Values\.drain\.deadlineSeconds\) \(int \$root\.Values\.drain\.teardownMarginSeconds\) \}\}/,
+    '35',
+  );
+
 function chartProbes(nth: number, role: string): unknown {
   const lines = helperLines();
   const starts = lines.flatMap((line, index) => (/^ {2}startupProbe:/.test(line) ? [index] : []));
@@ -63,6 +69,8 @@ function chartProbes(nth: number, role: string): unknown {
     if (/\{\{-? if eq \$role "replicator" \}\}/.test(line)) branch = 'if';
     else if (branch !== 'all' && /\{\{-? else \}\}/.test(line)) branch = 'else';
     else if (branch !== 'all' && /\{\{-? end \}\}/.test(line)) branch = 'all';
+    // The one value of a probe that the chart works out: here with the numbers it is installed with.
+    else if (/^ +terminationGracePeriodSeconds: \{\{/.test(line)) out.push(graced(line));
     else if (/\{\{/.test(line)) break;
     else if (branch === 'all' || (branch === 'if') === (role === 'replicator')) out.push(line);
   }
@@ -107,22 +115,14 @@ describe('unit · the kustomize probes are the chart`s probes', () => {
     });
   }
 
-  test('a stuck process has a minute at most to end in, whatever its role`s own grace is', () => {
-    for (const [block, role] of [
-      [0, 'web'],
-      [1, 'worker'],
-      [1, 'scheduler'],
-      [1, 'replicator'],
-    ] as const) {
-      const probes = chartProbes(block, role);
-      const liveness = isJsonObject(probes) ? probes['livenessProbe'] : undefined;
-      const grace = isJsonObject(liveness) ? liveness['terminationGracePeriodSeconds'] : undefined;
-      expect({ role, grace: Number(grace) > 0 && Number(grace) <= 60 }).toEqual({
-        role,
-        grace: true,
+  test.each(['worker', 'scheduler', 'replicator'])(
+    'a stuck %s has its drain to end in, and no retire',
+    (role) => {
+      expect(chartProbes(1, role)).toMatchObject({
+        livenessProbe: { terminationGracePeriodSeconds: 35 },
       });
-    }
-  });
+    },
+  );
 
   test('the worker preStop is the chart`s command, retireSeconds substituted', () => {
     const line = helperLines().find((entry) => entry.includes("process.kill(1, 'SIGUSR2')"));

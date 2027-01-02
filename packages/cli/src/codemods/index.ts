@@ -48,6 +48,7 @@ import { codemod as guardForkConverge } from './guard-fork-converge';
 import { codemod as helmAlertsDeploy } from './helm-alerts-deploy';
 import { codemod as helmAlertsDescriptions } from './helm-alerts-descriptions';
 import { codemod as helmAlertsObjective } from './helm-alerts-objective';
+import { codemod as helmLivenessGrace } from './helm-liveness-grace';
 import { codemod as islandBudgets } from './island-budgets';
 import { codemod as mergeDrivers } from './merge-drivers';
 import { codemod as metricsProbeHealthz } from './metrics-probe-healthz';
@@ -150,4 +151,5 @@ export const CODEMODS: readonly Codemod[] = [
   devViewerCause,
   dockerPatches,
   dockerCommand,
+  helmLivenessGrace,
 ];

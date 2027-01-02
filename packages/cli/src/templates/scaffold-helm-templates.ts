@@ -153,15 +153,9 @@ nobody bound. Derived here rather than stated twice in values.yaml, where the tw
   readinessProbe:
     httpGet: { path: /readyz, port: http }
     periodSeconds: 5
-  {{- /*
-  A process /healthz calls stuck is ended within 30 s. Without a grace of its own a probe uses the
-  pod's, and a restart by the probe runs the preStop too: a wedged worker then had its whole retire,
-  an hour by default, before the kubelet put a working one in its place.
-  */}}
   livenessProbe:
     httpGet: { path: /healthz, port: http }
     periodSeconds: 15
-    terminationGracePeriodSeconds: 30
   {{- /*
   Holds SIGTERM back while the pod is already out of its Service's endpoints, so a proxy that has
   not caught up still reaches a listener that answers. lifecycle.preStop.sleep exists from
@@ -189,8 +183,8 @@ nobody bound. Derived here rather than stated twice in values.yaml, where the tw
   livenessProbe:
     httpGet: { path: /healthz, port: metrics }
     periodSeconds: 15
+    terminationGracePeriodSeconds: {{ add (int $root.Values.drain.deadlineSeconds) (int $root.Values.drain.teardownMarginSeconds) }}
     failureThreshold: 4
-    terminationGracePeriodSeconds: 30
   {{- /*
   The worker's retire, on by default: roles.worker.retireSeconds > 0. The preStop sends PID 1 SIGUSR2 —
   the framework's retire: stop claiming, finish every held job however long it takes, abort

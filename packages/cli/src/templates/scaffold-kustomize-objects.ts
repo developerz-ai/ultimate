@@ -41,11 +41,8 @@ type ContainerRole = Pick<RoleFacts, 'port' | 'resources' | 'retireSeconds' | 's
   readonly name: string;
 };
 
-/** What a stuck process gets to end in, and not the pod's own grace with the worker's hour of retire. */
-const LIVENESS_GRACE = { terminationGracePeriodSeconds: 30 } as const;
-
 /** The probes a role gets: HTTP roles on their listener, socketless ones on the scrape listener. */
-function probes(role: ContainerRole): Json {
+function probes(facts: DeployFacts, role: ContainerRole): Json {
   if (role.port !== undefined) {
     return {
       startupProbe: {
@@ -54,11 +51,7 @@ function probes(role: ContainerRole): Json {
         failureThreshold: 30,
       },
       readinessProbe: { httpGet: { path: '/readyz', port: 'http' }, periodSeconds: 5 },
-      livenessProbe: {
-        httpGet: { path: '/healthz', port: 'http' },
-        periodSeconds: 15,
-        ...LIVENESS_GRACE,
-      },
+      livenessProbe: { httpGet: { path: '/healthz', port: 'http' }, periodSeconds: 15 },
     };
   }
   const replicator = role.name === 'replicator';
@@ -74,9 +67,10 @@ function probes(role: ContainerRole): Json {
     },
     livenessProbe: {
       httpGet: { path: '/healthz', port: 'metrics' },
+      // A stuck worker ends within its drain: with the pod's own grace it had the hour of its retire.
+      terminationGracePeriodSeconds: drainSeconds(facts),
       periodSeconds: 15,
       failureThreshold: 4,
-      ...LIVENESS_GRACE,
     },
   };
 }
@@ -118,17 +112,20 @@ export function container(facts: DeployFacts, role: ContainerRole): Json {
     env,
     envFrom: [{ secretRef: { name: role.secret } }],
     ...(ports.length === 0 ? {} : { ports }),
-    ...(scraped ? probes(role) : {}),
+    ...(scraped ? probes(facts, role) : {}),
     ...lifecycle,
     resources: role.resources,
     volumeMounts: [{ name: 'tmp', mountPath: '/tmp' }],
   };
 }
 
+const drainSeconds = ({ drain }: DeployFacts): number =>
+  (drain['deadlineSeconds'] ?? 0) + (drain['teardownMarginSeconds'] ?? 0);
+
 /** The chart's grace helper: preStop sleep, retire, readiness grace, drain budget, margin. */
 export function gracePeriod(facts: DeployFacts, role: RoleFacts): number {
   const drain = (key: string): number => facts.drain[key] ?? 0;
-  let total = drain('deadlineSeconds') + drain('teardownMarginSeconds');
+  let total = drainSeconds(facts);
   if (role.name === 'worker') {
     if (drain('workerDeadlineSeconds') > 0) {
       total = drain('workerDeadlineSeconds') + drain('teardownMarginSeconds');
