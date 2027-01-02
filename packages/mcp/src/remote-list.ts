@@ -3,7 +3,7 @@
 // Every string in it is the remote's, so nothing here is kept beyond the list it came in.
 
 import { isJsonObject, logger, tryUseContext } from '@ultimat3/core';
-import type { RemoteTool } from './remote-client';
+import type { RemoteTool } from './remote-contract';
 import type { McpRemoteFailure, McpRemoteRefusedError } from './remote-errors';
 import type { ParamHeader } from './remote-headers';
 import { paramHeadersOf } from './remote-headers';
