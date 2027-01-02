@@ -42,6 +42,11 @@ export const NAVIGATION_ERROR_EVENT = 'ultimate:navigation-error';
 export const NAVIGATION_UNSENT_META = 'ultimate-navigation-unsent';
 /** On the `role="alert"` line that says so, at the end of the form. */
 export const NAVIGATION_UNSENT_ATTRIBUTE = 'data-x-unsent';
+/**
+ * `off` on a field: what is typed there is never kept (`navigation-draft.ts`). On a form: for each of
+ * its fields that does not say `on` itself.
+ */
+export const NAVIGATION_DRAFT_ATTRIBUTE = 'data-x-draft';
 
 /** How long a prefetched or visited document answers a navigation to the same URL. */
 export const NAVIGATION_CACHE_TTL_MS = 30_000;
@@ -235,6 +240,10 @@ export interface ResponseFacts {
 const origin = (url: string): string => new URL(url).origin;
 const withoutFragment = (url: string): string => url.split('#')[0] ?? url;
 
+/** Rendered by another build than this tab's, where both say which. */
+const skewed = ({ build, nextBuild }: Pick<ResponseFacts, 'build' | 'nextBuild'>): boolean =>
+  build !== null && nextBuild !== null && build !== nextBuild;
+
 /**
  * What to do with an answer. Every branch keeps one rule: nothing the router sent is sent again.
  * A GET is loaded again only where no framework server answered it (an opaque redirect or skew on
@@ -265,10 +274,8 @@ export function responseVerdict(facts: ResponseFacts): ResponseVerdict {
     if (facts.hops >= NAVIGATION_MAX_HOPS) return load(facts.location, 'too many redirects');
     return { kind: 'follow', url: facts.location };
   }
-  const skewed =
-    facts.build !== null && facts.nextBuild !== null && facts.build !== facts.nextBuild;
   // A GET refused for skew (409 before any route ran) or rendered by another build: load it.
-  if (get && skewed) return load(facts.requested, 'another build');
+  if (get && skewed(facts)) return load(facts.requested, 'another build');
   const html = /^\s*text\/html\b/i.test(facts.contentType);
   // An error that is not a page (an offline service worker's empty 503, a JSON 404) is nothing to
   // show — handed over, it became a `blob:` URL in the address bar. A GET is the browser's to
@@ -315,7 +322,5 @@ export function reusable(facts: CachedFacts): boolean {
  * old one, so after it every navigation is a real document load, and every tab's cache is emptied.
  */
 export function answerMovesTab(facts: ResponseFacts): boolean {
-  const skewed =
-    facts.build !== null && facts.nextBuild !== null && facts.build !== facts.nextBuild;
-  return skewed || facts.scope !== facts.nextScope;
+  return skewed(facts) || facts.scope !== facts.nextScope;
 }
