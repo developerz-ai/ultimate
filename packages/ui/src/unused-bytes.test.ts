@@ -5,6 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and no recursive remove.
 import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
 import { join } from 'node:path'; // why: Bun ships no path-join primitive.
+import { rankOptions } from './components/rank-options';
 
 const dir = await mkdtemp(join(tmpdir(), 'ui-unused-'));
 afterAll(() => rm(dir, { recursive: true, force: true }));
@@ -33,6 +34,7 @@ describe('a browser bundle', () => {
     expect(filter).not.toContain('X_');
     // What a caller may set is still held to a whole number.
     expect(await bundled('./components/rank-options.ts', 'rankOptions')).toContain('X_');
+    expect(() => rankOptions([], '', 1.5)).toThrow(/rankOptions.*1\.5/);
   });
 
   test('of an id holds no list of what can take the focus', async () => {
