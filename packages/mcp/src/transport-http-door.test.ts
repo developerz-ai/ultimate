@@ -222,20 +222,47 @@ describe('a look-up that throws', () => {
     expect(await status('ana')).toBe(200);
   });
 
-  test('a store that fails refuses nobody for good: the line goes on', async () => {
+  // The store is asked about the address and never about the token: whoever waits would hear the same, one
+  // after the other, each after its own time-out.
+  test('a store that cannot say: who waits hears it with the first, and is served once it can', async () => {
     const backing = memoryRateLimitStore();
     const down = new RangeError('the store is down');
     let isDown = true;
-    const { send, status } = world({
+    const { asked, looked, send, status } = world({
       store: {
         ...backing,
-        peek: (...asked) => (isDown ? Promise.reject(down) : backing.peek(...asked)),
+        peek: async (...of) => {
+          await turn();
+          if (isDown) throw down;
+          return backing.peek(...of);
+        },
       },
     });
-    const answers = await all(10, () => send('ana').catch((error: unknown) => error));
+    const answers = await all(300, (n) => send(`t${String(n)}`).catch((error: unknown) => error));
     expect(new Set(answers)).toEqual(new Set([down]));
+    // By the three that had a place, at once.
+    expect(looked).toHaveLength(3);
+    expect(asked).toEqual([]);
     isDown = false;
     expect(await status('ana')).toBe(200);
+  });
+});
+
+describe('two replicas over one store', () => {
+  // Each looks up what it finds left: to hold them to it together, the store would have to take a place
+  // back. So a burst costs a replica the allowance at most, and no flood more than that.
+  test('look up no more between them than the allowance of an address each', async () => {
+    const store = memoryRateLimitStore();
+    const replicas = [1, 2].map(() => world({ store, lookup: turn }));
+    const flood = async (): Promise<number> => {
+      const sent = replicas.map(({ status }) => all(200, (n) => status(`guess-${String(n)}`)));
+      await Promise.all(sent);
+      return replicas.reduce((sum, { asked }) => sum + asked.length, 0);
+    };
+    const first = await flood();
+    expect(first).toBeGreaterThanOrEqual(3);
+    expect(first).toBeLessThanOrEqual(6);
+    expect(await flood()).toBe(first);
   });
 });
 

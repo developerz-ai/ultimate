@@ -13,7 +13,7 @@
 ### Fixed
 
 - `@ultimat3/cli`: people behind one address no longer refuse each other on `/mcp`. Each call was counted twice, once for its caller and once for its network, 120 and then 2 a second for everybody in an office or behind one hosted client such as Claude. A caller is held to its own limits now, `defineAppMcp({ rateLimits })`.
-- `@ultimat3/mcp`: wrong tokens sent at once are held to the same number as ones sent in turn: no more are looked up than their address has failures left. Good ones that nobody has seen yet wait for a place and are served.
+- `@ultimat3/mcp`: wrong tokens sent at once are held as ones sent in turn are: a replica looks up no more of them than their address has failures left. Replicas charge one count and do not wait for each other's look-ups, so N of them may look up N times as many at most. Good ones that nobody has seen yet wait for a place and are served.
 - `@ultimat3/mcp`: a token that has worked from an address is not refused because others there sent wrong ones, for as long as that replica remembers it, and one that runs out is no longer counted as a wrong one. An address with 20 failures in a minute is still refused before any other token is looked at, a right one included.
 - `@ultimat3/mcp`: a token that is sent more than four times as often as its caller may call, on one replica, is refused before it is looked up and before its body is read.
 - `@ultimat3/cli`: wrong tokens on `/mcp` from a connection that is closed at once are counted too, as of one address.

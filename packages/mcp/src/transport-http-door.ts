@@ -113,6 +113,11 @@ export function mcpDoor(
     if (line.inside === 0) lines.delete(key);
   };
 
+  /** What one of them met that each of the others would meet too, one after the other. */
+  const failAll = (line: Line, error: unknown): void => {
+    for (const one of line.waiting.splice(0)) one.fail(error);
+  };
+
   const leave = (key: string, line: Line): void => {
     line.looking -= 1;
     line.waiting.shift()?.go();
@@ -124,6 +129,12 @@ export function mcpDoor(
    * held to the same number as a walk of them. Its place is taken BEFORE the store is asked: whoever was in
    * front is either still counted here or already in what the store says. One that finds the rest taken
    * waits, and is not refused: the others may all be right, as in an office where the day begins.
+   *
+   * Held PER REPLICA. What is spent is one number for all of them, and what is being looked up is not: with
+   * one failure left, two replicas may each look up one token before either is charged. So N replicas look
+   * up at most N times the allowance, and then the store says closed to all. That is accepted: the limit
+   * bounds work, for tokens nobody can guess, and a place held in the store would need one to be given back,
+   * which `RateLimitStore`, written by apps too, has no way to do.
    */
   const standIn = async (key: string): Promise<Line | TurnedAway> => {
     const line = lines.get(key) ?? { looking: 0, inside: 0, waiting: [] };
@@ -139,7 +150,8 @@ export function mcpDoor(
           const place = line.looking;
           const left = await store.peek(key, failures, nowMs()).catch((error: unknown) => {
             line.looking -= 1;
-            line.waiting.shift()?.go();
+            // Of any kind: the store was asked about the address, and not about this one's token.
+            failAll(line, error);
             throw error;
           });
           if (left.remaining >= place) {
@@ -248,7 +260,7 @@ export function mcpDoor(
         broke: async (error) => {
           // The database is away: those who wait would each meet it, one after the other.
           if (outageFix(metBeforeWork(error)) !== undefined) {
-            for (const one of line.waiting.splice(0)) one.fail(error);
+            failAll(line, error);
             leave(key, line);
             return error;
           }

@@ -229,8 +229,8 @@ import. The CLI wires it.
   names `rateLimit.buckets`, which does not govern this route. The 429 is `{ code, cause, fix }`
   plus `Retry-After`, never a JSON-RPC envelope.
 - **Every request is admitted by something before it costs a look-up, a body, a store read or an
-  event** (`transport-http-door.ts`): a token this process knows by its own bucket, all else by
-  its address's line. No limiter stands in front of the mount.
+  event** (`transport-http-door.ts`): a token the process knows by a bucket, others by
+  their address's line, per replica. The mount has no other limiter.
 - `defineAppMcp` counts in the boot's store; a bare `mcpHttpRoute` per process.
 - **Every authentication answer lands before `request.json()`.** A missing token, a token
   `resolveToken` rejects and a non-agent actor all return before the body is read: parsing first

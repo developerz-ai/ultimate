@@ -123,7 +123,8 @@ install graph and made the edge readable.
   at the address and were all looked up, a refused `Origin` was free, and a caller out of every allowance
   still had its token looked up and a megabyte read. One rule, and not a patch each: a token this process knows
   is held by what it sends, and everybody else stands in the line of their address. A place in it is taken
-  before the store is asked, so a burst cannot pass one look. Who finds no place WAITS and is not refused:
+  before the store is asked, so a burst cannot pass one look; that holds per replica, since a place kept
+  in the store would have to be given back, and `RateLimitStore` has no way to. Who finds no place WAITS and is not refused:
   refused, 150 people whose tokens are all good and all new would be back at the fault above. A refused
   origin has its own bucket, because any page a person opens can send those, and in the bucket of the failed
   tokens it would close an office to everybody's next one. A flood at a closed address is answered from
