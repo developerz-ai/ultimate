@@ -16,7 +16,7 @@ import { type HttpConfig, stripBasePath } from './config';
 import { elapsedMs, type RequestContext } from './context';
 import { corsHeaders, preflight } from './cors';
 import { checkCsrf, csrfBlocked, selfOrigin } from './csrf';
-import { callerCode, retryAfterOf } from './error-facts';
+import { callerCode, outageDelay, retryAfterOf } from './error-facts';
 import { errorPageResponse } from './error-page';
 import {
   bodyInvalid,
@@ -91,6 +91,11 @@ export type StagePhase = 'request' | 'terminal' | 'recover' | 'finalize';
 export interface StageDoc {
   readonly name: StageName;
   readonly phase: StagePhase;
+  /**
+   * It looks up what every request looks up again, so a database lost in it is answered "nothing ran"
+   * (`metBeforeWork`). Not `authz`: a policy is the app's, and may have recorded who asked.
+   */
+  readonly beforeWork?: true;
   /** Why the stage sits at this index, read by `pipeline.test.ts` and anyone reading the list. */
   readonly why: string;
 }
@@ -325,7 +330,7 @@ export const stageRunners = (input: StageRunnersInput): Record<StageName, StageR
     'error-map': async (request, ctx) => {
       const error = ctx.error;
       // Capture even an absent delay: a getter must not disagree between logging and the header.
-      const delay = { seconds: retryAfterOf(error) };
+      const delay = { seconds: outageDelay(error) ?? retryAfterOf(error) };
       // Reported, handed to the app's `onError` and logged in `fault-report.ts`: one recording,
       // shared with a fault that arrives after the response left (`reportLateFault`).
       const facts = recordFault(hooks, error, ctx, delay);

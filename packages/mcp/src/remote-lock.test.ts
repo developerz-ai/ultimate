@@ -2,7 +2,7 @@
 // keys sorted at every depth, two-space indent, one trailing newline — whatever writes them.
 
 import { describe, expect, test } from 'bun:test';
-import type { RemoteTool } from './remote-client';
+import type { RemoteTool } from './remote-contract';
 import { lockChanges, readToolsLock, writeToolsLock } from './remote-lock';
 
 const URL = 'https://docs.example/mcp';

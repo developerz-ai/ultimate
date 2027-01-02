@@ -152,15 +152,18 @@ const focusable = (dialog: HTMLDialogElement): HTMLElement[] =>
       rendered(el),
   ) as HTMLElement[];
 
-/** As `showModal()` focuses: `[autofocus]`, else the first focusable thing, else the dialog. */
-export function focusInto(dialog: HTMLDialogElement): void {
+/**
+ * As `showModal()` focuses: `[autofocus]`, else the first focusable thing, else the dialog. `turned`,
+ * the next page of an open one: read from its top, so not a control, which may stand below the fold.
+ */
+export function focusInto(dialog: HTMLDialogElement, turned = false): void {
   // The first `[autofocus]` that can take focus, in this dialog's own scope: one inside a closed
   // nested dialog, disabled or not displayed is passed over, not taken for the dialog's.
   const named = [...dialog.querySelectorAll('[autofocus]')].find(
     (el) => ownScope(dialog, el) && !disabled(el) && rendered(el),
   ) as HTMLElement | undefined;
-  const target = named ?? focusable(dialog)[0] ?? dialog;
-  target.focus?.({ preventScroll: true });
+  const target = named ?? (turned ? undefined : focusable(dialog)[0]) ?? dialog;
+  target.focus?.({ preventScroll: !turned });
 }
 
 /**

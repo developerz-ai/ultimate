@@ -41,8 +41,25 @@ const normal = (text: string | undefined): string =>
   text === undefined ? '' : normalizeQuery(text);
 
 /**
- * `options` narrowed to `query` and ordered by `optionRank`, stable within a rank. An empty query
- * is every option in the caller's order. `limit` counts rows, so it is held to a whole number.
+ * Every one of `options` that `query` names, ordered by `optionRank`, stable within a rank. An empty
+ * query is every option in the caller's order.
+ */
+export function everyMatch<T extends RankableOption>(
+  options: readonly T[],
+  query: string,
+): readonly T[] {
+  const needle = normalizeQuery(query);
+  const buckets: T[][] = [[], [], []];
+  for (const option of options) {
+    const rank = optionRank(option, needle);
+    if (rank >= 0) buckets[rank]?.push(option);
+  }
+  return buckets.flat();
+}
+
+/**
+ * The first `limit` of them. It counts rows, so it is held to a whole number, and that check is a
+ * kilobyte in a browser: a caller that shows them all takes `everyMatch`.
  */
 export function rankOptions<T extends RankableOption>(
   options: readonly T[],
@@ -50,12 +67,6 @@ export function rankOptions<T extends RankableOption>(
   limit: number = COMBOBOX_LIMIT,
 ): RankedOptions<T> {
   const cap = finiteCount('rankOptions', 'limit', limit, 0);
-  const needle = normalizeQuery(query);
-  const buckets: T[][] = [[], [], []];
-  for (const option of options) {
-    const rank = optionRank(option, needle);
-    if (rank >= 0) buckets[rank]?.push(option);
-  }
-  const all = buckets.flat();
+  const all = everyMatch(options, query);
   return { matches: all.slice(0, cap), total: all.length };
 }

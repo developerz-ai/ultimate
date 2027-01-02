@@ -2,7 +2,7 @@
 // roving selection goes on an arrow key, and what a key means. Pure, so the caller's island and
 // a page test decide the same thing — and so the component owns no rule a caller could get wrong.
 
-import { rankOptions } from './rank-options';
+import { everyMatch } from './rank-options';
 
 export interface CommandPaletteItem {
   /** Stable across a re-filter — what roving selection and `onRunItem` both key off. */
@@ -23,7 +23,7 @@ export interface CommandPaletteGroup {
 }
 
 /**
- * `rankOptions` over label, hint and keywords — the ranker `SearchableSelect` uses, so `cafe`
+ * `everyMatch` over label, hint and keywords — the ranker `SearchableSelect` uses, so `cafe`
  * finds `Café` — then regrouped: a group keeps the place its first item had in the caller's list,
  * and the rank decides the order inside it. An empty query keeps everything, in order.
  */
@@ -31,7 +31,7 @@ export function filterItems(
   items: readonly CommandPaletteItem[],
   query: string,
 ): readonly CommandPaletteItem[] {
-  const ranked = rankOptions(
+  const ranked = everyMatch(
     items.map((item) => ({
       label: item.label,
       description: item.hint,
@@ -39,8 +39,7 @@ export function filterItems(
       item,
     })),
     query,
-    items.length,
-  ).matches.map((entry) => entry.item);
+  ).map((entry) => entry.item);
   const order = new Map<string | undefined, number>();
   for (const item of items) if (!order.has(item.group)) order.set(item.group, order.size);
   return ranked
