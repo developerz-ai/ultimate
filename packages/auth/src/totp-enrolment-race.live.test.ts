@@ -11,6 +11,7 @@ import type { AuthAdapter } from './adapter';
 import { type Auth, authenticate, defineAuth, type LoginResult, login } from './auth';
 import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
+import { AuthError } from './errors';
 import {
   gate,
   heldBefore,
@@ -112,14 +113,28 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     });
     const { actor, recoveryCodes, token } = first ?? expect.unreachable('the code was right');
     const free: Auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
-    const done = await withTransaction(
-      (tx) =>
-        removeTotpEnrolment(
-          { ...free, adapter: postgresAuthAdapter(tx) },
-          { actor, currentCode: recoveryCodes[0] ?? '' },
-        ),
-      { client: enrolling },
-    );
+    const removing = (after: () => void) =>
+      withTransaction(
+        async (tx) => {
+          const own = { ...free, adapter: postgresAuthAdapter(tx) };
+          const done = await removeTotpEnrolment(own, {
+            actor,
+            currentCode: recoveryCodes[0] ?? '',
+          });
+          after();
+          return done;
+        },
+        { client: enrolling },
+      );
+    // The app's audit row fails beside it: the code, the phone and the session are as they were.
+    const failed = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const undone = removing(() => {
+      throw failed;
+    });
+    expect(await undone.catch((thrown: unknown) => thrown)).toBe(failed);
+    expect((await adapter.findUserById(id))?.recoveryCodeHashes).toHaveLength(10);
+    expect((await authenticate(free, token)).id).toBe(id);
+    const done = await removing(() => undefined);
     const { session, token: kept } = done ?? expect.unreachable('there was one to take off');
     expect(await adapter.findUserById(id)).toMatchObject({
       mfaSecret: null,

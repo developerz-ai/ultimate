@@ -149,9 +149,9 @@ export async function removeTotpEnrolment(
   { actor, currentCode, ip }: RemoveTotpEnrolmentInput,
   keys: SealKeySource = {},
 ): Promise<LoginResult | null> {
-  assertOneStep(auth.adapter);
   const { user, session } = await ownSession(auth, actor);
   if (!hasAuthenticator(user)) return null;
+  assertOneStep(auth.adapter);
   const shown = given(currentCode);
   if (shown === null) throw currentCodeOwed('missing', 'remove');
   const next = { mfaSecret: null, recoveryCodeHashes: [] };
@@ -209,7 +209,9 @@ async function carriedOn(
     to: issued.session.id,
   });
   return {
-    actor: actorOf(stored, issued.session, owes),
+    // Asked of the row as it was written: a role may have come while the write waited for its turn. A rule
+    // that fails here fails on every request of theirs, and the caller's transaction takes the write back.
+    actor: actorOf(stored, issued.session, await owesFactor(auth.mfa, stored)),
     session: issued.session,
     token: issued.token,
     // By the clock now: a listener may have taken its time.
@@ -248,7 +250,8 @@ async function notStored(
   change: FactorChangeKind,
 ): Promise<AuthError> {
   const now = await adapter.findUserById(read.id);
-  if (now === null) return sessionUnknown();
+  // Somebody else took it off, and every session but theirs is over: there is no code to ask for.
+  if (now === null || (change === 'remove' && now.mfaSecret === null)) return sessionUnknown();
   if (!sameFactor(now.mfaSecret, read.mfaSecret)) return currentCodeOwed('overtaken', change);
   return spends !== undefined && !holdsCode(now, spends)
     ? currentCodeOwed('rejected', change)

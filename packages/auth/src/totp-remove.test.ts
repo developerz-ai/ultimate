@@ -3,7 +3,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { authenticate } from './auth';
-import { caught } from './auth-fixture';
+import { adapterWith, caught } from './auth-fixture';
+import { totpStep } from './mfa';
 import { owesMfaEnrolment } from './mfa-enrolment';
 import { AWAY, beforeFactorWrite, factorWorld, HOME } from './second-factor-fixture';
 import { onSessionEvent, type SessionEvent } from './session-events';
@@ -50,8 +51,7 @@ describe('removeTotpEnrolment', () => {
     const stop = onSessionEvent((event) => {
       heard.push(event);
     });
-    const done = unwrap(await remove(mine.code()));
-    stop();
+    const done = unwrap(await remove(mine.code()).finally(stop));
     expect((await adapter.listSessions(id)).map((session) => session.id)).toEqual([
       done.session.id,
     ]);
@@ -61,10 +61,13 @@ describe('removeTotpEnrolment', () => {
   });
 
   test('without its code, or with a wrong or spent one, nothing changes', async () => {
-    const { auth, mine, here, stored, remove } = await enrolledWorld();
+    const { auth, clock, id, mine, here, stored, remove } = await enrolledWorld();
     const before = await stored();
     const wrong = mine.code() === '000000' ? '111111' : '000000';
-    for (const currentCode of ['', '   ', wrong, mine.code(-2), 'aaaa-bbbb']) {
+    // The code of this window, and a sign-in somewhere had it first.
+    const shown = mine.code();
+    expect(await auth.totpReplay.claim(id, totpStep(clock.now()), clock.now())).toBe(true);
+    for (const currentCode of ['', '   ', wrong, shown, 'aaaa-bbbb']) {
       const refused = await caught(() => remove(currentCode));
       expect(refused?.code).toBe('X_MFA_REQUIRED');
       expect(refused?.fix).toContain('removeTotpEnrolment(');
@@ -72,6 +75,21 @@ describe('removeTotpEnrolment', () => {
     }
     expect(await stored()).toEqual(before);
     expect((await authenticate(auth, here.token)).roles).toEqual(['owner']);
+  });
+
+  test('wrong codes lock the account, as wrong ones at a sign-in do', async () => {
+    const { auth, enter, mine, stored, remove } = await enrolledWorld();
+    const wrong = mine.code() === '000000' ? '111111' : '000000';
+    const codes: (string | undefined)[] = [];
+    for (let guess = 0; guess <= auth.rateLimit.maxAttempts; guess += 1) {
+      codes.push((await caught(() => remove(wrong)))?.code);
+    }
+    expect(new Set(codes.slice(0, -1))).toEqual(new Set(['X_MFA_REQUIRED']));
+    expect(codes.at(-1)).toBe('X_ACCOUNT_LOCKED');
+    // One count for both doors, and the right code opens neither now.
+    expect((await caught(() => enter(AWAY)))?.code).toBe('X_ACCOUNT_LOCKED');
+    expect((await caught(() => remove(mine.code())))?.code).toBe('X_ACCOUNT_LOCKED');
+    expect((await stored()).mfaSecret).not.toBeNull();
   });
 
   test('the phone is lost: a recovery code does, and is not gone where the write fails', async () => {
@@ -85,11 +103,12 @@ describe('removeTotpEnrolment', () => {
     expect((await stored()).mfaSecret).toBeNull();
   });
 
-  test('of two at once one takes it off, and the other is told there is none', async () => {
+  test('of two at once one takes it off, and the session of the other is over', async () => {
     const { adapter, mine, here, stored, remove } = await enrolledWorld();
     const [code = ''] = here.recoveryCodes;
     beforeFactorWrite(adapter, () => remove(code));
-    expect((await caught(() => remove(mine.code())))?.code).toBe('X_MFA_REQUIRED');
+    // No code is asked for: there is no phone left that shows one.
+    expect((await caught(() => remove(mine.code())))?.code).toBe('X_UNAUTHENTICATED');
     expect((await stored()).mfaSecret).toBeNull();
     expect(await adapter.listSessions(here.actor.id)).toHaveLength(1);
   });
@@ -97,8 +116,25 @@ describe('removeTotpEnrolment', () => {
   test('an account with no authenticator is left as it is', async () => {
     const world = await factorWorld();
     const { actor, token } = await world.enter(HOME);
-    expect(await removeTotpEnrolment(world.auth, { actor, currentCode: '000000' })).toBeNull();
+    // Whatever its adapter can write: there is nothing to write.
+    const older = {
+      ...world.auth,
+      adapter: adapterWith(world.adapter, { replaceSecondFactor: undefined }),
+    };
+    for (const auth of [world.auth, older]) {
+      expect(await removeTotpEnrolment(auth, { actor, currentCode: '000000' })).toBeNull();
+    }
     expect((await authenticate(world.auth, token)).id).toBe(world.id);
+  });
+
+  test('an adapter with no such write is refused before a code is spent on it', async () => {
+    const { auth, adapter, clock, id, mine, here, stored } = await enrolledWorld();
+    const older = { ...auth, adapter: adapterWith(adapter, { replaceSecondFactor: undefined }) };
+    const removing = { actor: here.actor, currentCode: mine.code(), ip: HOME };
+    const refused = await caught(() => removeTotpEnrolment(older, removing));
+    expect(refused?.code).toBe('X_CONFIG_INVALID');
+    expect(await auth.totpReplay.claim(id, totpStep(clock.now()), clock.now())).toBe(true);
+    expect((await stored()).mfaSecret).not.toBeNull();
   });
 
   test('somebody with no session of their own takes nothing off: a key, or one impersonating them', async () => {
@@ -120,5 +156,17 @@ describe('removeTotpEnrolment', () => {
       expect(actor.roles).toEqual([]);
     }
     expect(done.session.mfaSatisfied).toBe(false);
+  });
+
+  test('so is somebody given a role the rule names while the write waited', async () => {
+    const { auth, adapter, id, mine, remove } = await enrolledWorld((user) =>
+      user.roles.includes('admin'),
+    );
+    beforeFactorWrite(adapter, () => adapter.updateUser(id, { roles: ['admin'] }));
+    const done = unwrap(await remove(mine.code()));
+    for (const actor of [done.actor, await authenticate(auth, done.token)]) {
+      expect(owesMfaEnrolment(actor)).toBe(true);
+      expect(actor.roles).toEqual([]);
+    }
   });
 });
