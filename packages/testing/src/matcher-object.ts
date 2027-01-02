@@ -40,9 +40,22 @@ expect.extend({
 });
 const { sameValue } = expect as unknown as { sameValue: SameValue };
 
-/** `expect.any(Date)` and its kind: Bun's to ask. */
-const isBunMatcher = (value: object): boolean =>
-  Object.prototype.toString.call(value).startsWith('[object Expect');
+/** What each matcher of Bun's own is made from, and one of `expect.extend`: an object of a test's has none. */
+const bunMatchers: ReadonlySet<object | null> = new Set(
+  [
+    expect.any(Object),
+    expect.anything(),
+    expect.stringContaining(''),
+    expect.stringMatching(''),
+    expect.objectContaining({}),
+    expect.arrayContaining([]),
+    expect.closeTo(0),
+    sameValue(0, '', {}),
+  ].map((matcher) => Object.getPrototypeOf(matcher) as object | null),
+);
+
+/** `expect.any(Date)` and its kind: Bun's to ask. Never by the tag, which a test's object may set. */
+const isBunMatcher = (value: object): boolean => bunMatchers.has(Object.getPrototypeOf(value));
 
 const isNative = (of: unknown): boolean =>
   typeof of === 'function' &&

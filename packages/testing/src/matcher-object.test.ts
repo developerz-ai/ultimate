@@ -46,6 +46,14 @@ const refuses = (run: () => unknown): boolean => {
   }
 };
 
+/** What a test file adds for itself. */
+expect.extend({
+  toBeOdd: (received: unknown) => ({
+    pass: Number(received) % 2 === 1,
+    message: () => 'expected an odd number',
+  }),
+});
+
 describe('toMatchObject', () => {
   test.each(VALUES)(
     '%s: one that differs does not match, an equal one does',
@@ -112,11 +120,34 @@ describe('toMatchObject', () => {
     expect(
       refuses(() => expect({ row: tagged({}) }).toMatchObject({ row: tagged({ id: 2 }) })),
     ).toBe(true);
-    const dated = (ms: number) => ({ row: tagged({ at: at(ms) }) });
-    expect(refuses(() => expect(dated(0)).toMatchObject(dated(1)))).toBe(true);
+    // The second tag is one that Bun's own matchers begin with.
+    for (const tag of ['Row', 'ExpectRow']) {
+      const dated = (ms: number) => ({ row: { [Symbol.toStringTag]: tag, at: at(ms) } });
+      expect(refuses(() => expect(dated(0)).toMatchObject(dated(1)))).toBe(true);
+    }
     const by = (count: number) => ({ by: new Named([['a', count]]) });
     expect(by(1)).toMatchObject(by(1));
     expect(refuses(() => expect(by(1)).toMatchObject(by(2)))).toBe(true);
+  });
+
+  test('each matcher of Bun’s is asked where it stands, and one that `expect.extend` made', () => {
+    const matchers: readonly (readonly [unknown, unknown, unknown])[] = [
+      [expect.any(Date), at(0), 'no date'],
+      [expect.anything(), 1, null],
+      [expect.stringContaining('a'), 'ba', 'bc'],
+      [expect.stringMatching(/^a/), 'ab', 'ba'],
+      [expect.objectContaining({ a: 1 }), { a: 1, b: 2 }, { a: 2 }],
+      [expect.arrayContaining([1]), [2, 1], [2]],
+      [expect.closeTo(1, 1), 1.01, 2],
+      [expect.not.stringContaining('a'), 'bc', 'ba'],
+      [(expect as unknown as { toBeOdd(): unknown }).toBeOdd(), 3, 4],
+    ];
+    for (const [matcher, held, other] of matchers) {
+      expect({ row: { at: held, more: 1 } }).toMatchObject({ row: { at: matcher } });
+      expect(
+        refuses(() => expect({ row: { at: other } }).toMatchObject({ row: { at: matcher } })),
+      ).toBe(true);
+    }
   });
 
   test('an invalid Date is compared as `toEqual` compares it: with no other', () => {
