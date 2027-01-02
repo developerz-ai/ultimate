@@ -58,7 +58,8 @@ async function on<T>(instant: string, body: () => Promise<T>): Promise<T> {
 
 describe('the schema dump · which partitions the calendar made', () => {
   const client = pgliteClient();
-  // A role is the whole server's: no reset drops it, so no one case may be the one that makes it.
+  // The role survives a public schema reset, so create it once for both cases.
+  // The schema's default privileges do not survive the reset, so they stay in their own case.
   beforeAll(() => applyScript(client, 'create role dump_reader;'));
   afterAll(() => client.close());
 
