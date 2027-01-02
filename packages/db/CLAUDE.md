@@ -46,7 +46,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
   (`errors-retry.test.ts`).
 - **`BEGIN` re-derives its isolation level from the closed set** (`isolationMode`; else `X_SQL_UNSAFE`).
 - **An aborted transaction is reported** (`X_DB_TRANSACTION_ABORTED`): `COMMIT` is then refused unsent; rejecting with no SQLSTATE is `X_DB_COMMIT_UNKNOWN`. Full rule: `docs/history/db.md`.
-- **A finished scope refuses** (`transaction-guard.ts`): `X_DB_TRANSACTION_CLOSED` once `outcome` left `open`, or it or one around it rolled back; a coded `abandonment()` anywhere, unless `completeTransaction()` marked the root. **Never in `runOn`.** README.
+- **A finished scope refuses** (`transaction-guard.ts`): `X_DB_TRANSACTION_CLOSED` once `outcome` left `open`, or it or one around it rolled back; a coded `abandonment()`, unless `completeTransaction()` marked the root; `ambientScopeGuard()`. **Never in `runOn`.** README.
 - **Sibling nested scopes take turns** (`TxState.children`; savepoints are a stack) under a deadline
   (`sibling-turn.ts`, `siblingWaitMs`, `X_DB_SIBLING_SCOPE_TIMEOUT`). A nested
   `isolation`/`readOnly`/`deferrable`/foreign `client` is `X_INVARIANT`; another tenant than the
@@ -65,7 +65,7 @@ consults `currentTx()`; `withTransaction` uses `baseClient()`, never `db()`. Kee
 - **`prepared-reads.ts`: a framed read in one flush**, always `READ ONLY`, every value bound; any doubt is three messages. Full rule: `docs/history/db.md`.
 - **`pool-gate.ts` is the one count of `max`** (`takeSlot`/`freeSlot`), per pool; a wait past `acquireTimeoutMs` is `X_DB_POOL_EXHAUSTED`. Full rule: `docs/history/db.md`.
 - **`pool-sweep.ts`: an unanswered statement retires the pool**, pooled or pinned; age is ticks that fired, never a clock. Full rule: `docs/history/db.md`.
-- **`pool-pins.ts`: a pin is swept against ITS bound**; after a miss it sends nothing. Same file. **`pool-listeners.ts` holds `client.listen`**, re-dialled on a retirement or a lost connection.
+- **`pool-pins.ts`: a pin is swept against ITS bound**; after a miss it sends nothing. Same file. **`pool-listeners.ts` holds `client.listen`**, re-dialled on a retirement, loss or silence (`listen-look.ts`).
 - **`pool-failover.ts`: a write a standby refused (`25006`) replaces the pool**, every 5 s at most; a replica's pool never.
 - **`pooler.ts` owns the pooler**: `postgresClient({ env })` is the one reader; everything after asks `client.pooler`. Never a detection. `pooler.live.test.ts`.
 - **`idleInTransactionMs` is sent beside `statement_timeout`**; a pooler refusing it is `X_DB_POOLER_OPTIONS_REFUSED`. Full rule: `docs/history/db.md`.

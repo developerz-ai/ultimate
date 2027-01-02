@@ -84,8 +84,12 @@ export interface ToolRun {
   readonly maxTurns: number;
   readonly chars: number;
   readonly redact: (text: string) => string;
-  /** Whether the run's own resume would take back what it parks on (`mayPark`). */
-  readonly parks: (turn: number, open: readonly AiMessage[], ids: readonly string[]) => boolean;
+  /** Whether the run's own resume would take back what it parks on, and go on (`mayPark`). */
+  readonly parks: (
+    turn: number,
+    open: readonly AiMessage[],
+    ids: readonly string[],
+  ) => Promise<boolean>;
   readonly repeated: (calls: readonly LlmToolCall[], results: readonly LlmToolResult[]) => void;
   /**
    * Handed the transcript of a tool turn that THREW after a tool started — the abort, the deadline,
@@ -159,7 +163,7 @@ export async function toolTurn(
       settled.length + answers.length > 0
         ? transcript(settled)
         : [...messages, assistantTurn(result)];
-    const pending = waiting.length > 0 && run.parks(turn, open, ids) ? waiting : [];
+    const pending = waiting.length > 0 && (await run.parks(turn, open, ids)) ? waiting : [];
     results.forEach((done, index) => {
       // A call the run waits on has no outcome to report yet.
       if (pending.length > 0 && ids.includes(done.toolUseId)) return;

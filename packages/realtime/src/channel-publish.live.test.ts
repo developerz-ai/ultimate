@@ -68,10 +68,10 @@ describe.skipIf(url === undefined)('an events-only channel across two processes'
     const member = await join({ orgId });
     const stranger = await join({ orgId: `${orgId}-other` });
 
-    const child = Bun.spawn(
-      ['bun', `${import.meta.dir}/channel-publish-child-fixture.ts`, url ?? '', orgId],
-      { stdout: 'pipe', stderr: 'pipe' },
-    );
+    const child = Bun.spawn(['bun', `${import.meta.dir}/channel-publish-child-fixture.ts`, orgId], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     const code = await child.exited;
     expect({ code, stderr: await new Response(child.stderr).text() }).toEqual({
       code: 0,

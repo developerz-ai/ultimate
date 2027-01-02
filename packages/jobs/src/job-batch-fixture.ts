@@ -207,6 +207,34 @@ export function batches(driverName: string, harness: BatchHarness): void {
     });
   }
 
+  test(`${driverName}: nor is one that waited behind a cancelled run, when its worker died with it sent`, async () => {
+    const { driver, world, sent, after, send, work, drain } = await shop(['long']);
+    const held = await send.enqueue({ part: 'long' });
+    await drain('send');
+    await cancelJobFor(driver, { jobId: held.id, tenantId: ORG });
+    const died = Promise.withResolvers<void>();
+    world.onCommitted = () => {
+      died.resolve();
+      return new Promise(() => undefined);
+    };
+    void work('month');
+    await died.promise;
+    delete world.onCommitted;
+    // The run before it is undone, it runs, and its row is deleted, all before the retry.
+    await drain('send');
+    await harness.elapse(3_600_000);
+    const [own] = await driver.claim({ ...HOW, queues: ['send'] });
+    if (own === undefined) return expect.unreachable('the job of the batch had slept its hour');
+    await driver.ack(own.id, claimOf(own));
+    await harness.purge(driver, own.id);
+    await drain('month');
+    await drain('send');
+    await harness.elapse(LEASE_MS);
+    await drain('month');
+    expect(sent).toEqual(['long', 'undo long', 'long']);
+    expect(after).toEqual([{ ...counted, total: 1, completed: 0, gone: 1 }]);
+  });
+
   // A key is held while its job lives and no longer, so whoever sends second, with the first one over,
   // sends a job of his own. A crash after the send is no different from a send that came that late, and
   // the wiki says so ("What can still run twice").

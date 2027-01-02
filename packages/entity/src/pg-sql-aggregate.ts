@@ -1,11 +1,12 @@
-// The aggregate reads compiled to SQL: a grouped count, one aggregate over one column, the
-// distinct currencies a money column holds, and the planner's row estimate. Split from `pg-sql.ts`,
+// The aggregate reads compiled to SQL: a grouped count, one aggregate over one column, a series, both
+// with the units of the amounts they fold, and the planner's row estimate. Split from `pg-sql.ts`,
 // which compiles the row reads they share their predicates with — `conditions()` is imported, never
 // restated, so an aggregate counts exactly the rows the matching read would return.
 
 import { identifier, raw, type SqlFragment, sql } from '@ultimat3/db';
 import type { AggregateFn } from './aggregate';
 import { AVG_SCALE } from './aggregate';
+import type { MoneyColumns } from './column';
 import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { columnRef, conditions, predicatesSql, type ReadShape } from './pg-sql';
@@ -109,41 +110,55 @@ export const aggregateStatement = <Row>(
   )} where ${conditions(entity, plan, shape)}`;
 };
 
-/** What an aggregate comes back as. Both names are fixed, so neither can be a column's. */
+/** What an aggregate comes back as. Every name is fixed, so none can be a column's. */
 export interface AggregateRow {
   readonly agg_value: unknown;
-  readonly agg_count: unknown;
+  /** `unitSql`'s, joined by commas: a money aggregate's alone. */
+  readonly agg_units?: unknown;
 }
 
 /**
- * The distinct currencies among the rows an aggregate is about to cover. A separate statement
- * rather than a clever one: `sum(minor)` over two currencies is a number in neither, and the only
- * honest answer is to refuse — which needs the list, not a boolean.
+ * A money column's unit as text, `USD/` or `USD/6`, and NULL where there is no amount. A currency is a
+ * three-letter code and a scale an integer, so neither holds the `/`, nor the comma a list is joined by.
  *
- * Bounded at three, because the refusal names them and a caller with three already knows.
+ * The SCALE is half of what makes two amounts incomparable and it is the half with no symptom:
+ * `{ minor: 5, currency: 'USD' }` is five cents and the same row at `scale: 6` is five millionths
+ * of a dollar. A table with no scale column has one unit per currency by construction.
  */
-export const currenciesStatement = <Row>(
+export const unitSql = ({ currency, scale }: MoneyColumns): SqlFragment =>
+  sql`${identifier(currency)} || '/' || ${
+    scale === null ? sql`''` : sql`coalesce(${identifier(scale)}::text, '')`
+  }`;
+
+/** What puts the amounts of each unit in a row of their own, whose `sum` is then of one. */
+const unitKeys = ({ currency, scale }: MoneyColumns): SqlFragment =>
+  scale === null ? identifier(currency) : sql`${identifier(currency)}, ${identifier(scale)}`;
+
+/** Each of the three is its own fold: a sum of sums, the least of the least. An average is not. */
+const FOLDS = { sum: raw('sum'), min: raw('min'), max: raw('max') } as const;
+
+/**
+ * An aggregate over amounts, and every unit they are in: `sum(minor)` over two currencies is a number in
+ * neither, and the honest answer is a refusal that names them. ONE statement, because a row whose
+ * currency changes between two gives the amount it had the currency it has. Folded by unit first, which
+ * a server does in one pass; `string_agg(distinct …)` over the rows sorts every one of them.
+ */
+export const moneyAggregateStatement = <Row>(
   entity: EntityCore<Row>,
   plan: QueryPlan,
   shape: ReadShape,
-  currencyColumn: string,
-  scaleColumn: string | null,
+  fn: Exclude<AggregateFn, 'avg'>,
+  money: MoneyColumns,
 ): SqlFragment => {
-  const currency = identifier(currencyColumn);
-  // The SCALE is half of what makes two amounts incomparable and it is the half with no symptom:
-  // `{ minor: 5, currency: 'USD' }` is five cents and the same row at `scale: 6` is five millionths
-  // of a dollar. A table with no scale column has one unit per currency by construction.
-  const scale = scaleColumn === null ? sql`null` : identifier(scaleColumn);
-  return sql`select distinct ${currency} as group_value, ${scale} as group_scale from ${identifier(
-    entity.$table,
-  )} where ${conditions(entity, plan, shape)} and ${currency} is not null limit 3`;
+  const fold = FOLDS[fn];
+  return sql`select ${fold}(part)::text as agg_value, string_agg(unit, ',' order by unit) as agg_units from (select ${fold}(${identifier(
+    money.minor,
+  )}) as part, ${unitSql(money)} as unit from ${identifier(entity.$table)} where ${conditions(
+    entity,
+    plan,
+    shape,
+  )} group by ${unitKeys(money)}) as parts`;
 };
-
-/** One `(currency, scale)` pair the rows an aggregate covers actually use. */
-export interface MoneyUnitRow {
-  readonly group_value: unknown;
-  readonly group_scale: unknown;
-}
 
 /**
  * The planner's own row estimate for a table — `reltuples`, which is what `ANALYZE` last wrote and
@@ -164,14 +179,22 @@ export interface SeriesRow {
   readonly bucket_ms: unknown;
   readonly bucket_count: unknown;
   readonly bucket_value: unknown;
+  /** Of every row matched, in a bucket or not, and the same on each: a money series' alone. */
+  readonly bucket_units?: unknown;
 }
 
+interface Bucketed {
+  readonly on: string;
+  readonly unit: string;
+  readonly timeZone: string;
+}
+
+const bucketStartSql = <Row>(entity: EntityCore<Row>, bucket: Bucketed): SqlFragment =>
+  sql`date_trunc(${bucket.unit}::text, ${columnRef(entity, bucket.on)}, ${bucket.timeZone}::text)`;
+
 /** Where a bucket starts, as epoch milliseconds: a `numeric`, so it groups and orders as one. */
-export const bucketSql = <Row>(
-  entity: EntityCore<Row>,
-  bucket: { readonly on: string; readonly unit: string; readonly timeZone: string },
-): SqlFragment =>
-  sql`extract(epoch from date_trunc(${bucket.unit}::text, ${columnRef(entity, bucket.on)}, ${bucket.timeZone}::text)) * 1000`;
+export const bucketSql = <Row>(entity: EntityCore<Row>, bucket: Bucketed): SqlFragment =>
+  sql`extract(epoch from ${bucketStartSql(entity, bucket)}) * 1000`;
 
 /**
  * One row per bucket over exactly the rows `countStatement` would have counted with an instant in
@@ -185,7 +208,7 @@ export const seriesStatement = <Row>(
   entity: EntityCore<Row>,
   plan: QueryPlan,
   shape: ReadShape,
-  series: { readonly on: string; readonly unit: string; readonly timeZone: string },
+  series: Bucketed,
   sumColumn: string | null,
   limit: number,
 ): SqlFragment => {
@@ -195,3 +218,25 @@ export const seriesStatement = <Row>(
     entity.$table,
   )} where ${conditions(entity, plan, shape)} and ${on} is not null group by 1 order by 1 limit ${limit}`;
 };
+
+/**
+ * `seriesStatement` summing money, with the units of every row the chain matched, one in no bucket as
+ * well: the whole series is in one unit or is refused, and both halves of that are read at one moment
+ * (`moneyAggregateStatement`). The units come back where there is no bucket too, on a row whose
+ * `bucket_ms` is NULL.
+ */
+export const moneySeriesStatement = <Row>(
+  entity: EntityCore<Row>,
+  plan: QueryPlan,
+  shape: ReadShape,
+  series: Bucketed,
+  money: MoneyColumns,
+  limit: number,
+): SqlFragment =>
+  sql`with parts as (select ${bucketStartSql(entity, series)} as start, ${unitSql(
+    money,
+  )} as unit, count(*) as rows, sum(${identifier(money.minor)}) as part from ${identifier(
+    entity.$table,
+  )} where ${conditions(entity, plan, shape)} group by 1, ${unitKeys(
+    money,
+  )}) select extract(epoch from start) * 1000 as bucket_ms, buckets.rows as bucket_count, buckets.total::text as bucket_value, units.list as bucket_units from (select string_agg(distinct unit, ',') as list from parts) as units left join (select start, sum(rows) as rows, sum(part) as total from parts where start is not null group by start order by start limit ${limit}) as buckets on true order by start`;

@@ -351,7 +351,7 @@ export {
   siblingScopeTimeout,
   transactionAborted,
 } from './transaction-errors';
-export { refuseAbandoned } from './transaction-guard';
+export { ambientScopeGuard, refuseAbandoned } from './transaction-guard';
 export type { DbTx, IsolationLevel, TransactionOptions } from './transaction-options';
 export { beginStatement } from './transaction-options';
 export { transactionLive, transactionRevision } from './transaction-revision';

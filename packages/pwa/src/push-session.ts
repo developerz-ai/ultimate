@@ -3,8 +3,13 @@
 // signing out everywhere else and disabling an account each remove the devices they took.
 //
 // Before the sessions are deleted, so a failure here fails the revocation instead of leaving a device
-// on. Past the five seconds anybody waits for it, the session ends without it; a failure then has this told
-// again for half a minute, and is a log line after that.
+// on. Past the five seconds anybody waits for it, the session ends without it; a failure then, or no answer within
+// a minute, has this told again, and is a log line after that. A process killed meanwhile leaves the device on until
+// its holder's next sign-out. No sweep closes that: `x_sessions` is empty where an app keeps its sessions elsewhere,
+// and has lost the row of every sign-in that ran out, whose device nobody has ended.
+//
+// Told of every session of a person once those are over, this asks which ones stand: a sign-in that came since keeps
+// the device it registered (`removeOrphans`).
 //
 // `revokeOrgSessions` names its members, and each one's devices go; a member who joined during the
 // sweep is named after it. `revokeSessionsCreatedBefore` announces each session it deletes as
@@ -34,28 +39,40 @@ async function removeFor(store: PushSubscriptionStore, end: PushSessionEnd): Pro
   else await removeEach(store, end);
 }
 
+/** No session has it: in `removeForSession` it takes the rows of no sign-in alone. */
+const NO_SESSION = '';
+
+/**
+ * Every device of these actors on a session that does not stand, `keepSessionId` excepted, and those of no sign-in. By
+ * the session and never by the endpoint, where the store can: a browser that signed in again since has the same one.
+ */
 async function removeOrphans(
   store: PushSubscriptionStore,
-  actorId: string,
+  actorIds: readonly string[],
   listSessionIds: () => Promise<readonly string[]>,
+  keepSessionId: string | null = null,
 ): Promise<void> {
-  const rows = await store.listFor(actorId);
-  if (!rows.some((row) => row.sessionId !== undefined)) return;
-
+  const rows = (await mapBounded(actorIds, (id) => store.listFor(id), { width: 4 })).flat();
+  const stands = new Set([keepSessionId]);
   // Read auth after the device rows so a newly issued session is not mistaken for an orphan.
-  const live = new Set(await listSessionIds());
-  const orphaned = rows.filter(({ sessionId }) => sessionId !== undefined && !live.has(sessionId));
+  if (rows.some(({ sessionId }) => sessionId !== undefined && !stands.has(sessionId))) {
+    for (const id of await listSessionIds()) stands.add(id);
+  }
+  const orphaned = rows.filter(
+    ({ sessionId }) => sessionId === undefined || !stands.has(sessionId),
+  );
   const removeForSession = store.removeForSession?.bind(store);
   if (removeForSession === undefined) {
-    await mapBounded(orphaned, ({ endpoint }) => store.remove(endpoint, actorId), { width: 4 });
-  } else {
-    const ids = new Set(
-      orphaned.flatMap(({ sessionId }) => (sessionId === undefined ? [] : [sessionId])),
-    );
-    await mapBounded([...ids], (sessionId) => removeForSession({ actorId, sessionId }), {
-      width: 4,
-    });
+    await mapBounded(orphaned, (row) => store.remove(row.endpoint, row.actorId), { width: 4 });
+    return;
   }
+  const ends = new Map(
+    orphaned.map(({ actorId, sessionId = NO_SESSION }) => [
+      `${sessionId} ${actorId}`,
+      { actorId, sessionId },
+    ]),
+  );
+  await mapBounded([...ends.values()], (end) => removeForSession(end), { width: 4 });
 }
 
 async function move(
@@ -130,10 +147,16 @@ export function pushSessionListener(store: PushSubscriptionStore): SessionEventL
         noteEnded(event.sessionId);
         await removeFor(store, { actorId: event.userId, sessionId: event.sessionId });
         // A failed rotation can leave a device on the deleted id, even across worker restarts.
-        if (listSessionIds !== undefined) await removeOrphans(store, event.userId, listSessionIds);
+        if (listSessionIds !== undefined) {
+          await removeOrphans(store, [event.userId], listSessionIds);
+        }
         return;
       case 'ended-for-user':
         await settle([event.userId]);
+        // They are over already: a sign-in since has its session, and keeps its device.
+        if (listSessionIds !== undefined) {
+          return await removeOrphans(store, [event.userId], listSessionIds, event.keepSessionId);
+        }
         return await removeFor(store, {
           actorId: event.userId,
           keepSessionId: event.keepSessionId,
@@ -142,6 +165,9 @@ export function pushSessionListener(store: PushSubscriptionStore): SessionEventL
         return await move(store, event);
       case 'ended-for-org':
         await settle(event.userIds);
+        if (listSessionIds !== undefined) {
+          return await removeOrphans(store, event.userIds, listSessionIds);
+        }
         await mapBounded(
           event.userIds,
           (actorId) => removeFor(store, { actorId, keepSessionId: null }),

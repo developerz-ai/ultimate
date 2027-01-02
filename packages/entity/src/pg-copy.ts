@@ -3,18 +3,11 @@
 // and bound (`pg-bulk-repo.ts`); what is decided here is only which wire carries it, so the rows
 // stored are the same either way.
 
-import {
-  canCopyIn,
-  type DbClient,
-  identifier,
-  join,
-  type SqlFragment,
-  sql,
-  withTransaction,
-} from '@ultimat3/db';
+import { canCopyIn, type DbClient, identifier, join, type SqlFragment, sql } from '@ultimat3/db';
 import { countChunks } from './bulk-write-send';
 import type { EntityCore } from './entity';
 import { allColumns } from './pg-row';
+import { writeTransaction } from './write-transaction';
 
 /**
  * The statement a copy streams into. Identifiers only — the entity's own table and columns — and
@@ -72,16 +65,13 @@ export const copyRows = async <Row>(
   for (let from = 0; from < bound.length; from += MAX_ROWS_PER_COPY) {
     chunks.push(bound.slice(from, from + MAX_ROWS_PER_COPY));
   }
-  return withTransaction(
-    async (tx) => {
-      let count = 0;
-      for (const chunk of chunks) {
-        count += canCopyIn(tx)
-          ? await tx.copyIn(target, cellsOf(chunk, columns))
-          : await countChunks(entity, chunk, { columns, returning: false }, tx, undefined);
-      }
-      return count;
-    },
-    pinned === undefined ? {} : { client: pinned },
-  );
+  return writeTransaction(pinned, async (tx) => {
+    let count = 0;
+    for (const chunk of chunks) {
+      count += canCopyIn(tx)
+        ? await tx.copyIn(target, cellsOf(chunk, columns))
+        : await countChunks(entity, chunk, { columns, returning: false }, tx, undefined);
+    }
+    return count;
+  });
 };

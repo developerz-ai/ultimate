@@ -346,7 +346,7 @@ export const readAggregates = <Row, S extends SealedKeySet>(
       args(),
       options?.where === undefined
         ? {}
-        : { where: predicatesOf(entity, options.where ?? [], 'aggregate') },
+        : { where: predicatesOf(entity, options.where, 'aggregate') },
     )) as ReadonlyMap<Row[K], number>,
 
   aggregate: async <M extends Readonly<Record<string, MeasureInput<Row, S>>>>(measures: M) => {

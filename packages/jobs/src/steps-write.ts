@@ -63,7 +63,8 @@ export interface StepWrites {
   refusal(step: string): JobAbortedError | undefined;
   /** Whether a step of the body's that ended now could still be recorded. */
   recordable(): boolean;
-  put(record: StepRecord, by?: StepWriter): Promise<void>;
+  /** `unsure`: called where a try got no answer, so the record may stand whatever this comes to. */
+  put(record: StepRecord, by?: StepWriter, unsure?: () => void): Promise<void>;
   /**
    * Take a `started` back: the step was never called. Written though the attempt is over, which is
    * when it is needed: the store's fence decides alone, and refuses it once the row is another's.
@@ -182,9 +183,8 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
       fix: `x jobs show ${renderFixShellArg(fence?.jobId ?? '', '<job id>')} --json   # says whether step "${step}" is on the record; x doctor --json asks the store itself`,
     });
 
-  const put = async (step: StepRecord, by: StepWriter = 'body'): Promise<void> => {
-    const settles = step.status === 'completed' || step.status === 'started';
-    if (settles && by === 'body') return record(step, by);
+  const put: StepWrites['put'] = async (step, by = 'body', unsure) => {
+    if (step.status === 'completed' || step.status === 'started') return record(step, by, unsure);
     assertOpen(step, by);
     await persist(step);
     landed(step);
@@ -205,7 +205,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
    * own: a simulation installs that clock and moves it, and parked on a timer nothing could move it.
    * Not cut short by the run's signal: a drained run still records what it did.
    */
-  const record = async (ran: StepRecord, by: StepWriter): Promise<void> => {
+  const record = async (ran: StepRecord, by: StepWriter, unsure?: () => void): Promise<void> => {
     // Once, and before the first try: the next one is the same record.
     const done = placed(ran, by);
     const { name } = done;
@@ -225,6 +225,7 @@ export function stepWrites(options: StepWritesOptions): StepWrites {
         }
         failure = error;
       }
+      unsure?.();
       await ambientClock().sleep(RECORD_PAUSE_MS * tries);
       if (tries < RECORD_TRIES) continue;
       const isMissing = async (): Promise<boolean> =>

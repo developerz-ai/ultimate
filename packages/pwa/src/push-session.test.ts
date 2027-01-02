@@ -9,9 +9,11 @@ import { registerAction } from '@ultimat3/action/loader';
 import {
   type Auth,
   authenticate,
+  confirmTotpEnrolment,
   createSession,
   defineAuth,
   disableUser,
+  enrolTotp,
   logout,
   memoryAuthAdapter,
   onSessionEvent,
@@ -19,7 +21,11 @@ import {
   revokeOtherSessions,
   revokeSession,
   revokeSessionsCreatedBefore,
+  revokeUserSessions,
   rotateSession,
+  totpCode,
+  totpStep,
+  updatePrivileges,
 } from '@ultimat3/auth';
 import { type Actor, installLogSink } from '@ultimat3/core';
 import {
@@ -131,6 +137,7 @@ async function world(store: PushSubscriptionStore): Promise<World> {
     async signIn(bornMs) {
       const issued = await createSession(auth.sessions, {
         userId: 'ana',
+        mfaSatisfied: true,
         ...(bornMs === undefined ? {} : { createdAt: new Date(bornMs) }),
       });
       return {
@@ -287,6 +294,76 @@ describe.each(STORES)('unit · a push device and its sign-in, over %s', (_, make
     expect(await w.receivers()).toEqual([`${HOST}/phone`]);
   });
 });
+
+describe.each(STORES)(
+  'unit · a sign-in between an end and its clean-up, over %s',
+  (_, makeStore) => {
+    /** The clean-up runs after one listener that signs in again, and registers the browser of that sign-in. */
+    const signsInMeanwhile = async () => {
+      let again = async (): Promise<void> => undefined;
+      const release = onSessionEvent(async ({ kind }) => {
+        if (kind === 'ended-for-user' || kind === 'ended-for-org') await again();
+      });
+      const w = await world(makeStore());
+      const laptop = await w.signIn();
+      await w.subscribe(laptop.actor, 'laptop');
+      again = async () => {
+        again = async () => undefined;
+        const phone = await w.signIn();
+        await w.subscribe(phone.actor, 'phone');
+      };
+      return { w, laptop, release };
+    };
+
+    test('an authenticator added: the device of that sign-in stays, and so does the own one', async () => {
+      const { w, laptop, release } = await signsInMeanwhile();
+      try {
+        const tablet = await w.signIn();
+        await w.subscribe(tablet.actor, 'tablet');
+        const { secret } = enrolTotp(w.auth, { account: 'ana@corp.test' });
+        const code = totpCode(secret, totpStep(w.auth.clock.now()));
+        const done = await confirmTotpEnrolment(w.auth, { actor: laptop.actor, secret, code });
+        expect(done).not.toBeNull();
+        expect(await w.receivers()).toEqual([`${HOST}/laptop`, `${HOST}/phone`]);
+      } finally {
+        release();
+      }
+    });
+
+    test('a password changed: the device of that sign-in stays, and a row of no sign-in goes', async () => {
+      const { w, release } = await signsInMeanwhile();
+      try {
+        const { sessionId: _, ...sessionless } = (await w.signIn()).actor;
+        await w.subscribe(sessionless as Actor, 'before');
+        await updatePrivileges(w.auth, 'ana', { passwordHash: 'new-hash' });
+        expect(await w.receivers()).toEqual([`${HOST}/phone`]);
+      } finally {
+        release();
+      }
+    });
+
+    test('a row of no sign-in goes where nobody else has a device', async () => {
+      const w = await world(makeStore());
+      const { sessionId: _, ...sessionless } = (await w.signIn()).actor;
+      await w.subscribe(sessionless as Actor, 'before');
+      await updatePrivileges(w.auth, 'ana', { passwordHash: 'new-hash' });
+      expect(await w.devices()).toEqual([]);
+    });
+
+    test.each([
+      ['signed out everywhere', (auth: Auth) => revokeUserSessions(auth, 'ana', 'test')],
+      ['the organisation signed out', (auth: Auth) => revokeOrgSessions(auth, 'o1', 'test')],
+    ] as const)('%s: that sign-in is over as well, and its device goes', async (_name, end) => {
+      const { w, release } = await signsInMeanwhile();
+      try {
+        expect(await end(w.auth)).toBe(2);
+        expect(await w.devices()).toEqual([]);
+      } finally {
+        release();
+      }
+    });
+  },
+);
 
 describe('unit · the session listener and the runtime', () => {
   test('the release installWebPush answered stops hearing sign-outs, and so does a reset', async () => {

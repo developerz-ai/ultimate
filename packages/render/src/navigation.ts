@@ -302,9 +302,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       const leave = shown === 'page' ? modal.leaveFor(options.history, landed) : undefined;
       const history = leave === undefined ? options.history : leave === 'back' ? 'none' : leave;
       try {
-        // Owned from the moment they are appended, so the next swap retires those its page does not
-        // link: a navigation aborted after this point left its sheets in the head for good.
-        const sheetsLoaded = await loadStylesheets(doc, missingStylesheets(doc, next), owned);
+        const missing = missingStylesheets(doc, next);
+        const sheetsLoaded = await loadStylesheets(doc, missing, owned, mine.signal);
         if (mine.signal.aborted) return;
         // Without a sheet (a rolling deploy's other replica) the page would be unstyled: a GET is the
         // browser's to load, a refresh ends quietly, a POST swaps and keeps the sheets the tab has.
@@ -404,6 +403,8 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         recoverOnSettle = undefined;
         due?.();
       }
+      // It put nothing on screen: what it brought for its page (`loadStylesheets`) goes with it.
+      if (filling !== mine && presented !== mine) mine.abort();
     }
   };
 

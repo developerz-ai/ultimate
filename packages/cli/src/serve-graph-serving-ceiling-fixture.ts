@@ -481,5 +481,6 @@
  * raised 1805 → 1810, measured 1810 (2027-01-01, the 33.6.0 follow-ups): the two on `MIGRATE_CEILING`, and
  * three. realtime ×2: how long a shared key lasts (`shared-ttl.ts`), a stream's limits asked
  * once a second (`nats-recent.ts`). `storage/src/driver-s3-refusals.ts`: split off its file.
+ * raised 1810 → 1812, measured 1812 (2027-01-02): the two on `MIGRATE_CEILING`.
  */
-export const SERVING_ROLE_CEILING = 1810;
+export const SERVING_ROLE_CEILING = 1812;

@@ -7,6 +7,7 @@ import type { PgExecutor } from '@ultimat3/core';
 import { failureFields, logger, renderThrowable } from '@ultimat3/core';
 import {
   type DbClient,
+  MIGRATION_LOCK_KEY,
   MIGRATION_LOCK_WAIT_MS,
   type PostgresClient,
   poolerSessionRequired,
@@ -131,30 +132,47 @@ async function buildNow(
   );
 }
 
+/** The build's own, of its session: whoever does not get it leaves the index to the server that has it. */
+const BUILD_LOCK = `pg_try_advisory_lock(hashtext('${ADMIN_AUDIT_RETENTION_INDEX}'))`;
+const BUILD_UNLOCK = `select pg_advisory_unlock(hashtext('${ADMIN_AUDIT_RETENTION_INDEX}'))`;
+
 /**
- * Under the migration lock, so one server builds and no migration runs beside it, and on a session no timeout
- * ends: a concurrent build waits for every transaction older than itself. What it finds INVALID there is a build
- * nobody is running any more.
+ * On a session no timeout ends, and begun while no migration runs. A concurrent build waits for every transaction
+ * older than itself, an hour's dump too, and a deploy waits for the migration lock for a minute. So that one is given
+ * back before the build (letting go of it again at the end does nothing), which holds a lock of its own: one server
+ * builds, and no other takes the INVALID index it finds there for one to drop. A migration that wants this very
+ * table still waits for it, since Postgres lets no DDL near a table while an index of it is built, so none takes the
+ * half-built one for a whole one. What the session finds INVALID is a build nobody is running any more.
  */
 async function buildBeside(client: DbClient): Promise<void> {
   const drop = raw(`drop index concurrently if exists ${ADMIN_AUDIT_RETENTION_INDEX}`);
   try {
     await withMigrationLock(client, MIGRATION_LOCK_WAIT_MS, async (session) => {
-      const valid = await isValid(session);
-      if (valid === true) return;
-      if (valid === false) await session.execute(drop);
-      logger.info('admin audit retention index building', FIELDS);
+      const turn = await session.one<{ readonly ours: boolean }>(
+        raw(`select ${BUILD_LOCK} as ours`),
+      );
+      if (turn?.ours !== true) return;
       try {
-        await session.execute(raw(`create index concurrently if not exists ${INDEX}`));
-      } catch (error) {
-        // Best effort, and the failure is the build's: what stays is dropped by the next boot.
-        await session.execute(drop).catch(() => undefined);
-        throw error;
+        await session.execute(raw(`select pg_advisory_unlock(${MIGRATION_LOCK_KEY})`));
+        const valid = await isValid(session);
+        if (valid === true) return;
+        if (valid === false) await session.execute(drop);
+        logger.info('admin audit retention index building', FIELDS);
+        try {
+          await session.execute(raw(`create index concurrently if not exists ${INDEX}`));
+        } catch (error) {
+          // Best effort, and the failure is the build's: what stays is dropped by the next boot.
+          await session.execute(drop).catch(() => undefined);
+          throw error;
+        }
+        logger.info('admin audit retention index built', FIELDS);
+      } finally {
+        // It can only fail on a session that is gone, and its locks with it.
+        await session.execute(raw(BUILD_UNLOCK)).catch(() => undefined);
       }
-      logger.info('admin audit retention index built', FIELDS);
     });
   } catch (error) {
-    // Another server had the lock for longer than this one waited: most likely it built it, or is about to.
+    // A migration had the lock for longer than this one waited, or the build failed: another server's may be there.
     const now = await client.one<Standing>(raw(SQL_READY)).catch(() => null);
     if (now?.ready === true) return;
     logger.warn('admin audit retention index not built', {

@@ -47,4 +47,27 @@ describe.skipIf(process.platform !== 'linux')('the processes of a short run', ()
     await child.exited;
     expect(await holdersOf(hold, new Map([[child.pid, start]]))).toEqual([]);
   }, 30_000);
+
+  test('one that is gone is asked about once, and one that is there at every look', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'heavy-short-watch-'));
+    dirs.push(dir);
+    const hold = join(dir, 'hold');
+    const [stays, ends] = [0, 1].map(() =>
+      Bun.spawn(['/bin/sh', '-c', 'read word'], { env: {}, stdin: 'pipe', timeout: 20_000 }),
+    ) as [Bun.PipedSubprocess, Bun.PipedSubprocess];
+    const seen = new Map([stays, ends].map(({ pid }) => [pid, startOf(pid)]));
+    // Of an earlier process, whose number the first one has now.
+    const reused = new Map([[stays.pid, `${startOf(stays.pid)}0`]]);
+
+    expect((await holdersOf(hold, seen)).toSorted()).toEqual([stays.pid, ends.pid].toSorted());
+    ends.stdin.end();
+    await ends.exited;
+    expect(await holdersOf(hold, seen)).toEqual([stays.pid]);
+    expect([...seen.keys()]).toEqual([stays.pid]);
+    expect(await holdersOf(hold, reused)).toEqual([]);
+    expect(reused.size).toBe(0);
+
+    stays.stdin.end();
+    await stays.exited;
+  }, 30_000);
 });

@@ -160,6 +160,16 @@ export const screenMeasureFilter = <Row>(
 };
 
 /**
+ * `countBy`'s filter, judged as a measure's is. No filter is an absent one and nothing else: a `null`
+ * from untyped code counted every row, which is an answer to a question nobody asked.
+ */
+export const countByFilter = <Row>(
+  entity: EntityCore<Row>,
+  options: CountByOptions | undefined,
+): readonly Predicate[] =>
+  options?.where === undefined ? [] : screenMeasureFilter(entity, options.where);
+
+/**
  * The kinds a distinct count takes: `countBy`'s, whose `=` is one answer in both drivers. A `jsonb`
  * or an amount has no such equality here, and an instant's is the microsecond a `Date` cannot hold.
  */

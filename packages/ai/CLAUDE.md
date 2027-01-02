@@ -249,9 +249,9 @@ Why each is shaped this way: [`docs/history/ai.md`](../../docs/history/ai.md#llm
 - **`.run()`/`.continue()` are the SAME action**, marked by an ambient session only the declaring
   agent may claim, once (a nested agent starts fresh). The handle is SIGNED (`sealTranscript`)
   and bound to agent, model, tool names and `orgId`. Full rule: `docs/history/ai.md`.
-- **A deferred tool ENDS the run** (`X_AGENT_PARKED`, `As of 2026-12`): the signed `pending` ids are
-  the only calls a handle may leave open; `toolResults` answers all or is refused. Only if the
-  resume takes the handle back (`mayPark`), never on the last turn or on two calls of one id.
+- **A deferred tool ENDS the run** (`X_AGENT_PARKED`, `As of 2026-12`): only the signed
+  `pending` ids may stay open; `toolResults` answers all or is refused. Only if the resume takes the
+  handle back and the budget the next turn (`mayPark`), never on the last turn or two calls of one id.
 - **`compact` (default `'auto'`) acts BEFORE a turn on the MEASURED estimate; an overflow gets one
   forced compaction and a re-send**;
   never truncated (`X_AGENT_CONTEXT_EXHAUSTED`). Full rule: `docs/history/ai.md`.

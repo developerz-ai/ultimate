@@ -10,7 +10,7 @@ import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
 import type { StepAlong } from './driver-enqueue';
 import { NEXT_RUN_STEP } from './driver-enqueue';
 import { senderHolds } from './driver-pg-enqueue-sql';
-import { stopping } from './driver-pg-next-run-sql';
+import { RECORD_BEHIND, stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
 import { LeaseLostError } from './errors';
 import type { StepFence } from './steps-store';
@@ -19,13 +19,23 @@ import type { StepFence } from './steps-store';
 const HELD = `, held as (${senderHolds(5)}
 )`;
 
-/** `$2` the run, `$3` the step, `$4` its output: an update, for the step was put before anything was sent. */
-const RECORDED = `, recorded as (
+/**
+ * `$2` the run, `$3` the step, `$4` its output: an update, for the step was put before anything was sent.
+ * Only where every request is queued under its own id, as the step says: inserted, or recorded behind a run
+ * a cancel is undoing.
+ */
+const RECORDED = `, ${RECORD_BEHIND}, recorded as (
   update x_job_steps s set output = $4::jsonb
    where s.run_id = $2::uuid and s.name = $3
-     and (select count(*) from inserted) = (select count(*) from req)
+     and (select count(*) from inserted) + (select count(*) from behind where attempts = 0)
+       = (select count(*) from req)
   returning 1
 )`;
+
+/** Those recorded behind a run, among the rows: their run id is their own, and nothing became due. */
+const BEHIND = `
+        union all
+        select b.id, b.id, null::text, null::timestamptz, false from behind b where b.attempts = 0`;
 
 /** On every row, and on the one that is there when nothing was inserted. */
 const ANSWERED = `,
@@ -48,8 +58,8 @@ const ANSWERED = `,
  * 1,000 rows is one queue becoming claimable, not 1,000 announcements of it.
  *
  * `recording` is a batch with a `StepAlong`: the rows land only under the sender's claim, and its
- * step says so in the same statement when every request added one. Where some met a row, which one is
- * known from the read behind this, so the step is the caller's to put.
+ * step says so in the same statement when each request is queued as itself. Where one met another's job,
+ * which one is known from the read behind this, so the step is the caller's to put.
  */
 const enqueueManySql = (recording: boolean): string =>
   `
@@ -57,7 +67,7 @@ with req as (
   select (r->>'id')::uuid as id, r->>'name' as name, r->>'queue' as queue, r->'input' as input,
          r->>'idempotencyKey' as idempotency_key, (r->>'runId')::uuid as run_id,
          (r->>'maxAttempts')::int as max_attempts,
-         to_timestamp((r->>'runAt')::numeric::bigint / 1000.0) as run_at,
+         to_timestamp((r->>'runAt')::numeric::bigint / 1000.0) as run_at,${recording ? "\n         (r->>'runAt')::numeric::bigint as run_ms," : ''}
          r->>'tenantId' as tenant_id, r->>'traceparent' as traceparent,
          r->>'enqueuedBy' as enqueued_by, t.ord
     from jsonb_array_elements($1::jsonb) with ordinality as t(r, ord)
@@ -80,7 +90,7 @@ select r.id, r.run_id,
        case when r.first then${notifyJobReady('r')}::text end as woke${recording ? ANSWERED : ''}
   from ${recording ? '(select 1) once left join ' : ''}(select i.id, i.run_id, i.queue, i.run_at,
                row_number() over (partition by i.queue order by i.run_at, i.id) = 1 as first
-          from inserted i) r${recording ? ' on true' : ''}
+          from inserted i${recording ? BEHIND : ''}) r${recording ? ' on true' : ''}
 `.trim();
 
 export const SQL_ENQUEUE_MANY = enqueueManySql(false);

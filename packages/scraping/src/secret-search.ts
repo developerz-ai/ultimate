@@ -104,73 +104,101 @@ const partsOf = (needle: Needle): readonly Part[] => {
   return all;
 };
 
-interface Escapes {
-  readonly at: (place: number) => readonly Said[];
-  /** Those that may be a wanted character, or stand for none, by where they stand, in that order. */
-  readonly wanted: ReadonlyMap<number, readonly Said[]>;
-  /** Where one of a character of base64 begins, by where it ends: it may be of any length. */
-  readonly base64: ReadonlyMap<number, number>;
+/** A part that stands in the text, its first character at `from`. */
+interface Begun {
+  readonly part: Part;
+  readonly from: number;
 }
+
+/** Each part once, from its earliest place: those before it are in the same stretch. */
+function earliest(begun: readonly Begun[]): Iterable<Begun> {
+  if (begun.length < 2) return begun;
+  const byPart = new Map<Part, Begun>();
+  for (const each of begun) {
+    const known = byPart.get(each.part);
+    if (known === undefined || each.from < known.from) byPart.set(each.part, each);
+  }
+  return byPart.values();
+}
+
+/** Whether what `part` has done stands right before `at`. From its end: most differ there. */
+const standsBefore = (text: string, at: number, { needle, done }: Part): boolean => {
+  for (let back = 1; back <= done; back += 1) {
+    if (text.charCodeAt(at - back) !== needle.text.charCodeAt(done - back)) return false;
+  }
+  return true;
+};
 
 const isOfBase64 = (said: Said): boolean => IN_BASE64.test(said.text);
 
-function escapesIn(text: string, chars: { has(char: string): boolean }, cut: boolean): Escapes {
-  const spellingsAt = spellingsIn(text);
-  const wanted = new Map<number, readonly Said[]>();
-  const base64 = new Map<number, number>();
-  for (let at = 0; at < text.length; at += 1) {
-    if (!opens(text.charCodeAt(at))) continue;
-    const spellings = spellingsAt(at);
-    const said = spellings.filter(
-      (each) => chars.has(each.text.charAt(0)) || isNothing(each) || (cut && each.cut === true),
-    );
-    if (said.length > 0) wanted.set(at, said);
-    for (const each of spellings) {
-      if (isOfBase64(each) && !base64.has(each.to)) base64.set(each.to, at);
-    }
-  }
-  return { at: spellingsAt, wanted, base64 };
+/** Where the next escape may begin, or the end of the text. */
+function nextSign(text: string, from: number): number {
+  let at = from;
+  while (at < text.length && !opens(text.charCodeAt(at))) at += 1;
+  return at;
 }
 
-/** `from` and `to`, with the characters of base64 beside them where those carry bits of the needle. */
-function around(
+/** A stretch with the characters of base64 beside it, where those carry bits of the needle. */
+function widened(
   text: string,
-  escapes: Escapes,
-  from: number,
-  to: number,
-  { before, after }: Needle,
-): Stretch {
+  spellingsAt: (at: number) => readonly Said[],
+): (from: number, to: number, needle: Needle) => Stretch {
   const isPlain = (at: number): boolean => IN_BASE64.test(text.charAt(at));
-  const start =
-    before === 0 ? from : (escapes.base64.get(from) ?? (isPlain(from - 1) ? from - 1 : from));
-  if (after === 0) return { from: start, to };
-  const ends = escapes.at(to).flatMap((said) => (isOfBase64(said) ? said.to : []));
-  return { from: start, to: Math.max(isPlain(to) ? to + 1 : to, ...ends) };
+  /** Where an escape for one of them begins, by where it ends: it may be of any length. */
+  let begins: Map<number, number> | undefined;
+  const beginsOf = (): ReadonlyMap<number, number> => {
+    if (begins !== undefined) return begins;
+    begins = new Map();
+    for (let at = nextSign(text, 0); at < text.length; at = nextSign(text, at + 1)) {
+      for (const said of spellingsAt(at)) {
+        if (isOfBase64(said) && !begins.has(said.to)) begins.set(said.to, at);
+      }
+    }
+    return begins;
+  };
+  return (from, to, { before, after }) => {
+    const start =
+      before === 0 ? from : (beginsOf().get(from) ?? from - (isPlain(from - 1) ? 1 : 0));
+    if (after === 0) return { from: start, to };
+    const ends = spellingsAt(to).flatMap((said) => (isOfBase64(said) ? said.to : []));
+    return { from: start, to: Math.max(isPlain(to) ? to + 1 : to, ...ends) };
+  };
+}
+
+/** What each character would carry on, the shortest first. */
+function awaitingOf(parts: readonly (readonly Part[])[]): ReadonlyMap<number, readonly Part[]> {
+  const awaiting = new Map<number, Part[]>();
+  const longest = parts.reduce((most, all) => Math.max(most, all.length), 0);
+  for (let done = 0; done < longest; done += 1) {
+    for (const all of parts) {
+      const part = all[done];
+      if (part === undefined) continue;
+      const code = part.needle.text.charCodeAt(done);
+      const known = awaiting.get(code);
+      if (known === undefined) awaiting.set(code, [part]);
+      else known.push(part);
+    }
+  }
+  return awaiting;
 }
 
 /**
- * Finds every stretch of a text that one of `needles` covers, in no order, overlaps and all. `cut`:
- * the text was held to a cap, so one that only begins at its end counts.
+ * Finds every stretch of a text that one of `needles` covers, in no order. One inside another of the
+ * same needle may be left out. `cut`: the text was held to a cap, so one that only begins at its end
+ * counts.
  */
 export function finderOf(
   needles: readonly Needle[],
 ): (text: string, cut: boolean) => readonly Stretch[] {
-  /** What each character would carry on. */
-  const awaiting = new Map<string, Part[]>();
   const parts = needles.map(partsOf);
-  for (const part of parts.flat()) {
-    const char = part.needle.text.charAt(part.done);
-    const known = awaiting.get(char);
-    if (known === undefined) awaiting.set(char, [part]);
-    else known.push(part);
-  }
+  const awaiting = awaitingOf(parts);
 
   return (text, cut) => {
     const found: Stretch[] = [];
-    const escapes = escapesIn(text, awaiting, cut);
-    const { wanted } = escapes;
+    const spellingsAt = spellingsIn(text);
+    const widen = widened(text, spellingsAt);
     const add = (from: number, to: number, needle: Needle): void => {
-      found.push(around(text, escapes, from, to, needle));
+      found.push(widen(from, to, needle));
     };
     for (const needle of needles) {
       const { text: value } = needle;
@@ -182,56 +210,70 @@ export function finderOf(
       if (begun > 0) add(text.length - begun, text.length, needle);
     }
 
-    /** At an escape still ahead: the parts that stand before it, each from its earliest place. */
-    const waiting = new Map<number, { readonly part: Part; from: number }[]>();
-    const wait = (at: number, part: Part, from: number): void => {
-      const there = waiting.get(at);
-      const known = there?.find((each) => each.part === part);
-      if (known !== undefined) known.from = Math.min(from, known.from);
-      else if (there !== undefined) there.push({ part, from });
-      else waiting.set(at, [{ part, from }]);
-    };
-    /** `length` more characters of the needle stand before `to`: on to the next escape, or its end. */
+    /** At a sign still ahead: the parts that stand before it. */
+    const waiting = new Map<number, Begun[]>();
+    /** `length` more characters of the needle stand before `to`: on to the next sign, or its end. */
     const goOn = ({ needle, done, all }: Part, length: number, from: number, to: number): void => {
       const value = needle.text;
       let count = done + length;
-      let at = to;
-      while (count < value.length && text[at] === value[count] && !wanted.has(at)) {
-        at += 1;
+      let end = to;
+      let code = text.charCodeAt(end);
+      while (count < value.length && code === value.charCodeAt(count) && !opens(code)) {
+        end += 1;
         count += 1;
+        code = text.charCodeAt(end);
       }
       const next = all[count];
-      if (next === undefined || (cut && at >= text.length)) add(from, at, needle);
-      else if (wanted.has(at)) wait(at, next, from);
+      if (next === undefined || (cut && end >= text.length)) {
+        add(from, end, needle);
+        return;
+      }
+      if (!opens(code)) return;
+      const there = waiting.get(end);
+      if (there === undefined) waiting.set(end, [{ part: next, from }]);
+      else there.push({ part: next, from });
     };
-    /** Behind the last escape. */
+
+    /** The sign that is read, what it may stand for, and the place behind the one before it. */
+    let at = 0;
+    let spellings: readonly Said[] = [];
+    let isCut = false;
     let free = 0;
-    for (const [at, said] of wanted) {
-      // A needle may also begin here, or in the letters between the last escape and this one.
-      const begin = (part: Part): void => {
-        const { needle, done } = part;
-        if (done > at - free || !needle.text.startsWith(text.slice(at - done, at))) return;
-        wait(at, part, at - done);
-      };
-      awaiting.get(text.charAt(at))?.forEach(begin);
-      for (const each of said) awaiting.get(each.text.charAt(0))?.forEach(begin);
-      const isCut = cut && said.some((each) => each.cut === true);
-      // It says nothing of which character is next, so any part may stand in front of it.
-      if (isCut || said.some(isNothing)) {
-        for (const all of parts) all.slice(0, at - free + 1).forEach(begin);
-      }
-      for (const { part, from } of waiting.get(at) ?? []) {
-        const { needle, done } = part;
-        if (text[at] === needle.text[done]) goOn(part, 1, from, at + 1);
-        for (const each of said) {
-          if (each.text === '' && !isNothing(each)) continue;
-          if (needle.text.startsWith(each.text, done)) {
-            goOn(part, each.text.length, from, each.to);
-          }
+    const carryOn = (part: Part, from: number): void => {
+      const { needle, done } = part;
+      const code = needle.text.charCodeAt(done);
+      if (text.charCodeAt(at) === code) goOn(part, 1, from, at + 1);
+      for (const said of spellings) {
+        const { length } = said.text;
+        if (length === 0 ? !isNothing(said) : said.text.charCodeAt(0) !== code) continue;
+        if (length < 2 || needle.text.startsWith(said.text, done)) {
+          goOn(part, length, from, said.to);
         }
-        if (isCut && done > 0) add(from, text.length, needle);
       }
-      waiting.delete(at);
+      if (isCut && done > 0) add(from, text.length, needle);
+    };
+    /** Those that begin here, or in the letters between the sign before and this one. */
+    const begin = (shortestFirst: readonly Part[] = []): void => {
+      for (const part of shortestFirst) {
+        if (part.done > at - free) break;
+        if (standsBefore(text, at, part)) carryOn(part, at - part.done);
+      }
+    };
+    for (at = nextSign(text, 0); at < text.length; at = nextSign(text, at + 1)) {
+      spellings = spellingsAt(at);
+      isCut = cut && spellings.some((said) => said.cut === true);
+      const here = waiting.get(at);
+      if (here !== undefined) {
+        for (const { part, from } of earliest(here)) carryOn(part, from);
+        waiting.delete(at);
+      }
+      if (isCut || spellings.some(isNothing)) {
+        // That says nothing of which character is next, so any part may stand in front of it.
+        for (const all of parts) begin(all);
+      } else {
+        begin(awaiting.get(text.charCodeAt(at)));
+        for (const said of spellings) begin(awaiting.get(said.text.charCodeAt(0)));
+      }
       free = at + 1;
     }
     return found;

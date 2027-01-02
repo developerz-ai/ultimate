@@ -53,7 +53,7 @@ import type { ExecResult, Runner } from './exec';
 import { msg } from './messages';
 import type { CommandResult, JsonValue, StepResult } from './output';
 import { testEnvOverrides } from './test-dotenv';
-import { failureOf } from './test-failure';
+import { failureOf, namingMemory } from './test-failure';
 import type { MachineLease } from './test-slots';
 
 /** Bun's per-file durations, cached under the run's root and refreshed by every parallel run. */
@@ -64,6 +64,7 @@ import { countsOf } from './test-counts';
 import { judgeFinished } from './test-finished';
 import { tidyBeforeTestRun } from './test-housekeeping';
 import { testPasses } from './test-passes';
+import { withWholeReports } from './test-report';
 import { type ReproduceOptions, reproduceFor, reproduceWords } from './test-reproduce';
 import type { TestFile } from './test-select';
 import { loadTimings, SLOWEST_KEPT, slowestOf } from './test-timings';
@@ -244,6 +245,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
     ...(isolatedRun(options) ? { [ISOLATED_ENV]: '1' } : {}),
   };
   const passthrough = options.passthrough ?? [];
+  const runner = withWholeReports(options.runner, options.root, passthrough);
   const watching = passthrough.includes('--watch');
   const bailing = passthrough.some((arg) => arg === '--bail' || arg.startsWith('--bail='));
   const passes = testPasses({
@@ -279,7 +281,7 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
         : { command, env: envOverrides };
     const passEnv = passRun([]).env;
     const result = await runBatches({
-      runner: options.runner,
+      runner,
       batches,
       stopOnFailure: bailing,
       workers: pass.workers,
@@ -336,7 +338,13 @@ export async function runShards(options: RunShardsOptions): Promise<CommandResul
       findings: [
         ...(result.ok
           ? []
-          : [failureOf(result.code, files.length, plan, failingFiles(result.output, files))]),
+          : [
+              namingMemory(
+                failureOf(result.code, files.length, plan, failingFiles(result.output, files)),
+                result.results,
+                reached,
+              ),
+            ]),
         ...(finished?.findings ?? []),
       ],
       ...((finished?.warnings.length ?? 0) === 0 ? {} : { warnings: finished?.warnings ?? [] }),

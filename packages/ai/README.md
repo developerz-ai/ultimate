@@ -602,7 +602,8 @@ as `X_AGENT_PARKED`: the turn's other calls ran, and nothing is left waiting in 
 tool's schema parsed it; when the answer arrives, `agent.continue(input, { transcript, toolResults: [{ toolUseId: id, content }] })`.
 One answer per pending call, all at once; any other id is `X_AGENT_TRANSCRIPT_INVALID` before a
 provider is asked. The transcript is signed and re-sent byte for byte. A plain call parks too and
-keeps no handle: use `.run()`, or read `pending` in `onCheckpoint`.
+keeps no handle: use `.run()`, or read `pending` in `onCheckpoint`. A run whose own budget would
+refuse the turn that reads the answer does not park: it ends as `X_AI_BUDGET_EXCEEDED`, and nobody is asked.
 [Agents → A tool answered later](https://github.com/developerz-ai/ultimate/wiki/Agents#a-tool-answered-later-defer).
 
 ### Auto-compaction

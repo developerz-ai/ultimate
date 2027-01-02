@@ -130,7 +130,7 @@ export async function workOnce(driver: JobDriver, handle: JobHandle<object>, wor
   return executeJob({ driver, claimed, handle: handle as AnyJobHandle, ctx });
 }
 
-/** What the program is started with, as JSON. */
+/** What the program is told on its standard input, as JSON: a command line is anybody's to read, and a URL has a password. */
 export interface KillArgs {
   readonly store: 'pg' | 'redis';
   readonly url: string;
@@ -166,7 +166,7 @@ export function storeOf({ store, url, prefix }: Pick<KillArgs, 'store' | 'url' |
 }
 
 if (import.meta.main) {
-  const args = JSON.parse(Bun.argv[2] ?? '{}') as KillArgs;
+  const args = (await Bun.stdin.json()) as KillArgs;
   const { point } = args;
   const at = async (here: KillPoint): Promise<void> => {
     if (here !== point) return;

@@ -48,17 +48,32 @@ function names(output: string, image: string): boolean {
   );
 }
 
+/**
+ * The build that makes `image`. One named by digest is made by no build: Docker refuses a digest as
+ * a tag, and a build has a digest of its own. So that one is built under its name and its tag, and
+ * `byTag` deploys it by them.
+ */
+function buildOf(image: string): { readonly build: string; readonly byTag?: string } {
+  const [, repository = image, tag, content] = REFERENCE.exec(image) ?? [];
+  const named = quoteArg(
+    content === undefined ? image : tag === undefined ? repository : `${repository}:${tag}`,
+  );
+  const build = `x build --target docker --tag ${named}`;
+  return content === undefined ? { build } : { build, byTag: `x deploy --image ${named}` };
+}
+
 function fixOf({ output, image, line }: FailedStep): string {
   const rerun = `${line}   # run it directly to see the full output`;
   if (!names(output, image)) return rerun;
-  const build = `x build --target docker --tag ${quoteArg(image)}`;
+  const { build, byTag } = buildOf(image);
   const registry = registryOf(image);
   if (DENIED.test(output) && registry !== undefined) {
     const login = registry === '' ? 'docker login' : `docker login ${quoteArg(registry)}`;
-    return `${login}   # then deploy again; an image nobody pushed there yet: ${build}`;
+    const pushed = byTag === undefined ? build : `${build}, then ${byTag}`;
+    return `${login}   # then deploy again; an image nobody pushed there yet: ${pushed}`;
   }
   return NO_IMAGE.test(output) || DENIED.test(output)
-    ? `${build}   # then deploy again; an image a registry holds: x deploy --image <its reference>`
+    ? `${build}   # then ${byTag ?? 'deploy again'}; an image a registry holds: x deploy --image <its reference>`
     : rerun;
 }
 

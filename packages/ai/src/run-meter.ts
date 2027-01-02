@@ -41,7 +41,7 @@ export interface RunMeter {
   /** Run `fn` with this meter as the one nested runs report to. */
   within<T>(fn: () => T): T;
   /**
-   * `error`, carrying the run's bill on `meta.billed`. Returned for a `throw`, never thrown here.
+   * `error`, carrying the run's bill on `meta.billed`, or none when it has none. Returned for a `throw`, never thrown here.
    * Only an `UltimateError` has a `meta` to carry it; anything else is returned untouched (the
    * ledger still holds the bill).
    */
@@ -154,8 +154,7 @@ export function runMeter(): RunMeter {
       if (thrown !== undefined && !isCounted(error)) carry(error, thrown);
       // Everything this run was billed already reached the parent call by call.
       if (parent !== undefined && typeof error === 'object' && error !== null) reported.add(error);
-      const bill = billed();
-      if (bill !== undefined) writeTotal(error, bill);
+      writeTotal(error, billed());
       return error;
     },
   };

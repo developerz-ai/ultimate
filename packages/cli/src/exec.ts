@@ -6,6 +6,7 @@
 // every command, and `./errors` runs `registerErrorCodes` on import — a subprocess boundary must
 // not decide when the CLI's registry is populated. `X_CLI_UNEXPECTED` is owned there all the same.
 import { renderThrowable, UltimateError } from '@ultimat3/core';
+import { watchMemoryKills } from './memory-kills';
 // `shell-quote.ts` is a leaf — it imports nothing, so the subprocess boundary stays importable
 // from anywhere, this file's header rule about a single boundary included.
 import { quoteArg } from './shell-quote';
@@ -17,6 +18,11 @@ export interface ExecResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly durationMs: number;
+  /**
+   * How many processes the kernel ended for want of memory while a failed command ran, in this process's
+   * cgroup (`memory-kills.ts`). Absent at 0, and where nobody counts.
+   */
+  readonly memoryKills?: number;
 }
 
 export interface ExecOptions {
@@ -134,6 +140,7 @@ export const exec: Runner = async (command, options) => {
       fix: 'exec(["bun", "test"], { cwd })   // the program as the first element',
     });
   }
+  const killed = watchMemoryKills();
   const proc = spawnOrRefuse([head, ...rest], options);
   // Outside the refusal: a throwing observer is the caller's bug, never "could not run".
   options.onSpawn?.(proc.pid);
@@ -142,6 +149,7 @@ export const exec: Runner = async (command, options) => {
     drain(proc.stderr, 'stderr', options.onOutput),
     proc.exited,
   ]);
+  const memoryKills = code === 0 ? 0 : killed();
   return {
     command,
     code,
@@ -149,6 +157,7 @@ export const exec: Runner = async (command, options) => {
     stdout,
     stderr,
     durationMs: Math.round(now() - started),
+    ...(memoryKills === 0 ? {} : { memoryKills }),
   };
 };
 

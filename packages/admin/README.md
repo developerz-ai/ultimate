@@ -389,7 +389,8 @@ to let hourly `x.purge` (or the fallback sweep without workers or schedulers) ex
 `x_admin_audit` on the boot database. Enabling retention builds its class-and-age index
 (`prepareAdminAuditRetention(client)`, on `@ultimat3/admin/audit-retention`): at the boot where the table is under
 8 MB, and beside its writes, not awaited, where it is larger. Until that build is done a sweep deletes nothing, and one
-that was cut off is made again by the next boot. Over 8 MB a sweep with no valid index takes no row, whoever installed
+that was cut off is made again by the next boot. One server builds it, and it does not hold the migration lock: a deploy
+migrates meanwhile, unless it changes this very table, which waits for the build. Over 8 MB a sweep with no valid index takes no row, whoever installed
 it, and each pass logs `admin audit retention deleted nothing` with the command that builds the index. Under
 `DATABASE_POOLER=transaction` a large one is not built (`X_DB_POOLER_SESSION_REQUIRED` in the log, the boot goes on): boot
 one role directly, or run that command. An upgrade without retention does not build it. Custom logs writing to

@@ -152,7 +152,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
 - **Session events of a transaction wait for its COMMIT** (`tellOf`; `watched` asks the write, never the adapter); a
   revocation tells first. One person's are told one at a time (`inTurn`), and `rotated` after the claim, by its winner.
-  No listener is awaited but through `told`: past `TURN_MS` the session ends without its answer.
+  Only `told` awaits a listener: past `TURN_MS` the session ends without it. Told after the end, or again,
+  `listSessionIds` says who stands, and keeps what is theirs.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †

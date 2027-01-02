@@ -40,8 +40,8 @@ const ghOf = (issues: Readonly<Record<string, unknown>>, refuse?: string) => {
 };
 
 const answerTo = async (number: number, close: boolean): Promise<Answer> => {
-  const { mark } = await readIssue(number, '.', ghOf({ [number]: asRead }).gh);
-  return { number, title: TITLE, mark, close, body: 'B' };
+  const read = await readIssue(number, '.', ghOf({ [number]: asRead }).gh);
+  return { number, title: TITLE, mark: read?.mark ?? '', close, body: 'B' };
 };
 
 describe('unit · flake-hunt · an answer on an open issue', () => {
@@ -82,6 +82,16 @@ describe('unit · flake-hunt · an answer on an open issue', () => {
     expect(findings.map(({ code }) => code)).toEqual(['X_FLAKE_HUNT_FILE_FAILED']);
     expect(findings[0]?.cause).toBe('gh could not read issue #7: HTTP 502');
     expect(findings[0]?.fix).toContain('flake-hunt.ts file ');
+  });
+
+  test('an issue that was deleted is left alone, and is no finding', async () => {
+    const gone = 'GraphQL: Could not resolve to an issue or pull request with the number of 7.';
+    const gh = async (): Promise<RunResult> => answered(gone, false);
+    expect(await readIssue(7, '.', gh)).toBeUndefined();
+    expect(await giveAnswers([await answerTo(7, true)], '.', gh)).toEqual({
+      filed: [`left #7 as it is, for it changed since this hunt read it: ${TITLE}`],
+      findings: [],
+    });
   });
 
   test('a refused close is a finding', async () => {

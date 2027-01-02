@@ -1,5 +1,6 @@
 // The PUBLISHING process of `channel-publish.live.test.ts`: what a worker is to a `sync` node — its
-// own connection to the bus, no hub and no socket. Run as `bun <this file> <nats url> <org id>`;
+// own connection to the bus, no hub and no socket. Run as `bun <this file> <org id>`, the bus the
+// suite's own `TEST_NATS_URL`: an address may hold a password, and a command line is anybody's to read. It
 // declares the same events-only channel, publishes one event on it and exits.
 
 import { allow } from '@ultimat3/policy';
@@ -20,7 +21,8 @@ export const declareLiveFeed = () =>
 export const LIVE_FEED_BUCKET = 'xlivefeed';
 
 if (import.meta.main) {
-  const [url = '', orgId = ''] = Bun.argv.slice(2);
+  const [orgId = ''] = Bun.argv.slice(2);
+  const url = Bun.env['TEST_NATS_URL'] ?? '';
   const transport = new NatsTransport({ url, bucket: LIVE_FEED_BUCKET });
   await transport.connect();
   // What `startServices` does in every role.

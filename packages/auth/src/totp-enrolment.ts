@@ -11,7 +11,7 @@ import {
 } from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthSession, AuthUser, SessionSwap } from './adapter';
-import { insistedOn, noteOpened, standsAfter, tellOf, watched } from './after-commit';
+import { insistedOnEnd, noteOpened, standsAfter, tellOf, watched } from './after-commit';
 import type { Auth, LoginResult } from './auth';
 import { AuthError, sessionUnknown } from './errors';
 import { generateRecoveryCodes, verifyTotp } from './mfa';
@@ -220,11 +220,10 @@ async function carriedOn(
   // A sign-in of the same transaction looks again after its commit, on the password alone: not at this one.
   standsAfter(user.id, null);
   noteOpened(issued.session);
-  // Said once it is so, and of nobody whose write was refused or taken back. That every other one is over comes first: a
-  // listener slow to move what hangs off this one would leave time for a sign-in with the new authenticator,
-  // and what that one opened is not over. So it is said of the id everything here still hangs on.
+  // Said once it is so, and of nobody whose write was refused or taken back. That every other one is over comes first,
+  // and is said of the id everything here still hangs on. Who signed in with the new authenticator meanwhile goes on.
   const [userId, from] = [user.id, session.id];
-  await insistedOn({ kind: 'ended-for-user', userId, keepSessionId: from }, held);
+  await insistedOnEnd(adapter, userId, from, held);
   await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
   // The same decision for the actor. An adapter that does not know `judged` writes over an account that changed:
   // then the rule is asked about what was written, as it is on the next request.

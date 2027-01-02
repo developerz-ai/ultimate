@@ -57,7 +57,8 @@ const SEGMENT = /@[^/]+\/[^/]+|[^/]+/g;
 /**
  * Where the packages are that change under one version and one line of the lockfile: a dependency that is a
  * folder (`file:`), and a patched one. By `store`, the folders of Bun's store, else where a hoisted install
- * puts what the lockfile names.
+ * puts what the lockfile names. Each once: the lockfile has an entry for every place a package is asked for
+ * from, and the store one folder for them all.
  */
 function unversioned(lock: string, store: readonly string[]): readonly string[] {
   let read: unknown;
@@ -70,7 +71,7 @@ function unversioned(lock: string, store: readonly string[]): readonly string[] 
   const patched = new Set(
     isJsonObject(patchedDependencies) ? Object.keys(patchedDependencies) : [],
   );
-  return Object.entries(isJsonObject(packages) ? packages : {}).flatMap(([key, entry]) => {
+  const at = Object.entries(isJsonObject(packages) ? packages : {}).flatMap(([key, entry]) => {
     const resolved = Array.isArray(entry) ? String(entry[0]) : '';
     if (!/.@file:/.test(resolved) && !patched.has(resolved)) return [];
     const stored = `${resolved.slice(0, resolved.indexOf('@', 1)).replace('/', '+')}@`;
@@ -79,6 +80,7 @@ function unversioned(lock: string, store: readonly string[]): readonly string[] 
       ? found.map((folder) => `.bun/${folder}`)
       : [(key.match(SEGMENT) ?? []).join('/node_modules/')];
   });
+  return [...new Set(at)];
 }
 
 /** What a compiler may read of a package. */

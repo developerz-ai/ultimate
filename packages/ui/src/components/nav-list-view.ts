@@ -45,12 +45,13 @@ export function currentIn(
   items: readonly { readonly href: string }[],
   href: () => string,
 ): () => number {
-  let asked: readonly string[] = [];
+  let asked: string | undefined;
   let found = -1;
   return () => {
     const page = href();
-    const now = [page, ...items.map((item) => item.href)];
-    if (now.some((one, index) => one !== asked[index])) {
+    // One text, so a list that only got shorter is another one too.
+    const now = [page, ...items.map((item) => item.href)].join('\0');
+    if (now !== asked) {
       asked = now;
       found = currentOf(items, page);
     }

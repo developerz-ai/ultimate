@@ -7,9 +7,10 @@ import { installErrorReporter } from '@ultimat3/core/adapter';
 import { t } from '@ultimat3/schema';
 import type { ClaimedJob, JobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
-import { JobDrainedError } from './errors';
+import { JobDrainedError, LeaseLostError } from './errors';
 import { UNWINDING_STEP } from './errors-saga';
 import { executeJob } from './execute';
+import { useFakeTime } from './fake-time-fixture';
 import type { AnyJobHandle, JobRunArgs } from './job';
 import { job, resetJobs } from './job';
 import { enqueuedAttempts, UNWIND_MARGIN } from './retry';
@@ -19,6 +20,11 @@ const LEASE_MS = 30_000;
 /** What a step's own call out raises: input to the runner. */
 const SMTP_DOWN = new RangeError('smtp down');
 const BANK_DOWN = new RangeError('bank down');
+const RESET = new TypeError('connection reset');
+/** A record is written three times, with a pause in between, before its attempt gives up. */
+const TRIES = 3;
+
+const time = useFakeTime();
 
 let reports: string[] = [];
 let uninstall = (): void => undefined;
@@ -181,5 +187,63 @@ describe('what is reported of a run that failed and is undone', () => {
     await run(taken[0] ?? expect.unreachable('the run was taken over'));
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain('X_JOB_COMPENSATION_FAILED');
+  });
+
+  /** The steps of a store that does `meets` with the mark of the undo, a try each, and takes it after that. */
+  const marking = (driver: JobDriver, meets: readonly ('lost' | 'refused' | 'taken over')[]) => {
+    let nth = 0;
+    const put: JobDriver['steps']['put'] = async (record, by) => {
+      const meet = record.name === UNWINDING_STEP ? meets[nth++] : undefined;
+      if (meet === 'taken over') throw new LeaseLostError({ job: 'order', jobId: 'j' });
+      if (meet !== 'refused') await driver.steps.put(record, by);
+      if (meet !== undefined) throw RESET;
+    };
+    return { steps: { ...driver.steps, put } };
+  };
+  const settles = <T>(work: Promise<T>): Promise<T> => time.settles(work, 30_000, 50);
+
+  test('the mark of the undo is stored and its answer lost: undone at once, its failure told', async () => {
+    const { driver, claim, run } = await order(() => undefined);
+    const first = run(await due(claim, 'a'), marking(driver, ['lost']));
+    expect((await settles(first)).outcome).toBe('dead-lettered');
+    expect(reports).toEqual([String(SMTP_DOWN)]);
+  });
+
+  for (const [what, meets] of [
+    ['stored, and no answer ever comes', Array(TRIES).fill('lost')],
+    ['not stored, and the store stays down', Array(TRIES).fill('refused')],
+    ['stored, and the run taken over before it is asked again', ['lost', 'taken over']],
+  ] as const) {
+    test(`the mark of the undo is ${what}: its failure, once`, async () => {
+      const { driver, claim, run } = await order(() => undefined);
+      await settles(run(await due(claim, 'a'), marking(driver, meets)));
+      // This attempt holds it, and no later one: they find a run that is being undone.
+      expect(reports).toEqual([String(SMTP_DOWN)]);
+      expect((await settles(run(await due(claim, 'b')))).outcome).toBe('dead-lettered');
+      expect(reports).toEqual([String(SMTP_DOWN)]);
+    });
+  }
+
+  test('an undo given up, its settle stored and the answer lost: that it failed, once', async () => {
+    const { driver, claim, run } = await order(() => {
+      throw BANK_DOWN;
+    });
+    const last = 1 + UNWIND_MARGIN;
+    for (let tries = 1; tries < last; tries += 1) await run(await due(claim, 'w'));
+    const nack: JobDriver['nack'] = async (id, options) => {
+      await driver.nack(id, options);
+      throw RESET;
+    };
+    const given = await run(await due(claim, 'w'), { nack }).catch((thrown: unknown) => thrown);
+    expect(given).toBe(RESET);
+    expect((await driver.introspect?.list())?.map((row) => row.state)).toEqual(['dead']);
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toContain('X_JOB_COMPENSATION_FAILED');
+  });
+
+  test('a run another worker has by then is for that one to tell of', async () => {
+    const { driver, claim, run } = await order(() => undefined);
+    await settles(run(await due(claim, 'a'), marking(driver, ['taken over'])));
+    expect(reports).toEqual([]);
   });
 });

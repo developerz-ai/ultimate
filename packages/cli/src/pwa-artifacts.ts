@@ -18,7 +18,7 @@
 // why: Bun exposes no path-join primitive, and the export writes each icon under an out directory.
 import { join } from 'node:path';
 import type { PwaColors, PwaOfflineConfig } from '@ultimat3/core';
-import { escapeHtml, localeSegment, pushWired } from '@ultimat3/core';
+import { escapeHtml, localeSegment, logger, pushWired, renderFixShellArg } from '@ultimat3/core';
 import type { CacheHint, RequestContext, Route, UltimateRequest } from '@ultimat3/http';
 import { applyCacheHeaders, textResponse } from '@ultimat3/http';
 import { appLocaleSet } from '@ultimat3/i18n/app-catalogs';
@@ -30,8 +30,14 @@ import {
   serializeWebManifest,
 } from '@ultimat3/pwa';
 import type { AssetPath } from '@ultimat3/render';
-import { assetPathProblem } from '@ultimat3/render';
-import { parseHashedAssetUrl, siteAssetTable } from '@ultimat3/render/server';
+import { AssetMissingError, assetPathProblem } from '@ultimat3/render';
+import {
+  ASSET_CONTENT_TYPES,
+  parseHashedAssetUrl,
+  SITE_ASSET_BASE_PATH,
+  SITE_ASSETS_SOURCE,
+  siteAssetTable,
+} from '@ultimat3/render/server';
 import { loadAppConfig } from './app-config-load';
 import { assetRouteMeta } from './asset-route-meta';
 import { hasSourceIcon, iconPlan, iconRenderer } from './icon-assets';
@@ -145,13 +151,17 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
   // on the next start, because the manifest is generated once and served as bytes.
   const icons = (await hasSourceIcon(root)) ? iconPlan() : undefined;
   // What the app drew itself, over what is generated of the same purpose (`manifestIcons`).
-  const own = iconsOf(app.block['icons']).map((icon) => ({ ...icon, src: hashed(icon.src, root) }));
+  const spell = pictureSpeller(root);
+  const own = iconsOf(app.block['icons']).map((icon) => ({
+    ...icon,
+    src: spell(icon.src, 'pwa.icons'),
+  }));
   const manifests = app.locales.routed.map((locale): LocalizedManifest => {
     const result = generateWebManifest({
       name: app.name,
       tokens: app.colors,
       icons: manifestIcons(own, icons?.manifestIcons ?? []),
-      ...withHashedAssets(localeMembers(app.block, locale, app.locales), root),
+      ...withHashedAssets(localeMembers(app.block, locale, app.locales), spell),
     });
     const path = spellIn(WEB_MANIFEST_PATH, locale, app.locales);
     return {
@@ -179,6 +189,36 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
   };
 }
 
+/** The config keys a manifest's pictures are written under. */
+type PictureKey = 'pwa.icons' | 'pwa.screenshots' | 'pwa.shortcuts[].icons';
+/** A picture's `src` as the manifest names it. */
+type Spell = (src: string, key: PictureKey) => string;
+
+/** The hashed URL of `path`, or why the site has none. */
+function urlOf(
+  path: string,
+  root: string,
+): { readonly url: string } | { readonly problem: string } {
+  try {
+    return { url: siteAssetTable(root).resolve(path as AssetPath).url };
+  } catch (error) {
+    if (error instanceof AssetMissingError) return { problem: error.cause };
+    throw error;
+  }
+}
+
+/** The path a browser asks this site for: its dots walked, its letters read. None for another site's. */
+function askedFor(written: string): string | undefined {
+  const base = 'http://site.invalid';
+  const url = URL.parse(written, base);
+  if (url === null || url.origin !== base) return undefined;
+  try {
+    return decodeURIComponent(url.pathname);
+  } catch {
+    return url.pathname; // A lone `%`, which a file's name may hold.
+  }
+}
+
 /**
  * An icon, a screenshot or a shortcut icon written as the asset it is — `assets/pwa/wide.png` or
  * `/assets/pwa/wide.png` — answers the content-hashed URL the site actually serves, exactly as
@@ -189,24 +229,54 @@ export async function loadPwaArtifacts(root: string): Promise<PwaArtifacts | und
  * `/assets/`, an already hashed one, or a shortcut icon's off-site URL (core screens screenshots and
  * shortcut urls to absolute paths, not icon sources). A query or a fragment is no part of the file's
  * name, and stays behind the URL.
+ *
+ * What is not written as an asset's path is read as a browser will read it: `/assets/./icon.png` is that
+ * icon. Where the site has no such file the manifest names it all the same, as it did, and a warning says
+ * so: a refusal there would stop an app that boots today.
  */
-function hashed(src: string, root: string): string {
-  const end = src.search(/[?#]/);
-  const rest = end === -1 ? '' : src.slice(end);
-  const path = (end === -1 ? src : src.slice(0, end)).replace(/^\//, '');
-  if (!path.startsWith('assets/') || parseHashedAssetUrl(`/${path}`) !== undefined) return src;
-  if (assetPathProblem(path) !== undefined) return src;
-  return `${siteAssetTable(root).resolve(path as AssetPath).url}${rest}`;
+function pictureSpeller(root: string): Spell {
+  const said = new Set<string>();
+  return (src, key) => {
+    const end = src.search(/[?#]/);
+    const rest = end === -1 ? '' : src.slice(end);
+    const written = end === -1 ? src : src.slice(0, end);
+    const path = written.replace(/^\//, '');
+    if (assetPathProblem(path) === undefined && parseHashedAssetUrl(`/${path}`) === undefined) {
+      return `${siteAssetTable(root).resolve(path as AssetPath).url}${rest}`;
+    }
+    const asked = askedFor(written);
+    if (asked === undefined || !asked.startsWith(`${SITE_ASSET_BASE_PATH}/`)) return src;
+    const minted = parseHashedAssetUrl(asked);
+    const own = minted === undefined ? undefined : urlOf(minted.path, root);
+    if (own !== undefined && 'url' in own && own.url === asked) return src;
+    const served = urlOf(asked.slice(1), root);
+    if ('url' in served) return `${served.url}${rest}`;
+    // Once a key: every locale has a manifest, and most name the same pictures.
+    if (!said.has(`${key} ${src}`)) {
+      said.add(`${key} ${src}`);
+      logger.warn('pwa.manifest.picture-unserved', {
+        key,
+        path: src,
+        cause: `${key} names ${src} in the web app manifest, and no file of this build answers it: ${served.problem}`,
+        fix: `ls ${renderFixShellArg(SITE_ASSETS_SOURCE, '<the folder of the site assets>')}   # name in ${key} a file that is there, as ${SITE_ASSET_BASE_PATH}/<file> and with no hash, of a kind the site serves: ${Object.keys(ASSET_CONTENT_TYPES).join(', ')}`,
+      });
+    }
+    return src;
+  };
 }
 
-/** `hashed`, over every picture the locale's members name. */
-function withHashedAssets<M extends ReturnType<typeof localeMembers>>(members: M, root: string): M {
-  const resolve = (src: string): string => hashed(src, root);
+/** `spell`, over every picture the locale's members name. */
+function withHashedAssets<M extends ReturnType<typeof localeMembers>>(members: M, spell: Spell): M {
   return {
     ...members,
     ...(members.screenshots === undefined
       ? {}
-      : { screenshots: members.screenshots.map((shot) => ({ ...shot, src: resolve(shot.src) })) }),
+      : {
+          screenshots: members.screenshots.map((shot) => ({
+            ...shot,
+            src: spell(shot.src, 'pwa.screenshots'),
+          })),
+        }),
     ...(members.shortcuts === undefined
       ? {}
       : {
@@ -215,7 +285,10 @@ function withHashedAssets<M extends ReturnType<typeof localeMembers>>(members: M
               ? shortcut
               : {
                   ...shortcut,
-                  icons: shortcut.icons.map((icon) => ({ ...icon, src: resolve(icon.src) })),
+                  icons: shortcut.icons.map((icon) => ({
+                    ...icon,
+                    src: spell(icon.src, 'pwa.shortcuts[].icons'),
+                  })),
                 },
           ),
         }),

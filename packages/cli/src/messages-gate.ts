@@ -184,6 +184,8 @@ export const GATE_MESSAGES = {
   'cli.plan.modeCgroup': 'mode=shared (budget {budget} GB of the cgroup cap)',
   'cli.plan.workers':
     '{workers} {noun} = min(cpu {cpu}, mem {budget} GB / {perWorker} GB per worker)',
+  'cli.plan.short':
+    ', planned at more than the {limit} GB here hold: it starts all the same, and the kernel ends it if the suite needs that much',
   'cli.verify.suitePlan': '{suite}: {reason}',
   // The gate's last progress line: the whole process tree's resident peak, as sampled.
   'cli.verify.peakUnmeasured': 'peak memory not measured: no process-tree RSS sample available',

@@ -202,7 +202,8 @@ requests: give the row an id minted when the page renders.
 
 In one order, so no frame is unstyled and no island runs twice:
 
-1. **Stylesheets** the next page links and this one has not loaded are loaded first.
+1. **Stylesheets** the next page links and this one has not loaded are loaded first. A visit given up before its
+   page is shown takes them out again.
 2. **Islands** of the old body are disposed: each one's `mount` return value, when it is a
    function, is called (Solid's `render` returns one).
 3. **Body** replaced. Elements marked `data-x-persist="<id>"` in **both** documents are carried

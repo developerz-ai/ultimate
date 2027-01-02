@@ -31,7 +31,7 @@ import { execOutput } from './exec';
 import { msg } from './messages';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
-import { failureOf } from './test-failure';
+import { failureOf, namingMemory } from './test-failure';
 import { judgeFinished } from './test-finished';
 import { anchored } from './test-shards';
 import type { MachineLease } from './test-slots';
@@ -279,7 +279,13 @@ export async function runCovered(options: CoveredRunOptions): Promise<CoveredRun
   const findings = [
     ...(first === undefined
       ? []
-      : [failureOf(first.code, options.files.length, plan, failingFiles(output, options.files))]),
+      : [
+          namingMemory(
+            failureOf(first.code, options.files.length, plan, failingFiles(output, options.files)),
+            results,
+            width,
+          ),
+        ]),
     ...finished.findings,
   ];
   return {

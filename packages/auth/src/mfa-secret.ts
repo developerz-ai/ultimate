@@ -4,7 +4,7 @@
 
 import { isSealed, openText, type SealKeySource, seal } from '@ultimat3/core';
 import type { AuthAdapter, UserPatch, UserStore } from './adapter';
-import { insistedOn, watched } from './after-commit';
+import { insistedOnEnd, watched } from './after-commit';
 import type { Auth } from './auth';
 import { authWriteFailed, mfaSecretInvalid, mfaSecretUnsealed } from './errors';
 import { base32Decode } from './mfa';
@@ -65,7 +65,7 @@ export async function saveTotpSecret(
         if ((await adapter.findUserById(userId)) !== null) throw currentCodeOwed('overtaken');
         throw authWriteFailed('replaceSecondFactor', 'x_users');
       }
-      return await insistedOn({ kind: 'ended-for-user', userId, keepSessionId: null }, held);
+      return await insistedOnEnd(adapter, userId, null, held);
     }
   }
   await store(auth, userId, { mfaSecret });

@@ -12,6 +12,7 @@ import type { ClaimedJob, EnqueueRequest, EnqueueResult, JobDriver } from './dri
 import { claimOf } from './driver';
 import { NEXT_RUN_STEP } from './driver-enqueue';
 import { postgresJobDriver } from './driver-pg';
+import { SQL_ENQUEUE_MANY_RECORDED } from './driver-pg-enqueue-many';
 import { SQL_ENQUEUE_AFTER_CANCEL_HELD, SQL_ENQUEUE_HELD } from './driver-pg-enqueue-sql';
 import { SQL_JOBS_TABLE } from './driver-pg-sql';
 import { cancelJobFor } from './job-status';
@@ -44,7 +45,7 @@ describe.skipIf(url === '')('live · postgres · a batch whose sender loses its 
     const own = new URL(url);
     own.pathname = `/${PROBE_DB}`;
     sender = postgresClient({ url: own.toString(), role: 'worker', profile: { max: 1 } });
-    others = postgresClient({ url: own.toString(), role: 'worker', profile: { max: 2 } });
+    others = postgresClient({ url: own.toString(), role: 'worker', profile: { max: 3 } });
     for (const statement of SQL_JOBS_TABLE.split(';')) {
       if (statement.trim().length > 0) await others.execute(raw(statement));
     }
@@ -137,6 +138,18 @@ describe.skipIf(url === '')('live · postgres · a batch whose sender loses its 
     return { ...said, sent, added, step: (await store.steps.get(parent.runId, 'send'))?.output };
   }
 
+  /** Once a statement in this database waits for a row lock. Each look is a round trip of its own session. */
+  const waitsForALock = async (statements = 1): Promise<void> => {
+    const parked = `select 1 from pg_stat_activity where datname = $1 and wait_event_type = 'Lock'`;
+    for (
+      let looks = 0;
+      (await on(others).query(parked, [PROBE_DB])).length < statements;
+      looks += 1
+    ) {
+      if (looks > 2_000) expect.unreachable('the statement never waited for the row');
+    }
+  };
+
   /** The parent's lease has lapsed and another worker has the run. */
   const taken = async (parent: ClaimedJob): Promise<void> => {
     await store.nack(parent.id, { ...claimOf(parent), delayMs: 0 });
@@ -199,11 +212,7 @@ describe.skipIf(url === '')('live · postgres · a batch whose sender loses its 
           parent.id,
         ]);
         const waiting = go();
-        // Each look is a round trip of a session of its own: inside a transaction they would all see the first.
-        const parked = `select 1 from pg_stat_activity where datname = $1 and wait_event_type = 'Lock'`;
-        for (let looks = 0; (await on(others).query(parked, [PROBE_DB])).length === 0; looks += 1) {
-          if (looks > 2_000) expect.unreachable('the statement never waited for the row');
-        }
+        await waitsForALock();
         await tx('commit');
         return waiting;
       });
@@ -211,4 +220,106 @@ describe.skipIf(url === '')('live · postgres · a batch whose sender loses its 
       expect({ code, added }).toEqual({ code: 'X_JOB_LEASE_LOST', added: ['own'] });
     });
   }
+
+  /** A run of each of these keys, which a cancel is undoing. */
+  async function beingUndone(keys: readonly string[]): Promise<readonly string[]> {
+    const ids: string[] = [];
+    for (const key of keys) {
+      await store.enqueue(request(key, 'held'));
+      const held = await claim('held', 'w1');
+      const charge = { runId: held.runId, name: 'charge', status: 'completed' } as const;
+      await store.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
+      await OVER['is being undone'](held);
+      await others.execute(raw(`update x_jobs set queue = 'undone' where id = '${held.id}'`));
+      ids.push(held.id);
+    }
+    return ids;
+  }
+
+  /** A parent at work, about to send one job for each of these keys. */
+  async function parentOf(keys: readonly string[], client = sender) {
+    await store.enqueue({ ...request(keys.join(), 'parents'), name: 'parent' });
+    const parent = await claim('parents', 'w1');
+    const by = { job: parent.name, jobId: parent.id, ...claimOf(parent) };
+    const began: StepRecord = {
+      ...{ runId: parent.runId, name: 'send', status: 'started', startedAt: 1, attempts: 0 },
+    };
+    await store.steps.put({ ...began, output: 'list' }, by);
+    const requests = keys.map((key) => request(key, 'letters'));
+    const sent: string[] = [];
+    const executor: PgExecutor = {
+      query: (text, values) => {
+        sent.push(text);
+        return on(client).query(text, values);
+      },
+    };
+    const told: string[] = [];
+    const go = () =>
+      postgresJobDriver({ executor }).enqueueMany(requests, {
+        ...{ step: { ...began, output: 'sent' }, by },
+        recorded: () => void told.push('recorded'),
+      });
+    const step = async () => [...told, (await store.steps.get(parent.runId, 'send'))?.output];
+    return { ids: requests.map(({ id = '' }) => id), go, sent, step };
+  }
+
+  test('behind two runs being undone, a batch is one statement with its step', async () => {
+    await beingUndone(['b', 'a']);
+    const { ids, go, sent, step } = await parentOf(['a', 'own', 'b']);
+    const answers = await go();
+    expect(sent).toEqual([SQL_ENQUEUE_MANY_RECORDED]);
+    expect(answers.map(({ id, deduped }) => [id, deduped])).toEqual(ids.map((id) => [id, false]));
+    expect(await step()).toEqual(['recorded', 'sent']);
+  });
+
+  for (const [how, locked, step] of [
+    // The insert waits for that write itself, and finds the key free.
+    ['is ended by a write under way', false, ['recorded', 'sent']],
+    // Only locked, it keeps the key from the insert, which waits for nobody. What waits then is a query of
+    // its own, which Postgres evaluates again once the row is had, and the row holds the key no more.
+    ['is locked first and ended then, as a cancel does', true, ['list']],
+  ] as const) {
+    test(`behind a run that ${how}, an input is queued once and waits for nobody`, async () => {
+      const [held] = await beingUndone(['met']);
+      const parent = await parentOf(['met']);
+      using session = await others.reserve();
+      const tx = (text: string) => session.query({ text, values: [] });
+      const end = () => tx(`update x_jobs set state = 'cancelled' where id = '${held}'`);
+      await tx('begin');
+      await (locked ? tx(`select 1 from x_jobs where id = '${held}' for update`) : end());
+      const sending = parent.go();
+      await waitsForALock();
+      if (locked) await end();
+      await tx('commit');
+      expect(await sending).toMatchObject([{ id: parent.ids[0], deduped: false }]);
+      const all = (sql: string) => on(others).query(sql, []);
+      expect(await all(`select state from x_jobs where name = 'letter' order by state`)).toEqual([
+        { state: 'cancelled' },
+        { state: 'ready' },
+      ]);
+      expect(await all(`select 1 from x_job_steps where name = '${NEXT_RUN_STEP}'`)).toEqual([]);
+      expect(await parent.step()).toEqual([...step]);
+    });
+  }
+
+  // Locked in the order each batch names them, either held one end of the runs, came to the one in the middle,
+  // and then wanted what the other had: a deadlock, which Postgres ends by failing one of them.
+  test('two batches behind the same runs, in opposite orders, both get through', async () => {
+    const keys = ['a', 'b', 'c', 'd', 'e'];
+    const runs = await beingUndone(keys);
+    const [one, other] = [await parentOf(keys), await parentOf(keys.toReversed(), others)];
+    using middle = await others.reserve();
+    await middle.query({ text: 'begin', values: [] });
+    await middle.query({
+      text: 'select 1 from x_jobs where id = $1 for update',
+      values: [runs[2]],
+    });
+    const sending = Promise.all([one.go(), other.go()]);
+    await waitsForALock(2);
+    await middle.query({ text: 'commit', values: [] });
+    const answers = (await sending).flat();
+    // Whichever came second waits for the job the first had put there.
+    expect(new Set(answers.map(({ id }) => id)).size).toBe(keys.length);
+    expect(answers.filter(({ deduped }) => !deduped)).toHaveLength(keys.length);
+  });
 });

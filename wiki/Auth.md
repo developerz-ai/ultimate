@@ -186,14 +186,27 @@ A rotation announces once the new session stands and the old id is deleted (`As 
 ahead of the delete), and of two at once only the one that stands does. One person's events are told one after the
 other within one process. Across servers, and for a revocation made inside a transaction, nothing orders them.
 **A listener that does not answer ends no session late by more than five seconds**, the wait for the events before it
-included (a renewal waits that long for each): then the session ends without it, as if it had answered, and
+included: then the session ends without it, as if it had answered, and
 `auth.session.listener_slow` is in the log with the event and the listener's place in the order. Every other listener
-is still told. A call that ends many sessions, one after the other, waits for a slow one once and not for each. What it is still doing goes on, and may end after the person's next event was told. If it fails then, no call
+is still told. A call that ends many sessions, one after the other, waits for a slow one once, and again only when it
+has answered everything it was told. What it is still doing goes on, and may end after the person's next event was told. If it fails then, no call
 fails with it: it is told again, up to six times within half a minute, and only where it still fails is
 `auth.session.listener_failed` in the log (a `rotated` one is not told again: its orphans go at the next sign-out).
-Alert on both lines: what it was to clean up may be left where it never answers, goes on failing, or the process ends
+One that has not answered after a minute counts as failed and is told again the same way, a minute for each, until one
+telling is answered (`As of 2027-01`): write a listener so that it may run twice at once. A server that is stopped
+waits for all of this as it does for a request, within its `drain` budget.
+Alert on both lines: what it was to clean up may be left where it goes on failing, or the process is killed
 meanwhile, and `revokeUserSessions(auth, userId, reason)` tells it once more. Before the five seconds are over, a throw does what is
-said above. A throwing `rotated` cleanup listener is reported through
+said above.
+
+**Told after the end, or told again, ask who stands** (`As of 2027-01`). A listener's second argument,
+`listSessionIds`, reads the ids of the person's sessions that stand now. An `ended` comes with it where the caller has
+the store, the one that ends among them until it is deleted. An `ended-for-user` or `ended-for-org` comes with it only
+once those sessions are over: after a password change, a disable or an added authenticator, and whenever it is told
+again. Whoever it names then signed in since, so leave what hangs off those sessions. Without it, all of that person's
+but `keepSessionId` is over. A listener that ignores it takes what a new sign-in registered in that moment.
+
+A throwing `rotated` cleanup listener is reported through
 the core log sink without session ids or credentials, and the rotation still succeeds, returning the replacement.
 Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`

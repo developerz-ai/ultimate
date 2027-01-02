@@ -119,7 +119,8 @@ describe('unit · s3 driver · streamRange() is one request', () => {
       const caught = await catchError(() => disk.streamRange(KEY, [2, 9], options));
       expect(codeOf(caught)).toBe('X_STORAGE_READ_FAILED');
       expect(causeOf(caught)).toContain('asked bytes 2-9, answered 206 with bytes 2-3/*');
-      expect(sent).toEqual(['GET', 'HEAD']);
+      // Not asked for at all where the part named no revision to compare it by.
+      expect(sent).toEqual(got === '' ? ['GET'] : ['GET', 'HEAD']);
       expect(cancelled()).toBe(true);
     }
   });

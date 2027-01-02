@@ -10,8 +10,8 @@ import { isCount, type MeasureReads, type PlannedMeasure, planMeasures } from '.
 import { measuresStatement, unitAlias, valueAlias } from './pg-sql-measures';
 import { readPlan } from './plan';
 
-/** `USD/6,EUR/` back into units — the encoding `pg-sql-measures.ts` writes. */
-const unitsOf = (text: unknown): readonly MoneyUnit[] =>
+/** `USD/6,EUR/` back into units: what `unitSql` (`pg-sql-aggregate.ts`) writes. */
+export const unitsFrom = (text: unknown): readonly MoneyUnit[] =>
   typeof text !== 'string' || text.length === 0
     ? []
     : text.split(',').map((one) => {
@@ -31,7 +31,7 @@ const decodeMeasure = <Row>(
   const { fn, column, property = '' } = measure;
   const kind = column?.$meta.kind ?? 'integer';
   if (kind !== 'money') return decodeAggregate(fn, kind, String(value));
-  const unit = assertOneUnit(entity, fn, property, unitsOf(units));
+  const unit = assertOneUnit(entity, fn, property, unitsFrom(units));
   if (unit === undefined) return null;
   return {
     minor: aggregateMinor(entity, fn, property, String(value)),

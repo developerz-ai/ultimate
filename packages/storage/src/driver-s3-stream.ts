@@ -108,12 +108,16 @@ export function answeredRange(response: Response): AnsweredRange | undefined {
 const wholeLength = ({ status, headers }: Response): number =>
   status === 200 ? Number(headers.get('content-length') ?? Number.NaN) : Number.NaN;
 
+/** Two answers that carry it are about the same bytes: an empty `ETag` says nothing, a weak one less. */
+const isStrong = (etag: string | null): etag is string =>
+  etag !== null && etag !== '' && !etag.startsWith('W/');
+
 /**
  * The window the body holds of the one asked, or `undefined` where it is another's: the window asked,
  * or as much of it as the object has. The whole object under a 200 is one too, from its first byte to
  * no further than the last asked, as a player's first `bytes=0-` is. One cut short whose size is not
- * said is judged by a HEAD, and only by one of the same `ETag`: after an overwrite nobody can say
- * whether it was whole, and a part is never passed off as that.
+ * said is judged by a HEAD, and only by one of the same strong `ETag`: after an overwrite nobody can
+ * say whether it was whole, and a part is never passed off as that.
  */
 async function servedWindow(
   response: Response,
@@ -129,9 +133,10 @@ async function servedWindow(
   // Cut short of what was asked: as it should be only where the object ends.
   if (end > last) return undefined;
   let { size } = answered;
-  if (size === undefined) {
+  const etag = response.headers.get('etag');
+  if (size === undefined && isStrong(etag)) {
     const there = await stat();
-    if (there.etag === response.headers.get('etag')) size = there.size;
+    if (there.etag === etag) size = there.size;
   }
   return end + 1 === size ? answered.window : undefined;
 }

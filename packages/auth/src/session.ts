@@ -285,7 +285,7 @@ export async function rotateSession(
   const issued = await createSession(runtime, replacing(session, patch));
   // Claimed and told in one turn of the person's: a sign-out of another session between the two would find
   // what hangs off S (a push device) on a session that is gone, and end that as well.
-  return await inTurn(session.userId, async () => {
+  return await inTurn(session.userId, async (late) => {
     // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
     // answer resurrected a session revoked between verify and rotate, and let two concurrent
     // rotations fork one session into two live ones. The caller whose delete did not land takes its S'
@@ -296,9 +296,10 @@ export async function rotateSession(
       throw sessionUnknown();
     }
     // The same sign-in under a new id: what hung off the old one moves with it, or a privilege change would
-    // orphan it where no sign-out can find it. A listener that fails is reported, and undoes nothing.
+    // orphan it where no sign-out can find it. A listener that fails is reported, and undoes nothing. What its turn
+    // took is part of what a listener may take: whoever renews waits once.
     const { userId, id: from } = session;
-    await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
+    await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held, { late });
     return issued;
   });
 }

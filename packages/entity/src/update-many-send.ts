@@ -2,8 +2,7 @@
 // deciding whether its rows come back at all. `pg-update-many-sql.ts` compiles the statements;
 // `pg-driver.ts` resolves the connection, attributes the call and hands both over.
 
-import type { SqlFragment } from '@ultimat3/db';
-import { type DbClient, withTransaction } from '@ultimat3/db';
+import type { DbClient, SqlFragment } from '@ultimat3/db';
 import type { EntityCore } from './entity';
 import { hasJsOnlyInvariant, MAX_ASSERTED_ROWS } from './invariants';
 import { decodeRow, type PhysicalRow } from './pg-row';
@@ -11,6 +10,7 @@ import { updateManyPresence } from './pg-update-many-sql';
 import type { UpdateManyPlan } from './update-many';
 import { versionOf } from './version-lock';
 import { entityStaleBatch } from './version-lock-errors';
+import { writeTransaction } from './write-transaction';
 
 /** What the batch did: how many rows it updated, and those rows when `returning` asked for them. */
 export interface UpdateManyResult<Row> {
@@ -71,7 +71,7 @@ export const sendUpdateMany = async <Row>(
     return { count, rows };
   };
   if (statements.length <= 1 && !judges && lock === null) return send(direct);
-  return withTransaction(send, pinned === undefined ? {} : { client: pinned });
+  return writeTransaction(pinned, send);
 };
 
 /**

@@ -6,10 +6,13 @@
 
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { installLogSink } from '@ultimat3/core';
+import type { Money } from '@ultimat3/money';
 import type { AgentCheckpoint } from './agent-continue';
-import { MAX_TRANSCRIPT_CHARS } from './agent-continue';
+import { MAX_TRANSCRIPT_CHARS, transcriptOf } from './agent-continue';
 import { ANSWER, BETTER, ctx, INPUT, model, READ, resetRan } from './agent-continue-fixture';
+import type { AgentBudget } from './agent-def';
 import { ASK, declare, park, stored } from './agent-deferred-fixture';
+import { asyncRefusal } from './bounds-fixture';
 import { useFixtureModels } from './model-fixture';
 import { configureAi } from './runtime';
 
@@ -105,5 +108,43 @@ describe('a handle heavier than a resume takes', () => {
     const writer = declare({ compact: 'off', onCheckpoint: (event) => void events.push(event) });
     const { transcript } = await park(writer);
     expect(events.map((event) => event.transcript)).toEqual([transcript]);
+  });
+});
+
+// Each scripted turn is 1,200 tokens and one cent, and the next one's worst case is under a cent.
+describe('a run whose next turn its own budget refuses', () => {
+  const usd = (minor: number): Money => ({ minor, currency: 'USD' });
+  const SPENT: readonly (readonly [string, AgentBudget])[] = [
+    ['costPerRun', { costPerRun: usd(1) }],
+    ['tokensPerRun, used up', { tokensPerRun: 1_200 }],
+    ['tokensPerRun, short of one turn', { tokensPerRun: 1_250 }],
+  ];
+
+  test.each(SPENT)('does not park: %s', async (_, budget) => {
+    const { seen } = model({ calls: [READ, ASK] }, ANSWER);
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    const error = await asyncRefusal(() =>
+      declare({ maxTokens: 100, budget }).run(INPUT, { ctx: ctx() }),
+    ).finally(release);
+    // What the answer would have met, said before a person is asked for it.
+    expect(error.code).toBe('X_AI_BUDGET_EXCEEDED');
+    expect(seen).toHaveLength(1);
+    // The handle holds the turn, the call that ran included, and waits on nothing.
+    expect(transcriptOf(error)?.pending ?? []).toEqual([]);
+    expect(JSON.stringify(transcriptOf(error)?.messages.at(-1))).toContain('page 1');
+    expect(lines.join('')).toContain('ai.agent.not_parked');
+  });
+
+  test.each([
+    ['costPerRun', { costPerRun: usd(3) }],
+    ['tokensPerRun', { tokensPerRun: 3_000 }],
+  ])('parks where it admits one, and the answer is read: %s', async (_, budget) => {
+    model(ASK, ANSWER);
+    const writer = declare({ maxTokens: 100, budget });
+    const { transcript } = await park(writer);
+    const resume = { transcript: stored(transcript), toolResults: [yes('call-1')] };
+    const { output } = await writer.continue(INPUT, resume, { ctx: ctx() });
+    expect(output).toEqual({ title: 'Tides' });
   });
 });

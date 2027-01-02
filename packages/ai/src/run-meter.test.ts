@@ -247,6 +247,35 @@ describe('meteredRun', () => {
     }
   });
 
+  test('nor into one that ends before its first call', async () => {
+    const stopped = new UltimateError({
+      code: 'X_ABORTED',
+      cause: 'the process is stopping',
+      fix: 'x jobs list --json',
+      meta: { by: 'deploy' },
+    });
+    const wrong = scriptedProvider({ turns: [WRONG], usage: USAGE });
+    let sent = 0;
+    throwing(stopped, (request) => {
+      sent += 1;
+      return sent === 1 ? wrong.generate(request) : Promise.reject(stopped);
+    });
+    const summarize = declare(promptFor());
+    expect(billedOf(await failure(summarize({ postId: POST_ID }, { ctx: ctx() })))).toBeDefined();
+
+    // The work heard the same reason while it still loaded what it would have asked about.
+    const error = await failure(meteredRun(() => Promise.reject(stopped)));
+    expect(error).toBe(stopped);
+    expect(billedOf(error)).toBeUndefined();
+    expect(stopped.meta).toEqual({ by: 'deploy' });
+    expect(sent).toBe(2);
+    // And the next one that does call says what it was billed, on the same object.
+    expect(billedOf(await failure(summarize({ postId: POST_ID }, { ctx: ctx() })))).toMatchObject({
+      calls: 0,
+      unsettled: 1,
+    });
+  });
+
   test('nor into what the next run says of a model it fell over from', async () => {
     const down = new AiProviderUnavailableError({
       model: FIXTURE_MODEL,

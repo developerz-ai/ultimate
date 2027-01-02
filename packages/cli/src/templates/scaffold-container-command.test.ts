@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test';
 import { names } from './naming';
 import { containerFiles } from './scaffold-container';
+import { helmFiles } from './scaffold-helm';
 
 test('the server is the image’s CMD, so a release command replaces it on every platform', () => {
   const dockerfile = containerFiles(names('acme')).find(
@@ -14,4 +15,12 @@ test('the server is the image’s CMD, so a release command replaces it on every
     .split('\n')
     .filter((line) => /^(?:CMD|ENTRYPOINT)\b/.test(line));
   expect(instructions).toEqual(['CMD ["bun", "apps/web/server.ts"]']);
+});
+
+test('no file beside it says the server is the image’s ENTRYPOINT', () => {
+  const app = names('acme');
+  const said = [...containerFiles(app), ...helmFiles(app)].filter(({ contents }) =>
+    /image['’]s ENTRYPOINT/.test(String(contents)),
+  );
+  expect(said.map(({ path }) => path)).toEqual([]);
 });

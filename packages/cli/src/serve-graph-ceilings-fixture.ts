@@ -490,8 +490,10 @@
  * raised 1146 → 1148, measured 1148 (2027-01-01, the 33.6.0 follow-ups): `core/src/pid-numbering.ts`, where a
  * pid means something, in one place for the three packages that each had it, and
  * `jobs/src/driver-pg-enqueue.ts`, split off its file.
+ * raised 1148 → 1150, measured 1150 (2027-01-02, what 33.6.0 left): `db/src/listen-look.ts`, when a `LISTEN`
+ * nobody called lost is asked for, and `entity/src/write-transaction.ts`, the transaction a write opens itself.
  */
-export const MIGRATE_CEILING = 1148;
+export const MIGRATE_CEILING = 1150;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

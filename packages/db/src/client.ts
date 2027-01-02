@@ -6,7 +6,7 @@
 // slice in `bun-sql.ts` and the observed statement funnel in `statement-funnel.ts`, so importing
 // this module never opens a socket.
 
-import { logger, type Role, resolveRole, type Scheduler } from '@ultimat3/core';
+import { logger, resolveRole } from '@ultimat3/core';
 import {
   type BunSqlDriver,
   type BunSqlReserved,
@@ -20,7 +20,6 @@ import { type CopyInClient, copyOn } from './copy-in';
 // module evaluation, and both sides are `function` declarations, so hoisting covers the TDZ.
 import { defaultClient } from './default-client';
 import { DbError, dbUnavailable, drainTimeout, driverError } from './errors';
-import type { ListeningClient } from './listen';
 import { failoverWatch, isExpectedStandby, isReadOnlyRefusal } from './pool-failover';
 import { freeSlot, type GatedPool, poolGate, takeSlot } from './pool-gate';
 import { trackPool } from './pool-gauge';
@@ -30,18 +29,16 @@ import { assertPoolProfile, type PoolProfile, poolProfileFor } from './pool-prof
 import { reserveWithin } from './pool-reserve';
 import { closeRetiredPool, drainClosingPool, drainReplacedPool } from './pool-retire';
 import { poolSweep, UNANSWERED_GRACE_MS } from './pool-sweep';
-import { type PoolerMode, poolerFromEnv, poolerSessionRequired, poolerWaitFor } from './pooler';
-import {
-  type FramedReads,
-  type PreparedReads,
-  preparedReads,
-  preparedShare,
-} from './prepared-reads';
+import { poolerFromEnv, poolerSessionRequired, poolerWaitFor } from './pooler';
+import type { PostgresClient, PostgresClientOptions } from './postgres-client';
+import { type PreparedReads, preparedReads, preparedShare } from './prepared-reads';
 import { type SqlFragment, sql } from './sql';
 import { watchAbort } from './statement-cancel';
 import { affectedBy, rowsOf, runOn } from './statement-funnel';
 import { shownOf } from './statement-shown';
 import { currentTx } from './transaction';
+
+export type { PostgresClient, PostgresClientOptions } from './postgres-client';
 
 export interface DbClient {
   query<T>(fragment: SqlFragment): Promise<readonly T[]>;
@@ -71,53 +68,6 @@ export interface ReservableClient extends DbClient {
 
 export function isReservable(client: DbClient): client is ReservableClient {
   return typeof (client as Partial<ReservableClient>).reserve === 'function';
-}
-
-export interface PostgresClientOptions {
-  readonly url?: string | undefined;
-  readonly role?: Role | undefined;
-  readonly profile?: Partial<PoolProfile> | undefined;
-  readonly applicationName?: string | undefined;
-  /**
-   * The environment this pool is configured from: `DATABASE_POOLER`, `ROLE` and, with no `url`,
-   * `DATABASE_URL`. `process.env` when absent. One source per client, so a caller handed an
-   * environment cannot get its URL from it and its pooler from the process; `client.pooler` is
-   * then the one answer to "is a pooler in the path", for everything that asks afterwards.
-   */
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  /**
-   * How long a statement may queue in the pooler for a backend before it counts as unanswered,
-   * added to the deadline only when a pooler is named. Default `POOLER_WAIT_MS`, PgBouncer's
-   * `query_wait_timeout`; match it to the pooler's own if that one is set.
-   */
-  readonly poolerWaitMs?: number | undefined;
-  /** Injection seam for the pool's deadlines; production passes none. */
-  readonly schedule?: Scheduler | undefined;
-}
-
-export interface PostgresClient extends ReservableClient, ListeningClient, CopyInClient {
-  /** A pin copies too: a `COPY` inside a transaction is that transaction's (`copy-in.ts`). */
-  reserve(): Promise<DbConnection & CopyInClient>;
-  /** The profile in force: `grow` raises its `max`, so read it, never keep a copy. */
-  readonly profile: PoolProfile;
-  readonly pooler: PoolerMode | undefined;
-  /**
-   * Raise `max` to `max` (never lower it): the pool in place stays open until the work it admitted is
-   * done, at most `drainTimeoutMs`, and the next statement opens the larger one. `false` when `max` is no larger. A worker's start calls it
-   * once every queue it serves is known — the boot sized the pool before the app's jobs loaded.
-   */
-  grow(max: number): boolean;
-  /**
-   * Keep a part of `max` for reads sent with their transaction in one round trip (`readFramed`,
-   * `prepared-reads.ts`): what row security makes of every bare read, so its boot calls this. `false`
-   * when nothing is kept: the role is not one that answers people, the pool is too small to split,
-   * or a pooler is in the path, which may not carry a prepared statement.
-   */
-  keepForFramedReads(): boolean;
-  /** A read and its transaction in one round trip, on the part `keepForFramedReads` kept. */
-  readonly readFramed: FramedReads['readFramed'];
-  ping(): Promise<void>;
-  close(): Promise<void>;
 }
 
 const PIN_RETIRED =
@@ -150,7 +100,9 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
   let framed: PreparedReads | undefined;
   /** The pools `grow` replaced, until each is closed: `true` when its work finished first. */
   const replaced = new Set<Promise<boolean>>();
-  const listeners = poolListeners(() => connect().pool, options.schedule, run, replacePool);
+  const listeners = poolListeners(() => connect().pool, options.schedule, send, replacePool);
+  // Through a transaction pooler no notification arrives, so a look would find every session silent.
+  const used = pooler === 'transaction' ? () => undefined : listeners.used;
   // Every statement past it is rejected and its pool retired: pooled, or on a pin against the bound
   // in force on that connection (`pool-pins.ts`). `0` (`migrate`, `replicator`): none.
   // Behind a pooler the server's bound starts only once a backend is assigned.
@@ -251,7 +203,13 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     listeners.redial();
   }
 
-  async function run(fragment: SqlFragment): Promise<unknown> {
+  /** A statement somebody asked this client for. The question `listeners` ask by `send` is not one. */
+  function run(fragment: SqlFragment): Promise<unknown> {
+    used();
+    return send(fragment);
+  }
+
+  async function send(fragment: SqlFragment): Promise<unknown> {
     const slot = takeSlot(connect, profile.acquireTimeoutMs, fragment.text, fragment.signal);
     const live = slot instanceof Promise ? await slot : slot;
     // Pooled only: a pin's statement belongs to a transaction, and cancelling it is not ours to do.
@@ -274,6 +232,7 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
     target: SqlFragment,
     rows: Iterable<readonly unknown[]>,
   ): Promise<number> {
+    used();
     const slot = takeSlot(connect, profile.acquireTimeoutMs, target.text);
     const live = slot instanceof Promise ? await slot : slot;
     // No `watchAbort`: a copy is a write, and a write is never cancelled by a hang-up.
@@ -319,8 +278,11 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       replacePool();
       return true;
     },
-    readFramed: (settings, fragment, inThree) =>
-      framed === undefined ? inThree() : framed.readFramed(settings, fragment, inThree),
+    readFramed(settings, fragment, inThree) {
+      if (framed === undefined) return inThree();
+      used();
+      return framed.readFramed(settings, fragment, inThree);
+    },
     copyIn: copyPooled,
     async query<T>(fragment: SqlFragment): Promise<readonly T[]> {
       return rowsOf<T>(await run(fragment));
@@ -372,10 +334,11 @@ export function postgresClient(options: PostgresClientOptions = {}): PostgresCli
       // ROLLBACK is refused here rather than waiting out a second bound on the same dead path.
       const onPinned = async (
         fragment: SqlFragment,
-        send: () => Promise<unknown> = () => runOn(reserved, fragment),
+        sendPinned: () => Promise<unknown> = () => runOn(reserved, fragment),
       ): Promise<unknown> => {
         if (pin.dead) throw dbUnavailable(PIN_RETIRED);
-        const sending = send();
+        used();
+        const sending = sendPinned();
         const deadlineMs = pinDeadlineMs(pin, beyondBoundMs);
         try {
           const answer = await (sweep === undefined

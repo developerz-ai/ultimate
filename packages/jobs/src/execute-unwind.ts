@@ -18,6 +18,7 @@ import type { ClaimedJob, JobDriver, SettleBy } from './driver';
 import { claimOf, LEASE_LAPSED_FINAL_ATTEMPT } from './driver';
 import { COMPENSATE_PREFIX, JobCompensationFailedError, UNWINDING_STEP } from './errors-saga';
 import { drainedBy } from './execute-ctx';
+import { settledOrTold } from './execute-report';
 import type { JobExecution, JobOutcome } from './execute-result';
 import type { AnyJobHandle } from './job';
 import { NEVER_UNDONE } from './requeue-steps';
@@ -165,7 +166,8 @@ export async function unwindAndSettle(
   /**
    * By the attempt that holds what was thrown: a later one has the text of it and no more. So before the
    * undo and not behind it: a worker killed in a refund left a failure nobody was told of. Nor sooner than
-   * `unwinding` is on record: until then the run may yet go forward.
+   * `unwinding` is on record: until then the run may yet go forward. Where the store does not say whether it
+   * is, it is told all the same, and a run that does go forward and fails again is told of twice.
    */
   const begins = (): void => {
     if (failure !== undefined) report(failure.thrown);
@@ -235,18 +237,16 @@ export async function unwindAndSettle(
     }
     const recorded = failureForRow(thrown);
     const stack = failureStack(thrown);
-    const settled = landed(
-      await driver.nack(claimed.id, {
-        ...by(),
-        delayMs: 0,
-        error: recorded,
-        ...(stack === undefined ? {} : { stack }),
-        countsAsAttempt: true,
-        deadLetter: keep,
-        fail: !keep,
-      }),
-      settledAs,
-    );
+    const nacked = driver.nack(claimed.id, {
+      ...by(),
+      delayMs: 0,
+      error: recorded,
+      ...(stack === undefined ? {} : { stack }),
+      countsAsAttempt: true,
+      deadLetter: keep,
+      fail: !keep,
+    });
+    const settled = landed(await settledOrTold(nacked, () => report(thrown)), settledAs);
     logger.warn('jobs.unwind.failed', { job: handle.name, jobId: claimed.id, error: message });
     // Not where another worker has the run and is about to find the same: it tells. Past the last
     // attempt none does, for the claim that finds this lease lapsed buries the row.

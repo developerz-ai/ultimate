@@ -1630,13 +1630,14 @@ and a `defineDriver` store, and four memory answers and one kit answer were not 
 
 ## One journal for a memory transaction (2027-01-01)
 
-- **The undos of a root and of every scope in it are one list, in the order written** (`memory-journal.ts`),
-  each with the scope that wrote it. A rollback takes its own and those of the scopes inside it, the ones
-  still running and a lock's callback included, as `ROLLBACK TO` does. Each scope used to hold its own
-  list and hand it up when it ended: one still running was not in it, its rows survived the rollback, and
-  its effects did not.
-- **A commit hands nothing up**, so an order two lists had lost is kept: a row written by a scope, by one
-  inside it and by the first again goes back to what it was.
+- **The undos of a root and of every scope in it are numbered in the order written** (`memory-journal.ts`)
+  and kept by the scope that wrote them. A rollback takes its own and those of the scopes inside it, the ones
+  still running and a lock's callback included, and runs them by number, as `ROLLBACK TO` does. Before 33.6 a
+  scope still running was not in it: its rows survived the rollback, and its effects did not. 33.6 had one list
+  for all, and each rollback read the whole of it: 16,000 at once took 30 seconds.
+- **A released scope hands its undos to the one around it**, numbers and all: a row written by a scope, by one
+  inside it and by the first again goes back to what it was. A row's undo that another scope overtook stays with
+  the scope around as well.
 - Which scope may still write, and where one opened late stands, are `@ultimat3/db`'s rules:
   `docs/history/db.md`, "A task that outlives its savepoint".
 - **A lock's callback holds its key while a scope relies on it** (`heldHere`, `memory-lock.ts`), not for as

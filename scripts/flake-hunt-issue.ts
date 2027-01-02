@@ -17,6 +17,7 @@ export interface OpenIssue {
 }
 
 export interface ReadIssue {
+  /** Open and under the label still: one that is neither is no hunt's to answer. */
   readonly open: boolean;
   readonly title: string;
   readonly body: string;
@@ -35,6 +36,10 @@ const refused = (what: string, result: RunResult): ScriptError =>
 const rec = (value: unknown): Readonly<Record<string, unknown>> =>
   value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+const isLabelled = (labels: unknown): boolean =>
+  Array.isArray(labels) && labels.some((label) => rec(label)['name'] === LABEL);
+/** What `gh` says of a number that names no issue: this one was listed, so it was deleted since. */
+const GONE = /Could not resolve to an issue/;
 
 export async function openIssues(root: string, gh: Gh): Promise<readonly OpenIssue[]> {
   const fields = ['--limit', '1000', '--json', 'number,title'];
@@ -48,10 +53,15 @@ export async function openIssues(root: string, gh: Gh): Promise<readonly OpenIss
     );
 }
 
-/** One by one: a list gives no more than the first hundred comments of each. */
-export async function readIssue(number: number, root: string, gh: Gh): Promise<ReadIssue> {
+/** One by one: a list gives no more than the first hundred comments of each. Undefined: deleted. */
+export async function readIssue(
+  number: number,
+  root: string,
+  gh: Gh,
+): Promise<ReadIssue | undefined> {
   const fields = ['--json', 'title,state,labels,body,comments'];
   const viewed = await gh(['issue', 'view', String(number), ...fields], root);
+  if (!viewed.ok && GONE.test(viewed.output)) return undefined;
   const doc = rec(viewed.ok ? jsonDocument(viewed.output) : undefined);
   const said = doc['comments'];
   if (!Array.isArray(said)) throw refused(`read issue #${number}`, viewed);
@@ -61,7 +71,8 @@ export async function readIssue(number: number, root: string, gh: Gh): Promise<R
     .map((one) => ({ author: text(rec(one['author'])['login']), body: text(one['body']) }));
   const whole = JSON.stringify([doc['labels'], body, comments]);
   const mark = new Bun.CryptoHasher('sha256').update(whole).digest('hex');
-  return { open: doc['state'] === 'OPEN', title: text(doc['title']), body, comments, mark };
+  const open = doc['state'] === 'OPEN' && isLabelled(doc['labels']);
+  return { open, title: text(doc['title']), body, comments, mark };
 }
 
 const ANSWER_AGAIN =
@@ -78,7 +89,7 @@ export async function giveAnswers(
   for (const { number, title, mark, close, body } of answers) {
     try {
       const now = await readIssue(number, root, gh);
-      if (!now.open || now.title !== title || now.mark !== mark) {
+      if (!now?.open || now.title !== title || now.mark !== mark) {
         filed.push(`left #${number} as it is, for it changed since this hunt read it: ${title}`);
         continue;
       }

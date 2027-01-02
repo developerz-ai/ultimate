@@ -84,15 +84,18 @@ export function billedOf(error: unknown): Billed | undefined {
 export const thrownBillOf = (error: unknown): Billed | undefined => billIn(thrownMetaBill(error));
 
 /**
- * Write a run's `total` where `billedOf` reads it. In place rather than on a wrapper or a copy: that would be
- * a second error with a different stack, every reader upstream matches on the ORIGINAL's code, and whoever
- * aborted asks whether what came back is their own reason (`error === signal.reason`).
+ * Write a run's `total` where `billedOf` reads it, and none where the run was billed nothing: what stands
+ * there then is the total of another run that threw the same object. In place rather than on a wrapper or a
+ * copy: that would be a second error with a different stack, every reader upstream matches on the ORIGINAL's
+ * code, and whoever aborted asks whether what came back is their own reason (`error === signal.reason`).
  */
-export function writeTotal(error: unknown, total: Billed): void {
+export function writeTotal(error: unknown, total: Billed | undefined): void {
   if (!isUltimateError(error)) return;
+  if (total === undefined && !thrownWith.has(error)) return;
   if (!thrownWith.has(error)) thrownWith.set(error, metaBill(error));
   try {
-    Reflect.set(error, 'meta', { ...error.meta, [BILLED_META]: total });
+    const { [BILLED_META]: _before, ...meta } = error.meta ?? {};
+    Reflect.set(error, 'meta', total === undefined ? meta : { ...meta, [BILLED_META]: total });
   } catch {
     // A frozen error keeps the meta it was thrown with.
   }

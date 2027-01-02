@@ -146,6 +146,17 @@ describe('remember + lookup', () => {
 
     expect((await cache.lookup<typeof answer>([1, 0]))?.value.text).toBe('original');
   });
+
+  // One buffer for every prompt's embedding: each entry pointed wherever the last one did.
+  test('a vector its writer fills anew afterwards still answers for the one it was given', async () => {
+    const cache = memorySemanticCache();
+    const buffer = [1, 0];
+    await cache.remember('orders', buffer, 'the orders');
+    buffer.splice(0, 2, 0, 1);
+
+    expect(await cache.lookup<string>([0, 1])).toBeUndefined();
+    expect(await cache.lookup<string>([1, 0])).toMatchObject({ value: 'the orders' });
+  });
 });
 
 describe('maxEntries eviction', () => {

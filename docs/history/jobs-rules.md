@@ -18,11 +18,12 @@ as it stood, verbatim; the package file keeps a one-line rule marked `†`. Wher
 - **`enqueueMany(requests, along)` puts one step in the write that adds the rows** (33.6, `StepAlong`;
   `SQL_ENQUEUE_MANY_RECORDED`, `REDIS_ENQUEUE_MANY_RECORDED`), under the sender's claim: gone, nothing is
   enqueued. What `jobBatch` sends by. In two writes a worker died in between, and a child that had ended and
-  been deleted by the retry was sent again. Put only where EVERY request added a row: whose row another met is
-  known from the read behind, so `recorded` is not called and the batch puts the step itself. On Postgres that
-  read may find nobody, or a run a cancel is undoing: the request goes again by itself, its two writes under
+  been deleted by the retry was sent again. Put only where EVERY request is queued under its own id, a row or
+  behind a run a cancel is undoing (`RECORD_BEHIND` on Postgres): whose job another met is known from the read
+  behind, so `recorded` is not called and the batch puts the step itself. On Postgres that read may find nobody,
+  or a run a cancel turned round or ended meanwhile: the request goes again by itself, its two writes under
   the sender's claim as well (`SQL_ENQUEUE_HELD`, `SQL_ENQUEUE_AFTER_CANCEL_HELD`), and its step is the batch's to
-  put there too: memory and Redis queue it behind that run in the one write. In memory the batch is one
+  put there too. In memory the batch is one
   turn of the loop: awaited one by one, a claim that went in between left jobs without their step. An argument and
   not a method: a wrapper that forwards one argument still works, and nothing goes round it.
 - **The record of a step whose send failed is left alone** (`steps-draft.ts`): the failure's own would put the

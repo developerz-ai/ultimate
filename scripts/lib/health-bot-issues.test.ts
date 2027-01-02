@@ -57,6 +57,22 @@ describe('row · no bot issue outlived its condition', () => {
     expect('reason' in out && out.reason).toContain('BOT_ALARMS');
   });
 
+  // compat.yml files and closes from `main` alone: a cell green on a branch says nothing of `main`'s.
+  test('a green run on a branch proves nothing of an issue about main', async () => {
+    const runs = [
+      { createdAt: '2026-11-16T03:41:00Z', url: 'run', headBranch: 'fix/postgres-16' },
+      { createdAt: '2026-11-08T03:41:00Z', url: 'run', headBranch: 'main' },
+    ];
+    const gh = async (args: readonly string[]): Promise<RunResult> => {
+      const branch = args.includes('--branch') ? args[args.indexOf('--branch') + 1] : undefined;
+      const listed = runs.filter(({ headBranch }) => branch === undefined || headBranch === branch);
+      const open = [issue(9, 'compat', '2026-11-15T03:41:00Z')];
+      const output = JSON.stringify(args[0] === 'issue' ? open : listed.slice(0, 1));
+      return { command: args, code: 0, ok: true, output, durationMs: 1, timedOut: false };
+    };
+    expect(judgeBotIssues(await botIssuesReader('.', gh))).toMatchObject({ verdict: 'healthy' });
+  });
+
   test('a full page is truncated: no verdict until the limit is raised', () => {
     const page = Array.from({ length: 100 }, (_, at) => issue(at + 1, 'flake-hunt', 'x'));
     expect(verdict(page)).toBe('unverdicted');

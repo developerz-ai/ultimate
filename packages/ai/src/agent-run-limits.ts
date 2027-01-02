@@ -6,11 +6,13 @@ import { finiteCount } from '@ultimat3/core';
 import type { Money } from '@ultimat3/money';
 import { assertSameCurrency, commonScale, exponentOf, minorAt } from '@ultimat3/money';
 import type { AgentBounds } from './agent-declared';
-import { SUBJECT } from './agent-declared';
+import { limitsOf, SUBJECT } from './agent-declared';
 import type { AgentBudget, AgentRunLimits } from './agent-def';
-import { screenedMoney } from './budget';
+import type { AgentRunUsage } from './agent-usage';
+import { BudgetLedger, estimateSpend, screenedMoney } from './budget';
 import { compareMoney } from './cost';
 import { AiBudgetExceededError, AiRequestInvalidError } from './errors';
+import type { GenerateRequest } from './provider';
 
 /** What one run is bounded by: the loop bounds, the deadline and the budget, after `limits()`. */
 export interface RunCeilings {
@@ -145,4 +147,22 @@ export function assertRunCost(limit: Money, spent: Money, estimate: Money): void
         ? `${limit.currency} minor units`
         : `${limit.currency} at scale ${scale}`,
   });
+}
+
+/**
+ * What a `.continue()` after `spent` is refused for before `next` is sent, asked now: every ceiling of
+ * the run's own, `costPerRun` and what is left of `tokensPerRun` first. Against a ledger of its own, so
+ * nothing is debited; an actor's or an org's window is not asked, it may be another one by then.
+ */
+export async function assertNextTurn(
+  budget: AgentBudget | undefined,
+  spent: AgentRunUsage,
+  next: GenerateRequest,
+  marked: boolean,
+): Promise<void> {
+  const estimate = estimateSpend(next, marked);
+  if (budget?.costPerRun !== undefined) {
+    assertRunCost(budget.costPerRun, spent.costExact, estimate.cost);
+  }
+  await new BudgetLedger({ limits: limitsOf(budget, spent.usage) }).reserve(estimate);
 }

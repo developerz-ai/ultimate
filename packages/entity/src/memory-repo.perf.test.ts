@@ -5,7 +5,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { integer, uuid } from './columns';
 import { entity } from './entity';
-import { memoryRepo } from './memory-repo';
+import { memoryRepo, memoryTransactor } from './memory-repo';
 import { clearRegistry } from './registry';
 
 afterAll(() => {
@@ -39,5 +39,34 @@ test('findById does not grow with the table', async () => {
   const small = await perLookup(200);
   const large = await perLookup(20_000);
   // 100× the rows. A scan-and-sort is ~100× slower (and more); a keyed read stays within noise.
+  expect(large / small).toBeLessThan(5);
+}, 60_000);
+
+/** Milliseconds per nested rollback in a transaction that holds `size` undos, best of three. */
+const perRollback = async (size: number): Promise<number> => {
+  const transactor = memoryTransactor();
+  const rollbacks = 200;
+  let best = Number.POSITIVE_INFINITY;
+  await transactor.run(async (tx) => {
+    for (let n = 0; n < size; n += 1) tx.onRollback(() => undefined);
+    for (let round = 0; round < 3; round += 1) {
+      const started = performance.now();
+      for (let n = 0; n < rollbacks; n += 1) {
+        await transactor
+          .run((nested) => {
+            nested.onRollback(() => undefined);
+            return Promise.reject(new RangeError('a nested transaction that fails'));
+          })
+          .catch(() => undefined);
+      }
+      best = Math.min(best, (performance.now() - started) / rollbacks);
+    }
+  });
+  return best;
+};
+
+test('a nested rollback does not grow with what its transaction wrote before', async () => {
+  const small = await perRollback(200);
+  const large = await perRollback(50_000);
   expect(large / small).toBeLessThan(5);
 }, 60_000);

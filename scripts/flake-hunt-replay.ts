@@ -9,11 +9,13 @@ import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
 import { join } from 'node:path'; // why: Bun ships no path-join primitive.
 import { historyOf, type IssueHistory, type Order } from './flake-hunt-close';
 import { testNamedBy, testTitle } from './flake-hunt-file';
-import { type OpenIssue, openIssues, readIssue } from './flake-hunt-issue';
+import { type OpenIssue, openIssues, type ReadIssue, readIssue } from './flake-hunt-issue';
 import { type RoundReports, readReports } from './flake-hunt-reports';
 import { HUNT_SUITES, type HuntSuite, type RoundDoc } from './flake-hunt-round';
 import type { Gh } from './lib/issue-ledger';
+import type { Finding } from './lib/log';
 import { type RunResult, run } from './lib/run';
+import { ScriptError } from './lib/script-error';
 
 /** Different orders a suite has to have been read in: a lost round, or one seed replayed in all, is not that. */
 export const ORDERS_ASKED = 4;
@@ -36,6 +38,12 @@ export interface Replay extends IssueHistory {
   readonly red: readonly { readonly seed: number; readonly excerpt: string }[];
   /** The ones with no answer: out of time, or a run in which the test did not get to its end. */
   readonly unread: readonly number[];
+}
+
+/** What a hunt found out, and each open issue `gh` did not show it. */
+export interface Replayed {
+  readonly replays: readonly Replay[];
+  readonly findings: readonly Finding[];
 }
 
 export type FileRunner = (
@@ -86,6 +94,10 @@ const withoutToken = (): Readonly<Record<string, string | undefined>> => ({
 const spawn: FileRunner = (command, cwd, env) =>
   run(command, { cwd, env, timeoutMs: FILE_TIMEOUT_MS });
 
+/**
+ * What a file alone did under `seed`. One that exited red passed nothing: Bun blames what a test throws
+ * after its end on whichever test runs by then, so the pass beside a failure may be the cause of it.
+ */
 async function runAlone(
   file: string,
   seed: number,
@@ -95,7 +107,7 @@ async function runAlone(
   const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-replay-'));
   try {
     const report = ['--reporter=junit', '--reporter-junit-suites=flat'];
-    await runner(
+    const { ok } = await runner(
       [
         'bun',
         'test',
@@ -108,7 +120,8 @@ async function runAlone(
       root,
       withoutToken(),
     );
-    return await readReports(dir);
+    const reports = await readReports(dir);
+    return ok ? reports : { ...reports, passed: [] };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -123,14 +136,25 @@ export async function replayOpen(input: {
   readonly hunt?: number | undefined;
   readonly runner?: FileRunner;
   readonly now?: () => number;
-}): Promise<readonly Replay[]> {
+}): Promise<Replayed> {
   const { root, rounds, gh, runner = spawn, now = () => performance.now() } = input;
   const until = now() + BUDGET_MS;
   const ran = new Map<string, RoundReports>();
   const replays: Replay[] = [];
+  const findings: Finding[] = [];
   for (const candidate of candidatesIn(rounds, await openIssues(root, gh))) {
     const { file, test } = candidate;
-    const { body, comments, mark } = await readIssue(candidate.number, root, gh);
+    let read: ReadIssue | undefined;
+    try {
+      read = await readIssue(candidate.number, root, gh);
+    } catch (cause) {
+      // One that `gh` does not show costs the hunt that one issue, never the replays of the others.
+      if (!(cause instanceof ScriptError)) throw cause;
+      findings.push(cause.toFinding());
+    }
+    // Listed before the seeds of the issues ahead of it ran: by now it may be closed, or a person's.
+    if (!read?.open) continue;
+    const { body, comments, mark } = read;
     const history = historyOf(body, comments, input.hunt);
     const red: { seed: number; excerpt: string }[] = [];
     const unread: number[] = [];
@@ -147,5 +171,5 @@ export async function replayOpen(input: {
     // Filed by hand: nothing on it says how the test failed, so nothing here can answer it.
     if (history.recorded.length > 0) replays.push({ ...candidate, ...history, mark, red, unread });
   }
-  return replays;
+  return { replays, findings };
 }

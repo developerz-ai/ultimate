@@ -15,7 +15,6 @@ import {
   type SqlFragment,
   sql,
   withStatementAttribution,
-  withTransaction,
 } from '@ultimat3/db';
 import { appendOnlyRepo } from './append-only';
 import { asInvariantRefusal } from './check-refusal';
@@ -64,6 +63,7 @@ import { assertRowTenant } from './tenancy';
 import type { RowPatch } from './types';
 import { assertVersionedUpdate, staleOrNotFound, versionOf } from './version-lock';
 import { taggedWrite } from './write-tag';
+import { writeTransaction } from './write-transaction';
 import { updateWherePlan, writeWherePlan } from './write-where';
 
 export interface PostgresDriverOptions {
@@ -452,15 +452,12 @@ export const postgresRepo = <Row>(
         return decodeRows(entity, rows);
       }
       client();
-      return withTransaction(
-        async (tx) => {
-          const bounded = sql`with updated as (${statement}) select * from updated limit ${MAX_ASSERTED_ROWS + 1}`;
-          const rows = await attributed(op, () => writing(() => tx.query<PhysicalRow>(bounded)));
-          returnedBound(entity.$name, rows.length);
-          return decodeRows(entity, rows);
-        },
-        config.client === undefined ? {} : { client: config.client },
-      );
+      return writeTransaction(config.client, async (tx) => {
+        const bounded = sql`with updated as (${statement}) select * from updated limit ${MAX_ASSERTED_ROWS + 1}`;
+        const rows = await attributed(op, () => writing(() => tx.query<PhysicalRow>(bounded)));
+        returnedBound(entity.$name, rows.length);
+        return decodeRows(entity, rows);
+      });
     },
 
     async count(args = {}) {

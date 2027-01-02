@@ -9,6 +9,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { PgExecutor } from '@ultimat3/core';
 import { frozenClock } from '@ultimat3/core';
+import { dbExecutor, postgresClient, withTransaction } from '@ultimat3/db';
 import { type Auth, defineAuth, login, register } from './auth';
 import { caught, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { installTotpReplay, resetTotpReplay } from './limiter-install';
@@ -102,24 +103,83 @@ describeLive('live · postgres · the shared TOTP replay guard', () => {
           written.resolve();
           await held.promise;
         });
-        await written.promise;
-        const pair = both(guard, STEP, STEP + 1);
-        const waiting = async (): Promise<boolean> => {
-          const rows = await sql.unsafe(
-            "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%x_totp_steps%'",
-            [],
-          );
-          return rows.length > 0;
-        };
-        // real-clock: the server says when the statement waits for the other one
-        for (let tries = 0; tries < 400 && !(await waiting()); tries += 1) await Bun.sleep(5);
-        expect(await waiting()).toBe(true);
-        held.resolve();
-        await elsewhere;
+        let pair: ReturnType<typeof both>;
+        try {
+          await Promise.race([written.promise, elsewhere]);
+          pair = both(guard, STEP, STEP + 1);
+          expect(await blocked()).toBe(true);
+        } finally {
+          // Whatever fails above, or the row it holds keeps every later test waiting.
+          held.resolve();
+          await elsewhere;
+        }
         expect(await pair).toEqual([STEP + late]);
         expect(await rowCount()).toBe(1);
       },
     );
+
+    /** Until a statement on the table waits for another one's row, two seconds at most. */
+    const blocked = async (): Promise<boolean> => {
+      for (let tries = 0; tries < 400; tries += 1) {
+        const rows = await sql.unsafe(
+          "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%x_totp_steps%'",
+          [],
+        );
+        if (rows.length > 0) return true;
+        // real-clock: the server says when the statement waits for the other one
+        await Bun.sleep(5);
+      }
+      return false;
+    };
+
+    test('of ten at once that share one, nine lose and keep their other code', async () => {
+      const others = Array.from({ length: 10 }, (_, racer) => STEP + 1 + racer);
+      const answers = await Promise.all(others.map((other) => both(guard, STEP, other)));
+      const lost = others.filter((_, racer) => answers[racer]?.length !== 0);
+      expect(lost).toHaveLength(9);
+      const still = await Promise.all(lost.map((other) => guard.claim('user-1', other, AT)));
+      expect(still).toEqual(lost.map(() => true));
+    });
+
+    test('the one that loses inside a transaction of the caller’s is told so, and the transaction goes on', async () => {
+      const client = postgresClient({ url: url ?? '', applicationName: 'totp-replay-callers' });
+      const held = Promise.withResolvers<void>();
+      const written = Promise.withResolvers<void>();
+      // The guard sends on the open transaction, as one over the ambient client does.
+      const replacing = (then: () => Promise<void>) =>
+        withTransaction(
+          async (tx) => {
+            const spent = await both(
+              postgresTotpReplayGuard({ executor: dbExecutor(() => tx) }),
+              STEP,
+              STEP + 1,
+            );
+            await then();
+            await tx.execute({ text: 'select 1', values: [] });
+            return spent;
+          },
+          { client },
+        );
+      try {
+        const first = replacing(async () => {
+          written.resolve();
+          await held.promise;
+        });
+        let second: typeof first;
+        try {
+          await Promise.race([written.promise, first]);
+          second = replacing(async () => undefined);
+          expect(await blocked()).toBe(true);
+        } finally {
+          held.resolve();
+          await first;
+        }
+        expect(await first).toEqual([]);
+        expect([...((await second) ?? [])].sort()).toEqual([STEP, STEP + 1]);
+      } finally {
+        await client.close();
+      }
+    });
   });
 
   test('the sweep takes steps no replica can offer again, and counts what went', async () => {

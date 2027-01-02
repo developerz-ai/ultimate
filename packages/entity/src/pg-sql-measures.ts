@@ -8,7 +8,7 @@ import { kindOf } from './cursor';
 import type { EntityCore } from './entity';
 import { isCount, type PlannedMeasure } from './measures';
 import { columnRef, conditions, predicatesSql, type ReadShape } from './pg-sql';
-import { averageSql } from './pg-sql-aggregate';
+import { averageSql, unitSql } from './pg-sql-aggregate';
 import type { Predicate, QueryPlan } from './tenancy';
 
 /** Output names are positional and fixed (`m0`, `u0`, …): a measure's name never reaches SQL. */
@@ -57,22 +57,15 @@ const measureSql = <Row>(
   }
 };
 
-/**
- * The distinct `(currency, scale)` units a money measure covers, as `USD/` or `USD/6` joined by
- * commas — folded into the same statement instead of `currenciesStatement`'s second one. A
- * currency is a three-letter code and a scale an integer, so neither separator can occur in one.
- */
+/** The distinct units a money measure covers, joined by commas, in the statement that folds them. */
 const unitsOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, property: string) => {
   const meta = measure.column?.$meta;
   if (meta === undefined) return sql`null`;
   const money = moneyColumns(property, meta);
-  const currency = identifier(money.currency);
-  const scale =
-    money.scale === null ? sql`''` : sql`coalesce(${identifier(money.scale)}::text, '')`;
-  return sql`string_agg(distinct ${currency} || '/' || ${scale}, ',')${filterOf(
+  return sql`string_agg(distinct ${unitSql(money)}, ',')${filterOf(
     entity,
     measure.where,
-    sql`${currency} is not null`,
+    sql`${identifier(money.currency)} is not null`,
   )}`;
 };
 

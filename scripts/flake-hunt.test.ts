@@ -150,13 +150,14 @@ describe('unit · flake-hunt · file', () => {
   const openIssue = () => {
     const title = 'flake: packages/a.test.ts > a > b';
     const body = '`flake-hunt` saw this fail.\n\n| unit | 1 | 42 |';
+    const labels = [{ name: 'flake-hunt' }];
     const comments: { author: { login: string }; body: string }[] = [];
     const told: string[] = [];
     const gh = async (args: readonly string[]): Promise<RunResult> => {
       if (args[1] === 'list')
         return result(JSON.stringify([{ number: 7, title, state: 'OPEN' }]), 0);
       if (args[1] === 'view')
-        return result(JSON.stringify({ title, state: 'OPEN', body, comments }), 0);
+        return result(JSON.stringify({ title, state: 'OPEN', labels, body, comments }), 0);
       told.push(args.slice(0, 3).join(' '));
       comments.push({ author: { login: 'github-actions' }, body: args[4] ?? '' });
       return result('', 0);
@@ -203,6 +204,18 @@ describe('unit · flake-hunt · file', () => {
     expect(filed.ok).toBe(true);
     expect(issue.told).toEqual(['issue comment 7']);
     expect(issue.comments[0]?.body).toContain('`flake-hunt` saw this pass');
+  });
+
+  test('an issue gh does not show is a red replay, which says so and has its document', async () => {
+    const issue = openIssue();
+    const gh = (args: readonly string[]): Promise<RunResult> =>
+      args[1] === 'view' ? Promise.resolve(result('HTTP 502', 1)) : issue.gh(args);
+    const { replay } = await hunt(57, { ...issue, gh });
+    expect(replay).toMatchObject({ ok: false, data: { replays: [] } });
+    expect(replay.findings?.map(({ cause }) => cause)).toEqual([
+      'gh could not read issue #7: HTTP 502',
+    ]);
+    expect(issue.told).toEqual([]);
   });
 
   test('the next hunt closes it, and one after a hunt that said nothing does not', async () => {

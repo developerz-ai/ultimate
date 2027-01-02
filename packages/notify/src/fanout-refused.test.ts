@@ -96,7 +96,12 @@ describe('unit · one address refused for good keeps nobody else from being told
   // `if` is asked per event, and a window holds other runs' events: one of them that cannot be answered
   // is about whoever it was for, at the address it was for.
   for (const [what, theirs, expected] of [
-    ['goes to everybody else', { id: 'ben', to: '+492' }, ['+491: org-a']],
+    [
+      'goes to everybody else',
+      { id: 'ben', to: '+492' },
+      // And Ben hears of the one that could be answered: no retry was going to tell him of it.
+      ['+491: org-a', '+492: org-a'],
+    ],
     ['goes to their other address', { id: 'ben', to: '+493' }, ['+491: org-a', '+492: org-a']],
   ] as const) {
     test(`a digest ${what} when the condition of one person's event fails`, async () => {
@@ -121,6 +126,58 @@ describe('unit · one address refused for good keeps nobody else from being told
       expect(told.join()).toContain('org-b');
       expect(new Set(told).size).toBe(told.length);
     });
+  }
+
+  // A comment that is deleted while the window is open, and a condition that reads it.
+  for (const asked of ['condition', 'preferences'] as const) {
+    for (const [when, why, attempts] of [
+      ['fail for good', REFUSED, 1],
+      ['fail on every attempt', PROVIDER_503, 2],
+    ] as const) {
+      test(`a digest whose ${asked} ${when} for one event tells of the others, once`, async () => {
+        let failing: unknown;
+        const answer = (orgId: string): boolean => {
+          if (failing !== undefined && orgId === 'org-b') throw failing;
+          return true;
+        };
+        installNotifyStores({
+          ledger: memoryDeliveryLedger(),
+          digest: memoryDigestStore(),
+          preferences: {
+            allowsMany: async ({ recipients, event }) => {
+              if (asked === 'preferences') answer((event.params as Week).orgId);
+              return recipients.map(({ id }) => id);
+            },
+          },
+        });
+        const { told, handle } = weekly(
+          new Map(),
+          '15m',
+          asked === 'condition' ? answer : undefined,
+        );
+        const ana = { id: 'ana', to: '+491' };
+        const first = driver<Week>({ runId: 'org-a' });
+        const payload = of('org-a', [ana]);
+        await first.once(handle, payload);
+        for (const orgId of ['org-b', 'org-c']) {
+          await driver<Week>({ runId: orgId }).once(handle, of(orgId, [ana]));
+        }
+        failing = why;
+        for (let attempt = 1; attempt <= attempts; attempt += 1) {
+          // While a retry may still answer for it, the digest waits for that one, and is whole.
+          expect(told).toEqual([]);
+          const last = { finalAttempt: attempt === 2 };
+          await expect(first.once(handle, payload, last)).rejects.toBe(why);
+        }
+        expect(told).toEqual(['+491: org-a,org-c']);
+        // `x jobs retry`, with the cause still there, and then without it.
+        await expect(first.once(handle, payload, { finalAttempt: true })).rejects.toBe(why);
+        expect(told).toEqual(['+491: org-a,org-c']);
+        failing = undefined;
+        await first.once(handle, payload);
+        expect(told).toEqual(['+491: org-a,org-c', '+491: org-a,org-b,org-c']);
+      });
+    }
   }
 
   test('a digest some retry could still deliver is retried, whoever was refused first', async () => {

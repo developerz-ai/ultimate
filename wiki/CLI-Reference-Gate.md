@@ -180,6 +180,13 @@ the cpu side the quota or the cores less one for the parent off CI (`packages/cl
 **No fixed ceiling of 8**: it held a 12-core box with 30 GB free to 8. `--workers` accepts 1 to
 64 on both `x verify` and `x test`; an explicit width is the caller's call and is not held to memory.
 
+**One worker is always planned, `As of 33.7`.** Where the whole limit holds less than the run (704 MiB)
+and one worker at its planned size, the gate says so before its first step (`unit: 1 worker = …, planned at
+more than the 1.9 GB here hold`) and starts it all the same: the planned size is the heaviest corpus
+measured, and the reference app's unit suite passes in 1920 MiB. It never leaves the suite out. A run that
+ends red while the kernel ended one of its processes for memory says that in the cause of `X_TEST_FAILED`,
+with the limit, on Linux, where the cgroup keeps the count. Raise the limit, or run fewer workers.
+
 **A large selection runs in batches, `As of 22.6.2`.** A `--parallel` worker's heap grows with
 every file it runs and is returned only when its `bun test` exits, so one process over the whole
 corpus peaked higher with every test an app added — and the default of 22.6.1 (18 workers on a
@@ -543,7 +550,7 @@ x test [unit|contract|live|job|e2e|eval] [--filter path[,path…]] [--allow-empt
 | `--base` | string | `origin/HEAD`'s branch | the ref to diff against, merge-base (`<base>...HEAD`). Unset: `origin/HEAD`'s target, else `origin/main`, else local `main` — `x affected`'s default. Needs `--affected` |
 | `--dirty` | boolean | off | union the working tree in — uncommitted and untracked. Needs `--affected` |
 | `--seed` | string | — | replay one `simulateJobs` seed, the `N` an `X_JOB_SIM_INVARIANT` names: handed to every `bun test` child as `ULTIMATE_JOB_SIM_SEED`, which runs that seed alone. A uint32, else `X_CLI_BAD_FLAG`. The shard reproduce line does not carry it yet |
-| `-- <args>` | tail | — | handed to `bun test` verbatim, before the file list — `x test unit -- --coverage --bail`. The reproduce line carries it back. **`x test` is the only command that reads a `--` tail**: every other one refuses it (`X_CLI_BAD_FLAG`) rather than dropping it, which is what all of them did until 2026-09 |
+| `-- <args>` | tail | — | handed to `bun test` verbatim, before the file list — `x test unit -- --coverage --bail`. The reproduce line carries it back. A run is often several `bun test` processes; the file of `--reporter-outfile` (junit) and the `lcov.info` of `--coverage` hold what all of them wrote, the counts of the junit root summed (through 33.6 the last process's alone). A path set in `bunfig.toml` is not read, and holds the last one's. **`x test` is the only command that reads a `--` tail**: every other one refuses it (`X_CLI_BAD_FLAG`) rather than dropping it, which is what all of them did until 2026-09 |
 
 The type rule is `x verify`'s, not a second one — so `x test contract` runs exactly what the gate's `contract` step runs. A selection that matches no files is `X_TEST_NO_FILES` (green with `--allow-empty`); an unknown type is `X_CLI_BAD_FLAG` naming the six and suggesting the nearest.
 

@@ -26,6 +26,8 @@ interface Layer {
   /** As it came, without one reading: what holds no escape reads the same in every layer. */
   readonly text: string;
   readonly at: (place: number) => Said;
+  /** The signs among its answers since this was last set to none: `signOf`, added up. */
+  met: number;
 }
 
 /** What a character's code is asked. At the end of the text it is `NaN`, which is of no kind. */
@@ -45,6 +47,9 @@ const READERS: readonly Kind[] = [
   (code) => code === AMPERSAND,
   (code) => code === BACKSLASH,
 ];
+/** One bit for each of `READERS`. A `+` has none: no reader but the last takes it for a sign. */
+const signOf = (code: number): number =>
+  code === PERCENT ? 1 : code === AMPERSAND ? 2 : code === BACKSLASH ? 4 : 0;
 /** Whether an escape may begin with it. */
 export const opens: Kind = (code) =>
   code === PERCENT || code === AMPERSAND || code === BACKSLASH || code === PLUS;
@@ -63,11 +68,9 @@ const [isHash, isSemicolon, isU, isOpenBrace, isCloseBrace] = [
   is('{'),
   is('}'),
 ];
-const TWO_HEX = [isHex, isHex];
-const FOUR_HEX = [isHex, isHex, isHex, isHex];
-/** One byte as an address writes it, and as a script does. */
-const IN_ADDRESS = [is('%'), ...TWO_HEX];
-const IN_SCRIPT = [is('\\'), is('x'), ...TWO_HEX];
+/** What stands before the two digits of a byte in an address, and in a script. */
+const IN_ADDRESS = [is('%')];
+const IN_SCRIPT = [is('\\'), is('x')];
 /** Every letter of JavaScript's that is a control behind a `\`. JSON has all but the last. */
 const CONTROLS: ReadonlyMap<string, string> = new Map([
   ['b', '\b'],
@@ -79,8 +82,10 @@ const CONTROLS: ReadonlyMap<string, string> = new Map([
 ]);
 /** `CounterClockwiseContourIntegral`. */
 const LONGEST_NAME = 31;
-const WINDOWS_1252 = new TextDecoder('windows-1252');
-const windows1252 = (byte: number): string => WINDOWS_1252.decode(Uint8Array.of(byte));
+/** What each byte is on a page of before UTF-8. */
+const WINDOWS_1252 = new TextDecoder('windows-1252').decode(
+  Uint8Array.from({ length: 256 }, (_, byte) => byte),
+);
 
 /** The character at `at`, if it is of `kind`. Empty, and `cut`, where the text ends before it is one. */
 function one(layer: Layer, at: number, kind: Kind): Said | undefined {
@@ -111,39 +116,59 @@ function many(layer: Layer, from: number, kind: Kind, most = Number.POSITIVE_INF
   }
 }
 
-/** One character of each of `kinds`, or nothing. */
-function each(layer: Layer, at: number, kinds: readonly Kind[]): Said | undefined {
-  let run = '';
-  let to = at;
-  for (const kind of kinds) {
-    const said = one(layer, to, kind);
-    if (said === undefined || said.text === '') return said;
-    run += said.text;
-    to = said.to;
-  }
-  return { text: run, to };
+interface Digits {
+  /** `NaN` where the text ends before the last of them. */
+  readonly value: number;
+  readonly to: number;
 }
 
-const byteOf = ({ text }: Said): number => Number.parseInt(text.slice(-2), 16);
+/** The number in the `count` hex digits behind one character of each of `mark`, or nothing. */
+function inHex(
+  layer: Layer,
+  at: number,
+  count: number,
+  mark: readonly Kind[] = [],
+): Digits | undefined {
+  let value = 0;
+  let to = at;
+  for (let read = 0; read < mark.length + count; read += 1) {
+    const kind = mark[read] ?? isHex;
+    let code = layer.text.charCodeAt(to);
+    if (to < layer.text.length && !opens(code)) {
+      if (!kind(code)) return undefined;
+      to += 1;
+    } else {
+      const said = one(layer, to, kind);
+      if (said === undefined) return undefined;
+      to = said.to;
+      if (said.text === '') return { value: Number.NaN, to };
+      code = said.text.charCodeAt(0);
+    }
+    if (read >= mark.length) value = value * 16 + (isDigit(code) ? code - 48 : (code | 32) - 87);
+  }
+  return { value, to };
+}
+
+const cutAt = ({ to }: Digits): Said => ({ text: '', to, cut: true });
 
 /**
  * The character whose bytes begin with `first`, and that one byte as a page of before UTF-8 means
  * it. A byte behind it that is none of this character's is left alone: it hid the whole.
  */
-function inBytes(layer: Layer, first: Said | undefined, kinds: readonly Kind[]): readonly Said[] {
+function inBytes(layer: Layer, first: Digits | undefined, mark: readonly Kind[]): readonly Said[] {
   if (first === undefined) return [];
-  if (first.text === '') return [first];
-  const lead = byteOf(first);
-  if (lead < 0x80) return [{ text: String.fromCharCode(lead), to: first.to }];
-  const older = { text: windows1252(lead), to: first.to };
+  const { value: lead } = first;
+  if (Number.isNaN(lead)) return [cutAt(first)];
+  const older = { text: WINDOWS_1252.charAt(lead), to: first.to };
+  if (lead < 0x80) return [older];
   const behind = lead < 0xc2 || lead > 0xf4 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
   let point = lead & (0x3f >> behind);
   let to = first.to;
   for (let read = 0; read < behind; read += 1) {
-    const next = each(layer, to, kinds);
-    if (next?.text === '') return [next, older];
-    if (next === undefined || byteOf(next) >> 6 !== 0b10) return [older];
-    point = (point << 6) | (byteOf(next) & 0x3f);
+    const next = inHex(layer, to, 2, mark);
+    if (next !== undefined && Number.isNaN(next.value)) return [cutAt(next), older];
+    if (next === undefined || next.value >> 6 !== 0b10) return [older];
+    point = (point << 6) | (next.value & 0x3f);
     to = next.to;
   }
   if (behind === 0 || point > 0x10_ffff) return [older];
@@ -152,9 +177,10 @@ function inBytes(layer: Layer, first: Said | undefined, kinds: readonly Kind[]):
 
 /** One UTF-16 unit in four hex digits. */
 const inUnit = (layer: Layer, at: number): readonly Said[] => {
-  const digits = each(layer, at, FOUR_HEX);
-  if (digits === undefined || digits.text === '') return digits === undefined ? [] : [digits];
-  return [{ text: String.fromCharCode(Number.parseInt(digits.text, 16)), to: digits.to }];
+  const digits = inHex(layer, at, 4);
+  if (digits === undefined) return [];
+  if (Number.isNaN(digits.value)) return [cutAt(digits)];
+  return [{ text: String.fromCharCode(digits.value), to: digits.to }];
 };
 
 /** `&#233;` and `&#xe9;` behind the `#`, the `;` there or not. */
@@ -168,7 +194,8 @@ function numbered(layer: Layer, at: number): readonly Said[] {
   }
   const end = one(layer, digits.to, isSemicolon);
   // A surrogate is no character to HTML, and half of one to the script that wrote it.
-  const text = point >= 0x80 && point <= 0x9f ? windows1252(point) : String.fromCodePoint(point);
+  const text =
+    point >= 0x80 && point <= 0x9f ? WINDOWS_1252.charAt(point) : String.fromCodePoint(point);
   return [{ text, to: end?.to ?? digits.to, cut: digits.cut }];
 }
 
@@ -217,7 +244,7 @@ function inScript(layer: Layer, at: number): readonly Said[] {
     const next = layer.at(kind.to);
     return [{ text: '', to: kind.text + next.text === '\r\n' ? next.to : kind.to }];
   }
-  if (kind.text === 'x') return inBytes(layer, each(layer, kind.to, TWO_HEX), IN_SCRIPT);
+  if (kind.text === 'x') return inBytes(layer, inHex(layer, kind.to, 2), IN_SCRIPT);
   if (kind.text !== 'u') {
     const control = CONTROLS.get(kind.text);
     const itself = control === undefined ? kind : { text: control, to: kind.to };
@@ -242,15 +269,17 @@ function meaningsOf(layer: Layer, { text, to }: Said): readonly Said[] {
   if (code !== PERCENT) return [];
   const mark = one(layer, to, isU);
   if (mark !== undefined && mark.text !== '') return inUnit(layer, mark.to);
-  return inBytes(layer, each(layer, to, TWO_HEX), IN_ADDRESS);
+  return inBytes(layer, inHex(layer, to, 2), IN_ADDRESS);
 }
 
 const asItIs = (text: string): Layer => ({
   text,
-  at: (place) =>
-    place < text.length
-      ? { text: text.charAt(place), to: place + 1 }
-      : { text: '', to: text.length, cut: true },
+  met: 0,
+  at(place) {
+    if (place >= text.length) return { text: '', to: text.length, cut: true };
+    this.met |= signOf(text.charCodeAt(place));
+    return { text: text.charAt(place), to: place + 1 };
+  },
 });
 
 /** What stands there once `meanings` is read. Cut short it may be no escape, and then is `said`. */
@@ -259,70 +288,121 @@ const read = (said: Said, [meaning]: readonly Said[]): Said => {
   return meaning.text !== '' || isNothing(meaning) ? meaning : { ...said, cut: true };
 };
 
+/** How many answers a layer keeps, a power of two: an escape in escapes is some ten places long. */
+const KEPT = 32;
+
 /** `layer` with each escape read whose sign is one of `signs`. */
 const readOver = (layer: Layer, signs: Kind): Layer => {
-  // The same place is asked for a `#`, then for a letter, then for a `;`.
-  let asked = -1;
-  let answer: Said = { text: '', to: 0 };
+  // The same place is asked for a `#`, then for a letter, then for a `;`, and by each layer above.
+  const places = new Int32Array(KEPT).fill(-1);
+  const answers: Said[] = [];
   return {
     text: layer.text,
+    met: 0,
     at(place) {
-      if (place === asked) return answer;
-      const said = layer.at(place);
-      answer = signs(said.text.charCodeAt(0)) ? read(said, meaningsOf(layer, said)) : said;
-      asked = place;
+      const slot = place & (KEPT - 1);
+      let answer = places[slot] === place ? answers[slot] : undefined;
+      if (answer === undefined) {
+        const said = layer.at(place);
+        answer = signs(said.text.charCodeAt(0)) ? read(said, meaningsOf(layer, said)) : said;
+        places[slot] = place;
+        answers[slot] = answer;
+      }
+      this.met |= signOf(answer.text.charCodeAt(0));
       return answer;
     },
   };
 };
 
-/** What an escape is written with, however often: behind any other character none goes on. */
+/**
+ * What an escape is written with, however often: behind any other character none goes on. A carriage
+ * return is one of them for what may follow it: with a line feed behind it, it is one line end.
+ */
 const isOfEscape: Kind = (code) =>
   isWord(code) ||
   opens(code) ||
   isHash(code) ||
   isSemicolon(code) ||
   isOpenBrace(code) ||
-  isCloseBrace(code);
+  isCloseBrace(code) ||
+  code === 13;
+
+/** The signs that stand in the run of such characters around a place. Asked from left to right. */
+function signsAround(text: string): (at: number) => number {
+  let from = 0;
+  let to = 0;
+  let met = 0;
+  return (at) => {
+    if (at >= from && at < to) return met;
+    let signs = 0;
+    let end = at;
+    // One that ends where the last one began is the same run.
+    for (let code = text.charCodeAt(end); isOfEscape(code); code = text.charCodeAt(end)) {
+      if (end === from && to > from) {
+        signs |= met;
+        end = to;
+        break;
+      }
+      signs |= signOf(code);
+      end += 1;
+    }
+    from = at;
+    to = end;
+    met = signs;
+    return met;
+  };
+}
+
+const isSign = ({ text }: Said): boolean => opens(text.charCodeAt(0));
+
+/** `found` with those of `meanings` that are not in it. */
+function addNew(found: Said[], meanings: readonly Said[]): void {
+  for (const said of meanings) {
+    const isKnown = found.some(
+      (each) => each.text === said.text && each.to === said.to && each.cut === said.cut,
+    );
+    if (!isKnown) found.push(said);
+  }
+}
 
 /**
  * Every character that what begins at a place of `text` may stand for, but the one it is as it
  * stands: what each reader makes of it, alone, behind another, and behind two. Each has its turn on
  * its own: HTML takes `&#3` for a whole number where the address around it still wrote `&#3%39;`.
+ *
+ * A reader changes nothing for a place where it meets none of its signs, so most are never asked:
+ * `\"`, `%C3%A9` and `&amp;` cost one reading and not thirteen.
  */
 export function spellingsIn(text: string): (at: number) => readonly Said[] {
   const plain = asItIs(text);
-  const firsts = READERS.map((signs) => {
-    const once = readOver(plain, signs);
-    return [once, ...READERS.map((next) => readOver(once, next))];
-  });
-  // A reader that finds none of its signs around a place changes nothing there, and is left out.
-  const around = new Map<string, readonly Layer[]>();
-  let from = 0;
-  let to = 0;
-  let layers: readonly Layer[] = [];
-  const lookAround = (at: number): void => {
-    from = at;
-    to = at;
-    const met = READERS.map(() => false);
-    for (let code = text.charCodeAt(to); isOfEscape(code); code = text.charCodeAt(to)) {
-      const reader = READERS.findIndex((signs) => signs(code));
-      if (reader !== -1) met[reader] = true;
-      to += 1;
-    }
-    const key = met.join();
-    layers = around.get(key) ?? [plain, ...firsts.flatMap((first, i) => (met[i] ? first : []))];
-    around.set(key, layers);
-  };
+  const over = (layer: Layer): readonly (readonly [bit: number, layer: Layer])[] =>
+    READERS.map((signs, at) => [1 << at, readOver(layer, signs)]);
+  const layers = over(plain).map(([bit, once]) => [bit, once, over(once)] as const);
+  const signsNear = signsAround(text);
   return (at) => {
-    if (at < from || at >= to) lookAround(at);
-    const found: Said[] = [];
-    for (const layer of layers) {
-      for (const said of meaningsOf(layer, layer.at(at))) {
-        const isKnown = found.some(
-          (each) => each.text === said.text && each.to === said.to && each.cut === said.cut,
-        );
-        if (!isKnown) found.push(said);
+    const sign = plain.at(at);
+    plain.met = 0;
+    const alone = meaningsOf(plain, sign);
+    const own = signOf(sign.text.charCodeAt(0));
+    const behind = plain.met;
+    // What the first reader of this sign leaves there. Any other changes at most what is behind it.
+    const left = read(sign, alone);
+    if (left.to === sign.to ? behind === 0 : (behind & ~own) === 0 && !isSign(left)) return alone;
+
+    const found = [...alone];
+    const near = signsNear(at);
+    for (const [bit, once, twice] of layers) {
+      const said = own === bit ? left : sign;
+      if ((near & bit) === 0 || !isSign(said)) continue;
+      const itself = signOf(said.text.charCodeAt(0));
+      once.met = itself;
+      const meanings = meaningsOf(once, said);
+      addNew(found, meanings);
+      const { met } = once;
+      for (const [nextBit, layer] of twice) {
+        if ((met & nextBit) === 0) continue;
+        const then = itself === nextBit ? read(said, meanings) : said;
+        if (isSign(then)) addNew(found, meaningsOf(layer, then));
       }
     }
     return found;

@@ -9,6 +9,7 @@ import { countersOf, countersTargeting, countsRow } from './counter';
 import type { EntityCore } from './entity';
 import { SOFT_DELETE_COLUMN } from './entity';
 import { historyIgnored } from './history';
+import { undoRow } from './memory-journal';
 import type { MemoryTables } from './memory-same-tenant';
 import type { Tx } from './repo';
 import { sealedFields } from './sealed';
@@ -52,7 +53,7 @@ export function memoryLifecycle(
   // `tx` is also the scope of one statement that undoes itself: `inTransaction` says whether a
   // transaction is open, which is what records an actor.
   return (before, after, tx, inTransaction = tx !== undefined) => {
-    const undo = (fn: () => void): void => tx?.onRollback(fn);
+    const undo = (fn: () => void): void => undoRow(tx, fn);
     for (const counter of countersTargeting(entity.$name)) {
       const parent = tables.get(counter.parent.$name);
       const key = counter.parent.$primaryKey[0] ?? '';

@@ -93,9 +93,27 @@ describe('readS3Range — an answer that is not the window asked', () => {
     expect(why(await read(past, [2, 5]))).toContain('bytes 2-5/4');
   });
 
+  test('more of the object than the window asked is unreadable', async () => {
+    const more = answering(new Uint8Array(6), 206, { 'content-range': 'bytes 0-5/10' });
+    expect(why(await read(more, [0, 3]))).toContain('asked bytes 0-3, answered 0-5');
+  });
+
+  test('a window of an object whose size is not said is unreadable: the answer describes both', async () => {
+    const unsaid = answering(new Uint8Array(4), 206, { 'content-range': 'bytes 0-3/*' });
+    expect(why(await read(unsaid, [0, 3]))).toContain('the size of: bytes 0-3/*');
+  });
+
   test('a range past maxGetBytes over an object that goes on is the too-large code', async () => {
     const capped = answering(new Uint8Array(4), 206, { 'content-range': 'bytes 0-3/100' });
-    expect(await read(capped, [0, 50], 4)).toBeUltimateError('X_STORAGE_TOO_LARGE');
+    const caught = await read(capped, [0, 500], 4);
+    expect(caught).toBeUltimateError('X_STORAGE_TOO_LARGE');
+    // What it would have taken: to the end of the object, not of the range asked.
+    expect(String((caught as { cause: unknown }).cause)).toContain('100B');
+  });
+
+  test('one over an object that ends at the ceiling is all the object has', async () => {
+    const whole = answering(new Uint8Array(4), 206, { 'content-range': 'bytes 0-3/4' });
+    expect(await read(whole, [0, 50], 4)).toMatchObject({ range: [0, 3], object: { size: 4 } });
   });
 
   test('a body shorter than its Content-Range is unreadable', async () => {
@@ -107,7 +125,12 @@ describe('readS3Range — an answer that is not the window asked', () => {
 describe('streamRange() — an answer judged by the window asked', () => {
   const OBJECT = new TextEncoder().encode('0123456789');
   /** A provider that answers every ranged GET with `answer`, and what became of its body. */
-  const over = (status: number, headers: Record<string, string>, bytes: Uint8Array) => {
+  const over = (
+    status: number,
+    headers: Record<string, string>,
+    bytes: Uint8Array,
+    head: Record<string, string> = { etag: '"e"' },
+  ) => {
     const seen = { cancelled: false };
     const body = () =>
       new ReadableStream<Uint8Array>({
@@ -118,7 +141,7 @@ describe('streamRange() — an answer judged by the window asked', () => {
       });
     const fetch: S3FetchLike = async (_url, { method }) =>
       method === 'HEAD'
-        ? new Response(null, { headers: { 'content-length': '10', etag: '"e"' } })
+        ? new Response(null, { headers: { 'content-length': '10', ...head } })
         : new Response(body(), { status, headers });
     return { seen, disk: s3Driver({ bucket: 'b', env: FAKE_ENV, fetch }) };
   };
@@ -128,6 +151,7 @@ describe('streamRange() — an answer judged by the window asked', () => {
     ['a 200 that names the window', 200, { 'content-range': 'bytes 2-5/10' }, OBJECT],
     ['a 206 with no Content-Range', 206, {}, OBJECT.slice(2, 6)],
     ['another window', 206, { 'content-range': 'bytes 0-3/10' }, OBJECT.slice(0, 4)],
+    ['more than the window, to the end', 206, { 'content-range': 'bytes 2-9/10' }, OBJECT.slice(2)],
     // Two of its four bytes lie past the end it says the object has.
     ['the window of a shorter object', 206, { 'content-range': 'bytes 2-5/4' }, OBJECT.slice(2, 6)],
     [
@@ -139,7 +163,8 @@ describe('streamRange() — an answer judged by the window asked', () => {
     [
       'a window cut short, the size not said and not there by the HEAD',
       206,
-      { 'content-range': 'bytes 2-3/*' },
+      // The HEAD's own revision, so that nothing but its size can refuse it.
+      { 'content-range': 'bytes 2-3/*', etag: '"e"' },
       OBJECT.slice(2, 4),
     ],
   ] as const)('%s is a failed read, its body dropped', async (_name, status, headers, bytes) => {
@@ -153,6 +178,23 @@ describe('streamRange() — an answer judged by the window asked', () => {
       expect(seen.cancelled).toBe(true);
     }
   });
+
+  // Each ends where the HEAD says the object ends, so only what ties the two answers together can tell.
+  test.each([
+    ['whose ETag is empty, the HEAD without one', { etag: '' }, {}],
+    // Weak says "as good as", of an object that may hold other bytes, and more or fewer of them.
+    ['whose ETag is weak, the HEAD with the same', { etag: 'W/"e"' }, { etag: 'W/"e"' }],
+  ] as const)(
+    'an answer %s is not measured by that HEAD: its short window is a failed read',
+    async (_name, headers, head) => {
+      const cut = { 'content-range': 'bytes 2-9/*', ...headers };
+      const { seen, disk } = over(206, cut, OBJECT.slice(2), head);
+      await expect(disk.streamRange('a.bin', [2, 50])).rejects.toBeUltimateError(
+        'X_STORAGE_READ_FAILED',
+      );
+      expect(seen.cancelled).toBe(true);
+    },
+  );
 
   test.each([
     [

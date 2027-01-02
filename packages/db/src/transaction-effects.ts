@@ -49,11 +49,13 @@ export function scopeEffects(
       else if (outcome.value === 'open' || outcome.value === 'ending') commits.push(effect);
     },
     onRollback(undo) {
-      if (ended === undefined) undos.push(undo);
       // Whatever a straggler still writes on a released scope is the parent's, so its undo is as well.
-      else if (ended === 'released') parent?.onRollback(undo);
-      // The list has run: this one is due now, as an effect is once the COMMIT has answered.
-      else run('rollback', [undo]);
+      if (ended === 'released') parent?.onRollback(undo);
+      // Its rows are gone, with its own rollback or one around it: due now, as an effect is once the
+      // COMMIT has answered, and not when a body that still runs comes to its end.
+      else if (ended === 'rolled-back' || isCutOff(over) || outcome.value === 'rolled-back') {
+        run('rollback', [undo]);
+      } else undos.push(undo);
     },
     released() {
       ended = 'released';

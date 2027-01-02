@@ -6,7 +6,6 @@ Tier 4. May import tiers 0-3. Never sideways, never upward.
 |---|---|
 | Exports | `src/index.ts`, explicit, no `export *` — and complete enough that a third party implements `ScrapeDriver` from it alone. A driver author needing a deep import means the seam is not a seam |
 | Errors | `src/errors.ts` owns the codes and their **retry classification**; `src/error-throws.ts` owns one constructor per failure mode, `src/error-throws-session.ts` the session ones (the first file is at its size ceiling) |
-| Files | one responsibility each, tests beside the source |
 | Dependencies | `@ultimat3/action` (`pdf()`, a factory over `action`), `@ultimat3/core`, `@ultimat3/jobs`, `@ultimat3/schema`, `@ultimat3/storage`, `@ultimat3/time` (`parseDuration`); `@ultimat3/policy` for tests only. **No third-party runtime dependency at all** |
 | Entry points | `.`, `./adapter` (the `scrapeDriver` port), `./cdp` (the raw-CDP launcher and connection — `cdp.ts`, imports `core` only, so `@ultimat3/testing`'s barrel and `x shot` load nothing else for it) |
 | Opt-in suite | `session.job.test.ts` — the pg driver and the stored event bus on a real Postgres (`TEST_DATABASE_URL`, its own database), a second OS process publishing the answer. Skips without the env. No `@ultimat3/db` here, so its `PgExecutor` is `Bun.SQL` with `prepare: false` and a hand-written array literal |
@@ -152,7 +151,7 @@ never a value.
   host) and what may not (`urlSecretValues`: credential-shaped query values and path segments only). `X_SCRAPE_CDP_ATTACH_FAILED` prints the label for a
   fixed URL as for a resolved one, and cuts those values out of the launcher's own message
   (`cdp-redaction.test.ts`).
-- **Redaction is by VALUE, each character in any spelling (`secret-spellings.test.ts`), on five surfaces, each with a caller**: `safeHtml`,
+- **Redaction is by VALUE, each character in any spelling (`secret-spellings.test.ts`; no fewer when fast: `secret-search-differential.test.ts`), on five surfaces, each with a caller**: `safeHtml`,
   `safeConsole`, `safeNetwork`, `safePageErrors`, `safeDialogs`, plus `X_SCRAPE_HTTP_FAILED`'s cause (redacted at
   its throw site; `HttpTransportInit.secrets` / `RecordedHttpInit.secrets` carry the bag), and the error a run ends with. Not
   redacted, deliberately: an error the body caught itself, values shorter than

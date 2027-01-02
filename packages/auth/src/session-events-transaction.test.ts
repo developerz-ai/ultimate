@@ -2,7 +2,8 @@
 // of what was rolled back, and then everything in the order it was written. A push device taken off a session
 // that went on, or moved to one that never was, is lost to its owner, who is told nothing.
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { installLogSink } from '@ultimat3/core';
 import { type DbClient, pgliteClient, raw, setDbClient, withTransaction } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, UserInOrg, UserPatch } from './adapter';
 import { type Auth, defineAuth } from './auth';
@@ -332,6 +333,33 @@ describe('told after the commit', () => {
     }
   });
 
+  test('a renewal is waited for five seconds from then on, and no longer', async () => {
+    const mine = await opened();
+    const done = onSessionEvent(() => new Promise<never>(() => undefined));
+    const lines: string[] = [];
+    const releaseLogSink = installLogSink((line) => lines.push(line));
+    try {
+      await withTransaction(
+        async () => {
+          await rotateSession(over(postgresAuthAdapter()).sessions, mine);
+          jest.useFakeTimers();
+        },
+        { client },
+      );
+      for (const slow of [0, 1]) {
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+        expect(lines.filter((line) => line.includes('auth.session.listener_slow'))).toHaveLength(
+          slow,
+        );
+        jest.advanceTimersByTime(5_000);
+      }
+    } finally {
+      jest.useRealTimers();
+      releaseLogSink();
+      done();
+    }
+  });
+
   test('an adapter of another database is told of at once: that transaction takes nothing back', async () => {
     const mine = await opened();
     const undone = withTransaction(
@@ -345,4 +373,73 @@ describe('told after the commit', () => {
     );
     expect(await refusal(undone)).toBe('X_AUTH_WRITE_FAILED');
   });
+});
+
+describe.each<[string, (tx: DbClient) => AuthAdapter]>([
+  ['built over the transaction', (tx) => postgresAuthAdapter(tx)],
+  ['on the ambient client', () => postgresAuthAdapter()],
+])('what a listener can ask of a transaction’s sessions, by an adapter %s', (_name, adapterFor) => {
+  const ENDS = WRITES.filter(([, , told]) => told.includes('ended-for-user'));
+
+  test.each(ENDS)('%s: the one signed in since stands, and no other', async (_write, write) => {
+    const mine = await opened();
+    const asked: (readonly string[] | undefined)[] = [];
+    let since = '';
+    const done = onSessionEvent(async ({ kind }, listSessionIds) => {
+      if (kind !== 'ended-for-user') return;
+      since = (await opened()).id;
+      asked.push(await listSessionIds?.());
+    });
+    try {
+      await withTransaction(async (tx) => await write(over(adapterFor(tx)), mine), { client });
+      expect(await until(async () => asked.length > 0)).toBe(true);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain(since);
+      expect(asked[0]).not.toContain(mine.id);
+    } finally {
+      done();
+    }
+  });
+
+  test.each([
+    ['committed', false],
+    ['rolled back', true],
+  ] as const)(
+    'one nobody waits for is told again of a revocation once it is %s',
+    async (_end, undone) => {
+      const mine = await opened();
+      const first = Promise.withResolvers<void>();
+      const again: (readonly string[] | undefined)[] = [];
+      let tellings = 0;
+      const done = onSessionEvent(async (_event, listSessionIds) => {
+        tellings += 1;
+        if (tellings === 1) await first.promise;
+        else again.push(await listSessionIds?.());
+      });
+      try {
+        const whole = withTransaction(
+          async (tx) => {
+            jest.useFakeTimers();
+            const revoked = revokeUserSessions(over(adapterFor(tx)), ADA, 'reported');
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+            jest.advanceTimersByTime(5_000);
+            jest.useRealTimers();
+            expect(await revoked).toBe(1);
+            first.reject(rollBack());
+            // real-clock: nothing may come, so there is nothing to wait for but a moment
+            await Bun.sleep(20);
+            expect(tellings).toBe(1);
+            if (undone) throw rollBack();
+          },
+          { client },
+        );
+        expect(await refusal(whole)).toBe(undone ? 'X_AUTH_WRITE_FAILED' : null);
+        expect(await until(async () => again.length > 0)).toBe(true);
+        expect(again).toEqual([undone ? [mine.id] : []]);
+      } finally {
+        jest.useRealTimers();
+        done();
+      }
+    },
+  );
 });

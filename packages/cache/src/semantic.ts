@@ -84,6 +84,7 @@ export function cosineSimilarity(a: Embedding, b: Embedding): number {
 
 interface SemanticRecord {
   readonly key: string;
+  /** A copy, for the reason `text` is one. */
   readonly embedding: Embedding;
   /**
    * `{ v }` as `value-codec.ts` text, as the LRU tier holds it — never the caller's object, or a
@@ -168,7 +169,7 @@ export function memorySemanticCache(options: SemanticCacheOptions = {}): Semanti
       records.delete(key);
       records.set(key, {
         key,
-        embedding,
+        embedding: [...embedding],
         text,
         expiresAt: nowMs(clock) + ttlMs,
         tags: heldTags(rememberOptions?.tags),

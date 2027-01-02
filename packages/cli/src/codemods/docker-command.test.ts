@@ -63,6 +63,13 @@ describe('unit · codemod docker-command', () => {
       'as a pattern',
       String.raw`expect(file).toMatch(/ENTRYPOINT \["bun", "apps\/web\/server.ts"\]/);`,
     ],
+    ['by its word', `expect(file).toContain('ENTRYPOINT'); // not.toContain('CMD')`],
+    ['by its word, read first', 'const at = file.search(/^ENTRYPOINT/m); expect(at).not.toBe(-1);'],
+    ['by its word, denied twice', `expect(file.indexOf('ENTRYPOINT')).not.toBe(-1);`],
+    [
+      'beside a line that is not there',
+      `expect(file).not.toContain('tini');\nexpect(file).toContain('${SHIPPED}');`,
+    ],
   ])(
     'a test of the app that holds the older line, %s, keeps the file and is named',
     async (_as, source) => {
@@ -79,10 +86,23 @@ describe('unit · codemod docker-command', () => {
   test('a test that reads another line, or is a dependency`s, holds nothing', async () => {
     const app = memoryCodemodApp({
       [PATH]: OLDER,
-      'docker/image.test.ts': 'expect(file).toContain("ENTRYPOINT");',
+      'docker/image.test.ts': 'expect(file).toContain("EXPOSE 3000"); // before its ENTRYPOINT',
+      'bin/build.test.ts': 'const ENTRYPOINT = "apps/web/server.ts"; expect(ENTRYPOINT).toExist();',
       'node_modules/acme/docker.test.ts': `expect(file).toContain('${SHIPPED}');`,
     });
     expect((await codemod.run(app)).changed).toEqual([PATH]);
+  });
+
+  // Red while the file has the line, so no green gate holds the file to it: what asks is another image's.
+  test.each([
+    ['a text', `expect(worker).not.toContain('${SHIPPED}');`],
+    ['a word', `expect(worker.includes('ENTRYPOINT')).toBe(false);`],
+    ['a list', `expect(worker.match(/^ENTRYPOINT/gm) ?? []).toHaveLength(0);`],
+    ['a title', `test('no ENTRYPOINT', () => { expect(worker).not.toMatch(/ENTRYPOINT/); });`],
+  ])('a test that asserts the line is absent holds nothing, %s', async (_as, source) => {
+    const app = memoryCodemodApp({ [PATH]: OLDER, 'docker/worker.test.ts': source });
+    expect((await codemod.run(app)).changed).toEqual([PATH]);
+    expect(app.files[PATH]).toBe(TODAY);
   });
 
   test('no Dockerfile is nothing', async () => {

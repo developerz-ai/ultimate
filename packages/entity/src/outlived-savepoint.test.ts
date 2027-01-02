@@ -396,6 +396,51 @@ describe('a nested transaction that outlives one around it', () => {
       },
     ));
 
+  // What undoes the later write holds the earlier one's value, and the earlier one is undone by then.
+  for (const [first, isReleased] of [
+    ['one in a released scope', true],
+    ['one in the root', false],
+  ] as const) {
+    for (const commits of isReleased ? [false, true] : [false]) {
+      test(`a row changed by ${first}, then by the root: that one fails, the root ${commits ? 'may not commit' : 'fails too'}, and the row is as before`, () =>
+        bothAnswer(
+          async (play) => {
+            await play.driver.repo.insert({ id: 'row', body: 'before' });
+            const root = await play.open();
+            const outer = isReleased ? await root.open() : root;
+            const inner = await outer.open();
+            const told = [await inner.change('row', 'inner')];
+            if (isReleased) told.push(await outer.end());
+            told.push(await root.change('row', 'root'), await inner.end('fails'));
+            return [...told, await root.end(commits ? undefined : 'fails')];
+          },
+          {
+            told: [
+              ...['changed', ...(isReleased ? ['ended'] : []), 'changed', 'failed'],
+              commits ? ABORTED : 'failed',
+            ],
+            rows: ['row: before'],
+          },
+        ));
+    }
+  }
+
+  test('and by default the memory driver leaves no write of it behind either', async () => {
+    setMemoryParity('warn');
+    const play = new Play(drivers().memory);
+    await play.driver.repo.insert({ id: 'row', body: 'before' });
+    const { root, outer, inner } = await three(play);
+    await inner.change('row', 'inner');
+    await outer.end();
+    await root.change('row', 'root');
+    // Told once, though its row is put back twice.
+    await inner.write('gone');
+    await root.write('also gone');
+    await inner.end('fails');
+    await root.end('fails');
+    expect([await play.rows(), play.undone]).toEqual([['row: before'], ['gone', 'also gone']]);
+  });
+
   test('a lock whose callback still runs: what it wrote goes too, and the row is free', () =>
     bothAnswer(
       async (play) => {

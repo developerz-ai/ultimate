@@ -126,3 +126,19 @@ export function refuseAbandoned(completing: TxMark | undefined = openRootMark())
   const reason = abandonment();
   if (reason !== undefined) throw reason;
 }
+
+/**
+ * Whether the scope this was taken in may still write, asked each time it is called: what a statement on
+ * its handle meets. For a write that opens a transaction of its own only to be whole, and so sends
+ * nothing on that handle: one opened from an ended scope stands in the one around it (`openScope`), which
+ * is right for a unit of work the caller opened and would keep half of one it did not. Taken before that
+ * transaction and asked inside it, since the scope may end while it waits for a sibling's turn.
+ */
+export function ambientScopeGuard(): () => void {
+  const state = storage.get();
+  return () => {
+    if (state === undefined) return;
+    refuseIfFinished(state.tx.id, state.outcome.value);
+    refuseIfCutOff(state.tx.id, state.over);
+  };
+}

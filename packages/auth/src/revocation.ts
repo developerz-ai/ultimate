@@ -13,9 +13,11 @@ import type { Auth } from './auth';
 import { authWriteFailed } from './errors';
 import {
   announceSessionEvent,
+  announceThen,
   endUserSessions,
   hasSessionListeners,
   inOneSweep,
+  sessionIdsOf,
   sweptTwice,
 } from './session-events';
 
@@ -54,22 +56,27 @@ export async function revokeOrgSessions(
   reason: string,
 ): Promise<number> {
   record('revokeOrgSessions', orgId, reason);
-  const listening = hasSessionListeners();
-  let announced: readonly string[] = [];
-  if (listening) {
-    const members = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
-    announced = members.map((member) => member.id);
-    await announceSessionEvent({ kind: 'ended-for-org', orgId, userIds: announced });
-  }
-  const deleted = await sweptTwice(() => auth.adapter.deleteSessionsForOrg(orgId));
-  if (listening && deleted > 0) {
-    const current = await auth.adapter.listUsersByOrg(orgId, { includeDisabled: true });
+  const { adapter } = auth;
+  const end = () => sweptTwice(() => adapter.deleteSessionsForOrg(orgId));
+  if (!hasSessionListeners()) return await end();
+  const memberIds = async (): Promise<readonly string[]> =>
+    (await adapter.listUsersByOrg(orgId, { includeDisabled: true })).map(({ id }) => id);
+  const userIds = await memberIds();
+  const deleted = await announceThen(
+    { kind: 'ended-for-org', orgId, userIds },
+    sessionIdsOf(adapter, userIds),
+    end,
+  );
+  if (deleted > 0) {
     // Snapshot the second read too: a listener is awaited while membership can change again.
-    const before = new Set(announced);
-    const late = current.map((member) => member.id).filter((id) => !before.has(id));
+    const before = new Set(userIds);
+    const late = (await memberIds()).filter((id) => !before.has(id));
     await inOneSweep(async () => {
       for (const userId of new Set(late)) {
-        await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId: null });
+        await announceSessionEvent(
+          { kind: 'ended-for-user', userId, keepSessionId: null },
+          { listSessionIds: sessionIdsOf(adapter, [userId]) },
+        );
       }
     });
   }

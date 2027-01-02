@@ -17,16 +17,28 @@
 // One person's events are told one at a time, in their order (`inTurn`), within one process.
 //
 // Nobody waits for a listener longer than `TURN_MS`: the session ends without its answer. What it is still doing
-// then goes on, and may end after the next event of the same person was told. Where it fails then, it is told again
-// (`AGAIN`): no call is left to fail, and nobody else comes back for a push device on a session that is over.
+// then goes on, and may end after the next event of the same person was told. Where it fails then, or never answers,
+// it is told again (`toldAgain`): no call is left to fail, and nobody else comes back for a push device on a session
+// that is over. A process that is stopped waits for that as for a request; one that is killed does not.
+//
+// "Every session of this person" is over in one moment and told in another: whoever signs in between the two stays
+// signed in. So a listener told after the end, or told again, can ask which sessions stand (`listSessionIds`).
 //
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
 
-import { asyncContext, logger, retry, runToCompletion } from '@ultimat3/core';
-import { liveTxConnection, outsideTransaction } from '@ultimat3/db';
+import {
+  asyncContext,
+  beginWork,
+  logger,
+  mapBounded,
+  retry,
+  runToCompletion,
+} from '@ultimat3/core';
+import { currentTx, liveTxConnection, outsideTransaction } from '@ultimat3/db';
 import type { SessionStore } from './adapter';
+import { authWriteFailed } from './errors';
 
 /**
  * One change to the sessions of one user, or to a set the deleting statement chose itself.
@@ -63,19 +75,47 @@ export type SessionEvent =
     }
   | { readonly kind: 'ended-before'; readonly before: Date };
 
-/** `endSession` supplies a lazy lookup of the affected user's stored session ids before deletion. */
+/**
+ * `listSessionIds` reads the ids of the sessions that stand, of everybody the event names:
+ *
+ * - of `ended`, where the caller has the store: the one that ends is among them until it is deleted.
+ * - of `ended-for-user` and `ended-for-org`, once those sessions are over, and only then. One it still names was
+ *   opened since and goes on: what hangs off it stays. Without it, all there is of them goes.
+ */
 export type SessionEventListener = (
   event: SessionEvent,
   listSessionIds?: () => Promise<readonly string[]>,
 ) => void | Promise<void>;
 
+type SessionIds = () => Promise<readonly string[]>;
+
+/** What whoever tells an event knows beside it. */
+export interface Telling {
+  readonly listSessionIds?: SessionIds | undefined;
+  /** Settles once the sessions it names are over. Absent, they are already. */
+  readonly over?: Promise<void> | undefined;
+  /** The end of the wait the teller is in already: none of its own. */
+  readonly late?: Late | undefined;
+}
+
+/** The sessions of `userIds` that stand when it is asked. */
+export const sessionIdsOf =
+  (store: Pick<SessionStore, 'listSessions'>, userIds: readonly string[]): SessionIds =>
+  async () =>
+    (await mapBounded(userIds, (userId) => store.listSessions(userId), { width: 4 })).flatMap(
+      (sessions) => sessions.map(({ id }) => id),
+    );
+
 const listeners = new Set<SessionEventListener>();
 
-/** Who was not done in time in the sweep that runs here, until they answer again. */
-const SWEEP = asyncContext<Set<SessionEventListener>>('a sweep of many sessions');
+/** Who was not done in time in the sweep that runs here, and with how many events: with none, they are waited for. */
+const SWEEP = asyncContext<Map<SessionEventListener, number>>('a sweep of many sessions');
 
 /** `work` tells of many sessions: it waits for a late listener once, not once for each. Anybody else's event waits. */
-export const inOneSweep = <T>(work: () => Promise<T>): Promise<T> => SWEEP.run(new Set(), work);
+export const inOneSweep = <T>(work: () => Promise<T>): Promise<T> => SWEEP.run(new Map(), work);
+
+/** An adapter pinned to a transaction that is over sends on its pool in here (`clientNow`). */
+export const LOOKING = asyncContext<true>('a look after a commit');
 
 /** Hear every session event in this process; answers the release, as every `install*` does. */
 export function onSessionEvent(listener: SessionEventListener): () => void {
@@ -139,13 +179,32 @@ export const inTurn = <T>(userId: string, work: (late: Late) => Promise<T>): Pro
   IN_TURN.get() === true || liveTxConnection() !== undefined ? timed(work) : queued(userId, work);
 
 /** One event to everybody who listens, in the turn of the person it names. */
-export const announceSessionEvent = (
-  event: SessionEvent,
-  listSessionIds?: () => Promise<readonly string[]>,
-): Promise<void> => {
-  const tell = (late: Late): Promise<void> => toListeners(event, late, listSessionIds);
+export const announceSessionEvent = (event: SessionEvent, telling: Telling = {}): Promise<void> => {
+  const tell = (late: Late): Promise<void> => toListeners(event, late, telling);
+  if (telling.late !== undefined) return tell(telling.late);
   return 'userId' in event ? inTurn(event.userId, tell) : timed(tell);
 };
+
+/**
+ * `event`, and then `end`, which ends the sessions it names. Whoever is told again after that hears it once they are
+ * over, and inside a transaction once that is: asked before, they would all stand still.
+ */
+export async function announceThen<T>(
+  event: SessionEvent,
+  listSessionIds: SessionIds,
+  end: () => Promise<T>,
+): Promise<T> {
+  const over = Promise.withResolvers<void>();
+  const tx = liveTxConnection() === undefined ? undefined : currentTx();
+  tx?.onCommit(() => over.resolve());
+  tx?.onRollback(() => over.resolve());
+  try {
+    await announceSessionEvent(event, { listSessionIds, over: over.promise });
+    return await end();
+  } finally {
+    if (tx === undefined) over.resolve();
+  }
+}
 
 /** Without the rejection: even an error's message or metadata can carry credentials. */
 const reportFailed = (event: SessionEvent, listenerIndex: number): void =>
@@ -155,11 +214,42 @@ const reportFailed = (event: SessionEvent, listenerIndex: number): void =>
     detail:
       event.kind === 'rotated'
         ? 'Rotation cleanup listener failed'
-        : 'Listener failed after the session it was told of had ended without it',
+        : 'Listener failed, or never answered, after the session it was told of had ended without it',
   });
 
 /** For a listener whose store was away: half a minute, 1, 2, 4, 8 and 16 seconds apart at most. */
 const AGAIN = { attempts: 6, base: 1_000, max: 30_000, jitter: 'equal' } as const;
+
+/** One that nobody waits for and that has not answered after this long is told again: its statement may be lost. */
+const HUNG_MS = 60_000;
+
+/**
+ * A listener whose answer nobody waits for any more, told again where that is a failure or never comes, until one of
+ * its tellings is done. Neither the caller's transaction nor its request is there by then.
+ */
+async function toldAgain(first: Promise<void>, again: () => Promise<void>): Promise<void> {
+  const done = Promise.withResolvers<void>();
+  const answered = async (telling: Promise<void>): Promise<void> => {
+    telling.then(done.resolve, () => undefined);
+    const hung = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      hung.reject(authWriteFailed('a listener of onSessionEvent', 'its own store'));
+    }, HUNG_MS);
+    // A script may end before that. A server that is stopped waits for it (`beginWork`).
+    timer.unref();
+    try {
+      await Promise.race([telling, done.promise, hung.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    await answered(first);
+  } catch {
+    const untilDone = () => retry(() => answered(again()), AGAIN);
+    await outsideTransaction(() => LOOKING.run(true, () => runToCompletion(untilDone)));
+  }
+}
 
 /** One listener told, and its answer while there is time. After that it works on by itself, and the log says so. */
 async function told(
@@ -167,28 +257,35 @@ async function told(
   listenerIndex: number,
   event: SessionEvent,
   late: Late,
-  listSessionIds?: () => Promise<readonly string[]>,
+  { listSessionIds, over }: Telling,
 ): Promise<void> {
   const slow = SWEEP.get();
-  const tell = (): void | Promise<void> =>
-    listSessionIds === undefined ? listener(event) : listener(event, listSessionIds);
-  const answer = tell();
+  // While they all stand, the ones that are to end as well, the list would spare every one of them.
+  const answer =
+    listSessionIds === undefined || (over !== undefined && event.kind !== 'ended')
+      ? listener(event)
+      : listener(event, listSessionIds);
   if ((await Promise.race([answer, slow?.has(listener) === true ? LATE : late])) !== LATE) return;
-  slow?.add(listener);
   logger.warn('auth.session.listener_slow', {
     event: event.kind,
     listenerIndex,
     ...('userId' in event ? { userId: event.userId } : {}),
   });
-  void Promise.resolve(answer)
-    .finally(() => slow?.delete(listener))
-    .catch(async (failed: unknown) => {
-      // A device moved again this late could follow its session past the event that ended it.
-      if (event.kind === 'rotated') throw failed;
-      // Neither the caller's transaction nor its request is there any more.
-      await outsideTransaction(() => runToCompletion(() => retry(async () => tell(), AGAIN)));
-    })
-    .catch(() => reportFailed(event, listenerIndex));
+  slow?.set(listener, (slow.get(listener) ?? 0) + 1);
+  const first = Promise.resolve(answer).finally(() => {
+    const open = (slow?.get(listener) ?? 0) - 1;
+    if (open > 0) slow?.set(listener, open);
+    else slow?.delete(listener);
+  });
+  const again = async (): Promise<void> => {
+    await over;
+    await (listSessionIds === undefined ? listener(event) : listener(event, listSessionIds));
+  };
+  const workedOff = beginWork();
+  // A device moved again this late could follow its session past the event that ended it.
+  void (event.kind === 'rotated' ? first : toldAgain(first, again))
+    .catch(() => reportFailed(event, listenerIndex))
+    .finally(workedOff);
 }
 
 /**
@@ -197,15 +294,11 @@ async function told(
  * `rotated` failure is reported and absorbed so one stale push subscription cannot strand a
  * session that has already been minted.
  */
-async function toListeners(
-  event: SessionEvent,
-  late: Late,
-  listSessionIds?: () => Promise<readonly string[]>,
-): Promise<void> {
+async function toListeners(event: SessionEvent, late: Late, telling: Telling): Promise<void> {
   const snapshot = [...listeners];
   if (event.kind === 'rotated') {
     const settled = await Promise.allSettled(
-      snapshot.map((listener, index) => told(listener, index, event, late)),
+      snapshot.map((listener, index) => told(listener, index, event, late, telling)),
     );
     for (const [index, outcome] of settled.entries()) {
       if (outcome.status === 'rejected') reportFailed(event, index);
@@ -213,7 +306,7 @@ async function toListeners(
     return;
   }
   for (const [index, listener] of snapshot.entries()) {
-    await told(listener, index, event, late, listSessionIds);
+    await told(listener, index, event, late, telling);
   }
 }
 
@@ -222,12 +315,13 @@ export async function endSession(
   store: Pick<SessionStore, 'deleteSession' | 'listSessions'>,
   session: { readonly id: string; readonly userId: string },
 ): Promise<boolean> {
+  const { id: sessionId, userId } = session;
   // Give cleanup a lazy, user-scoped lookup, not session rows with token hashes.
-  await announceSessionEvent(
-    { kind: 'ended', userId: session.userId, sessionId: session.id },
-    async () => (await store.listSessions(session.userId)).map(({ id }) => id),
+  return await announceThen(
+    { kind: 'ended', userId, sessionId },
+    sessionIdsOf(store, [userId]),
+    () => store.deleteSession(sessionId),
   );
-  return await store.deleteSession(session.id);
 }
 
 /**
@@ -251,11 +345,13 @@ export const deleteUserSessions = (
   );
 
 /** The same, announced first. */
-export async function endUserSessions(
-  store: Pick<SessionStore, 'deleteSessionsForUser' | 'deleteOtherSessions'>,
+export const endUserSessions = (
+  store: Pick<SessionStore, 'deleteSessionsForUser' | 'deleteOtherSessions' | 'listSessions'>,
   userId: string,
   keepSessionId: string | null,
-): Promise<number> {
-  await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
-  return await deleteUserSessions(store, userId, keepSessionId);
-}
+): Promise<number> =>
+  announceThen(
+    { kind: 'ended-for-user', userId, keepSessionId },
+    sessionIdsOf(store, [userId]),
+    () => deleteUserSessions(store, userId, keepSessionId),
+  );

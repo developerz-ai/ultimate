@@ -19,6 +19,7 @@ import {
   memoryBudget,
   PARENT_CPUS,
   PARENT_RESERVE_BYTES,
+  plannedReason,
   reachedWidth,
   SHARED_BUDGET_BYTES,
   sharedWorkers,
@@ -107,6 +108,31 @@ describe('unit · the default width is min(cpu, memory)', () => {
     expect(p.workers).toBe(4);
     expect(p.boundBy).toBe('memory');
     expect(p.reason).toBe('4 workers = min(cpu 8, mem 4.3 GB / 1.0 GB per worker)');
+  });
+
+  // #2280: 1920 MiB less the parent's 704 is 1216, and a worker is planned at 1280. Not refused: the unit
+  // suite of `examples/dummy` passes in that, at a peak of 1,572 MiB.
+  test('a limit that holds less than one planned worker still plans one, and says so', () => {
+    const short = (memory: ReturnType<typeof machine>, perWorkerBytes?: number) =>
+      plan({
+        cpu: cores(4),
+        memory,
+        env: { GITHUB_ACTIONS: 'true' },
+        ...(perWorkerBytes === undefined ? {} : { perWorkerBytes }),
+      });
+    const SAID = 'planned at more than the 1.9 GB here hold';
+    const small = short(machine(1920 / 1024));
+    expect([small.workers, small.boundBy]).toEqual([1, 'memory']);
+    expect(small.reason).toStartWith('1 worker = min(cpu 4, mem 1.2 GB / 1.3 GB per worker), ');
+    expect(small.reason).toContain(SAID);
+    // Room for both, and a suite measured to need less: nothing to say.
+    expect(short(machine(2)).reason).toEndWith('per worker)');
+    expect(short(machine(1920 / 1024), GiB).reason).toEndWith('per worker)');
+    // A budget below one worker under a limit that holds it: the rest is the gate's, not missing.
+    const shared = plan({ cpu: cores(4), memory: { ...machine(4480 / 1024), source: 'cgroup' } });
+    expect(shared.budgetBytes).toBe(1216 * 1024 ** 2);
+    expect(shared.workers).toBe(1);
+    expect(shared.reason).toEndWith('per worker)');
   });
 
   // Coordinator decision 2026-11-30 (owner: lean, "we dont want to be wasteful"): a cgroup cap is
@@ -347,5 +373,12 @@ describe('unit · the width a step line prints', () => {
       '4 workers, one per file (plan: 6 workers (budget 7.8 GB))',
     );
     expect(fileBoundWidth(1, '6 workers (budget 7.8 GB)')).toStartWith('1 worker, one per file');
+  });
+
+  test('a step says who decided its width: the caller, the files or the plan', () => {
+    const planned = { workers: 6, reason: '6 workers (budget 7.8 GB)' };
+    expect(plannedReason(undefined, 8, 3)).toBe('3 workers (--workers)');
+    expect(plannedReason(planned, 6, 4)).toBe(fileBoundWidth(4, planned.reason));
+    expect(plannedReason(planned, 6, 6)).toBe(planned.reason);
   });
 });

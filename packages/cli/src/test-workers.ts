@@ -261,7 +261,10 @@ const maxWorkersOf = (env: Env): number | undefined => {
 
 /**
  * `min(cpu, floor(budget / per worker))`, at least one, at most `WORKER_CEILING`, then
- * `ULTIMATE_TEST_MAX_WORKERS`. The file-count clamp is `test-passes.ts`'s, because only the caller
+ * `ULTIMATE_TEST_MAX_WORKERS`. One where the whole limit holds less than one is planned at too, and the
+ * reason says so before the run: the figure is the heaviest corpus measured, and `examples/dummy` passes
+ * in 1920 MiB at a peak of 1,572. Refused, a suite that fits would be red; killed, it says why
+ * (`namingMemory`). The file-count clamp is `test-passes.ts`'s, because only the caller
  * knows the selection.
  */
 export function workerPlan(input: PlanInput = {}): WorkerPlan {
@@ -295,7 +298,11 @@ export function workerPlan(input: PlanInput = {}): WorkerPlan {
       cpu: cpuWorkers,
       budget: gb(budgetBytes),
       perWorker: gb(perWorkerBytes),
-    }) + (boundBy === 'max-workers' ? `, ${MAX_WORKERS_ENV}=${String(cap)}` : '');
+    }) +
+    (boundBy === 'max-workers' ? `, ${MAX_WORKERS_ENV}=${String(cap)}` : '') +
+    (PARENT_RESERVE_BYTES + perWorkerBytes > memory.bytes
+      ? msg('cli.plan.short', { limit: gb(memory.bytes) })
+      : '');
   return {
     workers,
     budgetBytes,
@@ -347,6 +354,16 @@ export const liveWidth = (want: number, availableBytes: number, perWorkerBytes: 
  */
 export const fileBoundWidth = (files: number, reason: string): string =>
   `${String(files)} ${files === 1 ? 'worker' : 'workers'}, one per file (plan: ${reason})`;
+
+/** What a step line says of its width before the run: who decided it, and from what. */
+export const plannedReason = (
+  plan: Pick<WorkerPlan, 'workers' | 'reason'> | undefined,
+  workers: number,
+  files: number,
+): string => {
+  if (plan === undefined) return `${String(Math.min(workers, files))} workers (--workers)`;
+  return files < plan.workers ? fileBoundWidth(files, plan.reason) : plan.reason;
+};
 
 /**
  * The step line's width: the plan when the run reached it, else the widest batch beside the plan.
