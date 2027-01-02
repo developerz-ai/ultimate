@@ -71,6 +71,7 @@ async function runContainer(
   env: Readonly<Record<string, string>>,
   stopped = false,
 ): Promise<Exit> {
+  const state = join(ROOT, `.x-${role}-${Object.keys(env).join('-')}-${String(stopped)}`);
   const child = Bun.spawn(['bun', join(ROOT, 'server.ts')], {
     cwd: ROOT,
     env: {
@@ -79,7 +80,7 @@ async function runContainer(
       NODE_ENV: 'test',
       PORT: '0',
       METRICS_PORT: '0',
-      ULTIMATE_STATE_DIR: join(ROOT, `.x-${role}-${Object.keys(env).join('-')}-${String(stopped)}`),
+      ULTIMATE_STATE_DIR: state,
       ...env,
     },
     stdin: 'ignore',
@@ -97,6 +98,8 @@ async function runContainer(
     return { code, output: output.seen() + errors.seen() };
   } finally {
     await reap([child.pid]);
+    // Its Postgres, in this test's own time: all of them were 600 MB for a hook that has 5 s.
+    await rm(state, { recursive: true, force: true });
   }
 }
 

@@ -21,7 +21,6 @@ import {
   superviseDev,
 } from './dev-supervisor';
 import { settled } from './dev-turns-fixture';
-import { DEV_BINDING } from './web-binding';
 
 describe('unit · devSupervision', () => {
   test('`x dev` is supervised with its argv as typed', () => {
@@ -89,14 +88,12 @@ describe('unit · freeDevPort picks a free PAIR', () => {
     }
   });
 
-  // A try and never a promise: another process may take either one before it is bound here, as before
-  // the child binds it in `superviseDev`. A lost one is asked for again, there and here.
+  // A try, never a promise: one lost before it is bound is asked for again, as in `superviseDev`.
   test('a real call answers a port whose neighbour binds', async () => {
     const port = await bindFreePorts(() => {
       const picked = freeDevPort();
       for (const each of [picked, picked + 1]) {
-        const { hostname } = DEV_BINDING;
-        Bun.serve({ hostname, port: each, fetch: () => new Response() }).stop(true);
+        Bun.serve({ hostname: 'localhost', port: each, fetch: () => new Response() }).stop(true);
       }
       return picked;
     });
