@@ -119,7 +119,7 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
     pattern: { code: /\bpg_advisory_xact_lock_shared\s*\(/, files: NOT_A_TEST },
     shippedIn: '33.7.0',
     replacement: 'db.<table>.holdKey(key, { shared: true }) and holdKeys() for several',
-    fix: 'db.payouts.holdKey(key, { shared: true }) — inside withTransaction, on the table the lock guards: pg_advisory_xact_lock_shared over <table>:<tenant>:<key>; move the side that takes the key alone to holdKey(key) or lockKey(key, fn) in the same change, or the two no longer meet',
+    fix: 'db.payouts.holdKey(key, { shared: true }) — inside withTransaction, on the table the lock guards: pg_advisory_xact_lock_shared over hashtextextended(<table>:<tenant>:<key>, 0). Where the lock by hand is on another number, move the side that takes it alone to holdKey(key) or lockKey(key, fn) in the same change, or the two no longer meet',
   },
   {
     // Code reading an error's prose to decide whether to retry: every UltimateError carries the

@@ -50,25 +50,40 @@ describe('unit · a statement text read once', () => {
   });
 
   test('what is kept has a bound: twice the number, and no text past 4,096 characters', () => {
+    const counted = () => {
+      let reads = 0;
+      const once = oncePerText(() => {
+        reads += 1;
+        return true;
+      }, 10);
+      return (name: string, count: number): number => {
+        const before = reads;
+        for (let n = 0; n < count; n += 1) once(`${name} ${n}`);
+        return reads - before;
+      };
+    };
+    // Ten others fill the other half beside the first ten. The eleventh pushes those out.
+    for (const [others, again] of [
+      [10, 0],
+      [11, 1],
+    ] as const) {
+      const send = counted();
+      expect([send('text', 10), send('text', 10), send('text', 10)]).toEqual([10, 0, 0]);
+      expect(send('other', others)).toBe(others);
+      expect([others, send('text', 1)]).toEqual([others, again]);
+    }
     let reads = 0;
     const once = oncePerText(() => {
       reads += 1;
       return true;
     }, 10);
-    const sendAll = (count: number): number => {
-      const before = reads;
-      for (let n = 0; n < count; n += 1) once(`text ${n}`);
-      return reads - before;
-    };
-    expect(sendAll(10)).toBe(10);
-    expect([sendAll(10), sendAll(10)]).toEqual([0, 0]);
-    // Thirty others push all ten out.
-    for (let n = 0; n < 30; n += 1) once(`other ${n}`);
-    expect(sendAll(10)).toBe(10);
     const long = 'x'.repeat(4_097);
-    const before = reads;
     once(long);
     once(long);
-    expect(reads - before).toBe(2);
+    expect(reads).toBe(2);
+    const longest = 'x'.repeat(4_096);
+    once(longest);
+    once(longest);
+    expect(reads).toBe(3);
   });
 });

@@ -351,6 +351,34 @@ const STATEMENT_CLAIMS: readonly BenchClaim[] = [
     format: 'plain',
     pattern: /and the same text again \*\*([\d.]+) µs\*\*/,
   },
+  {
+    label: 'a statement text nobody sent before, in a transaction',
+    file: RESULTS_STATEMENT,
+    path: 'results.1.firstUs',
+    format: 'plain',
+    pattern: /its `BEGIN` and `COMMIT` included, ([\d.]+) µs and/,
+  },
+  {
+    label: 'the same statement text again, in a transaction',
+    file: RESULTS_STATEMENT,
+    path: 'results.1.againUs',
+    format: 'plain',
+    pattern: /its `BEGIN` and `COMMIT` included, [\d.]+ µs and \*\*([\d.]+) µs\*\*/,
+  },
+  {
+    label: 'a raw sql text nobody sent before',
+    file: RESULTS_STATEMENT,
+    path: 'results.2.firstUs',
+    format: 'plain',
+    pattern: /frames in a transaction of its own, ([\d.]+) µs and/,
+  },
+  {
+    label: 'the same raw sql text again',
+    file: RESULTS_STATEMENT,
+    path: 'results.2.againUs',
+    format: 'plain',
+    pattern: /frames in a transaction of its own, [\d.]+ µs and \*\*([\d.]+) µs\*\*/,
+  },
 ];
 
 /** The request floor in-process: `http-pipeline.bench.ts`, hello first, the 404 second. */

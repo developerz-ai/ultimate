@@ -2,7 +2,7 @@
 // memory driver and `hold-key-shared.live.test.ts` on a real Postgres, so neither can answer a
 // case the other way. Every order below is Postgres's own for a transaction's advisory lock.
 
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { ctxOf, isUltimateError, runWithContext, userActor } from '@ultimat3/core';
 import { uuid } from './columns';
 import type { Database } from './database';
@@ -13,7 +13,10 @@ export const sharedKeys = entity('hold_key_shared_things', {
 });
 export const SHARED_ORG = '00000000-0000-7000-8000-00000000000a';
 
-type Things = Database<{ readonly things: typeof sharedKeys }>['things'];
+type Things = Pick<
+  Database<{ readonly things: typeof sharedKeys }>['things'],
+  'holdKey' | 'holdKeys' | 'lockKey'
+>;
 
 export interface SharedKeyRig {
   readonly things: () => Things;
@@ -37,18 +40,39 @@ interface Open {
   readonly end: () => Promise<void>;
 }
 
+type Gate = ReturnType<typeof Promise.withResolvers<void>>;
+
 export function sharedKeyTests(rig: SharedKeyRig): void {
+  const gates: Gate[] = [];
+  const running: Promise<unknown>[] = [];
+  const gate = (): Gate => {
+    const made = Promise.withResolvers<void>();
+    gates.push(made);
+    return made;
+  };
+  const ran = <T>(work: Promise<T>): Promise<T> => {
+    running.push(work);
+    return work;
+  };
+  // A test that failed half way has transactions open: each holds a connection, and its keys, for the
+  // tests behind it. Let go and waited for, whatever became of the test.
+  afterEach(async () => {
+    for (const one of gates.splice(0)) one.resolve();
+    await Promise.allSettled(running.splice(0));
+  });
   const open = (log: string[], name: string, take: () => Promise<unknown>): Open => {
     const held = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const done = inOrg(() =>
-      rig.tx(async () => {
-        await take();
-        log.push(name);
-        held.resolve();
-        await release.promise;
-        log.push(`${name} ends`);
-      }),
+    const release = gate();
+    const done = ran(
+      inOrg(() =>
+        rig.tx(async () => {
+          await take();
+          log.push(name);
+          held.resolve();
+          await release.promise;
+          log.push(`${name} ends`);
+        }),
+      ),
     );
     done.catch(held.reject);
     return {
@@ -79,14 +103,16 @@ export function sharedKeyTests(rig: SharedKeyRig): void {
 
   test('it is the key lockKey takes: a shared hold waits for a callback, and a callback for it', async () => {
     const log: string[] = [];
-    const go = Promise.withResolvers<void>();
+    const go = gate();
     const entered = Promise.withResolvers<void>();
-    const callback = inOrg(() =>
-      rig.things().lockKey('one', async () => {
-        entered.resolve();
-        await go.promise;
-        log.push('callback done');
-      }),
+    const callback = ran(
+      inOrg(() =>
+        rig.things().lockKey('one', async () => {
+          entered.resolve();
+          await go.promise;
+          log.push('callback done');
+        }),
+      ),
     );
     await entered.promise;
     const reader = open(log, 'reader', () => rig.things().holdKey('one', shared));
@@ -94,7 +120,7 @@ export function sharedKeyTests(rig: SharedKeyRig): void {
     go.resolve();
     await callback;
     await reader.held;
-    const next = inOrg(() => rig.things().lockKey('one', () => log.push('next callback')));
+    const next = ran(inOrg(() => rig.things().lockKey('one', () => log.push('next callback'))));
     await rig.parked('one', 1);
     await reader.end();
     await next;

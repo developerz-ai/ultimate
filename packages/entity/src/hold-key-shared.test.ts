@@ -7,7 +7,8 @@ import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
 import { pgliteClient, raw, recordingClient, setDbClient, withTransaction } from '@ultimat3/db';
 import { database, memoryDriver } from './database';
 import { SHARED_ORG, sharedKeys, sharedKeyTests } from './hold-key-shared-fixture';
-import { memoryLockWaiters } from './memory-lock';
+import { lockKeyInput } from './lock-key';
+import { memoryKeyLocks, memoryLocks } from './memory-lock';
 import { memoryTransactor } from './memory-transactor';
 import { postgresDriver } from './pg-driver';
 import { clearRegistry } from './registry';
@@ -56,15 +57,33 @@ describe('unit · postgres · what a shared hold sends', () => {
 });
 
 describe('unit · memory · a shared hold', () => {
-  const db = database({ things: sharedKeys }, { driver: memoryDriver() });
+  const locks = memoryLocks();
+  const things = memoryKeyLocks(sharedKeys, locks);
   sharedKeyTests({
-    things: () => db.things,
+    things: () => things,
     tx: (work) => memoryTransactor().run(work),
-    parked: async (_key, count) => {
+    parked: async (key, count) => {
       // One event-loop turn settles every microtask the locks chain: who could run has run by then.
       await new Promise((resolve) => setImmediate(resolve));
-      expect(memoryLockWaiters()).toBeGreaterThanOrEqual(count);
+      const input = await inOrg(async () => lockKeyInput(sharedKeys, key, undefined));
+      expect([key, locks.waiting(`key:${input}`)]).toEqual([key, count]);
     },
+  });
+
+  test('is what the handle of the memory driver takes: two at once', async () => {
+    const db = database({ things: sharedKeys }, { driver: memoryDriver() });
+    const inside = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const both = inside.map((mine) =>
+      inOrg(() =>
+        memoryTransactor().run(async () => {
+          await db.things.holdKey('handle', { shared: true });
+          mine.resolve();
+          await Promise.all(inside.map((one) => one.promise));
+          return 'held beside the other';
+        }),
+      ),
+    );
+    expect(new Set(await Promise.all(both))).toEqual(new Set(['held beside the other']));
   });
 });
 

@@ -578,14 +578,14 @@ export const reprice = (planId: string, perSeat: number) =>
 | | A key held shared |
 |---|---|
 | The key | the one `holdKey`, `holdKeys`, `lockKey` and `lockKeys` take: same table, tenant and hash |
-| Order | first come, first served: a shared hold that comes after one waiting to have the key alone waits behind it, so a stream of readers never keeps a writer out |
-| The same transaction, again | never waits for itself: shared again at once, alone as soon as the other shared holders have ended |
+| Order, among transactions that hold nothing of the key yet | first come, first served: a shared hold that comes after one waiting to have the key alone waits behind it, so a stream of readers never keeps a writer out |
+| A transaction that holds it, again | never waits for itself, and goes before those in line: shared again at once, alone as soon as the other shared holders have ended |
 | Two that hold it shared and both ask for it alone | each waits for the other. Postgres ends one with `X_DB_SERIALIZATION_FAILURE`; the memory driver ends the wait at 5 s, `X_DB_STATEMENT_TIMEOUT`. Where a transaction will change what it reads, take the key alone from the start |
 | The embedded database | takes the same lock. It runs one transaction at a time, so there nobody waits for a key |
 | `lock`, `lockKey`, `lockKeys` | have no `shared`: a callback has what it locked alone |
 | `holdKeys(keys, { shared: true })` | every key shared, in the same sorted order |
 | A hand-written `Repo` whose `holdKey` ignores it | takes the key alone: a longer wait, and no promise broken |
-| `pg_advisory_xact_lock_shared` by hand | `x doctor` warns (`X_SUPERSEDED_WORKAROUND`). Move both sides in one change, or they no longer meet |
+| `pg_advisory_xact_lock_shared` by hand | `x doctor` warns (`X_SUPERSEDED_WORKAROUND`). The handle locks `hashtextextended('<table>:<tenant>:<key>', 0)`. Where the lock by hand is on any other number, move both sides in one change, or they no longer meet |
 
 ### An optimistic lock — `version`
 

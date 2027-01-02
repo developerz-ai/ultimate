@@ -57,7 +57,8 @@ export interface TableLocks<Row> {
    * `{ shared: true }`: any number of transactions hold the key at once, and one that wants it
    * alone (`holdKey`, `lockKey`) waits until they have all ended. For the many that rely on what a
    * key guards, while the one that changes it takes it alone. A shared hold that comes after a
-   * waiting exclusive one waits behind it. Take the key alone from the start where the same
+   * waiting exclusive one waits behind it, unless its transaction has the key already: that one never
+   * waits for the line. Take the key alone from the start where the same
    * transaction will change what it read: two that hold it shared and both ask for it alone wait for
    * each other, which Postgres ends with `X_DB_SERIALIZATION_FAILURE` for one of them.
    */

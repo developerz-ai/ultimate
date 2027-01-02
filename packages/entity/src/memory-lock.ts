@@ -65,51 +65,68 @@ export interface MemoryLocks {
     outside: () => Error,
     mode?: Mode,
   ): Promise<void>;
+  /** TEST SEAM: how many wait for this key of this instance now. `memoryLockWaiters` counts them all. */
+  waiting(key: string): number;
 }
 
 type Mode = 'alone' | 'shared';
 
-/** One caller's claim on a key. Claims of one `owner`, a root transaction, never wait for each other. */
+/** One caller's claim on a key. Claims of one `owner`, a root transaction, never stand against each other. */
 interface Claim {
   readonly owner: object;
   readonly mode: Mode;
   readonly grant: () => void;
 }
 
-/** Who has a key, and who waits for it, in the order they are let in. */
+/** Who has a key, and who waits for it. Nobody is looked for one by one: a burst on one key is linear. */
 interface Queue {
-  readonly holders: Set<Claim>;
-  readonly waiters: Claim[];
+  readonly holders: Map<object, Set<Claim>>;
+  /** How many of the holders' claims have the key alone. */
+  alone: number;
+  /** In the order they are let in: a holder that asks for more, and then whoever holds nothing yet. */
+  readonly again: Set<Claim>;
+  readonly waiters: Set<Claim>;
 }
 
-const conflict = (a: Claim, b: Claim): boolean =>
-  a.owner !== b.owner && (a.mode === 'alone' || b.mode === 'alone');
+/** No other owner has the key in a way that stands against `claim`. */
+const isFree = ({ holders, alone }: Queue, { owner, mode }: Claim): boolean =>
+  holders.size === (holders.has(owner) ? 1 : 0) || (mode === 'shared' && alone === 0);
 
-/**
- * Lets in every waiter that nobody in front of it stands against, a holder or an earlier waiter: so
- * shared claims that keep coming never pass one that waits to have the key alone.
- */
-const admit = ({ holders, waiters }: Queue): void => {
-  const passed: Claim[] = [];
-  for (const claim of waiters.splice(0)) {
-    const against = (other: Claim): boolean => conflict(claim, other);
-    if ([...holders].some(against) || passed.some(against)) passed.push(claim);
-    else {
-      holders.add(claim);
-      claim.grant();
-    }
-  }
-  waiters.push(...passed);
+const give = (queue: Queue, claim: Claim): void => {
+  queue.holders.set(claim.owner, (queue.holders.get(claim.owner) ?? new Set<Claim>()).add(claim));
+  if (claim.mode === 'alone') queue.alone += 1;
+  claim.grant();
 };
 
 /**
- * In line: at the end, but for an owner that holds the key already, who goes before the first that
- * waits for it. Behind that one, each would wait for the other.
+ * In line: at the end, so shared claims that keep coming never pass one that waits to have the key
+ * alone. But an owner that holds the key already waits for the other holders only: behind one that
+ * waits for it, each would wait for the other.
  */
-const enqueue = ({ holders, waiters }: Queue, claim: Claim): void => {
-  const mine = [...holders].filter((held) => held.owner === claim.owner);
-  const before = waiters.findIndex((other) => mine.some((held) => conflict(held, other)));
-  waiters.splice(before === -1 ? waiters.length : before, 0, claim);
+const enqueue = (queue: Queue, claim: Claim): void => {
+  const isHolder = queue.holders.has(claim.owner);
+  const isNext = isHolder || queue.again.size + queue.waiters.size === 0;
+  if (isNext && isFree(queue, claim)) give(queue, claim);
+  else (isHolder ? queue.again : queue.waiters).add(claim);
+};
+
+/**
+ * Given back, or given up. Then whoever may go goes, from the front and no further than the first that
+ * may not: what stands against that one, or that one itself, stands against all behind it.
+ */
+const leave = (queue: Queue, claim: Claim): void => {
+  for (const line of [queue.again, queue.waiters]) line.delete(claim);
+  const mine = queue.holders.get(claim.owner);
+  if (mine?.delete(claim) === true) {
+    if (claim.mode === 'alone') queue.alone -= 1;
+    if (mine.size === 0) queue.holders.delete(claim.owner);
+  }
+  for (const line of [queue.again, queue.waiters])
+    for (const next of line) {
+      if (!isFree(queue, next)) return;
+      line.delete(next);
+      give(queue, next);
+    }
 };
 
 /** A key held: the queue's release, and how many scopes still rely on it. At none it was given back. */
@@ -172,21 +189,27 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     mode: Mode = 'alone',
     isPatient = false,
   ): Promise<() => void> => {
-    const queue = queues.get(name) ?? { holders: new Set(), waiters: [] };
+    const queue: Queue = queues.get(name) ?? {
+      holders: new Map(),
+      alone: 0,
+      again: new Set(),
+      waiters: new Set(),
+    };
     queues.set(name, queue);
     const turn = Promise.withResolvers<void>();
     const claim: Claim = { owner, mode, grant: turn.resolve };
-    const settle = (): void => {
-      admit(queue);
+    const isHeld = (): boolean => queue.holders.get(owner)?.has(claim) === true;
+    const giveUp = (): void => {
+      leave(queue, claim);
       // With no holder nobody stands against the first waiter, so none is left waiting either.
       if (queue.holders.size === 0) queues.delete(name);
     };
+    // Once: by then the key may have another queue.
     const release = (): void => {
-      if (queue.holders.delete(claim)) settle();
+      if (isHeld()) giveUp();
     };
     enqueue(queue, claim);
-    settle();
-    if (queue.holders.has(claim)) return release;
+    if (isHeld()) return release;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_resolve, reject) => {
       if (!isPatient) timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
@@ -197,10 +220,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       return release;
     } catch (error) {
       // Its place is given up, so the waiter behind it is not held by a ghost.
-      const at = queue.waiters.indexOf(claim);
-      if (at !== -1) queue.waiters.splice(at, 1);
-      queue.holders.delete(claim);
-      settle();
+      giveUp();
       throw error;
     } finally {
       waiting -= 1;
@@ -347,6 +367,11 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       if (outer?.onCommit === undefined) throw outside();
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
       for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`, mode);
+    },
+
+    waiting: (key) => {
+      const queue = queues.get(`${instance}:${key}`);
+      return queue === undefined ? 0 : queue.again.size + queue.waiters.size;
     },
 
     runAll: (keys, outer, work) =>
