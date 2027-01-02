@@ -535,7 +535,7 @@ export async function promote(id: string, role: string): Promise<void> {
 |---|---|---|
 | Postgres | `lockKey`'s statement, alone, in the caller's transaction | `lockKeys`' statement: every key, sorted, in one. Two transactions whose only overlapping keys are these never deadlock; keys held from earlier calls in the same transaction are outside that order |
 | Scope, tenancy, blank key, empty list, more than 64 | as `lockKey` | as `lockKeys` |
-| `options` | `HoldOptions`: `RepoOptions` without `tx` (the tenant, `orgId`). A hold is taken in the transaction the call runs in, never one it names | the same |
+| `options` | `HoldOptions`: `RepoOptions` without `tx` (the tenant, `orgId`), and `shared`. A hold is taken in the transaction the call runs in, never one it names | the same |
 | Held | to the ROOT transaction's COMMIT or ROLLBACK. A savepoint it was taken in keeps it when released and releases it when rolled back to, as Postgres does for every lock taken after a savepoint | the same |
 | Answers | `void` | `void` |
 | No open transaction | `X_LOCK_HOLD_OUTSIDE_TX`: an autocommit transaction-scoped lock would be released at once. Wrap the work in `withTransaction`, or use `lockKey(key, fn)`, which opens its own | the same |
@@ -545,6 +545,47 @@ export async function promote(id: string, role: string): Promise<void> {
 One way for each case: inside `withTransaction`, where a throw undoes the whole unit, `holdKey`. A
 callback whose writes must roll back on their own while the outer transaction goes on, `lockKey` —
 the savepoint is what that costs.
+
+**Many that rely on it, one that changes it: `{ shared: true }`** (`As of 33.7`). Any number of
+transactions hold a key shared at once. One that wants it alone, `holdKey(key)` or `lockKey(key, fn)`,
+waits until all of them have ended, and they wait for it:
+
+```ts
+import { withTransaction } from '@ultimat3/db';
+import { database, entity, integer, text, uuid } from '@ultimat3/entity';
+
+const plans = entity('plans', { columns: { id: uuid().primaryKey(), perSeat: integer() } });
+const orders = entity('orders', {
+  columns: { id: uuid().primaryKey(), planId: uuid(), note: text({ max: 200 }) },
+});
+const db = database({ plans, orders });
+
+/** Many at once: each needs the plan to stay as it is until its own commit. */
+export const order = (id: string, planId: string, note: string) =>
+  withTransaction(async () => {
+    await db.plans.holdKey(planId, { shared: true }); // select pg_advisory_xact_lock_shared(…)
+    await db.orders.insert({ id, planId, note });
+  });
+
+/** One at a time, and never in the middle of an order. */
+export const reprice = (planId: string, perSeat: number) =>
+  withTransaction(async () => {
+    await db.plans.holdKey(planId);
+    await db.plans.update(planId, { perSeat });
+  });
+```
+
+| | A key held shared |
+|---|---|
+| The key | the one `holdKey`, `holdKeys`, `lockKey` and `lockKeys` take: same table, tenant and hash |
+| Order, among transactions that hold nothing of the key yet | first come, first served: a shared hold that comes after one waiting to have the key alone waits behind it, so a stream of readers never keeps a writer out |
+| A transaction that holds it, again | never waits for itself, and goes before those in line: shared again at once, alone as soon as the other shared holders have ended |
+| Two that hold it shared and both ask for it alone | each waits for the other. Postgres ends one with `X_DB_SERIALIZATION_FAILURE`; the memory driver ends the wait at 5 s, `X_DB_STATEMENT_TIMEOUT`. Where a transaction will change what it reads, take the key alone from the start |
+| The embedded database | takes the same lock. It runs one transaction at a time, so there nobody waits for a key |
+| `lock`, `lockKey`, `lockKeys` | have no `shared`: a callback has what it locked alone |
+| `holdKeys(keys, { shared: true })` | every key shared, in the same sorted order |
+| A hand-written `Repo` whose `holdKey` ignores it | takes the key alone: a longer wait, and no promise broken |
+| `pg_advisory_xact_lock_shared` by hand | `x doctor` warns (`X_SUPERSEDED_WORKAROUND`). The handle locks `hashtextextended('<table>:<tenant>:<key>', 0)`. Where the lock by hand is on any other number, move both sides in one change, or they no longer meet |
 
 ### An optimistic lock — `version`
 

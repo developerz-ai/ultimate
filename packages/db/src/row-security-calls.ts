@@ -3,6 +3,39 @@
 // (`current_setting`) is framed unlisted. An app function of a listed name is caught apart, by
 // `RowSecurityReach.guarded`.
 
+import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
+
+/** How many texts in turn are never read twice: more than an app sends. */
+const TEXTS_KEPT = 1_024;
+/** Past this many characters a text is read each time: a write of many rows, rarely sent twice alike. */
+const LONGEST_KEPT = 4_096;
+
+/**
+ * `read`, run once for a text and not each time the text is sent: a repository sends the same few
+ * hundred over and over, and reading one costs 50 to 150 µs. So `read` may depend on the text alone;
+ * who sends it, and under which reading of the catalog, is asked on every send. At most twice `kept`
+ * are held, in two halves: a full one pushes out the one before it, and a text still in use moves over.
+ */
+export function oncePerText<T extends NonNullable<unknown>>(
+  read: (text: string) => T,
+  kept = TEXTS_KEPT,
+): (text: string) => T {
+  let recent = new Map<string, T>();
+  let older = new Map<string, T>();
+  return (text) => {
+    const known = recent.get(text);
+    if (known !== undefined) return known;
+    const answer = older.get(text) ?? read(text);
+    if (text.length > LONGEST_KEPT) return answer;
+    if (recent.size >= kept) {
+      older = recent;
+      recent = new Map();
+    }
+    recent.set(text, answer);
+    return answer;
+  };
+}
+
 /** Built-ins that compute from their arguments alone: no table, no setting, no SQL text. */
 const PURE_CALLS =
   'count sum min max avg coalesce nullif greatest least lower upper length char_length ' +
@@ -125,3 +158,7 @@ export function callsBeyondPure(scanned: string): boolean {
 export function changesSession(call: CallMade): boolean {
   return call.qualified || !SESSION_INERT.has(call.name);
 }
+
+/** Whether `text`, as it is sent, makes such a call. */
+export const callsSessionChange = (text: string): boolean =>
+  callsIn(stripSqlNoiseKeepingIdentifiers(text)).some(changesSession);

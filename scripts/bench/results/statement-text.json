@@ -1,0 +1,28 @@
+{
+  "box": {
+    "os": "linux-x64",
+    "cpu": "AMD EPYC Processor (with IBPB)",
+    "cores": 8,
+    "memoryGb": 23,
+    "bun": "1.5.0",
+    "runner": "local"
+  },
+  "characters": 447,
+  "results": [
+    {
+      "case": "a repository read",
+      "firstUs": 131.2,
+      "againUs": 0.9
+    },
+    {
+      "case": "a repository read in a transaction",
+      "firstUs": 136.1,
+      "againUs": 23.2
+    },
+    {
+      "case": "raw sql",
+      "firstUs": 133,
+      "againUs": 11.7
+    }
+  ]
+}

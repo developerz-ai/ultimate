@@ -2,8 +2,7 @@
 // value kept from inside one is never answered after something changed the rows it was read from.
 
 import { isPlainRead } from './replica-route';
-import { callsIn, changesSession } from './row-security-calls';
-import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
+import { callsSessionChange, oncePerText } from './row-security-calls';
 import { storage } from './transaction-guard';
 
 /** One per root transaction, shared by reference across nesting: a savepoint is on its connection. */
@@ -23,28 +22,18 @@ export function newRevision(): Revision {
   return revision;
 }
 
-/** Verdicts kept, by text: a repository sends the same few over and over, and a scan is ~20 µs. */
-const VERDICTS_KEPT = 256;
-const verdicts = new Map<string, boolean>();
-
 /**
- * Whether a `select` calls something this package cannot vouch for: an app's function, or a
- * built-in off `row-security-calls.ts`'s lists. `select raise_price(30)` opens with a read's verb and
- * writes. A name that only looks unknown costs a repeated read inside one transaction, never an old
- * answer; a view or an operator over a writing function is not in the text, and is not seen.
+ * Whether a statement may write: any but a plain read, and a `select` that calls something this
+ * package cannot vouch for, an app's function or a built-in off `row-security-calls.ts`'s lists.
+ * `select raise_price(30)` opens with a read's verb and writes. A name that only looks unknown costs a
+ * repeated read inside one transaction, never an old answer; a view or an operator over a writing
+ * function is not in the text, and is not seen.
  */
-function callsUnknown(text: string): boolean {
-  const known = verdicts.get(text);
-  if (known !== undefined) return known;
-  if (verdicts.size >= VERDICTS_KEPT) verdicts.clear();
-  const verdict = callsIn(stripSqlNoiseKeepingIdentifiers(text)).some(changesSession);
-  verdicts.set(text, verdict);
-  return verdict;
-}
+const mayWrite = oncePerText((text) => !isPlainRead(text) || callsSessionChange(text));
 
 /** Called before the send: a read issued next runs behind `text` on this one connection. */
 export function noteStatement(revision: Revision, text: string): void {
-  if (!isPlainRead(text) || callsUnknown(text)) revise(revision);
+  if (mayWrite(text)) revise(revision);
 }
 
 /**

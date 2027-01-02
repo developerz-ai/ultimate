@@ -3,6 +3,7 @@
 // which is exactly why the handle has to say so), and a `holdKey` with no transaction to hold to.
 
 import { EntityError } from './entity-error';
+import type { HoldOptions } from './repo';
 
 export const lockUnsupported = (
   entityName: string,
@@ -21,9 +22,16 @@ export const lockUnsupported = (
 export const lockHeldOutsideTx = (
   entityName: string,
   method: 'holdKey' | 'holdKeys',
-): EntityError =>
-  new EntityError({
+  options?: HoldOptions,
+): EntityError => {
+  const key = method === 'holdKey' ? "'k'" : "['k']";
+  const isShared = options?.shared === true;
+  const held = `withTransaction(async () => { await db.${entityName}.${method}(${key}${isShared ? ', { shared: true }' : ''}); /* the ${isShared ? 'work' : 'writes'} it guards */ })`;
+  // No lock that runs a callback is shared, so a shared one has no second way.
+  const own = `   # or db.${entityName}.${method === 'holdKey' ? 'lockKey' : 'lockKeys'}(${key}, fn), which opens its own`;
+  return new EntityError({
     code: 'X_LOCK_HOLD_OUTSIDE_TX',
     cause: `${entityName}.${method}() was called with no open transaction, so its transaction-scoped lock would be released the moment it was taken`,
-    fix: `withTransaction(async () => { await db.${entityName}.${method}(${method === 'holdKey' ? "'k'" : "['k']"}); /* the writes it guards */ })   # or db.${entityName}.${method === 'holdKey' ? "lockKey('k', fn)" : "lockKeys(['k'], fn)"}, which opens its own`,
+    fix: isShared ? held : `${held}${own}`,
   });
+};

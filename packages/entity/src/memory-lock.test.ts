@@ -267,6 +267,56 @@ describe('unit · memoryLocks', () => {
 describe('unit · memoryLocks · hold', () => {
   const OUTSIDE = new Error('no transaction to hold to');
 
+  test('two that hold it shared and both want it alone: the bound ends it, and the key is free', async () => {
+    const locks = memoryLocks(20);
+    const settled = async (): Promise<void> => {
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    };
+    const answers: unknown[] = [];
+    const both = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const upgrade = (mine: number): Promise<unknown> =>
+      memoryTransactor()
+        .run(async (tx) => {
+          await locks.hold(['k'], tx, () => OUTSIDE, 'shared');
+          both[mine]?.resolve();
+          await Promise.all(both.map((one) => one.promise));
+          await locks.hold(['k'], tx, () => OUTSIDE);
+          return 'held';
+        })
+        .catch((error: unknown) => (isUltimateError(error) ? error.code : error))
+        .then((answer) => answers.push(answer));
+    jest.useFakeTimers();
+    try {
+      const upgrades = [upgrade(0), upgrade(1)];
+      await settled();
+      expect([locks.waiting('k'), answers]).toEqual([2, []]);
+      jest.advanceTimersByTime(19);
+      await settled();
+      expect([locks.waiting('k'), answers]).toEqual([2, []]);
+      jest.advanceTimersByTime(1);
+      await Promise.all(upgrades);
+    } finally {
+      jest.useRealTimers();
+    }
+    // The one that gave up first let the other in, or both had waited their time.
+    expect(answers).toContain('X_DB_STATEMENT_TIMEOUT');
+    expect(await locks.run('k', undefined, () => 'free')).toBe('free');
+  });
+
+  // Each arrival and each release looked at everybody in line, so 4,000 callers took 5 s and 20,000 far
+  // over the time a test has. Looking at the front alone, they take a fraction of a second.
+  test('a burst of 20,000 on one key is let through one by one, in order', async () => {
+    const locks = memoryLocks(60_000);
+    let next = 0;
+    const turns = Array.from({ length: 20_000 }, (_, n) =>
+      locks.turn('k', undefined, () => {
+        next += next === n ? 1 : 0;
+      }),
+    );
+    await Promise.all(turns);
+    expect([next, locks.waiting('k')]).toEqual([20_000, 0]);
+  });
+
   test('no transaction, or a hand-written Tx that cannot say when it ends, is the refusal', async () => {
     const locks = memoryLocks();
     const bare = { id: 'hand-written', onRollback: () => undefined };
