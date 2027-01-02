@@ -108,6 +108,21 @@ describe('runTutorials', () => {
     );
   });
 
+  // The gate's own last line goes to stdout and its steps to stderr, which is read after it: the last
+  // three lines were steps that passed, and nobody could tell what had been different.
+  test('the line that came in place of the one the page shows is named, wherever it stands', () => {
+    const page = '```bash\nbun run verify\n```\n```text\n✓ 20 of 21 steps passed in …ms\n```';
+    const step = tutorialSteps('wiki/T.md', page)[0];
+    if (step === undefined) return expect.unreachable('the fixture has one bash fence');
+    for (const said of [
+      '✓ 20 of 21 steps passed in 84ms — with 1 warning(s): live',
+      '✓ 19 of 21 steps passed in 84ms — 2 skipped: e2e, roadmap',
+    ]) {
+      const output = [said, '✓ seo 0.1s', '✓ policy 0.1s', '✓ manifest 0.5s'].join('\n');
+      expect(divergence(step, { code: 0, output, cwd: '/' })).toEndWith(`printed ${said}`);
+    }
+  });
+
   test('a credential the run printed is in no part of what is said about it', () => {
     const URL = 'postgres://app:hunter2-x@db/app';
     const fence = '```bash\nx db status\n```\n';
