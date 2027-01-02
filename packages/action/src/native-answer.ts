@@ -5,7 +5,14 @@
 
 import { CLIENT_NAVIGATION_REFUSED_HEADER } from '@ultimat3/core';
 import type { RedirectStatus, UltimateRequest } from '@ultimat3/http';
-import { acceptsHtml, factsOf, hostlessPath, redirect, takeRedirect } from '@ultimat3/http';
+import {
+  acceptsHtml,
+  factsOf,
+  hostlessPath,
+  redirect,
+  reportLateFault,
+  takeRedirect,
+} from '@ultimat3/http';
 import type { AnyAction } from './action';
 import type { ActionAnswer, ActionAnswerIssue } from './action-answer';
 import {
@@ -45,6 +52,13 @@ export interface NativeAnswer<TOutput> {
   readonly success: (output: TOutput) => string;
   readonly refusal?: (refusal: ActionRefusal) => string;
   /**
+   * Codes of 500 and over that come back to the form as a refusal does, each registered and listed once
+   * (`X_ACTION_ERRORS_INVALID`): the service behind the action is down, and the person who pressed the
+   * button reads that on their form and not on an error page. Every other caller is answered as before,
+   * and the monitor and the log hear of it as of any failure. A 4xx needs no mention.
+   */
+  readonly shows?: readonly string[];
+  /**
    * The output as a small text FILE instead of a landing: a submission that succeeds is answered
    * `download(output)` as a `200` attachment (`no-store`, no redirect, no flash) — what a page
    * offers to save something it shows once. `undefined` lands on `success(output)` as without it.
@@ -63,6 +77,7 @@ export interface NativeAnswer<TOutput> {
 export interface AnyNativeAnswer {
   success(output: unknown): string;
   refusal?(refusal: ActionRefusal): string;
+  readonly shows?: readonly string[];
   download?(output: unknown): NativeDownload | undefined;
   readonly echo?: readonly string[];
 }
@@ -122,7 +137,7 @@ function formPage(req: UltimateRequest): string | undefined {
 /**
  * A refusal a form can show: a 4xx. `X_UNAUTHENTICATED` alone keeps the sign-in redirect — it is
  * the one code that redirect answers — so a sign-in's own 401 (a wrong password) lands back on its
- * form with its code. A 5xx is a defect.
+ * form with its code. A 5xx is a defect, unless the action names it (`shows`).
  */
 const isRefusal = (facts: { readonly code: string; readonly status: number }): boolean =>
   facts.status >= 400 && facts.status < 500 && facts.code !== 'X_UNAUTHENTICATED';
@@ -171,7 +186,8 @@ export async function answerNatively(
     output = await call();
   } catch (error) {
     const facts = factsOf(error);
-    if (!isRefusal(facts)) throw error;
+    const outage = native.shows?.includes(facts.code) === true;
+    if (!outage && !isRefusal(facts)) throw error;
     // A refused handler may have asked for a redirect before it threw; it never gets it.
     takeRedirect(req.ctx);
     const issues =
@@ -184,6 +200,8 @@ export async function answerNatively(
     });
     const to = chosen === undefined ? formPage(req) : landing(chosen, req.url);
     if (to === undefined) throw error;
+    // Answered, and a failure all the same: recorded as the error page would have had it.
+    if (outage) reportLateFault(error, req.ctx);
     const refusal = withValues(
       { action: name, outcome: 'refusal', code: facts.code, issues, truncated: false },
       // The form again as its text, cached since the route read it: `3` was typed as `3`, or `03`.

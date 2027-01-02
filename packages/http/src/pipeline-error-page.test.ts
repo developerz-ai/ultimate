@@ -253,7 +253,8 @@ describe('an agent, in production', () => {
     expect(response.headers.get('content-type')).toContain('application/problem+json');
     expect(await response.json()).toMatchObject({
       code: 'X_ROUTE_NOT_FOUND',
-      fix: expect.stringContaining('x routes --json'),
+      // The caller's: an agent in production holds no checkout to run `x routes` in.
+      fix: expect.stringMatching(/^check the method and the path against this API's documentation/),
     });
   });
 });
