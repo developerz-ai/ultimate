@@ -124,19 +124,22 @@ const look = (): Promise<unknown> =>
     return (registration?.installing ?? registration?.waiting ?? null) !== null;
   });
 
-/** A look as above, and whether another worker than the one before is in control after it. */
+/** A look as above, answered once another worker than the one before is in control, and active. */
 const takesOver = (): Promise<unknown> =>
   page.evaluate(async () => {
     const workers = navigator.serviceWorker;
-    const before = workers.controller;
+    if (workers.controller === null) return false;
+    const taken = new Promise((resolve) => {
+      workers.addEventListener('controllerchange', resolve, { once: true });
+    });
     const registration = await workers.getRegistration();
     await registration?.update();
-    const isOver = () => workers.controller !== before && workers.controller?.state === 'activated';
-    const until = Date.now() + 15_000;
-    while (!isOver() && Date.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    await taken;
+    const now = workers.controller;
+    if (now !== null && now.state !== 'activated') {
+      await new Promise((resolve) => now.addEventListener('statechange', resolve, { once: true }));
     }
-    return before !== null && isOver();
+    return now?.state === 'activated';
   });
 
 afterAll(() => server.stop(true));
