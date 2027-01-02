@@ -224,6 +224,60 @@ describe('a forked migration chain', () => {
     REPLAY_MS,
   );
 
+  // The merge writes a table's indexes by name and the next migration as they are declared: each of
+  // the two held every table of the app, and named each one as touched.
+  test(
+    'the merge and the migration after it hold what each one changed, and no table whose order differs',
+    async () => {
+      const restore = isolateEntityRegistry();
+      const root = await appRoot();
+      const team = (...tables: readonly string[]): void => {
+        declare(...tables);
+        entity('fork_team', {
+          columns: { id: uuid().primaryKey(), lead: uuid(), desk: uuid() },
+          indexes: [{ on: ['lead'] }, { on: ['desk'] }],
+        });
+      };
+      const changedBy = async (id: string): Promise<readonly string[]> => {
+        const sidecar = Bun.file(join(root, MIGRATIONS_DIR, `${id}.snapshot.json`));
+        const { changed } = (await sidecar.json()) as { changed: readonly { name: string }[] };
+        return changed.map(({ name }) => name);
+      };
+      try {
+        const [alphas, betas] = ['20260101000002_alphas', '20260101000003_betas'];
+        team();
+        await generate(root, 'initial', '20260101000001_initial');
+        const parent = await filesOf(root);
+        team('fork_alphas');
+        await generate(root, 'alphas', alphas);
+        const left = await filesOf(root);
+        for (const name of Object.keys(left)) {
+          if (!(name in parent)) rmSync(join(root, MIGRATIONS_DIR, name));
+        }
+        team('fork_betas');
+        await generate(root, 'betas', betas);
+        for (const [name, text] of Object.entries(left)) {
+          await Bun.write(join(root, MIGRATIONS_DIR, name), text);
+        }
+        team('fork_alphas', 'fork_betas');
+        const merged = await dbCommand.run(ctxFor(['db', 'gen', '--merge-fork'], root));
+        expect(merged.data).toMatchObject({ outcome: 'fork-merged' });
+        expect(await changedBy(betas)).toEqual(['fork_betas']);
+
+        team('fork_alphas', 'fork_betas', 'fork_gammas');
+        const next = await dbCommand.run(ctxFor(['db', 'gen', 'gammas'], root));
+        expect(next.findings ?? []).toEqual([]);
+        expect(next.data).toMatchObject({ tables: ['fork_gammas'] });
+        const { migration } = next.data as { readonly migration: string };
+        expect(await changedBy(migration)).toEqual(['fork_gammas']);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        restore();
+      }
+    },
+    REPLAY_MS,
+  );
+
   // The first of four is edited, which `--merge-fork` records; what stands later it cannot put right.
   test.each([
     [

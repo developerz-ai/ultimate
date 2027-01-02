@@ -34,9 +34,6 @@ const DDL: ReadonlySet<string> = new Set(['SQL_JOBS_TABLE', 'SQL_WEBHOOK_LEDGER_
 /** The tables a scan of which grows with the queue's history, or its endpoints'. */
 const WATCHED = new Set(Object.keys(SEEDED_FLOOR));
 
-/** The one statement that may walk a watched table: once a day, documented as a scan (`jobs-retention.ts`). */
-const WALKS: Readonly<Record<string, string>> = { SQL_JOBS_RETENTION_ORPHANS: 'x_job_steps' };
-
 /**
  * The tables whose every index a framework statement must read. Not the webhook ledger's:
  * `x_webhook_attempts_endpoint_idx` serves an app's per-endpoint delivery log, which no framework
@@ -202,7 +199,6 @@ describe.skipIf(!hasPostgres)('live · postgres · every jobs statement plans wi
         const scans = await plan(statement.sql, cases[name]?.cases[index]?.params ?? []);
         const offending = scans
           .filter((scan) => scan.type === 'Seq Scan' || scan.read > READ_FLOOR)
-          .filter((scan) => WALKS[name] !== scan.relation)
           .map(render);
         // The whole plan rides the failure: which index each node did read, beside the one that scanned.
         expect({ name, offending, scans: scans.map(render) }).toEqual({

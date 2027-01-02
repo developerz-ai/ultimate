@@ -13,9 +13,12 @@ export const REVEAL_CALL = '$X()';
  * policy admits inline script by HASH (a `render: 'stream'` response gets no nonce), and the reveal
  * used to be one `$X("<id>")` per hole: a body per id that no policy could list, so every reveal
  * was blocked. The id now rides only in the escaped `data-x-hole` attribute, and `$X()` reveals
- * every template that has arrived.
+ * every template that has arrived. Pure, or the client router, which reads the two marks below, ships it.
  */
-export const STREAM_REVEAL_BODIES: readonly string[] = Object.freeze([REVEAL_BODY, REVEAL_CALL]);
+export const STREAM_REVEAL_BODIES: readonly string[] = /* @__PURE__ */ Object.freeze([
+  REVEAL_BODY,
+  REVEAL_CALL,
+]);
 
 /**
  * Written after the shell and after each hole's chunk, in the same write: everything before it is

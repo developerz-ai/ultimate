@@ -48,7 +48,7 @@ import. The CLI wires it.
 | `meta-errors.ts` · `framework-error.ts` · `failure-report.ts` | meta boot refusals · a thrown value rendered · logged, and reported once |
 | `retry-call.ts` | the call a refusal spells: `fix` text and `meta` off ONE argument list (#1875) |
 | `server-voice.ts` · `surface-budget.ts` | `instructions`, `errorAudience`, the invalid-args RESULT · `tools/list`/`list_resources` size, measured and budgeted |
-| `remote-era.ts` · `remote-headers.ts` | a remote refusal's era · `x-mcp-header` marks → `Mcp-Param-*` |
+| `remote-era.ts` · `remote-headers.ts` | a remote's era and revision · `x-mcp-header` marks → `Mcp-Param-*` |
 | `job-*` · `recipe*` · `remote-*` | `jobTool`/`job_status` · `recipes:`/`docs` · `mcpTools`/`mcpClient`/`tools.lock.json` — [history](../../docs/history/mcp.md) |
 
 ## Invariants

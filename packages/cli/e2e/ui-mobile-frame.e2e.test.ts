@@ -25,6 +25,7 @@ import { documentFor, ISLAND } from './ui-mobile-frame-fixture';
 const FILE = 'apps/web/site/frame.island.tsx';
 const VIEWPORT = { width: 390, height: 844 } as const;
 const DESK = { width: 1280, height: 800 } as const;
+const NARROW = { width: 320, height: 640 } as const;
 const UI = join(import.meta.dir, '..', '..', 'ui', 'src');
 
 interface SassApi {
@@ -245,6 +246,36 @@ describe.skipIf(chrome === undefined && !required)('the phone frame at 390×844'
         expect(met.filter((each) => each.inTable).length).toBeGreaterThan(60);
         const behind = met.flatMap((each) => (each.behind === null ? [] : [each.behind]));
         expect({ key, behind }).toEqual({ key, behind: [] });
+      }
+    },
+    STEP_MS * 3,
+  );
+
+  test(
+    'the actions of a page header wrap at 320px, and a label wider than the screen ends inside it',
+    async () => {
+      if (chrome === undefined) return expect.unreachable('no Chrome was found');
+      const own = await cdpShotDriver({ executablePath: chrome, viewport: NARROW }).open({
+        name: 'ui frame, a page header',
+        rules: { allowHosts: ['localhost'] },
+        clock,
+        timeoutMs: DEFAULT_CDP_TIMEOUT_MS,
+      });
+      try {
+        await own.page.goto(`http://localhost:${String(server?.port)}/headed`);
+        await until('window.__done === true', 'the island to mount', own.page);
+        const seen = await own.page.evaluate(`JSON.stringify((() => {
+          const all = [...document.querySelectorAll('button, #plain')].map((el) => el.getBoundingClientRect());
+          return {
+            errors: window.__errors,
+            wide: document.documentElement.scrollWidth,
+            out: all.filter((box) => box.left < 0 || box.right > innerWidth).length,
+            rows: new Set(all.map((box) => Math.round(box.top))).size,
+          };
+        })())`);
+        expect(JSON.parse(String(seen))).toEqual({ errors: [], wide: 320, out: 0, rows: 4 });
+      } finally {
+        await own.close();
       }
     },
     STEP_MS * 3,

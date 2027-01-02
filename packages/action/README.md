@@ -314,6 +314,12 @@ store, which has to have `endLost`; it needs no `idempotent: true`, and is `null
 `isr` page. What it does not cover, and when to leave it out:
 [`wiki/Actions.md`](../../wiki/Actions.md#one-submission-per-rendered-form).
 
+**An outage on the form.** A 5xx is the error page's, since it is mostly a defect. One the person
+should read where they pressed the button, because the service behind the action is down, is named:
+`native: { success, shows: ['X_MAIL_UNAVAILABLE'] }` (`As of 2027-01`). It lands as a refusal does, with
+its code in the flash; `fetch`, MCP and `.job()` still get the 5xx, and the monitor hears of it. Each
+code answers 500 or over and is registered, else `X_ACTION_ERRORS_INVALID` at `action()`.
+
 `native.download(output)`, beside `success`, answers the same post with the output as a small
 text file instead: `{ filename, type, body }` (`type` one of `NATIVE_DOWNLOAD_TYPES`, `body` at
 most `NATIVE_DOWNLOAD_MAX_BYTES`), a `200` attachment with `no-store`, no redirect and no flash;
