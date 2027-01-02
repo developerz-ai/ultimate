@@ -1,6 +1,6 @@
 // What `POST /mcp` answers before it dispatches: the 401, the 403s, the 421 and the 429.
 // `{ code, cause, fix }` and a status, never a JSON-RPC envelope — nothing was called. Split from
-// `transport-http.ts`, which keeps the order; `transport-http-meters.ts` decides the 429.
+// `transport-http.ts`, which keeps the order; `transport-http-door.ts` and `-meters.ts` decide the 429.
 
 import type { ErrorAudience, UltimateError } from '@ultimat3/core';
 import { fixFor, proveSameOrigin } from '@ultimat3/core';

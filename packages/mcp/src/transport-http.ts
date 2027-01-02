@@ -45,7 +45,8 @@ import {
   originRefusal,
   unauthorized,
 } from './transport-http-answers';
-import { callerMeter, failureMeter, type Spent } from './transport-http-meters';
+import { mcpDoor, type TurnedAway } from './transport-http-door';
+import { callerMeter, type Spent } from './transport-http-meters';
 import { errorResponse, INVALID_REQUEST, PARSE_ERROR, refusalMessage } from './wire';
 
 /**
@@ -70,6 +71,12 @@ export const MCP_RATE_LIMITS: Readonly<Record<McpVerbClass, number>> = {
  * `resolveToken` runs, so guessing tokens is bounded and a valid guess is answered the same 429.
  */
 export const MCP_UNAUTHENTICATED_LIMIT = 20;
+
+/**
+ * How many times its whole allowance, reads and writes together, one token may send before it is refused
+ * unread. No limit an honest client meets: it is for one that goes on after each 429.
+ */
+const SENT_PER_ALLOWANCE = 4;
 
 /** `rateLimits` as declared: the two per-actor classes, and the per-address failure allowance. */
 export type McpRateLimits = Readonly<Record<McpVerbClass, number>> & {
@@ -142,10 +149,12 @@ export interface McpRequestOrigin {
   readonly listed?: ((origin: string) => boolean) | undefined;
   /**
    * The caller's address as the host resolved it (a trusted proxy's `x-forwarded-for` honoured) —
-   * what failed authentications are counted against. Absent, they are not counted here: one
-   * shared key would let a stranger's failures lock every agent out.
+   * what failed authentications are counted against. `null`: the host asked and nobody can tell, as of a
+   * socket closed before it was asked. Those are counted as of one address, and `resolveToken` is told
+   * `null`. Absent, they are not counted here: one shared key would let a stranger's failures lock
+   * every agent out.
    */
-  readonly address?: string | undefined;
+  readonly address?: string | null | undefined;
 }
 
 /** The metadata half of an `oauth` route: where to serve it and what to answer. */
@@ -214,11 +223,16 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     limit: unauthenticated,
     windowMs: MCP_RATE_LIMIT_WINDOW_MS,
   });
-  const metering = { store, clock, audience: server.errorAudience };
-  const callers = callerMeter(metering, { read: readBucket, write: writeBucket });
-  const failures = failureMeter(metering, failureBucket);
-
+  const tokenBucket = toBucket('mcpHttpRoute rateLimits.read + rateLimits.write', {
+    limit: SENT_PER_ALLOWANCE * (limits.read + limits.write),
+    windowMs: MCP_RATE_LIMIT_WINDOW_MS,
+  });
   const path = input.path ?? '/mcp';
+  const scope = path === '/mcp' ? 'mcp' : `mcp:${path}`;
+  const metering = { scope, store, clock, audience: server.errorAudience };
+  const callers = callerMeter(metering, { read: readBucket, write: writeBucket });
+  const door = mcpDoor(metering, failureBucket, tokenBucket);
+
   const oauth = input.oauth;
   if (oauth !== undefined) assertMcpOAuth(oauth);
   const scopes = input.scopes ?? [];
@@ -238,7 +252,11 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     const address = seen?.address;
     // Built once per request: the resolver's second argument and every refusal's audit facts.
     // The address inside is the host's answer (`seen.address`), never a header read here.
-    const facts = requestFacts({ headers: request.headers, url: request.url, address });
+    const facts = requestFacts({
+      headers: request.headers,
+      url: request.url,
+      address: address ?? undefined,
+    });
     const audit = server.audit;
     // A browser page that cannot be shown to be this app's is refused before the token is read,
     // so a token in its hands decides nothing — core's `proveSameOrigin`, the rule CSRF, the sync
@@ -250,9 +268,17 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
       listed: seen?.listed ?? (() => false),
       path,
     });
+    const turnAway = (
+      reason: 'origin-refused' | 'missing-token' | 'rejected-token',
+      { answer, event }: TurnedAway,
+    ): Response => {
+      if (event !== 'none') {
+        audit.authRefused(event === 'refused' ? reason : 'throttled', answer.status, facts);
+      }
+      return answer;
+    };
     if (foreign !== undefined) {
-      audit.authRefused('origin-refused', foreign.status, facts);
-      return foreign;
+      return turnAway('origin-refused', await door.refuse('foreign-origin', address, foreign));
     }
     // Every authentication answer lands BEFORE the body is read. Parsing first meant a caller
     // holding a rejected token still learned whether its JSON was well formed — `400 parse
@@ -260,33 +286,26 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     // remove, and it costs nothing to close: the body is not an input to any of these.
     const resource = resourceOf(request, seen);
     const metadataUrl = resource === undefined ? undefined : metadataUrlFor(resource);
-    // An address that has spent its failures is refused BEFORE the credential store is asked:
-    // counting only after the fact turned a 401 into a 429 and still answered a valid guess.
     const token = bearerToken(request);
-    const exhausted = await failures.refusing(address, token);
-    if (exhausted !== undefined) {
-      audit.authRefused('throttled', exhausted.status, facts);
-      return exhausted;
-    }
-    // A failure spends the address's allowance; the 429 wins when that one did not fit.
-    const refuse = async (
-      reason: 'missing-token' | 'rejected-token',
-      challenge: string,
-    ): Promise<Response> => {
-      const spent = await failures.spend(address, token);
-      const challenged = unauthorized(challenge);
-      const response = spent?.refused ?? spent?.charge(challenged) ?? challenged;
-      audit.authRefused(spent?.refused ? 'throttled' : reason, response.status, facts);
-      return response;
-    };
     if (token === null) {
-      return refuse('missing-token', bearerChallenge(metadataUrl, false, challengeScopes));
+      const challenged = unauthorized(bearerChallenge(metadataUrl, false, challengeScopes));
+      return turnAway('missing-token', await door.refuse('no-token', address, challenged));
     }
-
-    const resolved = await input.resolveToken(token, facts);
+    // BEFORE the credential store is asked: counting only after the fact turned a 401 into a 429 and
+    // still answered a valid guess.
+    const place = await door.admit(address, token);
+    if ('answer' in place) return turnAway('rejected-token', place);
+    let resolved: ResolvedToken | null;
+    try {
+      resolved = await input.resolveToken(token, facts);
+    } catch (error) {
+      throw await place.broke(error);
+    }
     if (resolved === null) {
-      return refuse('rejected-token', bearerChallenge(metadataUrl, true, challengeScopes));
+      const challenged = unauthorized(bearerChallenge(metadataUrl, true, challengeScopes));
+      return turnAway('rejected-token', await place.failed(challenged));
     }
+    place.worked();
     const { actor } = resolved;
     if (!isAgentActor(actor)) {
       const refused = await callers.refusing(actor, notAnAgent());
@@ -294,7 +313,6 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
       audit.authRefused(status === 429 ? 'throttled' : 'not-an-agent', status, facts);
       return refused;
     }
-    failures.worked(address, token);
 
     // Read through the counting reader, never `request.json()`: the cap has to be enforced
     // WHILE the bytes arrive, or a `transfer-encoding: chunked` payload is materialised in full

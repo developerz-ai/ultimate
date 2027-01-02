@@ -3,7 +3,7 @@
 //
 // Skips unless `TEST_DATABASE_URL` is set.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { agentActor } from '@ultimat3/core';
 import { postgresClient, sql } from '@ultimat3/db';
 import { defineHttpConfig, httpPipeline, httpRouter, textResponse } from '@ultimat3/http';
@@ -17,8 +17,11 @@ describe.skipIf(url === '')('live · a request that finds no connection', () => 
     role: 'web',
     profile: { max: 1, acquireTimeoutMs: 100 },
   });
-  afterAll(() => client.close());
   const read = () => client.query(sql`select 1`);
+  // The one connection, opened before anybody is timed: on a busy machine that alone takes longer than
+  // the 100 ms a caller waits here.
+  beforeAll(read);
+  afterAll(() => client.close());
 
   const mcp = mcpHttpRoute({
     server: mcpServer({

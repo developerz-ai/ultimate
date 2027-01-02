@@ -2,71 +2,21 @@
 // works (nothing), and what such a caller is charged for instead (everything it sends).
 
 import { describe, expect, test } from 'bun:test';
-import { type Actor, agentActor, frozenClock, userActor } from '@ultimat3/core';
-import { memoryRateLimitStore, type RateLimitStore } from '@ultimat3/http';
-import { mcpServer } from './server';
-import { mcpHttpRoute } from './transport-http';
-import { failureMeter } from './transport-http-meters';
+import { agentActor, frozenClock } from '@ultimat3/core';
+import { memoryRateLimitStore } from '@ultimat3/http';
+import { mcpDoor } from './transport-http-door';
+import { HOME, OFFICE, world as open, type WorldOptions } from './transport-http-world-fixture';
 
-const OFFICE = { address: '203.0.113.7' };
-const HOME = { address: '198.51.100.4' };
-
-/** A route three failures close an address to, and who may come in: taken out of `live`, a token is revoked. */
-function world(options: { readonly read?: number } = {}) {
-  const live = new Map<string, Actor>([
-    ['ana', agentActor({ id: 'ana' })],
-    ['ben', agentActor({ id: 'ben' })],
-    ['a-person', userActor({ id: 'cleo' })],
-  ]);
-  const asked: string[] = [];
-  const looked: string[] = [];
-  const backing = memoryRateLimitStore();
-  const store: RateLimitStore = {
-    ...backing,
-    peek: (key, ...rest) => {
-      looked.push(key);
-      return backing.peek(key, ...rest);
-    },
-  };
-  const route = mcpHttpRoute({
-    server: mcpServer(),
-    clock: frozenClock(1_700_000_000_000),
-    rateLimitStore: store,
-    rateLimits: { read: options.read ?? 120, write: 20, unauthenticated: 3 },
-    bodyLimitBytes: 256,
-    resolveToken: (token) => {
-      asked.push(token);
-      const actor = live.get(token);
-      return actor === undefined ? null : { actor, scopes: new Set<string>() };
-    },
-  });
-  const send = (
-    token: string,
-    from: { readonly address: string },
-    body: string = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
-    headers: Record<string, string> = {},
-  ) =>
-    route.handle(
-      new Request('http://local/mcp', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${token}`,
-          ...headers,
-        },
-        body,
-      }),
-      from,
-    );
-  const status = async (...sent: Parameters<typeof send>) => (await send(...sent)).status;
+function world(options: WorldOptions = {}) {
+  const opened = open(options);
   /** Wrong tokens from `from`, until it is refused before its token is read. */
   const exhaust = async (from: { readonly address: string }) => {
     for (let guess = 0; guess < 3; guess += 1) {
-      expect(await status(`guess-${String(guess)}`, from)).toBe(401);
+      expect(await opened.status(`guess-${String(guess)}`, from)).toBe(401);
     }
-    expect(await status('guess-next', from)).toBe(429);
+    expect(await opened.status('guess-next', from)).toBe(429);
   };
-  return { live, asked, looked, send, status, exhaust };
+  return { ...opened, exhaust };
 }
 
 describe('the failures of a network', () => {
@@ -126,22 +76,27 @@ describe('the failures of a network', () => {
 
 describe('the tokens known to an address', () => {
   test('are bounded, and the one unused the longest is the first to go', async () => {
-    const meter = failureMeter(
-      { store: memoryRateLimitStore(), clock: frozenClock(0), audience: 'caller' },
-      { capacity: 1, refillPerSecond: 0.000_1 },
+    const bucket = { capacity: 1, refillPerSecond: 0.000_1 };
+    const door = mcpDoor(
+      { scope: 'mcp', store: memoryRateLimitStore(), clock: frozenClock(0), audience: 'caller' },
+      bucket,
+      { capacity: 9, refillPerSecond: 1 },
     );
     const { address } = OFFICE;
-    for (let n = 0; n < 10_000; n += 1) meter.worked(address, `token-${String(n)}`);
-    meter.worked(address, 'token-0');
-    meter.worked(address, 'one-more');
-    await meter.spend(address, null);
-    const open = async (token: string) => (await meter.refusing(address, token)) === undefined;
-    expect(await Promise.all(['token-0', 'token-1', 'token-2', 'one-more'].map(open))).toEqual([
-      true,
-      false,
-      true,
-      true,
-    ]);
+    const come = async (token: string): Promise<boolean> => {
+      const place = await door.admit(address, token);
+      if ('answer' in place) return false;
+      place.worked();
+      return true;
+    };
+    for (let n = 0; n < 10_000; n += 1) await come(`token-${String(n)}`);
+    await come('token-0');
+    await come('one-more');
+    await door.refuse('no-token', address, new Response());
+    const answers = [];
+    for (const token of ['token-0', 'token-1', 'token-2', 'one-more'])
+      answers.push(await come(token));
+    expect(answers).toEqual([true, false, true, true]);
   });
 });
 

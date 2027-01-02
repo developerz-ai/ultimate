@@ -117,13 +117,23 @@ install graph and made the edge readable.
 - **One request, one allowance** (`As of 2027-01`). The mount named no `rateLimitedBy`, so http's
   `default` counted each call beside the actor's own bucket, and keyed it on the network, since to that
   pipeline nobody on this route is signed in. Measured on an app behind one address: 60 people, 10 calls a
-  minute each, 111 of 290 refused. What `default` did hold is held here now: a request that is refused
-  before its class is known (no JSON, too long, headers that disagree, a person's token) spends its
-  caller's reads, and a socket that closed before it was asked for its address counts as `::`, where
-  `null` was not counted. The failures of an address stay one allowance, and stay blind to a right guess.
-  A token that has worked from there is no guess: without that, callers whose hourly tokens run out close
-  the address of a hosted client to each other. A per-process `Set` of digests, never the store: it saves a
-  look on each call, and a replica that has not seen the token asks the address as before.
+  minute each, 111 of 290 refused.
+- **And something in front of every request** (`transport-http-door.ts`). With `default` gone nothing bounded
+  what a request costs BEFORE the meter knows who calls: five hundred wrong tokens at once passed one look
+  at the address and were all looked up, a refused `Origin` was free, and a caller out of every allowance
+  still had its token looked up and a megabyte read. One rule, and not a patch each: a token this process knows
+  is held by what it sends, and everybody else stands in the line of their address. A place in it is taken
+  before the store is asked, so a burst cannot pass one look. Who finds no place WAITS and is not refused:
+  refused, 150 people whose tokens are all good and all new would be back at the fault above. A refused
+  origin has its own bucket, because any page a person opens can send those, and in the bucket of the failed
+  tokens it would close an office to everybody's next one. A flood at a closed address is answered from
+  memory and audited once, where it was a question to the store and an event each time.
+- **A token that has worked is no guess.** Without that, callers whose hourly tokens run out close the address
+  of a hosted client to each other. A per-process `Set` of digests, never the store: it saves a look on each
+  call, and a replica that has not seen the token asks the address as before.
+- **`defineAppMcp` counts in the boot's store.** Its own memory was the default, one per replica, and the
+  pipeline's `default`, in the shared store, was what held a fleet to one number. Keys open with the
+  endpoint's path, but for `/mcp`, since two endpoints have two sets of numbers and now one store.
 
 - **`X_MCP_RATE_LIMITED`, not `@ultimat3/http`'s `X_RATE_LIMITED`, and the reason is the KNOB.** The
   enforcement is shared to the last function; only the sentence differs. `X_RATE_LIMITED`'s `fix:`

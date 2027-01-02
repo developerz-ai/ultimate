@@ -227,21 +227,17 @@ function mountEndpoints(files: readonly MountFile[]): AppMcpMount {
 }
 
 /**
- * For a caller who is nowhere that can be told: `::` (unspecified) is never loopback, and its failed tokens
- * are counted as one address's.
- */
-const NO_ADDRESS = '::';
-
-/**
  * Where the endpoint's facts say the caller is. `ctx.ip`, except a RELAYED loopback answer: a LAN
  * socket forging `x-forwarded-for: 127.0.0.1` past a declared hop, or a tunnel on this machine,
  * resolves to 127.0.0.1 — and the scaffold honours its development token from loopback. Those
- * callers are handed `NO_ADDRESS` (one shared failure bucket, as they already shared 127.0.0.1's), by
- * http's one rule (`callerLocality`) that `/_x` and the overlay ask too.
+ * callers are handed `::` (unspecified: never loopback, one shared failure bucket, as they already
+ * shared 127.0.0.1's), by http's one rule (`callerLocality`) that `/_x` and the overlay ask too.
  */
+const RELAYED_LOOPBACK_ADDRESS = '::';
+
 export function mcpCallerAddress(ip: string | null, headers: Headers): string | null {
   if (ip === null || peerAddressClass(ip) !== 'loopback') return ip;
-  return callerLocality({ ip, headers }) === 'local' ? ip : NO_ADDRESS;
+  return callerLocality({ ip, headers }) === 'local' ? ip : RELAYED_LOOPBACK_ADDRESS;
 }
 
 type Descriptor = NonNullable<AppMcp['route']>;
@@ -281,11 +277,11 @@ function endpointRoutes(route: Descriptor, path: string, index: number): readonl
       // on an internal host, and a `resource_metadata` naming that is a URL no client can reach.
       // The client ADDRESS likewise: failed tokens are metered per address, and the descriptor
       // has no other way to learn it. `null` is a socket that closed before it was asked, which whoever
-      // floods can do on each request: uncounted, it was the way round that meter.
+      // floods can do on each request: passed as it is, because those are counted too.
       handler: (request, ctx) =>
         route.handle(request.raw, {
           origin: selfOrigin(ctx.url, ctx.https),
-          address: mcpCallerAddress(ctx.ip ?? null, request.raw.headers) ?? NO_ADDRESS,
+          address: mcpCallerAddress(ctx.ip ?? null, request.raw.headers),
           // A browser `Origin` is proven the way CSRF proves it: this origin, or one listed exactly.
           listed: (origin) => originListed(ctx.config.cors, origin),
         }),
@@ -295,8 +291,8 @@ function endpointRoutes(route: Descriptor, path: string, index: number): readonl
       // token-less MCP client 403 where it is owed the 401 and its challenge. No cookie identifies
       // anyone, so there is no ambient credential for a forged request to ride.
       //
-      // `rateLimitedBy`: the descriptor meters all of it, a caller by who they are and a failed token by
-      // its address. To this pipeline nobody is signed in, so `default` counted every call of a NETWORK
+      // `rateLimitedBy`: the descriptor meters all of it before it costs anything, a caller by who they are
+      // and everybody else by their address (`@ultimat3/mcp`'s `transport-http-door.ts`). To this pipeline nobody is signed in, so `default` counted every call of a NETWORK
       // beside that, 120 and then 2 a second, and people behind one address, or one hosted client,
       // refused each other.
       meta: {
