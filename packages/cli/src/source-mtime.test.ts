@@ -9,7 +9,7 @@ import * as files from 'node:fs/promises';
 // why: Bun exposes no tmpdir(); only node:os answers the platform temp root.
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { newestSourceMtime } from './source-mtime';
 
 const roots: string[] = [];
@@ -143,14 +143,11 @@ describe('unit · newestSourceMtime', () => {
     try {
       expect(await newestSourceMtime(asked)).toBeDefined();
       const real = realpathSync(root);
-      // From the root on: what the system names a temporary folder may hold `ui` itself.
+      // From the root on: a temporary folder may itself lie under a `ui` or a `node_modules`.
       const listed = spy.mock.calls
-        .map(([dir]) => String(dir))
-        .filter((dir) => dir.replace(real, '').includes('ui'));
-      expect(listed.filter((dir) => !dir.includes('node_modules')).sort()).toEqual([
-        join(real, 'packages/ui'),
-        join(real, 'packages/ui/src'),
-      ]);
+        .map(([dir]) => relative(real, String(dir)))
+        .filter((dir) => dir.includes('ui') && !dir.includes('node_modules'));
+      expect(listed.sort()).toEqual(['packages/ui', 'packages/ui/src']);
     } finally {
       spy.mockRestore();
     }

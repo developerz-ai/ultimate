@@ -42,6 +42,10 @@ test('any other is refused, never read as its first part, on an element with not
     '',
     '[id="x]',
     '[id=x"]',
+    '[id=x,y]',
+    '[id=x y]',
+    '[id=1x]',
+    '[id=]',
   ]) {
     expect(() => page().querySelector(selector)).toThrow('the fake DOM cannot read');
     expect(() => h('div', {}).querySelectorAll(selector)).toThrow('the fake DOM cannot read');

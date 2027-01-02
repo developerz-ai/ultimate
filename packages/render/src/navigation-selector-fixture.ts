@@ -6,8 +6,11 @@ interface Selected {
   getAttribute(name: string): string | null;
 }
 
-/** `[a]`, `[a=v]`, `[a="v"]` and `[a~="v"]`, after a tag, `*` or nothing; `:not([src])` beside them. */
-const CONDITION = /\[([\w:-]+)(?:(~?=)(?:"([^"]*)"|([^"\]]*)))?\]|:not\(\[src\]\)/y;
+/**
+ * `[a]`, `[a=v]`, `[a="v"]` and `[a~="v"]`, after a tag, `*` or nothing; `:not([src])` beside them. A value
+ * without quotes is one name, as a browser has it: `[id=x,y]` is an error there.
+ */
+const CONDITION = /\[([\w:-]+)(?:(~?=)(?:"([^"]*)"|(-?[a-z_][\w-]*)))?\]|:not\(\[src\]\)/iy;
 const TAG = /\*|[a-z][a-z0-9]*/iy;
 const COMMA = /\s*,\s*/y;
 
