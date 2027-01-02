@@ -305,10 +305,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
         // browser's to load, a refresh ends quietly, a POST swaps and keeps the sheets the tab has.
         if (!sheetsLoaded) {
           if (refreshFailsQuietly(refresh)) return;
-          if (method === 'GET') {
-            loadInstead(url);
-            return;
-          }
+          if (method === 'GET') return loadInstead(url);
         }
         let whole = next;
         // A modal is shown whole: its holes are read to the end first.
