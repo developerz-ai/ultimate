@@ -72,13 +72,27 @@ describe('an event stream left open after the answer', () => {
   });
 
   test('cut anywhere, in the middle of a letter too', async () => {
-    pieces = ({ id }) => {
-      const whole = bytes.encode(frame(answerTo(id, 'größer – ✓')));
-      return Array.from({ length: Math.ceil(whole.length / 7) }, (_, at) =>
-        whole.slice(at * 7, at * 7 + 7),
-      );
+    const text = 'größer – ✓';
+    // Not over the socket, which may join what was written apart.
+    const everyByte = async (_url: string, init: { readonly body?: unknown }) => {
+      const { id } = JSON.parse(String(init.body)) as Asked;
+      const whole = bytes.encode(frame(answerTo(id, text)));
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of whole) controller.enqueue(Uint8Array.of(byte));
+        },
+      });
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
     };
-    expect((await client().callTool('write', {})).text).toBe('größer – ✓');
+    expect((await client({ fetch: everyByte }).callTool('write', {})).text).toBe(text);
+  });
+
+  test('what the server wrote after the answer is not counted, in one piece with it or not', async () => {
+    const more = `: ${'x'.repeat(4_000)}\n\n`;
+    for (const cut of [[more], ['', more]]) {
+      pieces = ({ id }) => [`${frame(answerTo(id))}${cut[0] ?? ''}`, ...cut.slice(1)];
+      expect((await client({ maxBytes: 2_000 }).callTool('write', {})).text).toBe('done');
+    }
   });
 
   test('what comes before the answer is heard, and is not taken for it', async () => {
@@ -121,5 +135,7 @@ describe('an event stream left open after the answer', () => {
       .callTool('write', {})
       .catch((error: unknown) => error);
     expect(over).toMatchObject({ code: 'X_MCP_REMOTE_REFUSED', meta: { failure: 'transport' } });
+    // A deadline is refused with the same code and the same `failure`.
+    expect(String(over)).toContain('X_OUTBOUND_TOO_LARGE');
   });
 });

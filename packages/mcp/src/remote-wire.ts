@@ -162,11 +162,16 @@ function blockText(block: Record<string, unknown>): string {
   return text === undefined ? head : `${head}\n${text}`;
 }
 
+const LINE_FEED = 0x0a;
+
 /** The platform's own, looked up at the call: a sealed test network replaces it. */
 const platformFetch: OutboundFetch = (url, init) =>
   fetch(url, { ...init, signal: init.signal ?? null });
 
-/** `body` up to the piece that completes the answer to `id`; the rest is cancelled at the server. */
+/**
+ * `body` up to the line that completes the answer to `id`; the rest is cancelled at the server. Not up to the
+ * piece: what stands in one with the answer would count towards `maxBytes`, by how the wire cut it.
+ */
 function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
   // No cap of its own: whoever reads what comes out of here holds all of it to `maxBytes`.
@@ -174,9 +179,16 @@ function untilAnswered(body: ReadableStream<Uint8Array>, id: number): ReadableSt
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(piece, controller) {
+        for (let end = 0; end < piece.length; ) {
+          const from = end;
+          end = piece.indexOf(LINE_FEED, from) + 1 || piece.length;
+          const line = decoder.decode(piece.subarray(from, end), { stream: true });
+          if (!reader.push(line).some(({ data }) => isAnswerTo(parseJson(data), id))) continue;
+          controller.enqueue(piece.subarray(0, end));
+          controller.terminate();
+          return;
+        }
         controller.enqueue(piece);
-        const frames = reader.push(decoder.decode(piece, { stream: true }));
-        if (frames.some(({ data }) => isAnswerTo(parseJson(data), id))) controller.terminate();
       },
     }),
   );
