@@ -33,21 +33,16 @@ import type {
   ToolListEntry,
   ToolResolution,
 } from './registry';
-import { ToolRegistry } from './registry';
+import { lateFault, ToolRegistry } from './registry';
 import type { McpPrompt } from './resources';
 import { ResourceRegistry } from './resources';
 import { wireContent } from './result-json';
 import type { CatalogRefused, CatalogView, PerCall } from './server-catalog';
-import { catalogRefusal, listedTools, metaServed, thrownOf, viewOf } from './server-catalog';
+import { listedTools, metaServed, thrownOf, toolsListed, viewOf } from './server-catalog';
 import type { McpServerInput } from './server-input';
 import { resourcesList, resourcesRead } from './server-resources';
 import type { McpServerVoice } from './server-voice';
-import {
-  instructionsFor,
-  invalidArgsResult,
-  protocolRefusal,
-  screenCatalogDetail,
-} from './server-voice';
+import { instructionsFor, invalidArgsResult, protocolRefusal, screenCatalog } from './server-voice';
 import { assertTenant, listTenantsTool, tenantStep } from './tenant';
 import { tenantDoor, tenantsCall } from './tenant-discover';
 import { admitted, thrownResponse, transferToolError } from './tool-thrown';
@@ -85,7 +80,6 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
     tools: all,
     split: input.split,
   });
-  const catalogDetail = screenCatalogDetail(input.catalogDetail, input.surface);
   return new McpServer(
     tools,
     resources,
@@ -95,7 +89,7 @@ export function mcpServer(input: McpServerInput = {}): McpServer {
     {
       instructions: input.instructions,
       errorAudience: input.errorAudience ?? 'developer',
-      catalogDetail,
+      ...screenCatalog(input),
       notFound: input.notFound,
       toolsListTtlMs: finiteCount('mcpServer', 'toolsListTtlMs', input.toolsListTtlMs ?? 0),
     },
@@ -218,11 +212,8 @@ export class McpServer {
       case 'resources/templates/list':
         return resultResponse(id, { resourceTemplates: [] });
       case 'tools/list': {
-        const view = await this.viewFor(caller);
-        if ('error' in view) {
-          return catalogRefusal(id, view.error, this.voice.errorAudience, caller);
-        }
-        return resultResponse(id, { tools: listedTools(view, this.perCall?.tenant, caller) });
+        const boot = { tools: this.tools, meta: this.meta };
+        return toolsListed(id, this.perCall, boot, this.voice.errorAudience, caller);
       }
       case 'tools/call':
         return this.toolsCall(body, caller, signal);
@@ -341,7 +332,7 @@ export class McpServer {
         {
           tools: view.tools,
           audit: this.audit,
-          catalogDetail: this.voice.catalogDetail ?? 'full',
+          voice: this.voice,
           dispatch: (at, tool, resolved, who) =>
             this.dispatch(at, tool, resolved, who, signal, req),
           notFound: (at, tool, who, fix) => this.notFound(at, tool, who, fix),
@@ -354,6 +345,8 @@ export class McpServer {
       );
       if (answered !== undefined) return answered;
     }
+    const late = await lateFault(view.tools.get(name), who);
+    if (late) return thrownResponse(id, name, late.thrown, who, errorAudience, this.audit);
     const resolved = view.tools.resolve(name, rawArgs ?? {}, who);
     // Without a tenant `view` is the person's own, and what it does not resolve it does not list.
     const lost = resolved.kind === 'not-found' && who !== caller;

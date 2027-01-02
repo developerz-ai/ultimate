@@ -42,6 +42,12 @@ export type McpSurfaceOption = McpSurface | ((caller: McpCaller) => McpSurface);
 export interface McpResourceGroup {
   /** What the resource is, for an agent choosing where to look. */
   readonly description: string;
+  /**
+   * What an agent has to know to read the descriptions in it, such as what a mark in them means.
+   * `describe_resource` answers it with the resource, whichever `actions` were asked for;
+   * `list_resources` never shows it.
+   */
+  readonly note?: string | undefined;
   /** Tool names — a projected action/query or a hand-written tool. One group per tool. */
   readonly tools: readonly string[];
 }
@@ -150,6 +156,11 @@ export interface MetaResource {
 
 export interface DescribedAction extends Omit<MetaAction, 'params'> {
   readonly inputSchema: JsonSchema;
+}
+
+export interface DescribedResource extends Omit<MetaResource, 'actions'> {
+  readonly note?: string;
+  readonly actions: readonly DescribedAction[];
 }
 
 export class MetaSurface {
@@ -347,9 +358,9 @@ export class MetaSurface {
     caller: McpCaller,
     only: readonly string[] = [],
   ):
-    | { readonly ok: true; readonly resources: readonly unknown[] }
+    | { readonly ok: true; readonly resources: readonly DescribedResource[] }
     | { readonly ok: false; readonly kind: 'resource' | 'action'; readonly name: string } {
-    const resources: unknown[] = [];
+    const resources: DescribedResource[] = [];
     const wanted = new Set(only);
     for (const name of new Set(names)) {
       // A `Map`, so a name like `__proto__` or `constructor` is just a missing key.
@@ -362,6 +373,7 @@ export class MetaSurface {
       resources.push({
         name,
         description: group.description,
+        ...(group.note === undefined ? {} : { note: group.note }),
         actions: shown.map(
           (tool): DescribedAction => ({ ...headOf(tool), inputSchema: schemaOf(tool) }),
         ),
@@ -383,6 +395,22 @@ export class MetaSurface {
     const tool = this.#tools.get(action);
     if (tool === undefined || !visibleToCaller(tool, caller)) return undefined;
     return tool;
+  }
+
+  /** The tools `listResources` lists, or `describe` answers for these names, whose schema is given late. */
+  late(caller: McpCaller, names?: readonly string[], only: readonly string[] = []) {
+    const groups =
+      names === undefined
+        ? this.#groups.entries().map(([, group]) => group)
+        : names.flatMap((name) => this.#groups.get(name) ?? []);
+    return groups
+      .flatMap((group) => group.tools.flatMap((name) => this.#tools.get(name) ?? []))
+      .filter(
+        (tool) =>
+          tool.schemaReady !== undefined &&
+          (only.length === 0 || only.includes(tool.name)) &&
+          visibleToCaller(tool, caller),
+      );
   }
 
   #visibleActions(group: McpResourceGroup, caller: McpCaller): readonly AnyMcpTool[] {
@@ -411,7 +439,18 @@ function actionOf(tool: AnyMcpTool): MetaAction {
   const kept = rows.get(tool);
   if (kept !== undefined) return kept;
   described += 1;
-  const row = { ...headOf(tool), params: oneLineParams(schemaOf(tool)) };
+  let hint: { readonly of: unknown; readonly text: string } | undefined;
+  const row: MetaAction = {
+    ...headOf(tool),
+    // Worked out where it is shown, which a compact listing never does, and again once a late schema is there.
+    get params() {
+      const { properties } = tool.inputSchema;
+      if (hint === undefined || hint.of !== properties) {
+        hint = { of: properties, text: oneLineParams(schemaOf(tool)) };
+      }
+      return hint.text;
+    },
+  };
   rows.set(tool, row);
   return row;
 }

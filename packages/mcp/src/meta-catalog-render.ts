@@ -3,7 +3,7 @@
 // `describe_resource`). Split from ./meta-surface (the catalog's data and boot checks) at its
 // line ceiling.
 
-import type { MetaAction, MetaResource } from './meta-surface';
+import type { DescribedResource, MetaAction, MetaResource } from './meta-surface';
 import type { JsonSchema } from './wire';
 
 /**
@@ -137,6 +137,30 @@ function sharedScope(actions: readonly MetaAction[]): string | undefined {
   const first = actions[0]?.scope;
   if (first === undefined) return undefined;
   return actions.every((action) => action.scope === first) ? first : undefined;
+}
+
+/**
+ * `describe_resource` where the whole answer would pass the app's `describeMaxChars`: every action by
+ * name, tags and the first line of its description, and the call that reads a schema. `names`: no line.
+ */
+export function outlineOf(
+  resources: readonly DescribedResource[],
+  detail: 'lines' | 'names' = 'lines',
+) {
+  const named = JSON.stringify({
+    resources: resources.map(({ name }) => name),
+    actions: ['<name>', '<name>'],
+  });
+  return {
+    next: `The schemas are left out, since all of them are too long for one answer. Read those you need: describe_resource(${named})`,
+    resources: resources.map(({ actions, ...resource }) => ({
+      ...resource,
+      actions: actions.map(({ inputSchema: _schema, description, ...head }) => ({
+        ...head,
+        ...(detail === 'names' ? {} : { description: description.split('\n', 1)[0] ?? '' }),
+      })),
+    })),
+  };
 }
 
 /** A description authored across lines is still one catalog line. */

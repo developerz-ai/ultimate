@@ -3,14 +3,14 @@
 // `server.ts` for the size ceiling only — it holds no gate of its own: every call it runs goes back
 // through the server's `resolve` → `dispatch`, the flat path.
 
-import { renderCatalog } from './meta-catalog-render';
+import { outlineOf, renderCatalog } from './meta-catalog-render';
 import { META_UNKNOWN_FIX } from './meta-errors';
 import type { MetaHost } from './meta-host';
 import { nearestAddresses, notLocated, resolveAddressed } from './meta-host';
 import { splitCall } from './meta-split-call';
 import { DESCRIBE_RESOURCE, LIST_RESOURCES, type MetaSurface } from './meta-surface';
-import type { McpCaller } from './registry';
-import { jsonResult, textResult } from './registry';
+import type { AnyMcpTool, McpCaller, McpToolResult } from './registry';
+import { jsonResult, lateFault, schemasReady, textResult } from './registry';
 import { validateArgs } from './validate-args';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, METHOD_NOT_FOUND, resultResponse } from './wire';
@@ -25,6 +25,10 @@ export interface MetaRequest {
   /** Aborts when the caller cancels this call. */
   readonly signal?: AbortSignal | undefined;
 }
+
+/** The characters an answer puts in front of the model. */
+const lengthOf = ({ content }: McpToolResult): number =>
+  content.reduce((sum, block) => sum + (block.type === 'text' ? block.text.length : 0), 0);
 
 /** `undefined` hands an ungrouped tool (`docs`, `whoami`) to the flat path. */
 export async function metaCall(
@@ -42,16 +46,29 @@ export async function metaCall(
   if (!args.ok) {
     return host.dispatch(id, name, { kind: 'invalid-args', name, issues: args.issues }, caller);
   }
+  const { catalogDetail, describeMaxChars } = host.voice;
+  const refusedLate = async (shown: readonly AnyMcpTool[]) => {
+    try {
+      await schemasReady(shown);
+      return undefined;
+    } catch (thrown) {
+      return host.refuse(id, name, thrown, caller);
+    }
+  };
   if (name === LIST_RESOURCES) {
+    const late = catalogDetail === 'compact' ? undefined : await refusedLate(meta.late(caller));
+    if (late !== undefined) return late;
     host.audit.toolCall({ tool: name, outcome: 'ok', caller });
     return resultResponse(
       id,
-      textResult(renderCatalog(meta.listResources(caller), surface, host.catalogDetail)),
+      textResult(renderCatalog(meta.listResources(caller), surface, catalogDetail)),
     );
   }
   if (name === DESCRIBE_RESOURCE) {
     const names = args.value['resources'] as readonly string[];
     const only = args.value['actions'] as readonly string[] | undefined;
+    const late = await refusedLate(meta.late(caller, names, only));
+    if (late !== undefined) return late;
     const described = meta.describe(names, caller, only);
     if (!described.ok) {
       const asked =
@@ -71,7 +88,18 @@ export async function metaCall(
       );
     }
     host.audit.toolCall({ tool: name, outcome: 'ok', caller });
-    return resultResponse(id, jsonResult({ resources: described.resources }));
+    const { resources } = described;
+    const whole = jsonResult({ resources });
+    const isCut =
+      describeMaxChars !== undefined &&
+      (only ?? []).length === 0 &&
+      lengthOf(whole) > describeMaxChars;
+    if (!isCut) return resultResponse(id, whole);
+    const outline = jsonResult(outlineOf(resources));
+    return resultResponse(
+      id,
+      lengthOf(outline) > describeMaxChars ? jsonResult(outlineOf(resources, 'names')) : outline,
+    );
   }
   if (surface === 'meta-split')
     return splitCall(host, meta, { id, name, caller, signal, args: args.value });
@@ -82,6 +110,8 @@ export async function metaCall(
   const action = args.value['action'] as string;
   const tool = meta.locate(resource, action, caller);
   if (tool === undefined) return notLocated(host, meta, id, { resource, action }, caller);
+  const late = await lateFault(tool, caller);
+  if (late !== undefined) return host.refuse(id, action, late.thrown, caller);
   return host.dispatch(
     id,
     action,

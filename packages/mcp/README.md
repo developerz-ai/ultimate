@@ -282,6 +282,14 @@ a grouped tool by name, and a flat caller never sees the meta tools. `confirms: 
 `X_MCP_GROUP_CONFLICT`, `X_MCP_SURFACE_INVALID` (meta without groups, groups nobody is served) and a
 meta tool name taken by an app tool (`X_MCP_TOOL_DUPLICATE`).
 
+**A resource too long to describe.** `defineAppMcp({ describeMaxChars: 40_000 })` (`As of 2027-01`;
+no limit without it): a `describe_resource` whose answer would be longer, and that names no
+`actions`, answers each action's name, tags and first line, or the names alone where the lines are
+too long too, and in `next` the call that reads the schemas of some. One that names `actions` is never cut.
+`groups: { github: { description, note, tools } }`: `note` is what an agent has to know to read the
+descriptions in it. `describe_resource` answers it with the resource, whichever actions were asked
+for, and `list_resources` never shows it.
+
 **List params.** A list query declares its whitelist, `mcp: { expose: true, listParams: { filters:
 { status: ['_eq', '_in'], createdAt: ['_gt', '_lt'] }, sort: ['createdAt'], fields: ['id', 'status'],
 maxLimit: 100 } }`. Keys are FLAT — `status_eq`, `createdAt_gt`, `sort: '-createdAt'`, `fields`,
@@ -471,6 +479,7 @@ defineAppMcp({
 | only `runtimeTool()` values are served | anything else is `X_MCP_CATALOG_UNRESOLVED` — a hand-built tool would skip the permission |
 | `permission` | `can(permission)`: an undeclared one is `X_PERMISSION_UNKNOWN`, an empty one `X_MCP_TOOL_UNSAFE` |
 | `inputSchema` | copied into the wire subset or refused whole (`format`, `$ref`, `oneOf`…): published = enforced |
+| `inputSchema: () => schema` | `As of 2027-01`. Asked, and awaited, when the tool is first described, called or listed with its parameters, and once; what it answers is checked then. A failure refuses that call, `X_MCP_CATALOG_UNRESOLVED` naming the tool, and the next one asks again. Up to 4 at once, so each may be a query. With 2,820 tools the first call went from 100 to 20 ms, and a compact listing from 220 to 30 (they never show a parameter) |
 | a name a static tool, a meta tool, `list_tenants` or another runtime tool holds | `X_MCP_CATALOG_TOOL_DUPLICATE` |
 | outcome 2 | with `scopes:` declared, `scope` must be one of its keys (else `X_MCP_CATALOG_UNRESOLVED`); without, none |
 | visibility | the resolver already answers per caller: no `visibleTo`. Another caller's tool is an absent tool |

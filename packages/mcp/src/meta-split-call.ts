@@ -24,6 +24,7 @@ import {
 import type { MetaSurface } from './meta-surface';
 import { schemaOf } from './meta-surface';
 import type { AnyMcpTool, McpCaller, ToolArgs } from './registry';
+import { lateFault } from './registry';
 import { previewResult } from './result-json';
 import { admitted } from './tool-thrown';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
@@ -77,6 +78,8 @@ export async function splitCall(
       ? notLocated(host, meta, id, { resource, action }, caller)
       : host.refuse(id, action, missed.thrown, caller);
   }
+  const late = await lateFault(tool, caller);
+  if (late !== undefined) return host.refuse(id, action, late.thrown, caller);
   // `assertEffects` refused an undeclared write at boot, so `effectOf` answers for a served tool.
   const effect = effectOf(tool) ?? 'delete';
   const useTool = toolForEffect(effect);

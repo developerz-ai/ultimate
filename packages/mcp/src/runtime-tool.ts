@@ -13,7 +13,7 @@ import { McpCatalogUnresolvedError } from './catalog-errors';
 import { McpToolUnsafeError } from './errors';
 import { throughDoor, toolFrom } from './from-action';
 import type { AnyMcpTool, McpDoor, McpToolAnnotations } from './registry';
-import { runtimeInputSchema } from './runtime-schema';
+import { lateSchema, runtimeInputSchema } from './runtime-schema';
 import type { JsonSchema } from './wire';
 
 export interface RuntimeToolArgs {
@@ -35,6 +35,10 @@ export interface RuntimeToolDefinition {
   /**
    * A JSON Schema in the wire subset, root `type: 'object'` — typically a row's column. `unknown`
    * because it usually is: anything outside the subset is refused, never published unenforced.
+   *
+   * Or a function that answers one, async where it has to read it: asked when the tool is first
+   * described or called, and once. A catalog of thousands then reads and checks the schemas somebody
+   * needs. What it throws, or answers outside the subset, refuses that call and not the catalog.
    */
   readonly inputSchema: unknown;
   /** An existing, DECLARED `resource:verb` permission. Never a rule invented for one tool. */
@@ -78,9 +82,11 @@ export function runtimeTool(def: RuntimeToolDefinition): McpRuntimeTool {
   if (typeof def.permission !== 'string' || def.permission.length === 0) {
     throw new McpToolUnsafeError({ name });
   }
-  const inputSchema: JsonSchema = runtimeInputSchema(name, def.inputSchema);
+  const given = def.inputSchema;
+  const late = typeof given === 'function' ? lateSchema(name, () => given()) : undefined;
+  const inputSchema: JsonSchema = late?.schema ?? runtimeInputSchema(name, given);
   const policy = can(def.permission);
-  const tool = toolFrom({
+  const projected = toolFrom({
     name,
     description: def.description,
     mcp: {
@@ -108,6 +114,7 @@ export function runtimeTool(def: RuntimeToolDefinition): McpRuntimeTool {
       }),
     ),
   });
+  const tool = late === undefined ? projected : { ...projected, schemaReady: late.ready };
   const handle: McpRuntimeTool = Object.freeze({ name, scope: def.scope });
   BUILT.set(handle, tool);
   return handle;

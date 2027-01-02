@@ -162,6 +162,11 @@ export interface McpTool<A extends ToolArgs = ToolArgs> {
   /** The only argument contract. Handed verbatim to the agent by `tools/list`. */
   readonly inputSchema: JsonSchema;
   /**
+   * Fills `inputSchema` where it is given late (`runtimeTool({ inputSchema: () => … })`): until then it
+   * takes no argument. Whoever publishes it or holds a call to it asks first (`schemasReady`, `lateFault`).
+   */
+  schemaReady?(): Promise<void>;
+  /**
    * The shape of `structuredContent` (MCP 2025-06-18) — a JSON Schema whose root is an object.
    * Published by `tools/list` only when present; a tool that declares it answers
    * `structuredContent` conforming to it on every successful call.
@@ -290,6 +295,34 @@ export type ToolResolution =
       readonly tool?: AnyMcpTool;
     };
 
+/** Schemas asked for at once: each may be a query of the app's, and a resource may have hundreds. */
+const SCHEMAS_AT_ONCE = 4;
+
+/** The late schemas of `tools`, each asked for. */
+export async function schemasReady(tools: readonly AnyMcpTool[]): Promise<void> {
+  if (tools.length === 0) return;
+  const late = tools.values();
+  const lane = async (): Promise<void> => {
+    for (const tool of late) await tool.schemaReady?.();
+  };
+  await Promise.all(Array.from({ length: SCHEMAS_AT_ONCE }, lane));
+}
+
+/** What asking for the late schema of a tool about to be called threw. A caller the gates refuse asks for none. */
+export async function lateFault(
+  tool: AnyMcpTool | undefined,
+  caller: McpCaller,
+): Promise<{ readonly thrown: unknown } | undefined> {
+  if (tool?.schemaReady === undefined || !visibleToCaller(tool, caller)) return undefined;
+  if (tool.scope !== undefined && !caller.scopes.has(tool.scope)) return undefined;
+  try {
+    await tool.schemaReady();
+    return undefined;
+  } catch (thrown) {
+    return { thrown };
+  }
+}
+
 /** Test-only probe: what every layer ever wrote down. It climbs with a set's own size, once a set. */
 let layered = 0;
 export const layeredEntryCount = (): number => layered;
@@ -382,6 +415,14 @@ export class ToolRegistry {
     return visible
       .map(toolListEntry)
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
+
+  /** Those of them whose schema is given late. No other is asked who may see it a second time. */
+  late(caller: McpCaller): readonly AnyMcpTool[] {
+    return this.#tools
+      .entries()
+      .map(([, tool]) => tool)
+      .filter((tool) => tool.schemaReady !== undefined && visibleToCaller(tool, caller));
   }
 
   names(caller?: McpCaller): readonly string[] {

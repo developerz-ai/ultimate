@@ -172,6 +172,11 @@ export interface DefineAppMcpInput<TSchemas extends AppToolSchemas = AppToolSche
    */
   readonly catalogDetail?: McpCatalogDetail;
   /**
+   * The longest `describe_resource` may answer, in characters, where the call names no `actions`:
+   * past it, names and first lines, and how to read the schema of some. Default: no limit.
+   */
+  readonly describeMaxChars?: number;
+  /**
    * `initialize`'s `instructions` — the advice a client that honours it puts in the model's context:
    * the entry-point call, the three or four goals most sessions are, the traps. A string, or a
    * function of the caller for per-population advice (the same shape as `surface`):
@@ -365,6 +370,7 @@ export function defineAppMcp<TSchemas extends AppToolSchemas>(
     ...(input.surface === undefined ? {} : { surface: input.surface }),
     ...(input.groups === undefined ? {} : { groups: input.groups }),
     ...(input.catalogDetail === undefined ? {} : { catalogDetail: input.catalogDetail }),
+    ...(input.describeMaxChars === undefined ? {} : { describeMaxChars: input.describeMaxChars }),
     ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
     errorAudience: input.errorAudience ?? 'caller',
     ...(input.notFound === undefined ? {} : { notFound: input.notFound }),
