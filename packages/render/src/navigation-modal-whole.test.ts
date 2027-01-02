@@ -28,7 +28,7 @@ const modalRoute = (title: string, body: FakeElement[] = []) =>
   );
 
 /** The form of a new ticket as the page `/a`, a link beside it, and a server that takes the ticket. */
-const formPage = () => {
+const formPage = (first = '/tickets/7') => {
   const form = h('form', { id: 'create', method: 'post', action: '/create' }) as FakeForm;
   form.fields = [['body', 'help']];
   /** Whether a dialog stood over the page as its next one was asked for. */
@@ -36,7 +36,14 @@ const formPage = () => {
   const shown = tab(
     {
       '/create': () =>
-        new Response(null, { status: 204, headers: { 'x-ultimate-location': '/tickets/7' } }),
+        new Response(null, { status: 204, headers: { 'x-ultimate-location': first } }),
+      '/tickets/latest': () => {
+        framed.push(shown.doc.querySelector('dialog') !== null);
+        return new Response(null, {
+          status: 204,
+          headers: { 'x-ultimate-location': '/tickets/7' },
+        });
+      },
       '/tickets/7': () => {
         framed.push(shown.doc.querySelector('dialog') !== null);
         return htmlAnswer('modal:7', modalRoute('Ticket 7'));
@@ -58,6 +65,17 @@ test('its answer is the page, in the place of the spent form, with no dialog on 
   // At its own address, and Back leads to the form's, as after any form.
   expect(win.location.href).toBe('https://app.test/tickets/7');
   expect(win.entries).toHaveLength(2);
+});
+
+test('however many redirects lead there', async () => {
+  const { win, doc, form, framed, calls } = formPage('/tickets/latest');
+  fire(win, 'submit', form, { submitter: null });
+  await settle();
+  expect(calls).toEqual(['POST /create soft', 'GET /tickets/latest soft', 'GET /tickets/7 soft']);
+  expect(framed).toEqual([false, false]);
+  expect(doc.querySelector('dialog')).toBeNull();
+  expect(doc.querySelector('h1')?.textContent).toBe('Ticket 7');
+  expect(win.location.href).toBe('https://app.test/tickets/7');
 });
 
 test('a link on that page opens its dialog over it, at once', async () => {
