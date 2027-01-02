@@ -206,6 +206,13 @@ const snapshotDirOf = (options: PgliteOptions): string | undefined =>
   options.snapshotDir ??
   (options.load === undefined ? Bun.env[PGLITE_SNAPSHOT_ENV] || undefined : undefined);
 
+let enrollIdleStats: ((driver: PgliteDriver) => void) | undefined;
+
+// The test host supplies enrollment, so production roles never load the cleanup registry.
+export function installPgliteIdleStatsEnrollment(enroll: (driver: PgliteDriver) => void): void {
+  enrollIdleStats = enroll;
+}
+
 /** Boots one embedded Postgres. Costs seconds — `pgliteClient` calls it exactly once. */
 export async function loadPgliteDriver(options: PgliteOptions = {}): Promise<PgliteDriver> {
   if (options.driver !== undefined) return options.driver;
@@ -236,12 +243,16 @@ export async function loadPgliteDriver(options: PgliteOptions = {}): Promise<Pgl
     const restored = await restore(PGlite, base, data.file, data.key);
     if (restored !== undefined) {
       markRestored(restored);
+      if (options.load === undefined) enrollIdleStats?.(restored);
       return restored;
     }
   }
   if (file !== undefined && key !== undefined) {
     const restored = await restore(PGlite, base, file, key);
-    if (restored !== undefined) return restored;
+    if (restored !== undefined) {
+      if (options.load === undefined) enrollIdleStats?.(restored);
+      return restored;
+    }
   }
   let driver: PgliteDriver;
   try {
@@ -271,6 +282,7 @@ export async function loadPgliteDriver(options: PgliteOptions = {}): Promise<Pgl
       // The boot stands; the next one runs `initdb` again.
     }
   }
+  if (ready && options.load === undefined) enrollIdleStats?.(driver);
   return driver;
 }
 

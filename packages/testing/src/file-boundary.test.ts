@@ -55,16 +55,35 @@ describe('unit · file boundary env', () => {
 });
 
 describe('unit · the boundary itself', () => {
-  test('the first call takes the baseline; later calls run every hook, a throwing one included', async () => {
-    const { onFileBoundary, runFileBoundary } = await import('./file-boundary');
+  test('takes the baseline once, awaits hooks in order and isolates both kinds of failure', async () => {
+    // A separate module instance starts without the real preload's captured baseline or hooks.
+    const url = new URL('./file-boundary.ts?unit-baseline', import.meta.url);
+    const { onFileBoundary, runFileBoundary }: typeof import('./file-boundary') = await import(
+      url.href
+    );
     const seen: string[] = [];
+    const gate = Promise.withResolvers<void>();
+    const failure = new TypeError('boundary cleanup failed');
     onFileBoundary(() => {
       seen.push('a');
-      throw new TypeError('an island disposer threw');
+      throw failure;
     });
-    onFileBoundary(() => seen.push('b'));
-    runFileBoundary();
-    runFileBoundary();
-    expect(seen.slice(-2)).toEqual(['a', 'b']);
+    onFileBoundary(async () => {
+      seen.push('b started');
+      await gate.promise;
+      seen.push('b finished');
+      return Promise.reject(failure);
+    });
+    onFileBoundary(() => seen.push('c'));
+    await runFileBoundary();
+    expect(seen).toEqual([]);
+    const boundary = runFileBoundary();
+    try {
+      expect(seen).toEqual(['a', 'b started']);
+    } finally {
+      gate.resolve();
+      await boundary;
+    }
+    expect(seen).toEqual(['a', 'b started', 'b finished', 'c']);
   });
 });

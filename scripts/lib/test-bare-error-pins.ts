@@ -120,10 +120,10 @@ export const BARE_ERROR_PINS: Readonly<Record<string, number>> = {
   // why: 1 input(s), never a verdict (plan 101b sweep 8b-3) — verify.test.ts's Proxy whose
   // getPrototypeOf trap throws, to prove the renderer survives a hostile value.
   scripts: 1,
-  // why: 15 input(s), never a verdict (plan 101b sweep 8b-3) — a fixture teardown, app boot or
+  // why: 14 input(s), never a verdict (plan 101b sweep 8b-3) — a fixture teardown, app boot or
   // close, seed, clone drop, SQL runner, migrate, clock listener, driver close() or hostile getter
   // throwing, to prove the harness still tears down, restores state and reports the right code.
-  testing: 15,
+  testing: 14,
   // why: 1 input(s), never a verdict (plan 101b sweep 8b-3) — a hostile toString fed to the
   // renderer.
   time: 1,

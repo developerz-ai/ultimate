@@ -18,6 +18,7 @@ import { installNamedE2eVerdict } from '../packages/testing/src/e2e-named-file';
 import { onFileBoundary } from '../packages/testing/src/file-boundary';
 import { registerFrameworkFixtures } from '../packages/testing/src/framework-fixtures';
 import '../packages/testing/src/matchers';
+import { enablePgliteIdleStatsFlush } from '../packages/db/src/adapter';
 import { PGLITE_SNAPSHOT_ENV } from '../packages/db/src/pglite';
 import { installRenderLoader } from '../packages/render/src/module-loader';
 import { installModuleMockBoundary } from '../packages/testing/src/module-mock-boundary';
@@ -62,7 +63,14 @@ registerFrameworkFixtures();
 // and never put it back handed every later file on the worker a moved clock — measured, 2.8 s
 // behind `runtime-bus.live.test.ts`, which turned `x tasks`' `lastFiredAtMs` red.
 const installedClock = captureDeterminism();
-onFileBoundary(() => restoreCapturedDeterminism(installedClock));
+const flushIdleStats = enablePgliteIdleStatsFlush();
+onFileBoundary(async () => {
+  try {
+    if (captureDeterminism().frozenAt > installedClock.frozenAt) await flushIdleStats();
+  } finally {
+    restoreCapturedDeterminism(installedClock);
+  }
+});
 
 // A worker runs many packages' files in one process (`bun test <path>` all of them), so a file that
 // leaves a process-global registry dirty fails a later file in another package. The guard names it.

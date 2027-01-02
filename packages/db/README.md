@@ -115,6 +115,7 @@ the types below stay on it too wherever a `.` signature names them.
 |---|---|
 | `defaultClient()` | the boot's client, built from `DATABASE_URL` (and `DATABASE_REPLICA_URL`) |
 | `loadPgliteDriver()` | the optional `@electric-sql/pglite` peer, imported by variable specifier |
+| `enablePgliteIdleStatsFlush()` | test hosts only. Opt in before booting framework-managed PGlite, then await the returned flush function before rewinding the test clock. Flushes pending statistics on idle sessions without closing them |
 | `PostgresClientOptions` / `ReplicatedClientOptions` | the pool options `postgresClient()` / `replicatedClient()` take |
 | `ReservableClient` / `ListeningClient` | a client that pins one session; one that holds a `LISTEN` |
 

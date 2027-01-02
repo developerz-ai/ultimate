@@ -12,6 +12,7 @@ import './quiet-logs';
 // and nothing this file imports statically may name `node:dns` (`refuseLateDnsImport`, below).
 import './sealed-dns-patch';
 import { afterAll } from 'bun:test';
+import { enablePgliteIdleStatsFlush } from '@ultimat3/db/adapter';
 import { captureDeterminism, installDeterminism, restoreCapturedDeterminism } from './determinism';
 import { registerFrameworkFixtures } from './framework-fixtures';
 import './matchers';
@@ -46,7 +47,14 @@ registerFrameworkFixtures();
 // And the CLOCK, per FILE: the frozen instant is one process', so a file that advanced it and never
 // put it back handed every later file on the worker a moved clock (`clock-file-boundary.test.ts`).
 const installedClock = captureDeterminism();
-onFileBoundary(() => restoreCapturedDeterminism(installedClock));
+const flushIdleStats = enablePgliteIdleStatsFlush();
+onFileBoundary(async () => {
+  try {
+    if (captureDeterminism().frozenAt > installedClock.frozenAt) await flushIdleStats();
+  } finally {
+    restoreCapturedDeterminism(installedClock);
+  }
+});
 
 // The default deadline, per FILE: 20 s for one that reaches a database or boots the app, Bun's 5 s
 // for a pure unit. A preload-level `setDefaultTimeout` reaches only the first file (`preload-timeout.ts`).

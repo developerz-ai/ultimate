@@ -15,7 +15,8 @@
 
 import { enterTestFile } from './test-owner';
 
-type Hook = () => void;
+// Synchronous disposers may return a count or status; only promises delay the next hook.
+type Hook = () => unknown;
 
 const hooks: Hook[] = [];
 
@@ -122,12 +123,13 @@ export function restoreGlobals(snapshot: Baseline, host: object = globalThis): r
 }
 
 /** Every `onFileBoundary` hook, in order — also run once after the run's last file. */
-export function runBoundaryHooks(): void {
+export async function runBoundaryHooks(): Promise<void> {
   for (const hook of hooks) {
     try {
-      hook();
+      const result = hook();
+      if (result instanceof Promise) await result;
     } catch {
-      // A hook that throws (an island's own disposer) must not stop the rest of the reset.
+      // A throwing or rejecting disposer must not stop the rest of the reset.
     }
   }
 }
@@ -136,14 +138,14 @@ export function runBoundaryHooks(): void {
 export const inTestFile = (): boolean => baseline !== undefined;
 
 /** Called by the leak guard as each test file loads. The first call only takes the baseline. */
-export function runFileBoundary(): void {
+export async function runFileBoundary(): Promise<void> {
   enterTestFile();
   if (baseline === undefined) {
     baseline = captureGlobals();
     envBaseline = { ...process.env };
     return;
   }
-  runBoundaryHooks();
+  await runBoundaryHooks();
   restoreGlobals(baseline);
   if (envBaseline !== undefined) restoreEnv(envBaseline);
 }

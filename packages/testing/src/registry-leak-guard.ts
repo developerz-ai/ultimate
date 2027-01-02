@@ -322,7 +322,7 @@ export function installRegistryLeakGuard(): void {
       // loaded only when a `.test.tsx` is, so a pure `.test.ts` run never pays for its graph.
       build.onLoad({ filter: /\.test\.tsx?$/ }, async (args: OnLoadArgs) => {
         // Before the registry restore: an island disposed here still needs its fake DOM.
-        runFileBoundary();
+        await runFileBoundary();
         close();
         pending = repoRelative(args.path);
         // Read before the file evaluates — a body-start hook is synchronous and this is not.
@@ -342,9 +342,9 @@ export function installRegistryLeakGuard(): void {
     },
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     // The run's LAST file has no boundary after it: its undisposed island mounts end here.
-    runBoundaryHooks();
+    await runBoundaryHooks();
     reruns.fileEnd();
     close();
     if (leaks.length > 0) throw new RegistryLeakError({ leaks });

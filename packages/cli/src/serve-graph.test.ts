@@ -55,6 +55,7 @@ const NEVER_AT_BOOT: readonly (readonly [string, RegExp])[] = [
     'the diagnostics family',
     /packages\/db\/src\/(?:db-diagnostics(?:-deadline|-redact|-rows|-sql)?|diagnostics-entry)\.ts$/,
   ],
+  ['PGlite test-clock cleanup', /packages\/db\/src\/pglite-boundary\.ts$/],
   // The island builder and its compiler: an image is prebuilt, and a boot that is not loads them
   // through `island-store.ts`'s own import — in the web role, never in a worker.
   ['Babel', /\/node_modules\/@babel\//],
