@@ -276,20 +276,34 @@ function endpointRoutes(route: Descriptor, path: string, index: number): readonl
       // `x-forwarded-proto`): behind a TLS-terminating ingress the raw request URL is `http://`
       // on an internal host, and a `resource_metadata` naming that is a URL no client can reach.
       // The client ADDRESS likewise: failed tokens are metered per address, and the descriptor
-      // has no other way to learn it.
-      handler: (request, ctx) =>
-        route.handle(request.raw, {
+      // has no other way to learn it. `null` is a socket that closed before it was asked, which whoever
+      // floods can do on each request: said to the descriptor, because those are counted too.
+      handler: (request, ctx) => {
+        const address = mcpCallerAddress(ctx.ip ?? null, request.raw.headers);
+        return route.handle(request.raw, {
           origin: selfOrigin(ctx.url, ctx.https),
-          address: mcpCallerAddress(ctx.ip ?? null, request.raw.headers) ?? undefined,
+          ...(address === null ? { addressUnknown: true } : { address }),
           // A browser `Origin` is proven the way CSRF proves it: this origin, or one listed exactly.
           listed: (origin) => originListed(ctx.config.cors, origin),
-        }),
+        });
+      },
       // `authenticate` answers nobody: the route's ONE credential is the bearer `resolveToken`
       // reads, so a session cookie authenticates nothing here. Without it the app's authenticator
       // made a cookie-carrying (or, under `x dev`, any) request a user's, and CSRF then refused a
       // token-less MCP client 403 where it is owed the 401 and its challenge. No cookie identifies
       // anyone, so there is no ambient credential for a forged request to ride.
-      meta: { name, auth: 'public', enforcedBy: 'handler', authenticate: () => null },
+      //
+      // `rateLimitedBy`: the descriptor meters all of it before it costs anything, a caller by who they are
+      // and everybody else by their address (`@ultimat3/mcp`'s `transport-http-door.ts`). To this pipeline nobody is signed in, so `default` counted every call of a NETWORK
+      // beside that, 120 and then 2 a second, and people behind one address, or one hosted client,
+      // refused each other.
+      meta: {
+        name,
+        auth: 'public',
+        enforcedBy: 'handler',
+        rateLimitedBy: 'handler',
+        authenticate: () => null,
+      },
     },
     ...metadata,
   ];

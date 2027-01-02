@@ -181,7 +181,7 @@ const comeBackIn = (retryAfterSeconds: number): Outage => ({
 });
 
 /** A database that restarts or fails over is back within seconds, seldom within one. */
-const AWAY = comeBackIn(5);
+export const AWAY = comeBackIn(5);
 /** No connection to be had: one comes free as soon as a statement ends. */
 export const POOL_FULL = comeBackIn(1);
 /** Sent, as far as this process knows, and no answer: it promises nothing by itself. */

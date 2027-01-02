@@ -51,6 +51,35 @@ describe('a database that is away', () => {
     }
   });
 
+  // It had room for one more, and what did not answer is the server: as long away as one that refuses.
+  test('a server that takes no connection in time was sent no statement either', async () => {
+    const silent = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: { data: () => undefined },
+    });
+    const client = postgresClient({
+      url: `postgres://app@127.0.0.1:${String(silent.port)}/x`,
+      role: 'web',
+      env: {},
+      profile: { acquireTimeoutMs: 100 },
+    });
+    try {
+      const error = await client.reserve().then(
+        () => expect.unreachable('a silent port answered'),
+        (thrown: unknown) => thrown,
+      );
+      expect(error).toMatchObject({
+        code: 'X_DB_POOL_EXHAUSTED',
+        meta: { waitedMs: 100, unsent: true, retryAfterSeconds: 5 },
+      });
+      expect(errorRetry(error)).toBe('retryable');
+    } finally {
+      silent.stop(true);
+      await client.close();
+    }
+  });
+
   test('the driver itself: a port nobody listens on', async () => {
     const client = postgresClient({ url: 'postgres://app@127.0.0.1:1/x', role: 'web', env: {} });
     const error = await client.query(sql`select 1`).then(

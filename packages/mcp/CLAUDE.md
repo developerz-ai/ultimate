@@ -24,8 +24,8 @@ import. The CLI wires it.
 | `resources.ts` | resources + prompts, stable `ultimate://` URIs |
 | `dev-server.ts` · `dev-ui-*.ts` · `dev-graph-tool.ts` · `dev-agent-tools.ts` | 24 dev tools: 13 here, five `ui.*`, `graph.query`, five agent tools (`db.explain` … `ui.research`). Only an injected `DevHost` |
 | `dev-host.ts` | wires `describe*` from entity/action/query/jobs into a `DevHost` |
-| `transport-http.ts` | `POST /mcp` route descriptor, bearer → agent actor, and the per-caller rate limit it enforces itself; it keeps the order |
-| `transport-http-answers.ts` | the pre-dispatch answers (401, 403 not-an-agent / origin, 421, 429) and the per-address failure meter |
+| `transport-http.ts` | `POST /mcp` route descriptor, bearer → agent actor; it keeps the order |
+| `transport-http-door.ts` · `-answers.ts` · `-meters.ts` | who is let in, before it costs anything · the pre-dispatch answers (401, 403, 421, 429) · the caller's allowance |
 | `audit-hook.ts` | `onAudit`; `resolveToken`'s 2nd arg is http's `RequestFacts` (`seen.address` only, never `x-forwarded-for`), re-exported as `McpRequestFacts` |
 | `confirmations.ts` · `confirmation-*.ts` | `mcpConfirmations`: a factory over `action` (view/decide) · the gate on `handle` · stores · DDL · codes. `confirmation-installed.ts` is the `mcpConfirmationStore` slot a declaration with no `store` reads; `adapter.ts` (`./adapter`) its interface, error and installer |
 | `oauth-metadata.ts` | RFC 9728 protected-resource metadata + the 401 `resource_metadata` challenge (`defineAppMcp({ oauth })`) |
@@ -228,14 +228,15 @@ import. The CLI wires it.
 - **`X_MCP_RATE_LIMITED`, not http's `X_RATE_LIMITED`**, because the knob differs: http's `fix:`
   names `rateLimit.buckets`, which does not govern this route. The 429 is `{ code, cause, fix }`
   plus `Retry-After`, never a JSON-RPC envelope.
-- **A per-process store is the default and a lie for a fleet.** `mcpHttpRoute({ rateLimitStore })`
-  and `defineAppMcp({ rateLimitStore })` are the seam; N replicas on the memory store enforce N x
-  every number, silently and only in production.
+- **Every request is admitted by something before it costs a look-up, a body, a store read or an
+  event** (`transport-http-door.ts`): a token the process knows by a bucket, others by
+  their address's line, per replica. The mount has no other limiter.
+- `defineAppMcp` counts in the boot's store; a bare `mcpHttpRoute` per process.
 - **Every authentication answer lands before `request.json()`.** A missing token, a token
   `resolveToken` rejects and a non-agent actor all return before the body is read: parsing first
   answered `400 parse error` for a malformed payload and `401` for a well-formed one under the
-  SAME rejected token, which is precisely the oracle the pre-parse 401 exists to remove. Failures spend a per-ADDRESS bucket
-  (`seen.address`), and an exhausted address is `429` BEFORE `resolveToken` — a valid guess too.
+  SAME rejected token, the oracle the pre-parse 401 exists to remove. An address out of
+  failures is `429` BEFORE `resolveToken`, a valid guess too; not a token this replica saw work there.
 - **Confirmation order: visibility → scope → args → `admit` → confirmation (quorum + signed
   evidence when declared) → policy.** An approval
   binds actor + tool + `keyedFingerprint(args)` (rotation ⇒ new row); `consume` (CAS) makes one approval run one

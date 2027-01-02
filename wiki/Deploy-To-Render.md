@@ -181,8 +181,8 @@ done
 
 | The three numbers | `TRUSTED_PROXY_HOPS` is |
 |---|---|
-| go down: 119, 118, 117 | not too high: the address you made up was not believed |
-| stay at 119 | too high: a visitor chooses their own address. Lower it by one, push, ask again |
+| go down: 19, 18, 17 | not too high: the address you made up was not believed |
+| stay at 19 | too high: a visitor chooses their own address. Lower it by one, push, ask again |
 
 Too low looks like `429` for people who did nothing: they share the address of a proxy. Raise it by
 one, then run the check again.
