@@ -189,7 +189,9 @@ Gotchas:
 - `transformImage()` encodes at exactly `fitDimensions()`'s size, `format` explicit — anything else
   is a layout shift. †
 - Bun's S3 flag is `virtualHostedStyle`; our `forcePathStyle` is its inverse, and in virtual-hosted mode Bun takes the endpoint AS the bucket's host, so `clientTarget` and `s3ObjectUrl` both build that host with one `bucketHost` (`driver-s3-signed.ts`): never the bucket twice.
-- **No `region` signs for `auto`** (R2's; AWS refuses it) — `regionMismatch()` makes it `X_CONFIG_INVALID` naming `S3_REGION`. Full rule: `docs/history/storage.md`.
+- **Legacy AWS regional hosts infer their region on both transports** unless a region is configured.
+  R2 and custom endpoints keep their `auto` fallback; `regionMismatch()` makes a region refusal
+  `X_CONFIG_INVALID` naming `S3_REGION`. See `docs/history/storage.md` for gateway refusals.
 - The signature check runs BEFORE the expiry check. Do not reorder.
 - `timingSafeEqual` is `@ultimat3/core`'s (`signed-url.ts` imports it) — the same
   implementation `@ultimat3/auth` uses, not a second copy. Add new secret comparisons through it.
