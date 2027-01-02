@@ -35,6 +35,8 @@ function spin(n: number): number {
 
 /** 250 on a free machine, 15 on one with six times the work it has processors for. */
 const ENOUGH_SAMPLES = 10;
+/** Half a second each on a loaded machine, so the count is read before the test runs out of time. */
+const ATTEMPTS = 8;
 
 describe('unit · x profile <route>', () => {
   test('the hottest function of a CPU-bound render is named, with its file and line', async () => {
@@ -51,7 +53,10 @@ describe('unit · x profile <route>', () => {
     // The sampler is a thread of its own. Where the machine gives it no turn it takes one or two samples
     // of the whole run, and the hottest function of two is chance: asked again until there are enough.
     let profile = await sample();
-    while (profile.summary.samples < ENOUGH_SAMPLES) profile = await sample();
+    for (let asked = 1; asked < ATTEMPTS && profile.summary.samples < ENOUGH_SAMPLES; asked += 1) {
+      profile = await sample();
+    }
+    expect(profile.summary.samples).toBeGreaterThanOrEqual(ENOUGH_SAMPLES);
     expect(profile.status).toBe(200);
     const source = await Bun.file(import.meta.path).text();
     const [hottest] = profile.summary.hottest;
