@@ -4,6 +4,22 @@ import { join } from 'node:path';
 import { type AppConfigInput, defineConfig } from './config';
 import { REMOVED_CONFIG_KEYS, removedKeyUpgradePage } from './config-removed';
 import { isUltimateError, type UltimateError } from './errors';
+import { upgradeSectionFor } from './index';
+
+test.each([
+  [3, '2.0.0', '200--300'],
+  [4, '3.0.0', '300--400'],
+  [5, '4.1.0', '410--500'],
+  [25, '24.x', '24x--2500'],
+  [99, '98.x', '98x--9900'],
+] as const)('core publishes the upgrade section for major %s', (major, from, slug) => {
+  expect(upgradeSectionFor(major)).toEqual({
+    title: `${from} → ${major}.0.0, entry by entry`,
+    url: `https://github.com/developerz-ai/ultimate/wiki/Upgrading#${slug}-entry-by-entry`,
+    local: `wiki.Upgrading#${slug}-entry-by-entry`,
+  });
+  expect(removedKeyUpgradePage(`${major}.0.0`)).toBe(upgradeSectionFor(major).url);
+});
 
 /**
  * 25.0.0 deleted six `app.config.ts` keys. An app upgrading carries them in a file the compiler
