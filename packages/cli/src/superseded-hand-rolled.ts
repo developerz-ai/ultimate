@@ -105,13 +105,21 @@ export const HAND_ROLLED: readonly SupersededWorkaround[] = [
   {
     // A blocking, exclusive, transaction-scoped advisory lock by hand is the workaround whatever its
     // note says: `lockKey` is that lock, scoped to the tenant. Only that one: a session lock outlives
-    // the transaction, a try-lock never waits and a shared one admits other holders, so moving any
-    // of them to `lockKey` would change what it protects. Never a test (#1813): it tests the lock.
+    // the transaction and a try-lock never waits, so moving either to `lockKey` would change what it
+    // protects; the shared one is the row below. Never a test (#1813): it tests the lock.
     id: 'advisory-lock-by-hand',
     pattern: { code: /\bpg_advisory_xact_lock\s*\(/, files: NOT_A_TEST },
     shippedIn: '30.0.0',
     replacement: 'db.<table>.lockKey(key, (tx) => …) and lockKeys() for several',
     fix: 'db.payouts.lockKey(key, async (tx) => { … }) — on the table the lock guards: the same pg_advisory_xact_lock over <table>:<tenant>:<key>, released at COMMIT; delete the hand-written statement',
+  },
+  {
+    // Its shared twin, which no lock of the repository was until a hold could be shared.
+    id: 'advisory-shared-lock-by-hand',
+    pattern: { code: /\bpg_advisory_xact_lock_shared\s*\(/, files: NOT_A_TEST },
+    shippedIn: '33.7.0',
+    replacement: 'db.<table>.holdKey(key, { shared: true }) and holdKeys() for several',
+    fix: 'db.payouts.holdKey(key, { shared: true }) — inside withTransaction, on the table the lock guards: pg_advisory_xact_lock_shared over <table>:<tenant>:<key>; move the side that takes the key alone to holdKey(key) or lockKey(key, fn) in the same change, or the two no longer meet',
   },
   {
     // Code reading an error's prose to decide whether to retry: every UltimateError carries the

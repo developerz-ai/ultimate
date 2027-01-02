@@ -1,6 +1,7 @@
-// Single responsibility: the memory driver's lock. A promise queue per key, reentrant within one
-// async chain, and bounded: Postgres has `statement_timeout` for a stuck waiter and deadlock
-// detection for a cycle, and this driver has neither, so a wait that lasts is the refusal instead.
+// Single responsibility: the memory driver's lock. A queue per key, in Postgres's own order, held
+// alone or shared, reentrant within one async chain, and bounded: Postgres has `statement_timeout`
+// for a stuck waiter and deadlock detection for a cycle, and this driver has neither, so a wait that
+// lasts is the refusal instead.
 
 import { asyncContext } from '@ultimat3/core';
 import { driverError, refuseAbandoned } from '@ultimat3/db';
@@ -56,9 +57,60 @@ export interface MemoryLocks {
    * Postgres sends as one statement with no savepoint. No transaction, or a hand-written one with
    * no `onCommit` to say when it ends, and `outside()` is the refusal: there is nothing to hold
    * the keys to. One already ended is `X_DB_TRANSACTION_CLOSED`, as its statement would be.
+   * `shared`: beside every other root that holds the key shared, and no one who has it alone.
    */
-  hold(keys: readonly string[], outer: Tx | undefined, outside: () => Error): Promise<void>;
+  hold(
+    keys: readonly string[],
+    outer: Tx | undefined,
+    outside: () => Error,
+    mode?: Mode,
+  ): Promise<void>;
 }
+
+type Mode = 'alone' | 'shared';
+
+/** One caller's claim on a key. Claims of one `owner`, a root transaction, never wait for each other. */
+interface Claim {
+  readonly owner: object;
+  readonly mode: Mode;
+  readonly grant: () => void;
+}
+
+/** Who has a key, and who waits for it, in the order they are let in. */
+interface Queue {
+  readonly holders: Set<Claim>;
+  readonly waiters: Claim[];
+}
+
+const conflict = (a: Claim, b: Claim): boolean =>
+  a.owner !== b.owner && (a.mode === 'alone' || b.mode === 'alone');
+
+/**
+ * Lets in every waiter that nobody in front of it stands against, a holder or an earlier waiter: so
+ * shared claims that keep coming never pass one that waits to have the key alone.
+ */
+const admit = ({ holders, waiters }: Queue): void => {
+  const passed: Claim[] = [];
+  for (const claim of waiters.splice(0)) {
+    const against = (other: Claim): boolean => conflict(claim, other);
+    if (holders.values().some(against) || passed.some(against)) passed.push(claim);
+    else {
+      holders.add(claim);
+      claim.grant();
+    }
+  }
+  waiters.push(...passed);
+};
+
+/**
+ * In line: at the end, but for an owner that holds the key already, who goes before the first that
+ * waits for it. Behind that one, each would wait for the other.
+ */
+const enqueue = ({ holders, waiters }: Queue, claim: Claim): void => {
+  const mine = [...holders].filter((held) => held.owner === claim.owner);
+  const before = waiters.findIndex((other) => mine.some((held) => conflict(held, other)));
+  waiters.splice(before === -1 ? waiters.length : before, 0, claim);
+};
 
 /** A key held: the queue's release, and how many scopes still rely on it. At none it was given back. */
 interface Held {
@@ -96,8 +148,7 @@ export const memoryLockWaiters = (): number => waiting;
 export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks => {
   instances += 1;
   const instance = instances;
-  /** The last holder's end, per key: a newcomer waits on it and becomes the new end. */
-  const tails = new Map<string, Promise<void>>();
+  const queues = new Map<string, Queue>();
   /**
    * What a root holds, per key: the queue's release and how many of its scopes rely on it. Same
    * root, same key, no wait; the key goes back to the queue when the last of those scopes ends.
@@ -114,29 +165,42 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     // The journal a write in `work` joins is the enclosing transaction's, not this scope's.
     Promise.resolve(undoingBatch(outer, (tx) => asSavepoint(memoryJournal(), () => work(tx))));
 
-  const acquire = async (name: string, isPatient = false): Promise<() => void> => {
-    const previous = tails.get(name);
-    const mine = Promise.withResolvers<void>();
-    const tail = (previous ?? Promise.resolve()).then(() => mine.promise);
-    tails.set(name, tail);
-    // Off the tail, never off `release`: a waiter giving up has released, while the tail it joined
-    // still ends with the live holder, and a newcomer has to queue behind that holder.
-    void tail.then(() => {
-      if (tails.get(name) === tail) tails.delete(name);
-    });
-    const release = (): void => mine.resolve();
-    if (previous === undefined) return release;
+  /** Held once it answers. `owner` is the root it is for, or an object of its own where none is. */
+  const acquire = async (
+    name: string,
+    owner: object,
+    mode: Mode = 'alone',
+    isPatient = false,
+  ): Promise<() => void> => {
+    const queue = queues.get(name) ?? { holders: new Set(), waiters: [] };
+    queues.set(name, queue);
+    const turn = Promise.withResolvers<void>();
+    const claim: Claim = { owner, mode, grant: turn.resolve };
+    const settle = (): void => {
+      admit(queue);
+      // With no holder nobody stands against the first waiter, so none is left waiting either.
+      if (queue.holders.size === 0) queues.delete(name);
+    };
+    const release = (): void => {
+      if (queue.holders.delete(claim)) settle();
+    };
+    enqueue(queue, claim);
+    settle();
+    if (queue.holders.has(claim)) return release;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_resolve, reject) => {
       if (!isPatient) timer = setTimeout(() => reject(timedOut(name, waitMs)), waitMs);
     });
     waiting += 1;
     try {
-      await Promise.race([previous, bound]);
+      await Promise.race([turn.promise, bound]);
       return release;
     } catch (error) {
-      // Its place in the queue is given up, so the waiter behind it is not held by a ghost.
-      release();
+      // Its place is given up, so the waiter behind it is not held by a ghost.
+      const at = queue.waiters.indexOf(claim);
+      if (at !== -1) queue.waiters.splice(at, 1);
+      queue.holders.delete(claim);
+      settle();
       throw error;
     } finally {
       waiting -= 1;
@@ -176,39 +240,43 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
   };
 
   /**
-   * `name` held by `outer` to its end: shared when its root holds it already, joined when the root
-   * is waiting for it, else queued for. Filed under the root, so any scope of it finds the key.
+   * `name` held by `outer` to its end: once more when its root holds it already, joined when the
+   * root is waiting for it, else queued for. Filed under the root, so any scope of it finds the key,
+   * and by mode, as Postgres counts them: a savepoint that had the key alone and rolled back leaves
+   * the root what it holds shared.
    */
   const take = async (
     outer: Tx,
     onCommit: (effect: () => void) => void,
     name: string,
+    mode: Mode = 'alone',
   ): Promise<Held> => {
     const root = memoryRoot(outer);
-    const held = heldByTx.get(root)?.get(name);
+    const filed = mode === 'alone' ? name : `shared ${name}`;
+    const held = heldByTx.get(root)?.get(filed);
     if (held !== undefined) {
-      rely(outer, onCommit, name, held);
+      rely(outer, onCommit, filed, held);
       return held;
     }
     const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
     pendingByTx.set(root, pending);
-    const joined = pending.get(name);
+    const joined = pending.get(filed);
     if (joined !== undefined) {
       await joined;
-      return take(outer, onCommit, name);
+      return take(outer, onCommit, name, mode);
     }
-    const taking = acquire(name).then((release) => {
+    const taking = acquire(name, root, mode).then((release) => {
       const byName = heldByTx.get(root) ?? new Map<string, Held>();
-      byName.set(name, { release, scopes: 0 });
+      byName.set(filed, { release, scopes: 0 });
       heldByTx.set(root, byName);
     });
-    pending.set(name, taking);
+    pending.set(filed, taking);
     try {
       await taking;
     } finally {
-      pending.delete(name);
+      pending.delete(filed);
     }
-    return take(outer, onCommit, name);
+    return take(outer, onCommit, name, mode);
   };
 
   /** What this chain took and still has: its callback may run on once a rollback gave the key back. */
@@ -248,7 +316,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       // Held to the root's end when there is one that can say so. A hand-written `Tx` with no
       // `onCommit` cannot, and the scope's own end is the only moment left.
       if (outer.onCommit !== undefined) return under(await take(outer, outer.onCommit, name));
-      const held: Held = { release: await acquire(name), scopes: 1 };
+      const held: Held = { release: await acquire(name, {}), scopes: 1 };
       try {
         return await under(held);
       } finally {
@@ -261,7 +329,8 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       const name = `${instance}:${key}`;
       const chain = heldByChain.get();
       if (holds(name, chain, outer ?? chain?.tx ?? memoryJournal())) return work();
-      const release = await acquire(name, isPatient);
+      // Not the root's: two writes of one transaction to one row take their turns too.
+      const release = await acquire(name, {}, 'alone', isPatient);
       try {
         return await work();
       } finally {
@@ -269,7 +338,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       }
     },
 
-    async hold(keys, given, outside) {
+    async hold(keys, given, outside, mode) {
       // The ambient transaction before the lock chain's: inside a lock's callback, a savepoint the
       // callback opened is the scope a hold must end with, not the callback's own transaction.
       const asked = given ?? memoryJournal() ?? heldByChain.get()?.tx;
@@ -277,7 +346,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       const outer = asked && openMemoryTx(asked);
       if (outer?.onCommit === undefined) throw outside();
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
-      for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`);
+      for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`, mode);
     },
 
     runAll: (keys, outer, work) =>
@@ -313,8 +382,11 @@ export const memoryKeyLocks = <Row>(
   // The same queue's keys, held to the open transaction's end instead of for a callback.
   holdKey: async (key, options) => {
     refuseAbandoned();
-    return locks.hold([`key:${lockKeyInput(entity, key, options)}`], undefined, () =>
-      lockHeldOutsideTx(entity.$name, 'holdKey'),
+    return locks.hold(
+      [`key:${lockKeyInput(entity, key, options)}`],
+      undefined,
+      () => lockHeldOutsideTx(entity.$name, 'holdKey', options),
+      options?.shared === true ? 'shared' : 'alone',
     );
   },
 
@@ -323,7 +395,8 @@ export const memoryKeyLocks = <Row>(
     return locks.hold(
       lockKeysInput(entity, keys, options).map((input) => `key:${input}`),
       undefined,
-      () => lockHeldOutsideTx(entity.$name, 'holdKeys'),
+      () => lockHeldOutsideTx(entity.$name, 'holdKeys', options),
+      options?.shared === true ? 'shared' : 'alone',
     );
   },
 });

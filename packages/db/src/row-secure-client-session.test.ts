@@ -3,13 +3,14 @@
 // reads or writes rows does not. Judged by the next repository read of an open table: alone, or
 // framed. The live proof on Postgres is row-secure-client.live.test.ts.
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { installLogSink } from '@ultimat3/core';
 import { withStatementAttribution } from './attribution';
 import { recordingClient } from './fake';
 import { rowSecureClientWithReach } from './row-secure-client';
 import type { RowSecurityReach } from './row-security-reach';
 import { raw } from './sql';
+import { withTransaction } from './transaction';
 import { setTransactionSettings } from './transaction-settings';
 
 const READING: RowSecurityReach = {
@@ -20,14 +21,29 @@ const READING: RowSecurityReach = {
 
 const OPEN_READ = 'select id from plans';
 
+type Client = ReturnType<typeof recordingClient>;
+
+/** As the typed repository sends it: what it compiled is not asked about its calls. */
+const generated = (client: Client, statement: string): Promise<unknown> =>
+  withStatementAttribution('plans', 'findMany', () => client.query(raw(statement)));
+
+/** Whether a repository read of an open table sent on `client` now is framed. */
+async function framesOn(client: Client, inner: Client): Promise<boolean> {
+  const before = inner.texts.length;
+  await generated(client, OPEN_READ);
+  return inner.texts.slice(before)[0] !== OPEN_READ;
+}
+
+function secured(reading = READING): { readonly inner: Client; readonly client: Client } {
+  const inner = recordingClient();
+  return { inner, client: rowSecureClientWithReach(inner, () => reading) };
+}
+
 /** Whether the repository read of an open table sent after `statement` was framed. */
 async function framedAfter(statement: string): Promise<boolean> {
-  const inner = recordingClient();
-  const client = rowSecureClientWithReach(inner, () => READING);
+  const { inner, client } = secured();
   await client.execute(raw(statement));
-  const before = inner.texts.length;
-  await withStatementAttribution('plans', 'findMany', () => client.query(raw(OPEN_READ)));
-  return inner.texts.slice(before)[0] !== OPEN_READ;
+  return framesOn(client, inner);
 }
 
 afterEach(() => {
@@ -48,6 +64,8 @@ describe('rowSecureClientWithReach · a statement that may change its session', 
     ['a temporary relation', 'create temp table scratch (id int)'],
   ])('%s turns the skipping off', async (_, statement) => {
     setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    expect(await framedAfter(statement)).toBe(true);
+    // A text read before is not read again, and every client is told what it says.
     expect(await framedAfter(statement)).toBe(true);
   });
 
@@ -115,5 +133,76 @@ describe('rowSecureClientWithReach · a statement that may change its session', 
     const before = inner.texts.length;
     await withStatementAttribution('plans', 'findMany', () => client.query(raw(OPEN_READ)));
     expect(inner.texts.slice(before)[0]).not.toBe(OPEN_READ);
+  });
+
+  test('a text let through for the repository is not let through for raw sql', async () => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const statement = 'select shadow_plans() as done';
+    const { inner, client } = secured();
+    await generated(client, statement);
+    expect(await framesOn(client, inner)).toBe(false);
+    await client.execute(raw(statement));
+    expect(await framesOn(client, inner)).toBe(true);
+  });
+
+  test('the names a text calls are kept for each client that sends it', async () => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const statement = 'update plans set name = upper($1) where id = $2';
+    const plain = secured();
+    await plain.client.execute(raw(statement));
+    expect(await framesOn(plain.client, plain.inner)).toBe(false);
+    // The same text where the app defines an `upper` of its own.
+    const shadowed = secured({ ...READING, guarded: new Set(['upper']) });
+    await shadowed.client.execute(raw(statement));
+    expect(await framesOn(shadowed.client, shadowed.inner)).toBe(true);
+  });
+
+  test('the same read is framed or not by the reading now in force, never by the one before', async () => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const inner = recordingClient();
+    let reading: RowSecurityReach = READING;
+    const client = rowSecureClientWithReach(inner, () => reading);
+    expect(await framesOn(client, inner)).toBe(false);
+    reading = { ...READING, open: new Set() };
+    expect(await framesOn(client, inner)).toBe(true);
+    reading = READING;
+    expect(await framesOn(client, inner)).toBe(false);
+  });
+});
+
+describe('rowSecureClientWithReach · what a text says is worked out once', () => {
+  /** Tokens read while `work` runs: the scans go through a text with sticky patterns, one by one. */
+  const tokensRead = async (work: () => Promise<unknown>): Promise<number> => {
+    const exec = spyOn(RegExp.prototype, 'exec');
+    try {
+      await work();
+      return exec.mock.contexts.filter((pattern) => (pattern as RegExp).sticky).length;
+    } finally {
+      exec.mockRestore();
+    }
+  };
+  const columns = Array.from({ length: 40 }, (_, n) => `"column_${n}"`).join(', ');
+
+  test.each([
+    [
+      'a read of the repository',
+      'plans',
+      (client: Client, text: string) => generated(client, text),
+    ],
+    ['raw sql', 'tenants', (client: Client, text: string) => client.query(raw(text))],
+    [
+      'a read in a transaction',
+      'teams',
+      (client: Client, text: string) =>
+        withTransaction((tx) => tx.query(raw(text)), { client, readOnly: true }),
+    ],
+  ])('%s', async (_, table, send) => {
+    setTransactionSettings(() => ({ 'x.tenant': 'a' }));
+    const { client } = secured();
+    const text = `select ${columns} from ${table} where lower(name) = $1`;
+    expect(await tokensRead(() => send(client, text))).toBeGreaterThan(columns.length / 20);
+    expect(await tokensRead(() => send(client, text))).toBe(0);
+    // One character more is another text.
+    expect(await tokensRead(() => send(client, `${text} `))).toBeGreaterThan(columns.length / 20);
   });
 });

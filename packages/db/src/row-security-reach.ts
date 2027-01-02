@@ -11,7 +11,7 @@
 // writes, and a write is always framed.
 
 import { isPlainRead } from './replica-route';
-import { callsBeyondPure } from './row-security-calls';
+import { callsBeyondPure, oncePerText } from './row-security-calls';
 import { stripSqlNoiseKeepingIdentifiers } from './sql-noise';
 import { statementTables } from './sql-tables';
 import { statementVerb } from './statement-shape';
@@ -54,6 +54,18 @@ function words(scanned: string): readonly string[] {
  */
 export function reachesRowSecurity(text: string, reach: RowSecurityReach | undefined): boolean {
   if (reach === undefined || reach.typesRunCode) return true;
+  let judge = judges.get(reach);
+  if (judge === undefined) {
+    judge = oncePerText((asked) => reaches(asked, reach));
+    judges.set(reach, judge);
+  }
+  return judge(text);
+}
+
+/** One per reading of the catalog, and gone with it: a new one judges every text again. */
+const judges = new WeakMap<RowSecurityReach, (text: string) => boolean>();
+
+function reaches(text: string, reach: RowSecurityReach): boolean {
   // A plain read, opening with `select`: a CTE's names are not tables the catalog listed, and
   // `table`/`values` name no table this reader checks, so both are framed.
   if (statementVerb(text) !== 'select' || !isPlainRead(text)) return true;

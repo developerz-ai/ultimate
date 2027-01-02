@@ -5,7 +5,13 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ctxOf, runWithContext, userActor } from '@ultimat3/core';
-import { type PostgresClient, postgresClient, setDbClient, sql, withTransaction } from '@ultimat3/db';
+import {
+  type PostgresClient,
+  postgresClient,
+  setDbClient,
+  sql,
+  withTransaction,
+} from '@ultimat3/db';
 import { database } from './database';
 import { SHARED_ORG, sharedKeys, sharedKeyTests } from './hold-key-shared-fixture';
 import { lockKeyInput } from './lock-key';
@@ -36,9 +42,8 @@ describe.skipIf(!hasPostgres)('live · postgres · a shared hold', () => {
   });
 
   const waiting = async (key: string): Promise<number> => {
-    const input = runWithContext(
-      ctxOf({ actor: userActor({ id: 'u', orgId: SHARED_ORG }) }),
-      () => lockKeyInput(sharedKeys, key, undefined),
+    const input = runWithContext(ctxOf({ actor: userActor({ id: 'u', orgId: SHARED_ORG }) }), () =>
+      lockKeyInput(sharedKeys, key, undefined),
     );
     const [row] = await watcher.query<{ n: number }>(
       sql`select count(*)::int as n from pg_locks

@@ -21,15 +21,17 @@ import { decodeRow, type PhysicalRow } from './pg-row';
 import { selectStatement } from './pg-sql';
 import { postgresTransactor } from './pg-transactor';
 import { idPlan } from './plan';
-import type { Repo } from './repo';
+import type { HoldOptions, Repo } from './repo';
 
 /** The read path's own statement, so tenant and soft delete are its own, `for update` after it. */
 const lockedRow = <Row>(entity: EntityCore<Row>, plan: ReturnType<typeof idPlan>): SqlFragment =>
   sql`${selectStatement(entity, plan, { includeDeleted: false }, 1)} for update`;
 
 /** Scoped to the transaction: COMMIT and ROLLBACK release it, and a dropped connection does too. */
-const advisoryLock = (input: string): SqlFragment =>
-  sql`select pg_advisory_xact_lock(hashtextextended(${input}::text, 0))`;
+const advisoryLock = (input: string, isShared = false): SqlFragment =>
+  isShared
+    ? sql`select pg_advisory_xact_lock_shared(hashtextextended(${input}::text, 0))`
+    : sql`select pg_advisory_xact_lock(hashtextextended(${input}::text, 0))`;
 
 /**
  * One key's lock. The seeds' says the isolation of its transaction in the same round trip: only the
@@ -39,9 +41,10 @@ const takeKey = async (
   client: DbClient,
   input: string,
   told: ReturnType<typeof seedLockTold>,
+  isShared = false,
 ): Promise<void> => {
   if (told === undefined) {
-    await client.query(advisoryLock(input));
+    await client.query(advisoryLock(input, isShared));
     return;
   }
   const [row] = await client.query<{ readonly isolation: string }>(
@@ -55,10 +58,12 @@ const takeKey = async (
  * aggregate consumes its rows in that order, so the locks are taken in `lockKeysInput`'s sorted
  * order — the one global order that keeps two overlapping `lockKeys` calls from deadlocking.
  */
-const advisoryLocks = (inputs: readonly string[]): SqlFragment =>
-  sql`select count(pg_advisory_xact_lock(hashtextextended(k, 0))) from (values ${join(
-    inputs.map((input) => sql`(${input}::text)`),
-  )}) as held(k)`;
+const advisoryLocks = (inputs: readonly string[], isShared = false): SqlFragment => {
+  const keys = join(inputs.map((input) => sql`(${input}::text)`));
+  return isShared
+    ? sql`select count(pg_advisory_xact_lock_shared(hashtextextended(k, 0))) from (values ${keys}) as held(k)`
+    : sql`select count(pg_advisory_xact_lock(hashtextextended(k, 0))) from (values ${keys}) as held(k)`;
+};
 
 /**
  * One lock statement into the open transaction, which `client()` resolves (and refuses a pinned
@@ -68,9 +73,10 @@ const advisoryLocks = (inputs: readonly string[]): SqlFragment =>
 const held = async (
   entityName: string,
   op: 'holdKey' | 'holdKeys',
+  options: HoldOptions | undefined,
   take: () => Promise<unknown>,
 ): Promise<void> => {
-  if (currentTx() === undefined) throw lockHeldOutsideTx(entityName, op);
+  if (currentTx() === undefined) throw lockHeldOutsideTx(entityName, op, options);
   await withStatementAttribution(entityName, op, take);
 };
 
@@ -113,11 +119,13 @@ export const postgresLocks = <Row>(
 
   holdKey: async (key, options) => {
     const input = lockKeyInput(entity, key, options);
-    return held(entity.$name, 'holdKey', () => takeKey(client(), input, seedLockTold(options)));
+    return held(entity.$name, 'holdKey', options, () =>
+      takeKey(client(), input, seedLockTold(options), options?.shared),
+    );
   },
 
   holdKeys: async (keys, options) => {
-    const locks = advisoryLocks(lockKeysInput(entity, keys, options));
-    return held(entity.$name, 'holdKeys', () => client().query(locks));
+    const locks = advisoryLocks(lockKeysInput(entity, keys, options), options?.shared);
+    return held(entity.$name, 'holdKeys', options, () => client().query(locks));
   },
 });

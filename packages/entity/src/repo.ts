@@ -32,7 +32,15 @@ export interface Tx {
  * A hold's options: `RepoOptions` without `tx`. A hold is taken in the transaction the call runs
  * in, never one it names, so no driver can lock in one scope and release with another.
  */
-export type HoldOptions = Omit<RepoOptions, 'tx'> & { readonly tx?: never };
+export type HoldOptions = Omit<RepoOptions, 'tx'> & {
+  readonly tx?: never;
+  /**
+   * Held beside everybody else who holds the key shared, and by nobody while another has it alone,
+   * as `lockKey` and a hold without this do. For work that only needs what the key guards to stay
+   * as it is. Default `false`.
+   */
+  readonly shared?: boolean;
+};
 
 export interface RepoOptions {
   readonly tx?: Tx;
@@ -290,6 +298,8 @@ export interface Repo<T = unknown> {
    * `lockKey`'s lock (same table, tenant and hashing) taken in the caller's OPEN transaction and
    * held to its root's end (or a rollback to a savepoint it was taken in), with no callback and
    * no savepoint of its own: one statement on Postgres. Outside a transaction it is `X_LOCK_HOLD_OUTSIDE_TX`. Optional, like `lockKey`.
+   * `{ shared: true }` holds it beside other shared holders; a driver with no such lock takes the
+   * key alone, which costs a wait and breaks no promise.
    */
   holdKey?(key: string, options?: HoldOptions): Promise<void>;
   /** `holdKey` over several keys, in `lockKeys`' sorted order, in one statement on Postgres. */

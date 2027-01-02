@@ -267,6 +267,25 @@ describe('unit · memoryLocks', () => {
 describe('unit · memoryLocks · hold', () => {
   const OUTSIDE = new Error('no transaction to hold to');
 
+  test('two that hold it shared and both want it alone: the bound ends it, and the key is free', async () => {
+    const locks = memoryLocks(5);
+    const both = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const upgrade = (mine: number): Promise<unknown> =>
+      memoryTransactor()
+        .run(async (tx) => {
+          await locks.hold(['k'], tx, () => OUTSIDE, 'shared');
+          both[mine]?.resolve();
+          await Promise.all(both.map((one) => one.promise));
+          await locks.hold(['k'], tx, () => OUTSIDE);
+          return 'held';
+        })
+        .catch((error: unknown) => (isUltimateError(error) ? error.code : error));
+    const answers = await Promise.all([upgrade(0), upgrade(1)]);
+    // The one that gave up first let the other in, or both had waited their time.
+    expect(answers).toContain('X_DB_STATEMENT_TIMEOUT');
+    expect(await locks.run('k', undefined, () => 'free')).toBe('free');
+  });
+
   test('no transaction, or a hand-written Tx that cannot say when it ends, is the refusal', async () => {
     const locks = memoryLocks();
     const bare = { id: 'hand-written', onRollback: () => undefined };

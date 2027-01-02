@@ -108,7 +108,12 @@ export function sharedKeyTests(rig: SharedKeyRig): void {
     const alone = open(log, 'alone', () => rig.things().holdKey('turn'));
     await rig.parked('turn', 1);
     const late = [1, 2].map((n) =>
-      open(log, 'late', () => rig.things().holdKey('turn', shared).then(() => n)),
+      open(log, 'late', () =>
+        rig
+          .things()
+          .holdKey('turn', shared)
+          .then(() => n),
+      ),
     );
     await rig.parked('turn', 3);
     await first.end();
