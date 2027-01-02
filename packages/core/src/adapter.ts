@@ -17,6 +17,9 @@ export type { ErrorReport, ErrorReporter } from './error-reporter';
 export { installErrorReporter } from './error-reporter';
 export type { FailureBundle, FailureCaptureLimits, FailureStore } from './failure-capture';
 export { installFailureStore } from './failure-capture';
+/** Where a pid means something, for whatever leaves one in a file or a database and asks for it later. */
+export type { PidNumbering } from './pid-numbering';
+export { pidNumbering } from './pid-numbering';
 export type { MasterKeyRef, SecretSource, SecretSourceContext } from './secret-source';
 export {
   defaultSecretSource,

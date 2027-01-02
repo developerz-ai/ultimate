@@ -7,11 +7,14 @@ import { ctxOf, frozenClock } from '@ultimat3/core';
 import { installClock } from '@ultimat3/core/adapter';
 import { t } from '@ultimat3/schema';
 import type { JobDriver } from './driver';
+import { claimOf, installJobDriver, resetJobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import { useFakeTime } from './fake-time-fixture';
 import type { AnyJobHandle } from './job';
 import { job, resetJobs } from './job';
+import type { JobBatchResult } from './job-batch';
+import { jobBatch } from './job-batch';
 import { enqueuedAttempts } from './retry';
 import type { StepStore } from './steps-store';
 
@@ -162,5 +165,61 @@ describe('a completed step whose write got no answer', () => {
     };
     expect(await run.attempt()).toBe('retried');
     expect(asked).toBe(1);
+  });
+});
+
+// `job-batch-fixture.ts` has the answer that never came. Here it is late: the step has been given up at its
+// ceiling, with the jobs and the record of them in the store.
+describe('a batch whose send is answered later than its step may take', () => {
+  test('what it sent, over and deleted by the retry, is not sent again', async () => {
+    const clock = frozenClock('2026-12-23T00:00:00.000Z');
+    const driver = memoryJobDriver({ clock });
+    let late = true;
+    const slow: JobDriver = {
+      ...driver,
+      enqueueMany: async (...sent) => {
+        const answers = await driver.enqueueMany(...sent);
+        return late ? new Promise(() => undefined) : answers;
+      },
+    };
+    const letter = job({
+      ...{ name: 'letter', queue: 'letters', tenant: 'none', input: t.object({}) },
+      idempotencyKey: () => 'a',
+      retry: { attempts: 1 },
+      run: () => Promise.resolve(),
+    });
+    let sent: JobBatchResult | undefined;
+    const month = job({
+      ...{ name: 'month', tenant: 'none', input: t.object({}), stepTimeout: '1m' },
+      idempotencyKey: () => 'k',
+      retry: { attempts: 2, backoff: 'fixed', delay: 0, jitter: 'none' },
+      run: async () => {
+        sent = await jobBatch('letters', letter, [{}]);
+      },
+    });
+    installJobDriver(slow);
+    const claim = async (queue: string) => {
+      const how = { queues: [queue], limit: 1, visibilityTimeoutMs: 600_000, workerId: 'w' };
+      return (await driver.claim(how))[0] ?? expect.unreachable(`a job of "${queue}" was due`);
+    };
+    const attempt = async () => {
+      const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+      const run = { driver: slow, claimed: await claim('default'), handle: month, ctx, clock };
+      return (await time.settles(executeJob(run), 120_000, 1_000)).outcome;
+    };
+    try {
+      await month.enqueue({});
+      expect(await attempt()).toBe('retried');
+      const first = await claim('letters');
+      await driver.ack(first.id, claimOf(first));
+      await driver.introspect?.remove(first.id);
+      late = false;
+      clock.advance(1_000);
+      expect(await attempt()).toBe('completed');
+      expect(sent).toMatchObject({ total: 1, gone: 1 });
+      expect(await driver.introspect?.list({ name: 'letter' })).toEqual([]);
+    } finally {
+      resetJobDriver();
+    }
   });
 });

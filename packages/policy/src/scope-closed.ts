@@ -34,9 +34,12 @@ function assertOneShape(node: ScopeNode): void {
   });
 }
 
+/** It writes its own JSON: a `Date`, a library's, a list that was given a `toJSON`. */
+const writesItself = (value: object): boolean => typeof Reflect.get(value, 'toJSON') === 'function';
+
 /**
  * Whether a value is missing, itself or anywhere inside: `{ org: undefined }` is sent as `{}`, another
- * question than the one asked. An object that writes its own JSON (a `Date`, a library's) is its own business.
+ * question than the one asked. An object that writes its own JSON is its own business.
  * `seen` is the bound: each object is looked into once, so a cycle ends.
  */
 const missing = (value: unknown): boolean => {
@@ -47,7 +50,7 @@ const missing = (value: unknown): boolean => {
     if (one === undefined) return true;
     if (typeof one !== 'object' || one === null || seen.has(one)) continue;
     seen.add(one);
-    if (ArrayBuffer.isView(one) || typeof Reflect.get(one, 'toJSON') === 'function') continue;
+    if (ArrayBuffer.isView(one) || writesItself(one)) continue;
     // One by one: a list spread into a call is as many arguments as it has members. And a list by its places:
     // a hole is no value of the object, and is sent as `null` all the same.
     for (const each of Array.isArray(one) ? one : Object.values(one)) waiting.push(each);
@@ -55,11 +58,44 @@ const missing = (value: unknown): boolean => {
   return false;
 };
 
+/** JSON as a literal writes it. Anything of a class is its own business, as it is to `missing`. */
+const isPlain = (value: unknown): value is object => {
+  if (typeof value !== 'object' || value === null || writesItself(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return Array.isArray(value) || proto === null || proto === Object.prototype;
+};
+
+/**
+ * The value that was judged, for good: a caller who still holds `{ org }` and empties it would have the
+ * read ask for `{}`. Level by level and each object once, so neither a deep one nor a cycle costs the stack.
+ */
+const snapshot = (value: unknown): unknown => {
+  const copies = new Map<object, object>();
+  const copyOf = (one: unknown): unknown => {
+    if (!isPlain(one)) return one;
+    const known = copies.get(one);
+    if (known !== undefined) return known;
+    const copy = Array.isArray(one) ? [...one] : Object.fromEntries(Object.entries(one));
+    copies.set(one, copy);
+    return copy;
+  };
+  const whole = copyOf(value);
+  // A `Map` hands over what is added while it is walked: every copy is reached, the nested ones last.
+  for (const copy of copies.values()) {
+    for (const [key, each] of Object.entries(copy)) Reflect.set(copy, key, copyOf(each));
+    Object.freeze(copy);
+  }
+  return whole;
+};
+
+/** A list only: what else stands in its place is the read's to refuse, by name. */
+const someLack = (below: unknown): boolean => Array.isArray(below) && below.some(lacksValue);
+
 /** Whether a node compares anything to a value that is missing, itself or below. */
 const lacksValue = (node: ScopeNode): boolean => {
-  if (isOr(node)) return node.or.some(lacksValue);
-  if (isAnd(node)) return node.and.some(lacksValue);
-  if (isHop(node)) return node.where.some(lacksValue);
+  if (isOr(node)) return someLack(node.or);
+  if (isAnd(node)) return someLack(node.and);
+  if (isHop(node)) return someLack(node.where);
   if (!COMPARES.has(node.op)) return false;
   return missing(node.value);
 };
@@ -91,13 +127,13 @@ const negated = (node: ScopeNode, each: (one: ScopeNode) => ScopeNode): ScopeNod
 export const closedNode = (node: ScopeNode, sayUnequal: (column: string) => void): ScopeNode => {
   assertOneShape(node);
   const each = (one: ScopeNode): ScopeNode => closedNode(one, sayUnequal);
-  if (isOr(node)) return Object.freeze({ or: Object.freeze(node.or.map(each)) });
-  if (isAnd(node)) return Object.freeze({ and: Object.freeze(node.and.map(each)) });
+  // No list at all, out of JavaScript, goes on as it was written: entity refuses it by name.
+  const below = (nodes: readonly ScopeNode[]): readonly ScopeNode[] =>
+    Array.isArray(nodes) ? Object.freeze(nodes.map(each)) : nodes;
+  if (isOr(node)) return Object.freeze({ or: below(node.or) });
+  if (isAnd(node)) return Object.freeze({ and: below(node.and) });
   if (isVia(node)) {
-    return Object.freeze({
-      via: Object.freeze({ ...node.via }),
-      where: Object.freeze(node.where.map(each)),
-    });
+    return Object.freeze({ via: Object.freeze({ ...node.via }), where: below(node.where) });
   }
   if (has(node, 'none')) return negated(node, each);
   if (node.op === 'neq' && node.value === undefined) sayUnequal(node.column);
@@ -114,9 +150,10 @@ export const closedNode = (node: ScopeNode, sayUnequal: (column: string) => void
   // Its three keys and no other: `and: undefined` beside them reads as a group to who asks `'and' in node`.
   const { column, op } = node;
   if (!('value' in node)) return Object.freeze({ column, op });
-  if (!Array.isArray(node.value)) return Object.freeze({ column, op, value: node.value });
-  // Copied: the list may be a fact of the actor, which changes while the read is on its way.
-  const list: readonly unknown[] = node.value;
-  const value = op === 'in' ? list.filter((one) => !missing(one)) : [...list];
-  return Object.freeze({ column, op, value: Object.freeze(value) });
+  // Copied: it may be a fact of the actor, which changes while the read is on its way.
+  const value =
+    op === 'in' && Array.isArray(node.value)
+      ? [...node.value].filter((one) => !missing(one))
+      : node.value;
+  return Object.freeze({ column, op, value: snapshot(value) });
 };

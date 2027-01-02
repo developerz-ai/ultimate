@@ -37,7 +37,7 @@ import {
   watchedBy,
 } from './redis-fence';
 import type { CacheTag } from './tags';
-import { parseTag, serializeTag } from './tags';
+import { heldTags, parseTag, serializeTag } from './tags';
 import { assertFiniteCapacity, assertFiniteDurationMs } from './tier-bounds';
 import type { TierFence } from './tier-fence';
 import type {
@@ -317,7 +317,8 @@ export function redisTier(options: RedisTierOptions = {}): CacheTier {
       setOptions?: CacheSetOptions,
       fence?: TierFence,
     ): Promise<void> {
-      const tags = setOptions?.tags ?? [];
+      // Its own from here: the write waits on the wire, and its caller may change theirs meanwhile.
+      const tags = heldTags(setOptions?.tags);
       const ttlMs = assertTtl(key, setOptions?.ttlMs ?? defaultTtlMs, 'redis', jitter);
       const watched = watchedBy(ns, tags);
       const sampled =

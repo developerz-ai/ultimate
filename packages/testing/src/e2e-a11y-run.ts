@@ -4,9 +4,8 @@
 // element named. Rules: `e2e-a11y.ts`. `X_E2E_A11Y_VIOLATION`'s constructors live here.
 
 import { renderCauseValue, renderFixLiteral, UltimateError } from '@ultimat3/core';
-import { CdpTimeoutError } from '@ultimat3/scraping/cdp';
+import { CdpTimeoutError, navigatedAway } from '@ultimat3/scraping/cdp';
 import type { AxTreeNode } from './ax-node';
-import { navigatedAway } from './cdp-e2e-page';
 import type { A11yFinding } from './e2e-a11y';
 import { findingKey, probeExpression, probeFindings, ruleFor, treeFinding } from './e2e-a11y';
 import {

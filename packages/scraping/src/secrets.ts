@@ -11,8 +11,7 @@ import { renderFixShellArg, revealSecret, secret, UltimateError } from '@ultimat
 import type { PageDialog } from './dialogs';
 import type { ConsoleLine, NetworkEntry, PageError } from './rings';
 import { cutAt } from './rings';
-import type { Needle } from './secret-spellings';
-import { needlesOf, stretchesOf } from './secret-spellings';
+import { finderOf, needlesOf } from './secret-search';
 
 export interface ScrapeSecrets {
   readonly names: readonly string[];
@@ -131,8 +130,20 @@ export function redactorOf(
   const needles = [...new Set([...values, ...(concealed.get(secrets) ?? [])])]
     .filter((value) => value.length >= MIN_REDACTABLE_LENGTH)
     .flatMap((value) => needlesOf(value, MIN_REDACTABLE_LENGTH));
-  return needles.length === 0 ? undefined : (text) => replaced(text, needles);
+  if (needles.length === 0) return undefined;
+  const find = finderOf(needles);
+  return (text) => replaced(text, find);
 }
+
+/**
+ * Whether that stretch is of a placeholder that stands there already. A text may pass here twice, as
+ * a refused request's does and a failure's that `recover` read, and a value may be a part of this word.
+ */
+const isPlaceholder = (text: string, from: number, to: number): boolean => {
+  const start = Math.max(0, from - SECRET_PLACEHOLDER.length + 1);
+  const at = text.slice(start, to + SECRET_PLACEHOLDER.length).indexOf(SECRET_PLACEHOLDER) + start;
+  return at >= start && at <= from && to <= at + SECRET_PLACEHOLDER.length;
+};
 
 /**
  * `text` with one placeholder for each stretch the values cover, those that overlap taken as one.
@@ -141,15 +152,16 @@ export function redactorOf(
  * whole value to look for: so the beginning of one, at the cut, goes as well. The mark of a cut is
  * looked through too: a page may write one itself.
  */
-function replaced(text: string, needles: readonly Needle[]): string {
+function replaced(text: string, find: ReturnType<typeof finderOf>): string {
   const cut = cutAt(text);
   const stretches = [
-    ...stretchesOf(text, needles, false),
-    ...(cut === undefined ? [] : stretchesOf(text.slice(0, cut), needles, true)),
+    ...find(text, false),
+    ...(cut === undefined ? [] : find(text.slice(0, cut), true)),
   ];
   let out = '';
   let done = 0;
   for (const { from, to } of stretches.sort((a, b) => a.from - b.from)) {
+    if (isPlaceholder(text, from, to)) continue;
     if (from >= done) out += text.slice(done, from) + SECRET_PLACEHOLDER;
     done = Math.max(done, to);
   }

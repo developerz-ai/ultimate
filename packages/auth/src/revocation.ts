@@ -15,6 +15,7 @@ import {
   announceSessionEvent,
   endUserSessions,
   hasSessionListeners,
+  inOneSweep,
   sweptTwice,
 } from './session-events';
 
@@ -66,9 +67,11 @@ export async function revokeOrgSessions(
     // Snapshot the second read too: a listener is awaited while membership can change again.
     const before = new Set(announced);
     const late = current.map((member) => member.id).filter((id) => !before.has(id));
-    for (const userId of new Set(late)) {
-      await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId: null });
-    }
+    await inOneSweep(async () => {
+      for (const userId of new Set(late)) {
+        await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId: null });
+      }
+    });
   }
   return deleted;
 }
@@ -94,13 +97,15 @@ export async function revokeSessionsCreatedBefore(
 ): Promise<number> {
   record('revokeSessionsCreatedBefore', before.toISOString(), reason);
   const list = auth.adapter.listSessionsCreatedBefore?.bind(auth.adapter);
-  if (list !== undefined && hasSessionListeners()) {
-    const first = await list(before);
-    await announceEnded(first);
-    const named = new Set(first.map((session) => session.id));
-    await announceEnded((await list(before)).filter((session) => !named.has(session.id)));
-  }
-  await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
+  await inOneSweep(async () => {
+    if (list !== undefined && hasSessionListeners()) {
+      const first = await list(before);
+      await announceEnded(first);
+      const named = new Set(first.map((session) => session.id));
+      await announceEnded((await list(before)).filter((session) => !named.has(session.id)));
+    }
+    await announceSessionEvent({ kind: 'ended-before', before: new Date(before.getTime()) });
+  });
   return await sweptTwice(() => auth.adapter.deleteSessionsCreatedBefore(before));
 }
 

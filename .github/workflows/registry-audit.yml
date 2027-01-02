@@ -24,7 +24,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: registry-audit
+  # By ref: a dispatch from a branch is skipped below, and cancels no audit of `main` before it is.
+  group: registry-audit-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,6 +35,9 @@ env:
 
 jobs:
   audit:
+    # `main` alone: the alarm is about what `main` stamps, and another branch's version would open it, or
+    # close it, for no reason of `main`'s.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # One npm round trip per package, measured well under a minute, after half an hour's wait at most
     # (below). Without a bound a hung registry call holds the runner for GitHub's default of 6 hours,
@@ -53,7 +57,10 @@ jobs:
       # refuses, or a run past the half hour, is audited over: the alarm decides then. So is a list
       # that stops halfway: `gh` waits for the rest of an answer for ever, and the step's own limit,
       # past the longest wait, ends it there with the job's last ten minutes left for the audit.
+      # `sha`: main as it stood at the first of the two quiet looks. A release merged after it has runs
+      # no look saw, so the audit reads the tree before it, which npm still serves.
       - name: wait for a release on its way to npm
+        id: wait
         timeout-minutes: 35
         continue-on-error: true
         env:
@@ -68,14 +75,19 @@ jobs:
           }
           looks=2
           for _ in $(seq 1 60); do
-            if ! runs="$(going)"; then
+            # Before the runs: whatever they belong to, this commit or one after it.
+            if ! tip="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)" || ! runs="$(going)"; then
               echo "::warning::GitHub did not list the runs, so the audit does not know whether a release is on its way"
               exit 0
             fi
             unfinished="$(jq -r '.[] | select(.status != "completed") | .url' <<< "$runs")"
             if [ -z "$unfinished" ]; then
               looks=$((looks - 1))
-              if [ "$looks" -le 0 ]; then exit 0; fi
+              if [ "$looks" -le 0 ]; then
+                echo "sha=$quiet" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              quiet="$tip"
             else
               looks=2
               echo "still running: ${unfinished//$'\n'/ }"
@@ -86,11 +98,11 @@ jobs:
       # `persist-credentials: false`: the checkout would otherwise leave the job's `issues: write`
       # token in .git/config through `bun install`, readable by every dependency's install script.
       # The issue step below passes its own `GH_TOKEN` and needs nothing from the checkout.
-      # `ref`: the branch as it is now. Without it the tree is the event's commit, older than the
-      # release the step above waited for.
+      # `ref`: the commit the step above saw at rest, or `main` as it is now when it gave up.
+      # Without it the tree is the event's commit, older than the release that step waited for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ steps.wait.outputs.sha || github.ref }}
           persist-credentials: false
       - uses: ./.github/actions/setup
 

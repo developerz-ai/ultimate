@@ -6,7 +6,15 @@
 import { asyncContext, isUltimateError, logger, retry, runToCompletion } from '@ultimat3/core';
 import { currentTx, type DbClient, type DbTx, liveTxConnection } from '@ultimat3/db';
 import type { AuthAdapter, AuthSession, AuthUser, SessionStore, UserPatch } from './adapter';
-import { announceSessionEvent, endSession, endUserSessions } from './session-events';
+import {
+  announceSessionEvent,
+  deleteUserSessions,
+  endSession,
+  endUserSessions,
+  inOneSweep,
+  queued,
+  type SessionEvent,
+} from './session-events';
 
 /** A look that fails is a session nobody ended: a store away for a moment is asked again. */
 const AGAIN = { attempts: 4, base: 100, max: 2_000, jitter: 'full' } as const;
@@ -26,7 +34,7 @@ export const clientNow = (client: DbClient): DbClient =>
 /** `look`, asked again while the store is away. The request's end does not end it, and a failure is the log's. */
 async function insisted(userId: string, look: () => Promise<unknown>): Promise<void> {
   try {
-    await runToCompletion(() => retry(look, AGAIN));
+    await runToCompletion(() => retry(() => inOneSweep(look), AGAIN));
   } catch (error) {
     logger.error('auth.session.check_after_commit_failed', {
       userId,
@@ -183,37 +191,96 @@ export function sessionsElsewhere(adapter: AuthAdapter): readonly string[] {
   return ENDS_SESSIONS.filter((member) => adapter[member] !== own[member]);
 }
 
+/** What a write is watched for: whether an open transaction holds it, and may still take it back. */
+const WATCHED = asyncContext<{ held: boolean }>('a write a session event tells of');
+
+/**
+ * `write`, and whether an open transaction holds what it wrote. By what was sent, and never by the adapter in
+ * hand: a wrapper or a subclass of ours that replaces a member still sends through ours.
+ */
+export async function watched<T>(
+  write: () => Promise<T>,
+): Promise<{ readonly answer: T; readonly held: boolean }> {
+  const seen = { held: false };
+  const answer = await WATCHED.run(seen, write);
+  return { answer, held: seen.held };
+}
+
+/** Said by our adapter as it sends one on `client`: pinned to another pool, it writes for good inside anybody's. */
+export function noteWrite(client: DbClient): void {
+  const seen = WATCHED.get();
+  if (seen !== undefined && isTransaction(client) && currentTx() !== undefined) seen.held = true;
+}
+
+/**
+ * `tell`, of a write a transaction holds, once that is committed: in the person's turn, told again while it fails,
+ * and never after a rollback. A listener told before that took the push devices off sessions that went on, or moved
+ * them to one that never was. It cannot fail the write any more, as it cannot where there is no transaction.
+ */
+function tellOnceCommitted(userId: string, tell: () => Promise<void>): void {
+  currentTx()?.onCommit(() => void queued(userId, () => insisted(userId, tell)));
+}
+
+/** Every session of one person but one is over, or one goes on under a new id (what hung off `from` is `to`'s). */
+type Told = Extract<SessionEvent, { readonly kind: 'ended-for-user' | 'rotated' }>;
+
+/** `event`, of a write already made: now, or once the transaction that holds it is committed. */
+export async function tellOf(event: Told, held: boolean): Promise<void> {
+  const tell = () => announceSessionEvent(event);
+  if (held) tellOnceCommitted(event.userId, tell);
+  else await tell();
+}
+
+/**
+ * `tellOf`, for an enrolment: a listener that fails is told again, and cannot fail it. Whoever enrolled still has
+ * to be shown their codes.
+ */
+export const insistedOn = (event: Told, held: boolean): Promise<void> =>
+  held ? tellOf(event, held) : insisted(event.userId, () => announceSessionEvent(event));
+
+/** What a change that ended the user's sessions wrote. */
+export interface Ended {
+  readonly user: AuthUser;
+  readonly sessionsRevoked: number;
+  /** Only where it went member by member: the sweep once more, for who signed in since the first. */
+  readonly again?: ((keepSessionId: string) => Promise<number>) | undefined;
+}
+
 /**
  * `patch`, and the end of every session of the user but `keepSessionId`, said to whoever listens. In one write
  * where the adapter is one of ours as it came: a crash leaves both or neither, and nobody has to look again. Any
- * other (`swept`), a wrapper that keeps its sessions elsewhere or watches `updateUser` too, is asked member by
- * member: the write, then the sweeps, here and after the commit. `null`: nobody of that id, nothing written.
+ * other, a wrapper that keeps its sessions elsewhere or watches `updateUser` too, is asked member by member: the
+ * write, then the sweeps, here and after the commit. `null`: nobody of that id, nothing written.
  */
 export async function writeEndingSessions(
   adapter: AuthAdapter,
   userId: string,
   patch: UserPatch,
   keepSessionId: string | null,
-): Promise<{ user: AuthUser; sessionsRevoked: number; swept: boolean } | null> {
+): Promise<Ended | null> {
+  const ended = (keep: string | null): Told => ({
+    kind: 'ended-for-user',
+    userId,
+    keepSessionId: keep,
+  });
   const one = ONE_WRITE.get(adapter);
   if (one !== undefined && STOOD_IN_FOR.every((member) => adapter[member] === one.own[member])) {
-    const ended = await one.write(userId, patch, keepSessionId);
-    if (ended === null) return null;
+    const { answer, held } = await watched(() => one.write(userId, patch, keepSessionId));
+    if (answer === null) return null;
     standsAfter(userId, keepSessionId);
-    await announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId });
-    return { ...ended, swept: false };
+    await tellOf(ended(keepSessionId), held);
+    return answer;
   }
-  const user = await adapter.updateUser(userId, patch);
-  if (user === null) return null;
+  const written = await watched(() => adapter.updateUser(userId, patch));
+  if (written.answer === null) return null;
   // Said before the sweep: it may throw, and the caller commit all the same.
   sweepAfterCommit(adapter, userId, keepSessionId);
-  const sessionsRevoked = await endUserSessions(adapter, userId, keepSessionId);
-  return { user, sessionsRevoked, swept: true };
+  const sweep = async (keep: string | null): Promise<number> => {
+    // Told first, as of every revocation, but where the transaction that holds the patch may hold this as well.
+    if (!written.held) return await endUserSessions(adapter, userId, keep);
+    const { answer, held } = await watched(() => deleteUserSessions(adapter, userId, keep));
+    await tellOf(ended(keep), held);
+    return answer;
+  };
+  return { user: written.answer, sessionsRevoked: await sweep(keepSessionId), again: sweep };
 }
-
-/**
- * Says that every session of the user but `keepSessionId` is over, of an enrolment that ended them itself. A
- * listener that fails is told again, and cannot fail it: whoever enrolled still has to be shown their codes.
- */
-export const tellEnded = (userId: string, keepSessionId: string | null): Promise<void> =>
-  insisted(userId, () => announceSessionEvent({ kind: 'ended-for-user', userId, keepSessionId }));

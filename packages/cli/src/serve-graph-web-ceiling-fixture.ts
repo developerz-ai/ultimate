@@ -395,5 +395,6 @@
  * `mcp/src/remote-headers.ts`, `mcp/src/remote-list.ts`) and `pwa/src/own-icons.ts`, the icons an app drew.
  * raised 2019 → 2020, measured 2020 (2027-01-01, 33.5.1): `cli/src/babel-alone.ts`, the three switches
  * that `solid-loader.ts` hands Babel, in one place for the four calls of this package. Web-only.
+ * raised 2020 → 2025, measured 2025 (2027-01-01, the 33.6.0 follow-ups): the five on `SERVING_ROLE_CEILING`.
  */
-export const WEB_ROLE_CEILING = 2020;
+export const WEB_ROLE_CEILING = 2025;

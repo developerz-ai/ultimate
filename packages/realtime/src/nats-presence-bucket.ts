@@ -13,6 +13,7 @@ import {
   ensureRetainedKvBucket,
 } from './nats-jetstream';
 import { NatsKvSet, type NatsKvSetOptions } from './nats-kv';
+import { RecentAnswer } from './nats-recent';
 
 class BucketAssertion {
   readonly #asserted = new WeakMap<NatsClient, Promise<void>>();
@@ -73,19 +74,32 @@ export class NatsPresenceBucket {
       (client) => ensureKvBucket(client, bucket, presenceTtlMs),
       options.when === 'first-use',
     );
-    const set = (name: string, retained = false) =>
-      new NatsKvSet({
-        ...options,
-        bucket: name,
-        client: async () => {
-          const client = await options.client();
-          if (retained) await ensureRetainedKvBucket(client, name, POSITION_RETENTION_MS);
-          else await this.#presence.onUse(client);
-          return client;
-        },
-      });
-    const presence = set(bucket);
-    const retained = set(companion, true);
+    // A read asks each time: an edit must fail it, or a position that is gone reads as one that moved.
+    const ensureRetained = (client: NatsClient) =>
+      ensureRetainedKvBucket(client, companion, POSITION_RETENTION_MS);
+    const retainedRecently = new RecentAnswer(options.clock, ensureRetained);
+    const presence = new NatsKvSet({
+      ...options,
+      client: async () => {
+        const client = await options.client();
+        await this.#presence.onUse(client);
+        return client;
+      },
+    });
+    const retained = new NatsKvSet({
+      ...options,
+      bucket: companion,
+      client: async () => {
+        const client = await options.client();
+        await retainedRecently.get(client);
+        return client;
+      },
+      reading: async () => {
+        const client = await options.client();
+        await ensureRetained(client);
+        return client;
+      },
+    });
     const route = (key: string) => (key.startsWith(POSITION_KEY_PREFIX) ? retained : presence);
     this.shared = {
       put: (key, member, value, ttlMs) => route(key).put(key, member, value, ttlMs),

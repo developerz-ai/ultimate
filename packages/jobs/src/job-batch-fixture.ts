@@ -3,39 +3,14 @@
 // once, the wait ends when the last of them has ended however it ended, and what follows is reached once.
 
 import { afterEach, expect, test } from 'bun:test';
-import type { FrozenClock } from '@ultimat3/core';
-import { ctxOf } from '@ultimat3/core';
-import { t } from '@ultimat3/schema';
-import type { JobDriver } from './driver';
-import { installJobDriver, resetJobDriver } from './driver';
-import { executeJob } from './execute';
-import type { JobExecution } from './execute-result';
-import type { AnyJobHandle, JobRunArgs } from './job';
-import { getJob, job, resetJobs } from './job';
-import type { JobBatchOptions, JobBatchResult } from './job-batch';
-import { jobBatch } from './job-batch';
+import { claimOf, resetJobDriver } from './driver';
+import { resetJobs } from './job';
+import type { BatchHarness, Part } from './job-batch-shop-fixture';
+import { batchShop, HOW, LEASE_MS, MailDown, ORG } from './job-batch-shop-fixture';
 import { ENQUEUE_CHUNK } from './job-enqueue-many';
 import { cancelJobFor } from './job-status';
 
-export interface BatchHarness {
-  readonly clock: FrozenClock;
-  /** A store with no rows a scenario could mistake for its own. */
-  driver(): Promise<JobDriver>;
-  /** Time passing as the store and the process see it. */
-  elapse(ms: number): Promise<void>;
-}
-
-const ORG = '0190a0a0-0000-7000-8000-0000000000a1';
-const LEASE_MS = 30_000;
 const DAY_MS = 86_400_000;
-
-/** What goes wrong in the world outside the job: input to the worker, never a test's verdict. */
-class MailDown extends Error {
-  override readonly name = 'MailDown';
-}
-
-type Part = { readonly part: string };
-const HOW = { limit: 1, visibilityTimeoutMs: LEASE_MS, workerId: 'w' } as const;
 
 export function batches(driverName: string, harness: BatchHarness): void {
   afterEach(() => {
@@ -43,101 +18,7 @@ export function batches(driverName: string, harness: BatchHarness): void {
     resetJobDriver();
   });
 
-  const shop = async (
-    given: readonly string[] | (() => readonly string[]),
-    options: JobBatchOptions = {},
-  ) => {
-    const { clock } = harness;
-    const store = await harness.driver();
-    const world: {
-      /** Called once the batch is sent, before that is on the record. */
-      onSent?: () => Promise<unknown>;
-      /** Called with each statement's worth of jobs, before they are sent. */
-      onChunk?: () => Promise<unknown>;
-      /** Called once such a statement is committed, before the sender hears of it. */
-      onCommitted?: () => Promise<unknown>;
-    } = {};
-    const driver: JobDriver = {
-      ...store,
-      enqueueMany: async (requests) => {
-        await world.onChunk?.();
-        const answers = await store.enqueueMany(requests);
-        await world.onCommitted?.();
-        return answers;
-      },
-      steps: {
-        ...store.steps,
-        put: async (record, by) => {
-          const { onSent } = world;
-          const { name, status } = record;
-          if (status === 'completed' && name === 'letters:enqueue' && onSent !== undefined) {
-            delete world.onSent;
-            await onSent();
-          }
-          await store.steps.put(record, by);
-        },
-      },
-    };
-    installJobDriver(driver);
-    const sent: string[] = [];
-    const after: JobBatchResult[] = [];
-    const fails = new Set<string>();
-    const send = job({
-      ...{ name: 'send', queue: 'send', tenant: () => ORG, input: t.object({ part: t.string }) },
-      idempotencyKey: ({ part }) => part,
-      retry: { attempts: 1 },
-      compensates: true,
-      run: async ({ input, step }: JobRunArgs<Part>) => {
-        const undo = { compensate: () => void sent.push(`undo ${input.part}`) };
-        await step.run('mail', () => void sent.push(input.part), undo);
-        if (fails.has(input.part)) {
-          // Its undo starts later than its step did, as it does in the world.
-          await harness.elapse(1);
-          throw new MailDown(`${input.part}: smtp down`);
-        }
-        if (input.part === 'long') await step.sleep('1h');
-      },
-    });
-    const parts = (list: readonly string[]) => list.map((part) => ({ part }));
-    const month = job({
-      ...{ name: 'month', queue: 'month', tenant: () => ORG, input: t.object({}) },
-      idempotencyKey: () => 'k',
-      retry: { attempts: 2, backoff: 'fixed', delay: 0, jitter: 'none' },
-      run: async ({ step }: JobRunArgs<object>) => {
-        const inputs = typeof given === 'function' ? () => parts(given()) : parts(given);
-        const result = await jobBatch('letters', send, inputs, options);
-        await step.run('after', () => void after.push(result));
-      },
-    });
-
-    /** One due row of the queue, claimed and run; `undefined` when none is due. */
-    const work = async (queue: 'month' | 'send'): Promise<JobExecution['outcome'] | undefined> => {
-      const [claimed] = await driver.claim({ ...HOW, queues: [queue] });
-      if (claimed === undefined) return undefined;
-      const handle = getJob(claimed.name) as AnyJobHandle;
-      const ctx = ctxOf({ role: 'worker', buildId: 'test' });
-      return (await executeJob({ driver, claimed, handle, ctx, clock })).outcome;
-    };
-    const drain = async (queue: 'month' | 'send'): Promise<readonly string[]> => {
-      const seen: string[] = [];
-      for (;;) {
-        const outcome = await work(queue);
-        if (outcome === undefined) return seen;
-        seen.push(outcome);
-      }
-    };
-    const { id: monthId, runId } = await month.enqueue({});
-    /** `x jobs retry <month> --from-step <step>`; `false` on a driver with no operator surface. */
-    const retryFrom = async (fromStep: string): Promise<boolean> => {
-      if (driver.introspect === undefined) return false;
-      await driver.introspect.requeue(monthId, { fromStep });
-      return true;
-    };
-    /** The batch's answer, as the run has it on record. */
-    const answer = async () => (await driver.steps.get(runId, 'letters'))?.output;
-    return { driver, world, sent, after, fails, send, work, drain, retryFrom, answer };
-  };
-
+  const shop = batchShop(harness);
   const counted = { failed: 0, cancelled: 0, unfinished: 0, gone: 0, failures: [] };
 
   test(`${driverName}: the run parks until the last job has ended, and goes on once`, async () => {
@@ -275,9 +156,60 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(after).toEqual([{ ...counted, total: 2, completed: 2 }]);
   });
 
+  // Retention, or an operator, was there first: nothing in the queue says that the job ever was.
+  for (const when of [
+    'its worker died with it sent',
+    'it was met by the look, and not sent',
+    'its answer was lost, and the store could not say what it had',
+    'its answer was lost, and the store had it only after that',
+  ] as const) {
+    test(`${driverName}: a job that is over and deleted by the retry is not sent again: ${when}`, async () => {
+      const { driver, world, sent, after, send, work, drain } = await shop(['a', 'b']);
+      const met = when === 'it was met by the look, and not sent';
+      const late = when === 'its answer was lost, and the store had it only after that';
+      const lost = late || when === 'its answer was lost, and the store could not say what it had';
+      const died = Promise.withResolvers<void>();
+      const ended: string[] = [];
+      const die = () => {
+        died.resolve();
+        return lost
+          ? Promise.reject(new MailDown('the connection was reset'))
+          : new Promise(() => undefined);
+      };
+      if (met) ended.push((await send.enqueue({ part: 'a' })).id);
+      // Before the send, or right behind it.
+      if (met) world.onChunk = die;
+      else if (late) world.reset = true;
+      else world.onCommitted = die;
+      if (lost && !late) world.unread = true;
+      const first = work('month');
+      if (!late) await died.promise;
+      // That worker lives, and writes down what became of its attempt to a store that is back by then.
+      if (lost) expect(await first).toBe('retried');
+      delete world.unread;
+      delete world.onChunk;
+      delete world.onCommitted;
+      const claims = await driver.claim({ ...HOW, limit: 9, queues: ['send'] });
+      for (const claimed of claims) {
+        sent.push(String((claimed.input as Part).part));
+        await driver.ack(claimed.id, claimOf(claimed));
+        if (!met) ended.push(claimed.id);
+      }
+      for (const id of ended) await harness.purge(driver, id);
+      await harness.elapse(LEASE_MS + 1);
+      await drain('month');
+      await drain('send');
+      await harness.elapse(LEASE_MS);
+      await drain('month');
+      expect(sent).toEqual(['a', 'b']);
+      const counts = met ? { completed: 1, gone: 1 } : { completed: 0, gone: 2 };
+      expect(after).toEqual([{ ...counted, total: 2, ...counts }]);
+    });
+  }
+
   // A key is held while its job lives and no longer, so whoever sends second, with the first one over,
   // sends a job of his own. A crash after the send is no different from a send that came that late, and
-  // the wiki says so of both ("What can still run twice").
+  // the wiki says so ("What can still run twice").
   for (const how of [
     'the send comes late',
     'the worker dies before it reads the answer',
@@ -311,15 +243,15 @@ export function batches(driverName: string, harness: BatchHarness): void {
     });
   }
 
-  test(`${driverName}: retried from its sending step, the batch is listed and sent again`, async () => {
+  /** `sendMs`: how long a send takes. None where a test has stopped the clock. */
+  const sentAgain = async (sendMs: number) => {
     let lists = 0;
     const { world, sent, after, fails, work, drain, retryFrom } = await shop(() => {
       lists += 1;
       return ['bad', 'ok'];
     });
     fails.add('bad');
-    // A send takes time, as it does in the world: the wait behind it starts later, and goes with it.
-    world.onChunk = () => harness.elapse(1);
+    world.onChunk = () => harness.elapse(sendMs);
     await work('month');
     await drain('send');
     await harness.elapse(5_000);
@@ -334,7 +266,14 @@ export function batches(driverName: string, harness: BatchHarness): void {
     expect(lists).toBe(2);
     expect(sent.filter((part) => part === 'ok')).toHaveLength(2);
     expect(after[1]).toEqual({ ...counted, total: 2, completed: 2 });
-  });
+  };
+
+  test(`${driverName}: retried from its sending step, the batch is listed and sent again`, () =>
+    sentAgain(1));
+
+  // Kept, the wait answered for the jobs of the send before: failed ones, for new jobs that had not run.
+  test(`${driverName}: and waits for the new jobs, though the wait began in the millisecond of the send`, () =>
+    sentAgain(0));
 
   test(`${driverName}: retried from its wait, the batch asks after the jobs it sent and sends none`, async () => {
     const { driver, sent, after, fails, work, drain, retryFrom } = await shop(['bad', 'ok']);

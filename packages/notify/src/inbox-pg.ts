@@ -3,9 +3,10 @@
 
 import type { PgExecutor } from '@ultimat3/core';
 import { finiteCount, isUuid, UltimateError, uuidV7 } from '@ultimat3/core';
+import { purgeInBatches } from '@ultimat3/jobs/adapter';
 import type { InboxRow, InboxStore, InboxWrite } from './inbox';
 import { DEFAULT_INBOX_PAGE, inboxApart, inboxRowSaid } from './inbox';
-import { purgeInBatches } from './purge-batches';
+import { PURGE_BOUNDS } from './purge-batches';
 import type { Owned } from './tenant-key';
 import { ownIdOf } from './tenant-key';
 
@@ -144,9 +145,6 @@ where recipient = $1 and id = any($2::uuid[]) and read_at is null
 returning id
 `;
 
-const DUE = `(($1::timestamptz is not null and created_at < $1 and read_at < $1)
-     or ($2::timestamptz is not null and created_at < $2 and read_at is null))`;
-
 /**
  * Both windows in ONE statement, and each half is inert when its window is absent: a `null`
  * cutoff makes its `is not null` guard false, so the other half runs alone. One round trip, and
@@ -161,15 +159,18 @@ const DUE = `(($1::timestamptz is not null and created_at < $1 and read_at < $1)
  *
  * At most `$3` rows, and no order among them: the sweep comes back until a batch is not full.
  *
- * `DUE` is asked of the row deleted as well as of the one picked: somebody may open the message in
- * between, and the delete, which waits for their `markRead`, checks again only what it asks itself.
+ * `for update`, so each row is locked as it is picked: one somebody opens in between is waited for, asked
+ * again and passed over, and the next one due takes its place. Asked in the delete alone it left a batch
+ * one short, which reads as the last.
  */
 export const SQL_NOTIFY_INBOX_PURGE = `
 delete from x_notify_inbox where id = any(array(
   select id from x_notify_inbox
-  where ${DUE}
+  where ($1::timestamptz is not null and created_at < $1 and read_at < $1)
+     or ($2::timestamptz is not null and created_at < $2 and read_at is null)
   limit $3
-)) and ${DUE}
+  for update
+))
 returning id
 `;
 
@@ -314,7 +315,7 @@ export function postgresInboxStore(options: PostgresInboxStoreOptions): Postgres
           limit,
         ]);
         return rows.length;
-      });
+      }, PURGE_BOUNDS);
     },
     async markSeen(input) {
       const rows = await executor.query<{ id: string }>(SQL_NOTIFY_INBOX_MARK_SEEN, [

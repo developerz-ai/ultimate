@@ -151,6 +151,24 @@ describe('samlIdentityProvider({ honourSessionEnd: true })', () => {
     expect(await adapter.listSessions(user?.id ?? '')).toEqual([]);
   });
 
+  // Linking ran past the end: a challenge made then is over as it is made, and its page a dead end.
+  test('one that ends before the code is asked for asks for none', async () => {
+    const { auth, adapter, clock, signIn } = await setup(true);
+    await signIn(inHours(1));
+    const id = (await adapter.findUserByEmail('ada@corp.example'))?.id ?? '';
+    await saveTotpSecret(auth, id, TOTP_SECRET);
+    await adapter.deleteSessionsForUser(id);
+    const link = adapter.linkAccount.bind(adapter);
+    adapter.linkAccount = async (account) => {
+      clock.advance(60_000);
+      return await link(account);
+    };
+    const answer = await signIn(new Date(clock.now().getTime() + 60_000));
+    expect(answer.status).toBe(401);
+    expect(((await answer.json()) as { code: string }).code).toBe('X_UNAUTHENTICATED');
+    expect(answer.headers.getSetCookie().join('\n')).not.toContain(`${MFA_CHALLENGE_COOKIE}=x`);
+  });
+
   // The session is written and the account read again after the last look at the clock. A second or less is
   // over as well: the cookie counts whole seconds, and one of zero is dropped as it arrives.
   test.each([

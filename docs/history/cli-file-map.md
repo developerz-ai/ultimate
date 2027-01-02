@@ -210,6 +210,18 @@ the production entry: roles from `ROLE`, bindings from env, `ROLE=migrate` = `x 
 
 what tsc printed, read into the errors it holds. `verify-typecheck.ts` counts them and quotes the first (`X_TYPECHECK_FAILED`)
 
+## `typecheck-install.ts` / `typecheck-unlisted.ts`
+
+`typecheck-install.ts`: the compiler's stored results are deleted before a run once the install is another
+one. TypeScript 7.1's TS2883 depends on which packages a workspace reaches, which is in no file `tsc`
+compares: after `bun add` both `-p` and `-b` repeated it, after `bun remove` both stayed green where a cold
+run was red. The digest is the lockfile AND each `node_modules`' links and versions, because a pull moves
+the first before `bun install` moves the second. It ends #450's exposure for `-b` too. A package is its
+version, but for two kinds that change under one version and one lockfile line, read by content: a dependency that is
+a folder (`file:`), which Bun hardlinks with the folder's old dates, and a patched one. Reading the declarations of
+every package took 0.35 to 0.6 s in this repository, the digest 0.03 to 0.06 s (`As of 2027-01`). `typecheck-unlisted.ts`:
+that error's `bun add`, at the range the app's root pins, else the version in the store's folder name
+
 ## `generate-sign-in-next.ts` / `templates/sign-in-seed.ts`
 
 the lines still to paste after `x g sign-in --password` (`data.next`), and the development seed of the first person they sign in as

@@ -252,4 +252,47 @@ describe('refusals, before a row is read, in both drivers', () => {
       }),
     ).toEqual({ paying: 1 });
   });
+
+  test('a NULL is none of its values, and not the group too many either', async () => {
+    const notes = entity('measures_test_notes', {
+      columns: { id: uuid().primaryKey(), label: text({ max: 20 }).nullable() },
+    });
+    const rows = Array.from({ length: MAX_GROUPS + 1 }, (_, n) => ({
+      id: id(n),
+      label: n === 0 ? null : `l${n}`,
+    }));
+    const { aggregateBy: _, ...before } = memoryRepo(notes, rows);
+    const measures = { labels: { fn: 'countDistinct', column: 'label' } } as const;
+    for (const repo of [before, memoryRepo(notes, rows)]) {
+      expect(await tableFor(notes, repo).aggregate(measures)).toEqual({ labels: MAX_GROUPS });
+    }
+  });
+
+  test('the ceiling is the call’s: what such a repository is asked piecemeal counts as well', async () => {
+    const { aggregateBy: _, ...before } = memoryRepo(orders, ROWS);
+    const measures = (distinct: number, plain: number) =>
+      Object.fromEntries([
+        ...Array.from({ length: distinct }, (_, n) => [
+          `d${n}`,
+          { fn: 'countDistinct' as const, column: 'customer' as const },
+        ]),
+        ...Array.from({ length: plain }, (_, n) => [`c${n}`, { fn: 'count' as const }]),
+      ]);
+    for (const repo of [before, memoryRepo(orders, ROWS)]) {
+      const table = tableFor(orders, repo);
+      for (const [distinct, plain] of [
+        [MAX_MEASURES + 1, 0],
+        [1, MAX_MEASURES],
+      ] as const) {
+        const error = await caught(() => table.aggregate(measures(distinct, plain)));
+        expect([error?.code, error?.cause]).toEqual([
+          'X_AGGREGATE_UNSUPPORTED',
+          expect.stringContaining(`${MAX_MEASURES + 1} measures in one statement`),
+        ]);
+      }
+      expect(Object.keys(await table.aggregate(measures(1, MAX_MEASURES - 1)))).toHaveLength(
+        MAX_MEASURES,
+      );
+    }
+  });
 });

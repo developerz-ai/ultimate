@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { ctxOf, frozenClock } from '@ultimat3/core';
 import { t } from '@ultimat3/schema';
 import type { JobDriver } from './driver';
-import { installJobDriver } from './driver';
+import { installJobDriver, jobDriver } from './driver';
 import { memoryJobDriver } from './driver-memory';
 import { executeJob } from './execute';
 import type { JobRunArgs } from './job';
@@ -23,6 +23,7 @@ describe('a batch of jobs', () => {
       clock.advance(ms);
       return Promise.resolve();
     },
+    purge: async (driver, id) => void (await driver.introspect?.remove(id)),
   });
 
   const child = () =>
@@ -154,34 +155,67 @@ describe('a batch of jobs', () => {
   });
 
   test('sent, and the record of that lost on its way back: a job finished and deleted since is not sent again', async () => {
-    const store = memoryJobDriver({ clock });
-    let lost = true;
-    const steps: JobDriver['steps'] = {
-      ...store.steps,
-      put: async (record, by) => {
-        await store.steps.put(record, by);
-        const { queued = [] } = (record.output ?? {}) as { readonly queued?: readonly string[] };
-        const answered = !lost || record.status !== 'started' || queued.length === 0;
-        await (answered || Promise.reject(new TypeError('connection reset')));
+    const reset = () => Promise.reject(new TypeError('connection reset'));
+    for (const how of ['put with the jobs', 'put behind them'] as const) {
+      resetJobs();
+      const store = memoryJobDriver({ clock });
+      const over: Partial<JobDriver> =
+        how === 'put with the jobs'
+          ? { enqueueMany: (...sent) => store.enqueueMany(...sent).then(reset) }
+          : {
+              // A wrapper that knows one argument.
+              enqueueMany: (requests) => store.enqueueMany(requests),
+              steps: {
+                ...store.steps,
+                put: async (record, by) => {
+                  await store.steps.put(record, by);
+                  const { queued = [] } = (record.output ?? {}) as { queued?: readonly string[] };
+                  if (record.status === 'started' && queued.length > 0) await reset();
+                },
+              },
+            };
+      const sends = child();
+      const run = () => jobBatch('all', sends, [{ part: 'a' }]);
+      const { execution } = await attempt(run, { ...store, ...over });
+      expect(execution.outcome).toBe('retried');
+      const [sent] = (await store.introspect?.list({ name: 'child' })) ?? [];
+      await store.introspect?.remove(sent?.id ?? '');
+      clock.advance(60_000);
+      const [claimed] = await store.claim({
+        ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+      });
+      if (claimed === undefined) return expect.unreachable('the retry was due');
+      const handle = getJob('parent') ?? expect.unreachable('it is declared');
+      const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+      const again = await executeJob({ driver: store, claimed, handle, ctx, clock });
+      expect(again).toMatchObject({ outcome: 'completed', result: { total: 1, gone: 1 } });
+      expect(await store.introspect?.list({ name: 'child' })).toEqual([]);
+    }
+  });
+
+  // Its ids are known only from the send's answer: refused for their size then, they left jobs at work
+  // and the job that waits for them dead.
+  test('ids of another form that come with the answer are kept, whatever their size', async () => {
+    const live: string[] = [];
+    const over: Partial<JobDriver> = {
+      enqueueMany: (requests) =>
+        Promise.resolve(
+          requests.map((_, at) => {
+            const id = `queue/${'x'.repeat(100)}/${at}`;
+            live.push(id);
+            return { id, runId: id, deduped: false };
+          }),
+        ),
+      tally: (ids) => {
+        const none = { done: 0, failed: 0, cancelled: 0, missing: [], endings: [] };
+        return Promise.resolve({ ...none, live: ids.filter((id) => live.includes(id)).length });
       },
     };
-    const sends = child();
-    const run = () => jobBatch('all', sends, [{ part: 'a' }]);
-    const { execution } = await attempt(run, { ...store, steps });
-    expect(execution.outcome).toBe('retried');
-    const [sent] = (await store.introspect?.list({ name: 'child' })) ?? [];
-    await store.introspect?.remove(sent?.id ?? '');
-    lost = false;
-    clock.advance(60_000);
-    const [claimed] = await store.claim({
-      ...{ queues: ['default'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
-    });
-    if (claimed === undefined) return expect.unreachable('the retry was due');
-    const handle = getJob('parent') ?? expect.unreachable('it is declared');
-    const ctx = ctxOf({ role: 'worker', buildId: 'test' });
-    const again = await executeJob({ driver: store, claimed, handle, ctx, clock });
-    expect(again).toMatchObject({ outcome: 'completed', result: { total: 1, gone: 1 } });
-    expect(await store.introspect?.list({ name: 'child' })).toEqual([]);
+    const inputs = Array.from({ length: 5 }, (_, at) => ({ part: `p${at}` }));
+    const run = () => jobBatch('all', child(), inputs);
+    const { execution } = await attempt(run, over, { stepOutputMax: 300 });
+    expect(execution.outcome).toBe('suspended');
+    expect(live).toHaveLength(5);
   });
 
   test('a job is waited for under whatever id the driver gives it', async () => {
@@ -313,6 +347,47 @@ describe('a batch of jobs', () => {
       }
       expect((next ?? 0) - clock.now().getTime()).toBe(most);
     }
+  });
+
+  // Redis goes over every run of the fleet that something waits behind to answer it.
+  test('which jobs wait behind a cancelled run is asked until each has a row, and no longer', async () => {
+    const driver = memoryJobDriver({ clock });
+    let started = false;
+    let asked = 0;
+    installJobDriver({
+      ...driver,
+      behind: (_name, ids) => {
+        asked += 1;
+        return Promise.resolve(ids);
+      },
+      tally: (ids) =>
+        Promise.resolve({
+          ...{ done: 0, failed: 0, cancelled: 0, endings: [] },
+          ...(started ? { live: ids.length, missing: [] } : { live: 0, missing: ids }),
+        }),
+    });
+    const sends = child();
+    const handle = job({
+      ...{ name: 'parent', queue: 'parent', tenant: 'none', input: t.object({}) },
+      idempotencyKey: () => 'k',
+      retry: { attempts: 1 },
+      run: async () => void (await jobBatch('all', sends, [{ part: 'a' }])),
+    });
+    await handle.enqueue({});
+    const look = async () => {
+      const on = jobDriver() ?? expect.unreachable('it is installed');
+      const [claimed] = await on.claim({
+        ...{ queues: ['parent'], limit: 1, visibilityTimeoutMs: 30_000, workerId: 'w' },
+      });
+      if (claimed === undefined) return expect.unreachable('the row was claimable');
+      const ctx = ctxOf({ role: 'worker', buildId: 'test' });
+      const { outcome } = await executeJob({ driver: on, claimed, handle, ctx, clock });
+      clock.advance(60_000);
+      return outcome;
+    };
+    expect([await look(), asked]).toEqual(['suspended', 1]);
+    started = true;
+    expect([await look(), await look(), asked]).toEqual(['suspended', 'suspended', 1]);
   });
 
   test('a row deleted under the batch has ended: it is counted gone, and holds nothing up', async () => {

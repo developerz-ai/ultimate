@@ -28,8 +28,9 @@ export interface DbTx extends DbClient {
    */
   readonly origin: DbClient;
   /**
-   * Fired in reverse registration order when this scope rolls back. Never on commit, and never
-   * when the answer to COMMIT was lost: the write it would undo may be durable.
+   * Fired in reverse registration order when this scope rolls back; one registered after that, at once.
+   * Never on commit, and never when the answer to COMMIT was lost: the write it would undo may be
+   * durable.
    */
   onRollback(undo: () => void): void;
   /**

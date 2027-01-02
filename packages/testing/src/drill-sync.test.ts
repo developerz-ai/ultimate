@@ -20,9 +20,10 @@ afterEach(() => {
 /** A yield, never a wall-clock wait: a redial is one macrotask later. */
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
-/** Until `done()`, a turn at a time; a bound on turns so a broken lane fails rather than hangs. */
+/** Until `done()`, or 4 s, under the test's own 5: a broken lane fails rather than hangs. */
 async function until(done: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 5_000 && !done(); turn += 1) await tick();
+  // real-clock: real sockets, and a loaded machine serves them later than any number of turns
+  for (let look = 0; look < 4_000 && !done(); look += 1) await Bun.sleep(1);
   expect(done()).toBe(true);
 }
 

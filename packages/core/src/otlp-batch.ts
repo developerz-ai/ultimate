@@ -69,11 +69,12 @@ export function otlpBatcher<T>(options: OtlpBatcherOptions<T>): OtlpBatcher<T> {
   /**
    * One tick's drops into `otlp_dropped_total`, and a line on ticks 1, 2, 4, 8, … of an overflow.
    * One batch in flight is a ceiling (`maxBatchSize` per round trip): past it items were dropped with
-   * every POST answering 200, and the only sign was a trace with spans missing.
+   * every POST answering 200, and the only sign was a trace with spans missing. It is over once the
+   * queue has room: a tick nobody exported in drops nothing behind a collector that still hangs.
    */
   const reportDrops = (): void => {
     if (dropped === 0) {
-      overflow.recovered({ signal });
+      if (queue.length < maxQueueSize) overflow.recovered({ signal });
       return;
     }
     const lost = dropped;
@@ -107,8 +108,11 @@ export function otlpBatcher<T>(options: OtlpBatcherOptions<T>): OtlpBatcher<T> {
     flush: drainQueue,
     async shutdown(): Promise<void> {
       clearInterval(timer);
-      if (dropped > 0) reportDrops();
+      // Before the drain, which a hung collector may hold past the process's end, and after it: what
+      // was dropped while it waited has no tick left to be counted on.
+      reportDrops();
       await drainQueue();
+      reportDrops();
     },
   };
 }

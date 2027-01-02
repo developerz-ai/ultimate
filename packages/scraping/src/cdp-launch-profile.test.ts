@@ -3,9 +3,9 @@
 // writes on its own signal, never on a timer that may or may not land before the reap.
 // The browser's temp root is the profile's: a TMPDIR that cannot carry the socket moves both.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 // why: a throwaway executable script is the fake browser; Bun has no mkdtemp, chmod or recursive rm of its own.
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 // why: the scratch directory lives under the OS temp dir, which Bun does not expose.
 import { tmpdir } from 'node:os';
@@ -91,37 +91,27 @@ describe.skipIf(WINDOWS)('launchChrome — the profile outlives no close', () =>
     LAUNCH_TEST_MS,
   );
 
-  // The profile's own removal, not a launch: the writer is outside the browser's process group, so
-  // the reap never sees it, and what outlasts it is `remove` alone. Driven through `remove` with a
-  // settle wider than the writer's deliberate 100 ms: through `close()` the settle is
-  // PROFILE_SETTLE_MS (50 ms), and a 5 ms poller forking `sleep` and `mkdir` on a loaded 4-CPU
-  // runner reacted slower than that — the profile came back after the close (CI, 2026-10-09).
+  // The profile's own removal, not a launch: no reap ever sees this writer, so what outlasts it is
+  // `remove` alone. It writes inside the wait `remove` makes, whenever that is: a shell that did this
+  // from a process of its own was starved on a loaded machine for longer than any settle.
   test('a writer OUTSIDE the process group that re-creates the profile does not outlast the remove', async () => {
     const profile = throwawayProfile();
-    // Re-creates the profile each time it goes, three times, each 100 ms after it saw it gone. A
-    // remove that looks once after the first removal leaves the third.
-    const writer = Bun.spawn(
-      [
-        'bash',
-        '-c',
-        `for n in 1 2 3; do
-           for _ in $(seq 2000); do [ -d "$1" ] || break; sleep 0.005; done
-           sleep 0.1; mkdir -p "$1/Default/Cache/Cache_Data"
-         done`,
-        'writer',
-        profile.path,
-      ],
-      { stdout: 'ignore', stderr: 'ignore' },
-    );
+    // Three times, each after it saw the profile gone. A remove that looks once leaves the first.
+    let written = 0;
+    const wait = spyOn(Bun, 'sleep').mockImplementation(async () => {
+      if (written === 3 || existsSync(profile.path)) return;
+      written += 1;
+      mkdirSync(join(profile.path, 'Default', 'Cache', 'Cache_Data'), { recursive: true });
+    });
     try {
-      await profile.remove(undefined, 15_000, 1_000);
-      expect(await writer.exited).toBe(0);
+      await profile.remove(undefined, 15_000);
+      expect(written).toBe(3);
       expect(existsSync(profile.path)).toBe(false);
     } finally {
-      writer.kill('SIGKILL');
+      wait.mockRestore();
       await rm(profile.path, { recursive: true, force: true });
     }
-  }, 20_000);
+  });
 
   test(
     "Chrome's singleton socket directory beside the profile goes with it",

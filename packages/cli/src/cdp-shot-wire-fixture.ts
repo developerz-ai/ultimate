@@ -21,6 +21,11 @@ export type Answer = (call: Call) => Result | Promise<Result>;
 /** An answer that never comes: Chrome drops `Page.navigate`'s when the render process changes. */
 export const DROPPED: Record<string, unknown> = {};
 
+const REFUSED = Symbol('refused');
+
+/** An answer in which Chrome refuses the call, in its words. */
+export const refusal = (message: string): Record<PropertyKey, unknown> => ({ [REFUSED]: message });
+
 /** One browser on the other end of a transport: answers by method, emits events on demand. */
 export function fakeWire(answer: Answer = () => undefined) {
   let handlers: Parameters<CdpTransport['listen']>[0] | undefined;
@@ -32,7 +37,10 @@ export function fakeWire(answer: Answer = () => undefined) {
       queueMicrotask(async () => {
         const given = answer(frame);
         const result = (given instanceof Promise ? await given : given) ?? {};
-        if (result !== DROPPED) handlers?.message(JSON.stringify({ id: frame.id, result }));
+        if (result === DROPPED) return;
+        const message = (result as Record<PropertyKey, unknown>)[REFUSED];
+        const said = message === undefined ? { result } : { error: { code: -32_000, message } };
+        handlers?.message(JSON.stringify({ id: frame.id, ...said }));
       });
     },
     close: () => undefined,

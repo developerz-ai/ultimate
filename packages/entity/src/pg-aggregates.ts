@@ -28,7 +28,7 @@ import {
 import { readPlan } from './plan';
 import type { FindManyArgs, Repo } from './repo';
 import type { QueryPlan } from './tenancy';
-import { type SeriesPlan, seriesFrom, seriesPlanOf } from './time-bucket';
+import { assertBucketCount, type SeriesPlan, seriesFrom, seriesPlanOf } from './time-bucket';
 import type { MoneyValue } from './types';
 
 type AggregateReads<Row> = Pick<
@@ -55,7 +55,7 @@ export const postgresAggregates = <Row>(
     withStatementAttribution(entity.$name, op, send);
 
   /**
-   * Money is judged BEFORE the aggregate is asked for, in its own statement: `sum(minor)` over two
+   * Money is judged in its own statement, before an amount is made of any sum: `sum(minor)` over two
    * currencies is a number in neither, and the refusal has to name them.
    */
   const moneyUnit = async (
@@ -170,10 +170,6 @@ export const postgresAggregates = <Row>(
       const sum = series.sum;
       const money =
         sum?.column.$meta.kind === 'money' ? moneyColumns(sum.property, sum.column.$meta) : null;
-      const unit =
-        money === null || sum === null
-          ? undefined
-          : await moneyUnit(op, 'sum', sum.property, money, plan, shape);
       const target = sum === null ? null : money === null ? sum.property : `${sum.property}.minor`;
       // One bucket past the bound, as `countBy` reads one group past it: its presence is the
       // refusal, never a chart missing its tail.
@@ -182,6 +178,13 @@ export const postgresAggregates = <Row>(
           seriesStatement(entity, plan, shape, series, target, MAX_GROUPS + 1),
         ),
       );
+      // Before a sum is judged or decoded, as memory asks before it folds one: too many is one refusal,
+      // whatever the amounts in them would say.
+      assertBucketCount(entity, series, rows.length);
+      const unit =
+        money === null || sum === null
+          ? undefined
+          : await moneyUnit(op, 'sum', sum.property, money, plan, shape);
       return seriesFrom(
         entity,
         series,

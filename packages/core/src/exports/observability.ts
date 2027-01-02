@@ -105,7 +105,14 @@ export type {
 export { INSTRUMENT_EVENTS } from '../instrument-events';
 export { SEMCONV, SEMCONV_METRICS, SEMCONV_VALUES } from '../instrument-semconv';
 export { callerStack, captureStatementStacks, resetStatementStacks } from '../instrument-stacks';
-export type { LogFields, Logger, LoggerOptions, LogLevel, RedactValueMatcher } from '../logger';
+export type {
+  LogFields,
+  Logger,
+  LoggerOptions,
+  LogLevel,
+  RedactValueKind,
+  RedactValueMatcher,
+} from '../logger';
 export {
   currentLogStream,
   isRedactedKey,

@@ -22,6 +22,11 @@ const FILES = [
   'app/invoice/actions/widgets.js/index.ts',
   'app/invoice/rates/daily.ts',
   'app/invoice/notes/plan.md',
+  'app/ledger/actions/ledger.ts',
+  'app/ledger/ledger.ts',
+  'app/ledger/actions/post.ts',
+  'app/ledger/actions/.generated/rates.ts',
+  'app/shared.ts',
   'shared/roles.ts',
 ];
 const slice = async (): Promise<string> => {
@@ -50,6 +55,20 @@ describe('unit · what an import that resolves to no file likely meant', () => {
     ['an alias', '@/polcy', undefined],
   ])('%s: %s', async (_name, specifier, meant) => {
     const referrer = join(await slice(), 'app/invoice/actions/archive.ts');
+    expect(nearestModule(specifier, referrer)).toBe(meant);
+  });
+
+  test.each([
+    // `./ledger` is nearer to the importer, and a step further from what was written.
+    ['the nearest to the depth that was asked for', '../../ledger', '../ledger'],
+    ['two levels up is another file of that name', './shared', undefined],
+    [
+      'a folder that starts with a dot is still relative',
+      '../.generated/rates',
+      './.generated/rates',
+    ],
+  ])('%s: %s', async (_name, specifier, meant) => {
+    const referrer = join(await slice(), 'app/ledger/actions/post.ts');
     expect(nearestModule(specifier, referrer)).toBe(meant);
   });
 

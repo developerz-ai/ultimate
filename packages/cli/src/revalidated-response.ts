@@ -17,17 +17,20 @@ export const REVALIDATE_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 /**
  * A strong validator from the bytes — `@ultimat3/render`'s `contentHash`, the function a document's
  * ETag is, taken here over bytes because an icon is not a string. Revalidating costs a request and no body.
+ * `own` is what the file says beside that, on the 304 too: a browser takes its headers over into its copy.
  */
 export function revalidatedResponse(
   request: UltimateRequest,
   body: string | Uint8Array,
   contentType: string,
+  own: Readonly<Record<string, string>> = {},
 ): Response {
   // Copied, not passed through: a `Uint8Array<ArrayBufferLike>` may be backed by a
   // `SharedArrayBuffer`, which `Response` does not accept — `runtime-assets.ts`'s rule, verbatim.
   const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : new Uint8Array(body);
   const etag = `"${contentHash(bytes)}"`;
   const headers = {
+    ...own,
     'content-type': contentType,
     'cache-control': REVALIDATE_CACHE_CONTROL,
     etag,

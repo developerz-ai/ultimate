@@ -773,7 +773,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "275.2kb"
+        "js": "275.7kb"
       },
       "permissions": [
         "feed:read"
@@ -814,7 +814,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "43.1kb"
+        "js": "43.2kb"
       },
       "permissions": [
         "org:invite"
@@ -829,7 +829,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "40.2kb"
+        "js": "40.3kb"
       },
       "permissions": "public",
       "cache": "no-store"
@@ -842,7 +842,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "235.6kb"
+        "js": "237kb"
       },
       "permissions": [
         "post:read"
@@ -872,7 +872,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "43.1kb"
+        "js": "43.2kb"
       },
       "permissions": [
         "post:create"
@@ -906,7 +906,7 @@
       "revalidateTags": [],
       "surface": "app",
       "budget": {
-        "js": "303.9kb"
+        "js": "305.4kb"
       },
       "permissions": [
         "run:read"

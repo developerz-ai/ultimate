@@ -95,6 +95,7 @@ describe('an island over the action barrel', () => {
     const { code, loaded } = await island('gateway-answer', GATEWAY_ANSWER);
     const raised = [...code.matchAll(/\bcode: "(X_[A-Z0-9_]+)"/g)].map((match) => match[1]);
     expect([...new Set(raised)].sort()).toEqual([
+      'X_ABORTED',
       'X_ACTION_HTTP_PATH_INVALID',
       'X_CLIENT_RECORD_ENVELOPE_INVALID',
       'X_CLIENT_SCOPE_CHANGED',

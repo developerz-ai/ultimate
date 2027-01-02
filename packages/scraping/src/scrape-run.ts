@@ -11,6 +11,7 @@
 
 import { ambientClock, finiteOption } from '@ultimat3/core';
 import type { JobRunArgs } from '@ultimat3/jobs';
+import { isStepSuspension } from '@ultimat3/jobs';
 import { parse } from '@ultimat3/schema';
 import { artifactWriter } from './artifacts';
 import type { AuthPlanInput } from './auth';
@@ -177,9 +178,14 @@ export async function runScrape<I, Row>(
   const session = await open().catch((raw: unknown) => {
     const thrown = safeFailure(raw, secrets);
     const level = failureLevel(thrown, args.ctx.signal, definition.failureLogLevels);
-    const used = usageFields(usage.snapshot());
+    const used = usage.snapshot();
     // info: only a run somebody stopped, once per attempt (`failure-level.ts`).
-    logger[level]('scrape.failed', { step: 'open', code: errorCode(thrown), ...used });
+    logger[level]('scrape.failed', {
+      step: 'open',
+      code: errorCode(thrown),
+      ...usageFields(used),
+    });
+    if (definition.onSettled !== undefined) rememberFailedUsage(args.runId, used);
     throw thrown;
   });
   sessionProxy = session.proxy;
@@ -272,6 +278,8 @@ export async function runScrape<I, Row>(
       usage: used,
     };
   } catch (raw) {
+    // A `step.sleep` or a `step.waitForEvent` ends the attempt, and is no failure of it.
+    if (isStepSuspension(raw)) throw raw;
     const thrown = safeFailure(raw, secrets);
     // A failed run has no report, and it was billed all the same: the counts ride the one line
     // every failure already writes. The job's own line says what comes next, never this again.
@@ -360,6 +368,7 @@ async function bodyWithRecovery<I, Row>(
       body,
     );
   } catch (raw) {
+    if (isStepSuspension(raw)) throw raw;
     // Before the hook reads it: one that asks a model sends the failure to it.
     const thrown = safeFailure(raw, secrets);
     if (definition.recover === undefined || neverRetried(thrown)) throw thrown;

@@ -466,12 +466,13 @@ const pathnameOf = (path: string): string => new URL(path, PROBE_ORIGIN).pathnam
  * precaches and serves as an offline answer (`@ultimat3/pwa`'s build asks the same question).
  * Judged by RESOLUTION, never by the raw prefix: the URL parser strips a tab, CR or LF anywhere and
  * reads `\` as `/`, so `/\t/evil.test/x` is `//evil.test/x` once parsed. Every C0 control and DEL
- * is refused before the parse, as `@ultimat3/http`'s sign-in redirect does; a dot segment that
- * leaves a `//` pathname (`/.//evil.test`) is refused after it, since any reader without the base
- * takes that pathname as a host.
+ * is refused before the parse, as `@ultimat3/http`'s sign-in redirect does, and so is a value that
+ * names a host, whichever: by the origin it resolves to, the probe's own host passed for this one. A
+ * dot segment that leaves a `//` pathname (`/.//evil.test`) is refused after it, since any reader
+ * without the base takes that pathname as a host.
  */
 export function isSameOriginPath(value: unknown): value is string {
-  if (typeof value !== 'string' || !value.startsWith('/')) return false;
+  if (typeof value !== 'string' || !/^\/(?![\\/])/.test(value)) return false;
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code < 0x20 || code === 0x7f) return false;

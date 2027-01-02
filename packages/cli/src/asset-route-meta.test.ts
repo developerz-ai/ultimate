@@ -106,6 +106,10 @@ describe('unit · the reference app’s asset routes', () => {
       'assets.sync-worker',
       'assets.page-boot',
       'assets.navigation',
+      'pwa.serviceWorker',
+      'pwa.serviceWorkerRegister',
+      'clientErrors.script',
+      'clientVitals.script',
     ]) {
       expect(names).toContain(expected);
     }

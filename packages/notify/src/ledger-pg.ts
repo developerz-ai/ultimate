@@ -6,9 +6,10 @@
 
 import type { PgExecutor } from '@ultimat3/core';
 import { finiteCount, uuidV7 } from '@ultimat3/core';
+import { purgeInBatches } from '@ultimat3/jobs/adapter';
 import type { DeliveryClaim, DeliveryLedger, DeliveryRecord, DeliveryStatus } from './ledger';
 import { DEFAULT_DELIVERY_RECLAIM_MS, isDeliveryStatus } from './ledger';
-import { purgeInBatches } from './purge-batches';
+import { PURGE_BOUNDS } from './purge-batches';
 import { ownIdOf, placeApart } from './tenant-key';
 
 /**
@@ -157,13 +158,13 @@ const argsOf = (claim: DeliveryClaim): readonly unknown[] => [
  * that died and never came back; keeping it forever protects nothing, because a re-claim is
  * already allowed on it (see `DeliveryLedger.claim`).
  *
- * At most `$2` rows, by where they lie, for the table has no id. One claimed again meanwhile has moved
- * and is not there any more. `returning`, or a delete answers no rows through `PgExecutor` and the
+ * At most `$2` rows, by where they lie, for the table has no id. `for update`: one claimed again meanwhile
+ * is no longer due, and the next one takes its place in the batch. `returning`, or a delete answers no rows through `PgExecutor` and the
  * sweep reports zero for ever.
  */
 export const SQL_NOTIFY_DELIVERIES_PURGE = `
 delete from x_notify_deliveries where at < $1 and ctid = any(array(
-  select ctid from x_notify_deliveries where at < $1 order by at limit $2
+  select ctid from x_notify_deliveries where at < $1 order by at limit $2 for update
 ))
 returning 1
 `;
@@ -236,6 +237,7 @@ export function postgresDeliveryLedger(
       return purgeInBatches(
         async (limit) =>
           (await executor.query(SQL_NOTIFY_DELIVERIES_PURGE, [before, limit])).length,
+        PURGE_BOUNDS,
       );
     },
     async claim(claim, at) {

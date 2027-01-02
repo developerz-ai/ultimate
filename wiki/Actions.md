@@ -294,10 +294,59 @@ An action that answers in pieces declares `stream: <chunk schema>` and writes `h
 | refused before the handler starts (policy, input, rate limit) | the ordinary problem response, never a stream |
 | the client leaves mid-stream | `ctx.signal` aborts inside the handler |
 | the client reads slower than the handler yields | the handler waits at its `yield` with at most 64 KiB made ahead, and goes on as the client reads. One that stops reading altogether is cut by the socket's idle limit (the request deadline plus 2 s, 32 s by default), which aborts `ctx.signal`. So never `yield` inside `withTransaction`: a slow reader would hold its connection. `As of 2026-12` |
-| a browser | `clientStream({ url, body })` from `@ultimat3/core`: `fetch`, never `EventSource` |
+| a browser | `api.summarize.stream(input)`, the typed client's: an async generator of the chunks whose return is the output. `fetch`, never `EventSource`. [It ends with its page](#a-page-that-is-left-ends-its-streams) |
 | a `Date` in the output | a `Date` again in `clientStream` and the typed client: the server names each instant's path (`x-ultimate-dates` on the plain and the enveloped 200, `dates:` on each `chunk` and the `done` frame) and the client revives it. The body and OpenAPI are unchanged; a client ignoring the header reads the ISO string. `As of 2026-11-19` (`packages/action/src/record-wire.ts`, `packages/action/src/http-stream.ts`). The header is capped at 1,536 bytes (`WIRE_DATES_MAX_BYTES`): an answer whose instants need one path each — a `string \| Date` column, a `[label, instant]` tuple — past that is sent with no `x-ultimate-dates` (and no `dates:` line), the client reads those instants as ISO strings, and the operation is logged once at `warn` as `http.wire_dates_dropped`. `As of 2026-11-19`. |
 
 A chunk its schema refuses, or `stream:` beside a handle that is not a generator, is `X_ACTION_STREAM_INVALID`. The OpenAPI 200 lists `text/event-stream` beside `application/json` for a streaming action only. `agent()` streams this way.
+
+### A page that is left ends its streams
+
+A browser keeps a page somebody left whole, for the back button (the back/forward cache), and its open streams with it: the handler goes on for nobody, and over HTTP/1.1 six such streams leave the next page no connection to load by. So the typed client ends a stream when the browser puts its page into that cache. `As of 2027-01`, Chrome 159.
+
+| | |
+|---|---|
+| on the server | `ctx.signal` aborts, and with it an `llm()`'s or an `agent()`'s call to the model |
+| a reader waiting for a chunk | its read throws `X_ABORTED` before the page is put away, so the `catch` has run when somebody comes back |
+| a reader paused between two reads | its next read throws `X_ABORTED`, on the page that came back |
+| your own `signal`, aborted first | its reason is what the read throws, whatever the page does after it |
+| back on the page | what the `catch` left there. Nothing is asked again by itself: that is a second call, billed like the first |
+| with an `idempotencyKey`, on an action declared `idempotent: true` | the reader is told the same, and the run goes on to its end on the server. The same call under the same key is then answered at once: no chunks, the output alone. Made while the run still goes, it is `X_IDEMPOTENCY_CONFLICT`. On any other action the key changes nothing here; an `llm()` and an `agent()` are such actions |
+| a page the browser does not keep | as ever: it closes its connections itself |
+
+```ts
+import { stringField } from '@ultimat3/core/page';
+
+declare const summarize: { stream(input: { postId: string }, options?: { signal?: AbortSignal }): AsyncGenerator<{ text: string }, { summary: string }, undefined> };
+declare const button: HTMLButtonElement;
+declare const output: HTMLElement;
+declare const status: HTMLElement;
+declare const labels: { stopped: string; failed: string };
+
+export async function write(postId: string, signal: AbortSignal): Promise<void> {
+  button.disabled = true;
+  try {
+    const stream = summarize.stream({ postId }, { signal });
+    for (;;) {
+      const step = await stream.next();
+      if (step.done) {
+        output.textContent = step.value.summary;
+        return;
+      }
+      output.append(step.value.text);
+    }
+  } catch (error) {
+    // Left, and back: the words that arrived are still there, and the button asks again.
+    status.textContent = stringField(error, 'code') === 'X_ABORTED' ? labels.stopped : labels.failed;
+  } finally {
+    button.disabled = false;
+  }
+}
+```
+
+- **Abort `signal` in the island's disposer too.** The client router swaps a page without leaving the document, so no stream ends by itself there.
+- **Six streams open on the page somebody is looking at** hold its next navigation up all the same: the browser says a page is left once the next one has answered. Serve HTTP/2, or keep fewer open.
+- **Work that must outlive the page is a job** → [Jobs and workflows](Jobs-And-Workflows).
+- `clientStream({ url, body, signal })` from `@ultimat3/core/page` is what the typed client reads by. Called on its own it ends by its `signal` alone.
 
 ## Native forms: `native:`
 
@@ -324,7 +373,7 @@ export const createPost = action({
 |---|---|
 | a browser form POST — `accept` names `text/html`, or the browser marks it a navigation (`Sec-Fetch-Mode: navigate`) and asks for no JSON, and the body is `application/x-www-form-urlencoded` or `multipart/form-data` (the client router's submit included) | succeeded: `303` to `success(output)`; a `setRedirect()` inside `handle` still wins for that request (a sign-in's `next`). Refused with a 4xx other than `X_UNAUTHENTICATED` (a sign-in's own 401, a wrong password, included): `303` to `refusal(refusal)`, else the path and query of a `Referer` on this host (`http`/`https`, the request's own host and port). Either way a flash cookie carries the outcome |
 | the same POST landing on another origin (`https://pay.example/…`, an OAuth client's callback) | sent by the browser itself: `303` to `/_x/leave?id=<id>`, a page of this origin that leads on by itself and has a link, `As of 2026-12`. A `303` straight there is stopped by the baseline `form-action 'self'`, after the handler ran. The target waits 60 s in an `HttpOnly` cookie, never in the address; to a browser that sent no cookie, or for a target too long for one, the page answers the post itself. Sent by the client router: handed to it as ever |
-| the same POST refused with `X_UNAUTHENTICATED`, a 5xx, or a refusal with no `refusal` and no `Referer` on this host | the ordinary error path: the sign-in redirect, the error page |
+| the same POST refused with `X_UNAUTHENTICATED`, a 5xx that `native.shows` does not name, or a refusal with no `refusal` and no `Referer` on this host | the ordinary error path: the sign-in redirect, the error page |
 | `fetch` / the typed client / `rpc()` / MCP / `.job()` / a direct call | unchanged — JSON, the problem document, the output. `native` is read by the HTTP projection alone |
 
 **The flash.** One cookie per submission, `x_action_answer_<id>`: `HttpOnly`, `SameSite=Lax`, `Max-Age=60`. The 303 carries the same id as `?x_answer=<id>` (12 random base64url characters, added to a target on this site; a target on another origin gets neither id nor flash), and `useActionAnswer` reads the cookie that id names, so two tabs that post a refused form before either reloads each read their own answer, and one tab's read leaves the other's in place. A page URL with no id, or a value without an id's shape, reads `null`. The reader checks that shape and that the cookie it names holds a well-formed flash, never that this package minted the id: a flash is a hint the page draws, not an authenticated fact. Every other byte of the target, a signed query and its empty segments included, is kept as written. One flash is at most 1024 octets (field issues past it are dropped and `truncated` is `true`), and unread flashes together stay within 4096 octets of the `Cookie` header: a new one clears the oldest unread ones past it, and their tabs read `null`. Submissions that leave one browser at the same moment each write theirs before seeing the others, so only the per-flash cap bounds them. `As of 2026-11` (#1455). The flash holds the action's name, the outcome and, for a refusal, its `code` and each field issue's `path`, `rule` and `params` — never a submitted value or an English message. Read it once, in the next page's `load`:
@@ -346,6 +395,7 @@ export const load = async (): Promise<{ readonly answer: ActionAnswer | null }> 
 |---|---|
 | read in `load`, never in a component | the read clears the cookie, and a header after the first flush is `X_STREAM_ALREADY_FLUSHED` |
 | `native.echo: ['title', 'body']` gives a refused form those fields back as `answer.values`, for the page to put in its boxes (`As of 2026-12`) | a browser with no script loses the form with the page it leaves. They travel in the flash cookie: text as sent, never validated; a field too long for it is absent, and a credential's name (`password`, `token`) is never sent back, listed or not |
+| `native.shows: ['X_MAIL_UNAVAILABLE']` brings a 5xx back to the form as a refusal, with its code (`As of 2027-01`) | the service behind the action is down, and an error page says that to nobody. Each code is registered and answers 500 or over, else `X_ACTION_ERRORS_INVALID` at `action()`. Every other caller still gets the 5xx, and the monitor and the log hear of it |
 | `useActionAnswer(createPost)` answers only that action's outcome — or by name, `useActionAnswer('createPost' satisfies keyof Api['actions'])`, from a page that may not import the action; `useActionAnswer()` any | two forms on one page |
 | a cookie that is not one this package wrote reads as `null` | it arrives from the browser: parsed, bounded, never trusted |
 | `static` / `isr` pages read `null` | a shared document is rendered as nobody, with no inbound cookie |
@@ -635,7 +685,7 @@ export const likePost = mutator({
 | `X_IDEMPOTENCY_OUTPUT_UNSERIALIZABLE` | a keyed handler's answer holds a value JSON has no form for (a `bigint`), so no retry could replay it. The handler ran, and a retry replays this refusal | return JSON from `handle`: `String(id)` for a `bigint`, then send a fresh `Idempotency-Key` |
 | `X_IDEMPOTENCY_REPLAYED_FAILURE` | the first attempt under this key failed with no code of its own, or its process was killed before it recorded an outcome: it may have committed, and is never run again under the key (500, `x-ultimate-replayed: 1`) | read whether its write landed, then send a fresh `Idempotency-Key`. A check that may refuse before anything is done goes in [`idempotencyRelease`](#retry-a-pre-effect-refusal), which frees the key |
 | `X_IDEMPOTENCY_RESERVATION_LOST` | an idempotent action inside a transaction outlived the request deadline and a retry took its key; its transaction rolls back (409) | resend with the same `Idempotency-Key` |
-| `X_ACTION_ERRORS_INVALID` | an `errors:` entry is not `X_SCREAMING_SNAKE`, has no registered 4xx status, or repeats | `defineError({ code, status })` first and import it, then list it once |
+| `X_ACTION_ERRORS_INVALID` | an `errors:` entry is not `X_SCREAMING_SNAKE`, has no registered 4xx status, or repeats; or a `native.shows` entry has no registered 5xx status, or repeats | `defineError({ code, status })` first and import it, then list it once |
 | `X_ERROR_UNDECLARED` | a test or dev run threw a 4xx code outside `errors:`, or `.contract()`'s scan found one | add `'<CODE>'` to `errors:`, or stop throwing it there |
 | `X_MUTATOR_NOT_IDEMPOTENT` | a `mutator` declared without `idempotent: true` | add `idempotent: true` to the definition |
 | `X_CONTRACT_DRIFT` | client build id ≠ server build id, or a breaking published-contract change | reload the client / bump the action version |
