@@ -10,26 +10,31 @@ import { defaultServerInfo, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION } fr
 const sseData = (text: string): readonly unknown[] =>
   takeFrames(`${text}\n\n`).frames.map((frame) => parseJson(frame.data));
 
+export const isEventStream = (contentType: string | null): boolean =>
+  contentType?.toLowerCase().startsWith('text/event-stream') === true;
+
+/**
+ * Whether `message` is the response to our request `id`. A request of the server's own has a `method`,
+ * and ids that it counts itself, so the number alone may be ours by chance.
+ */
+export const isAnswerTo = (message: unknown, id: number): message is Record<string, unknown> =>
+  isJsonObject(message) && message['id'] === id && message['method'] === undefined;
+
 /** The answer body a streamable-HTTP server may send: a JSON-RPC response, or SSE carrying one. */
 export function readRpcAnswer(
   contentType: string | null,
   text: string,
   id: number,
 ): Record<string, unknown> | undefined {
-  if (contentType?.toLowerCase().startsWith('text/event-stream') === true) {
-    for (const parsed of sseData(text)) {
-      // A server may interleave its own requests and notifications; only OUR answer counts.
-      if (isJsonObject(parsed) && parsed['id'] === id) return parsed;
-    }
-    return undefined;
-  }
+  // A server may interleave its own requests and notifications; only OUR answer counts.
+  if (isEventStream(contentType)) return sseData(text).find((each) => isAnswerTo(each, id));
   const parsed = parseJson(text);
   return isJsonObject(parsed) ? parsed : undefined;
 }
 
 /** The `method` of every notification (no `id`) on an SSE answer; a JSON answer carries none. */
 export function readNotifications(contentType: string | null, text: string): readonly string[] {
-  if (contentType?.toLowerCase().startsWith('text/event-stream') !== true) return [];
+  if (!isEventStream(contentType)) return [];
   const methods: string[] = [];
   for (const parsed of sseData(text)) {
     if (

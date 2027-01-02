@@ -1,0 +1,125 @@
+// A server that leaves its event stream open after the answer, over a real socket: the answer is there
+// once the message with the request's id is, and the stream is given back. And what must not be taken
+// for the answer on the way to it.
+
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { markListening } from '@ultimat3/core';
+import { mcpClient } from './remote-client';
+
+type Message = Readonly<Record<string, unknown>>;
+type Asked = { readonly id: number; readonly method: string };
+
+const bytes = new TextEncoder();
+const frame = (message: Message): string => `event: message\ndata: ${JSON.stringify(message)}\n\n`;
+const answerTo = (id: number, text = 'done'): Message => ({
+  jsonrpc: '2.0',
+  id,
+  result: { tools: [], content: [{ type: 'text', text }] },
+});
+
+/** What the server writes for a request, in these pieces; the stream stays open after the last. */
+let pieces: (asked: Asked) => readonly (string | Uint8Array)[] = ({ id }) => [frame(answerTo(id))];
+let gaveBack = Promise.withResolvers<void>();
+let ran = 0;
+beforeEach(() => {
+  pieces = ({ id }) => [frame(answerTo(id))];
+  gaveBack = Promise.withResolvers();
+  ran = 0;
+});
+
+const server = Bun.serve({
+  port: 0,
+  hostname: '127.0.0.1',
+  idleTimeout: 0,
+  async fetch(request) {
+    const asked = (await request.json()) as Asked;
+    ran += 1;
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const piece of pieces(asked)) {
+          controller.enqueue(typeof piece === 'string' ? bytes.encode(piece) : piece);
+          // A turn for each, so that they arrive as they were cut.
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      },
+      cancel: () => gaveBack.resolve(),
+    });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8' } });
+  },
+});
+// This test's own server, which the sealed network lets through as it does an app's.
+const origin = `http://127.0.0.1:${String(server.port)}`;
+const release = markListening(origin);
+afterAll(async () => {
+  release();
+  await server.stop(true);
+});
+
+const client = (more: Partial<Parameters<typeof mcpClient>[0]> = {}) =>
+  mcpClient({
+    name: 'open',
+    url: `${origin}/mcp`,
+    dial: 'named',
+    deadlineMs: 4_000,
+    ...more,
+  });
+
+describe('an event stream left open after the answer', () => {
+  test('the call is answered, once, and the stream given back', async () => {
+    expect(await client().callTool('write', {})).toEqual({ isError: false, text: 'done' });
+    await gaveBack.promise;
+    expect(ran).toBe(1);
+  });
+
+  test('cut anywhere, in the middle of a letter too', async () => {
+    pieces = ({ id }) => {
+      const whole = bytes.encode(frame(answerTo(id, 'größer – ✓')));
+      return Array.from({ length: Math.ceil(whole.length / 7) }, (_, at) =>
+        whole.slice(at * 7, at * 7 + 7),
+      );
+    };
+    expect((await client().callTool('write', {})).text).toBe('größer – ✓');
+  });
+
+  test('what comes before the answer is heard, and is not taken for it', async () => {
+    let changed = 0;
+    pieces = ({ id }) => [
+      ': keep-alive\n\n',
+      frame({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }),
+      // The server counts its own requests, and may be at the same number.
+      frame({ jsonrpc: '2.0', id, method: 'ping' }),
+      frame(answerTo(id + 1, 'somebody else’s')),
+      frame(answerTo(id)),
+    ];
+    const peer = client({ onToolsChanged: () => (changed += 1) });
+    expect((await peer.callTool('write', {})).text).toBe('done');
+    expect(changed).toBe(1);
+  });
+
+  test('a refusal ends it as well', async () => {
+    pieces = ({ id }) => [frame({ jsonrpc: '2.0', id, error: { code: -32603, message: 'no' } })];
+    const refused = await client()
+      .callTool('write', {})
+      .catch((error: unknown) => error);
+    expect(refused).toMatchObject({ meta: { failure: 'rpc', rpcCode: -32603 } });
+    await gaveBack.promise;
+  });
+
+  test('with no answer in it, it is waited for until the deadline', async () => {
+    pieces = () => [': keep-alive\n\n'];
+    const late = await client({ deadlineMs: 300 })
+      .callTool('write', {})
+      .catch((error: unknown) => error);
+    expect(late).toMatchObject({ code: 'X_MCP_REMOTE_REFUSED', meta: { failure: 'transport' } });
+    expect(String(late)).toContain('gave no answer in time');
+    expect(String(late)).toContain('may have run');
+  });
+
+  test('past the size cap it is refused, answer or not', async () => {
+    pieces = ({ id }) => [`: ${'x'.repeat(4_000)}\n\n`, frame(answerTo(id))];
+    const over = await client({ maxBytes: 2_000 })
+      .callTool('write', {})
+      .catch((error: unknown) => error);
+    expect(over).toMatchObject({ code: 'X_MCP_REMOTE_REFUSED', meta: { failure: 'transport' } });
+  });
+});
