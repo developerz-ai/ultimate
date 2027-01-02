@@ -20,7 +20,10 @@ export type AuthzDecision =
   | { readonly allowed: false; readonly reason: string; readonly code?: string };
 
 export interface ServerHooks {
-  /** Resolve the actor from cookies/headers. Returning `null` means anonymous. */
+  /**
+   * Resolve the actor from cookies/headers. Returning `null` means anonymous. Every request asks again,
+   * so a database lost in here is answered "nothing ran": what it writes must bear being written twice.
+   */
   readonly authenticate?: (
     request: UltimateRequest,
     ctx: RequestContext,

@@ -10,44 +10,10 @@
  */
 
 import { CLIENT_BUILD_META } from '@ultimat3/core';
+import { matches } from './navigation-selector-fixture';
 import { HeldTimers } from './navigation-timers-fixture';
 
 type Attrs = Readonly<Record<string, string>>;
-
-/** One compound selector: a tag and attribute conditions, optionally excluding a `src`. */
-interface Simple {
-  readonly tag: string;
-  readonly conditions: readonly { name: string; op: string | undefined; value: string }[];
-  readonly notSrc: boolean;
-}
-
-const parse = (selector: string): readonly Simple[] =>
-  selector.split(',').map((part) => {
-    const text = part.trim();
-    const notSrc = text.includes(':not([src])');
-    const clean = text.replace(':not([src])', '');
-    const tag = /^[a-z0-9]*/i.exec(clean)?.[0] ?? '';
-    const conditions = [...clean.matchAll(/\[([\w:-]+)(?:(~?=)"?([^"\]]*)"?)?\]/g)].map((m) => ({
-      name: m[1] ?? '',
-      op: m[2],
-      value: m[3] ?? '',
-    }));
-    return { tag: tag.toUpperCase(), conditions, notSrc };
-  });
-
-const matches = (el: FakeElement, selector: string): boolean =>
-  parse(selector).some(
-    (simple) =>
-      (simple.tag === '' || simple.tag === el.tagName) &&
-      !(simple.notSrc && el.hasAttribute('src')) &&
-      simple.conditions.every(({ name, op, value }) => {
-        const said = el.getAttribute(name);
-        if (said === null) return false;
-        if (op === undefined) return true;
-        if (op === '~=') return said.split(/\s+/).includes(value);
-        return said === value;
-      }),
-  );
 
 export class FakeElement extends EventTarget {
   readonly tagName: string;

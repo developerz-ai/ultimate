@@ -198,8 +198,8 @@ export {
   toolListEntry,
   visibleToCaller,
 } from './registry';
-export type { McpClient, McpClientOptions, RemoteTool, RemoteToolResult } from './remote-client';
 export { mcpClient } from './remote-client';
+export type { McpClient, McpClientOptions, RemoteTool, RemoteToolResult } from './remote-contract';
 export type { McpRemoteFailure } from './remote-errors';
 export {
   McpRemoteAuthRequiredError,

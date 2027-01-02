@@ -8,6 +8,8 @@
 
   &:focus-within {
     border-color: t.role('accent');
+    outline: t.stroke(thick) solid t.role('focus');
+    outline-offset: 1px;
   }
 }
 

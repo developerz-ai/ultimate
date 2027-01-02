@@ -6,6 +6,7 @@
 
 import { FORM_KEY_FIELD } from '@ultimat3/core/page';
 import { controlsOf } from './navigation-dom';
+import { NAVIGATION_DRAFT_ATTRIBUTE } from './navigation-rules';
 
 export type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 export type Typed = string | boolean | readonly string[];
@@ -22,6 +23,9 @@ export const controls = (form: HTMLFormElement): Control[] =>
 /** A person fills it in, and neither it nor its form asks for it to be forgotten. */
 export const fillable = (el: Control, form: HTMLFormElement): boolean =>
   !/^(hidden|password|file)$/.test(el.type) &&
+  // Ours, for a field whose `autocomplete` has to say what it is for.
+  (el.getAttribute(NAVIGATION_DRAFT_ATTRIBUTE) ?? form.getAttribute(NAVIGATION_DRAFT_ATTRIBUTE)) !==
+    'off' &&
   // A field's own word stands over its form's, as in the browser. Read as an attribute: a field
   // named `autocomplete` shadows the form's property.
   !/\b(off|one-time|cc-)|password/i.test(
