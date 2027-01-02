@@ -87,17 +87,28 @@ test('a link on that page opens its dialog over it, at once', async () => {
   click(win, 'to-7');
   await settle();
   expect(framed).toEqual([true]);
-  expect(doc.querySelector('dialog h1')?.textContent ?? '').toBe('Ticket 7');
+  // The fake DOM supports simple selectors, not descendant combinators.
+  const dialog = doc.querySelector('dialog');
+  expect(dialog?.querySelectorAll('h1').map((heading) => heading.textContent)).toEqual([
+    'Ticket 7',
+  ]);
   expect(win.location.href).toBe('https://app.test/a#/tickets/7');
 });
 
 test('a form inside that dialog leads on in the dialog, and the page beneath stays', async () => {
-  const { win, doc } = formPage();
+  const { win, doc, form } = formPage();
   click(win, 'to-7');
   await settle();
+  const dialog = doc.querySelector('dialog');
   fire(win, 'submit', doc.getElementById('reply'), { submitter: null });
   await settle();
-  expect(doc.querySelector('dialog h1')?.textContent).toBe('Ticket 8');
-  expect(doc.getElementById('create')).not.toBeNull();
+  expect(doc.querySelector('dialog')).toBe(dialog);
+  expect(dialog?.open).toBe(true);
+  expect(dialog?.querySelectorAll('h1').map((heading) => heading.textContent)).toEqual([
+    'Ticket 8',
+  ]);
+  const page = doc.querySelector('main');
+  expect(page?.querySelector('h1')?.textContent).toBe('New ticket');
+  expect(page?.querySelector('form[id="create"]')).toBe(form);
   expect(win.location.href).toBe('https://app.test/a#/tickets/8');
 });
