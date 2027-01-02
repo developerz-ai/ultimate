@@ -87,7 +87,7 @@ test('a link on that page opens its dialog over it, at once', async () => {
   click(win, 'to-7');
   await settle();
   expect(framed).toEqual([true]);
-  expect(doc.querySelector('dialog h1')?.textContent ?? '').toBe('Ticket 7');
+  expect(doc.querySelector('dialog')?.querySelector('h1')?.textContent ?? '').toBe('Ticket 7');
   expect(win.location.href).toBe('https://app.test/a#/tickets/7');
 });
 
@@ -97,7 +97,7 @@ test('a form inside that dialog leads on in the dialog, and the page beneath sta
   await settle();
   fire(win, 'submit', doc.getElementById('reply'), { submitter: null });
   await settle();
-  expect(doc.querySelector('dialog h1')?.textContent).toBe('Ticket 8');
+  expect(doc.querySelector('dialog')?.querySelector('h1')?.textContent).toBe('Ticket 8');
   expect(doc.getElementById('create')).not.toBeNull();
   expect(win.location.href).toBe('https://app.test/a#/tickets/8');
 });
