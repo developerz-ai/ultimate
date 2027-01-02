@@ -43,5 +43,13 @@
 .actions {
   @include t.row(t.space(2), center, flex-end);
   flex-wrap: wrap;
-  flex: none;
+  // It may shrink, or its box is as wide as one row of them and nothing wraps.
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+
+  // So may one alone that is wider than the screen: its label ends where the sheet of its own says.
+  > * {
+    min-inline-size: 0;
+  }
 }
