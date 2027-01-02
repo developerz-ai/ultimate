@@ -375,6 +375,11 @@ const SINCE_33_2: Readonly<Record<string, () => Files>> = {
     const path = 'apps/web/app/auth/authenticator.ts';
     return { [path]: undo(today(authFiles(names('shop')), path), [VIEWER_CAUSE]) };
   },
+  'helm-liveness-grace': () => ({
+    ...CHART,
+    'docker/helm/templates/_helpers.tpl':
+      '  livenessProbe:\n    httpGet: { path: /healthz, port: metrics }\n    periodSeconds: 15\n',
+  }),
   'docker-command': () => ({
     'docker/Dockerfile': 'FROM oven/bun:1.5-alpine\nENTRYPOINT ["bun", "apps/web/server.ts"]\n',
   }),

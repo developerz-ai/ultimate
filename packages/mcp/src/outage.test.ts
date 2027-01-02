@@ -3,7 +3,13 @@
 
 import { describe, expect, test } from 'bun:test';
 import { agentActor, UltimateError } from '@ultimat3/core';
-import { defineHttpConfig, httpPipeline, httpRouter } from '@ultimat3/http';
+import {
+  defineHttpConfig,
+  httpPipeline,
+  httpRouter,
+  memoryRateLimitStore,
+  type RateLimitStore,
+} from '@ultimat3/http';
 import { mcpServer } from './server';
 import { type McpHttpTransportInput, mcpHttpRoute } from './transport-http';
 
@@ -38,15 +44,18 @@ const server = mcpServer({
 });
 
 /** One call over the endpoint as an app mounts it, and the answer on the wire. */
-async function called(resolveToken: McpHttpTransportInput['resolveToken']) {
-  const route = mcpHttpRoute({ server, resolveToken });
+async function called(
+  resolveToken: McpHttpTransportInput['resolveToken'],
+  rateLimitStore?: RateLimitStore,
+) {
+  const route = mcpHttpRoute({ server, resolveToken, rateLimitStore });
   const pipeline = httpPipeline({
     table: httpRouter([
       {
         method: 'POST',
         path: '/mcp',
         meta: { name: 'mcp', auth: 'public' },
-        handler: (request) => route.handle(request.raw),
+        handler: (request) => route.handle(request.raw, { address: '203.0.113.9' }),
       },
     ]),
     config: defineHttpConfig({ dev: false, buildId: null, rateLimit: { enabled: false } }),
@@ -66,6 +75,8 @@ async function called(resolveToken: McpHttpTransportInput['resolveToken']) {
   return { status: response.status, after: response.headers.get('retry-after'), body };
 }
 
+const agent = { actor: agentActor({ id: 'a' }), scopes: new Set<string>() };
+
 describe('a database that is away', () => {
   test.each([
     ['its port is closed', away],
@@ -82,9 +93,23 @@ describe('a database that is away', () => {
     expect(JSON.stringify(body)).not.toContain('10.0.0.7');
   });
 
+  // A store of the app's own: the shipped one counts in this process while its database is away.
+  test.each(['peek', 'take'] as const)(
+    'while a limit is looked at (%s): 503, and nothing ran',
+    async (method) => {
+      const store = { ...memoryRateLimitStore(), [method]: () => Promise.reject(lost()) };
+      const { status, after, body } = await called(() => agent, store);
+      expect({ status, after }).toEqual({ status: 503, after: '5' });
+      expect(body).toMatchObject({
+        code: 'X_DB_UNAVAILABLE',
+        retry: 'retryable',
+        fix: 'nothing ran: send the same request again in 5 s',
+      });
+    },
+  );
+
   test('in a tool: when to come back, and no word that nothing ran', async () => {
-    const token = { actor: agentActor({ id: 'a' }), scopes: new Set<string>() };
-    const text = JSON.stringify((await called(() => token)).body);
+    const text = JSON.stringify((await called(() => agent)).body);
     expect(text).toContain(
       'send the same request again in 5 s; if it changes something, look first at what it has already done',
     );
