@@ -7,19 +7,9 @@
 // twice. One server per test process, `unref`'d: the suites share it, and none stops it.
 
 import { afterAll, beforeAll, expect } from 'bun:test';
-// why: Bun has no file-URL-to-path API; the router's entry is located beside this file.
-import { fileURLToPath } from 'node:url';
 import type { Route, RouteNavigation } from '@ultimat3/http';
 import { cspHashSource, defineHttpConfig, httpServer, redirect } from '@ultimat3/http';
-import type { IslandDirective } from '@ultimat3/render';
-import {
-  clientNavigationTags,
-  emitIslandAttributes,
-  emitIslandProps,
-  HYDRATE_RUNTIME_BODIES,
-  hydrateRuntime,
-  renderHead,
-} from '@ultimat3/render';
+import { HYDRATE_RUNTIME_BODIES } from '@ultimat3/render';
 import { findChrome } from '@ultimat3/scraping/cdp';
 import type { E2eBrowser, E2eBrowserLease, E2eTab } from '@ultimat3/testing';
 import {
@@ -29,14 +19,15 @@ import {
   openE2eBrowser,
   openE2eBrowserIfAvailable,
 } from '@ultimat3/testing';
-import { buildNavigationScript } from '../src/worker-bundle';
-import { missingRoute, purposeOf } from './client-navigation-purpose-fixture';
-
-const ENTRY = fileURLToPath(new URL('../../render/src/navigation-entry.ts', import.meta.url));
-const script = await buildNavigationScript(process.cwd(), { entry: ENTRY });
-if (script === undefined) expect.unreachable('the client router did not build');
-export const BUILD = 'b1';
-export const APP = 'web:app';
+import {
+  APP,
+  BUILD,
+  type Doc,
+  documentOf,
+  INLINE_HEAD,
+  script,
+} from './client-navigation-documents-fixture';
+import { hovering, missingRoute, purposeOf } from './client-navigation-purpose-fixture';
 
 /** Every island mounts by writing its name and returns a disposer that records it. */
 const ISLAND = `export function mount(el, props) {
@@ -45,99 +36,6 @@ const ISLAND = `export function mount(el, props) {
   el.textContent = 'mounted:' + props.name;
   return () => (window.__disposed = window.__disposed || []).push(props.name);
 }`;
-const islandMarkup = (name: string, hold = false): { html: string; directive: IslandDirective } => {
-  const directive: IslandDirective = {
-    islandId: `island-${name}`,
-    strategy: 'idle',
-    entry: '/island.js',
-    props: { name },
-    hold,
-  };
-  return {
-    directive,
-    html: `<div ${emitIslandAttributes(directive)}>${emitIslandProps(directive)}server:${name}</div>`,
-  };
-};
-
-interface Doc {
-  readonly title: string;
-  readonly path: string;
-  readonly surface?: string;
-  readonly head?: string;
-  readonly body?: string;
-  readonly islands?: readonly string[];
-  readonly holdIslands?: boolean;
-  /** `ultimate-scope`: the principal this document was rendered for. */
-  readonly scope?: string;
-  /** `false` for a `navigation: 'document'` page: `runtime-render.ts` names no router on it. */
-  readonly router?: boolean;
-}
-
-/** The persisted shell: a nav whose current item carries `aria-current` and the class that styles it. */
-const shell = (path: string, island: string): string =>
-  `<aside data-x-persist="shell" id="kept"><nav>${['/a', '/b']
-    .map((href) =>
-      href === path
-        ? `<a href="${href}" class="on" aria-current="page">${href}</a>`
-        : `<a href="${href}">${href}</a>`,
-    )
-    .join('')}</nav>${island}</aside>`;
-
-const LINKS = [
-  ['to-a', '/a'],
-  ['to-b', '/b'],
-  ['to-site', '/site'],
-  ['to-json', '/data.json'],
-  ['to-missing', '/missing'],
-  ['to-slow', '/slow'],
-  ['to-eager', '/eager'],
-  ['to-eager-ns', '/eager-ns'],
-  ['to-flaky', '/flaky'],
-  ['to-evidence', '/evidence'],
-  ['to-download', '/download'],
-  ['to-doc', '/doc'],
-  ['to-boom', '/boom'],
-]
-  .map(([id, href]) => `<a id="${id}" href="${href}">${id}</a>`)
-  .join(' ');
-
-const FORMS =
-  '<form id="search" action="/search"><input name="q" aria-label="Search" value="tutela"></form>' +
-  '<form id="post" method="post" action="/submit"><input name="name" aria-label="Name" value="ada"></form>' +
-  '<form id="export" method="post" action="/export"><input name="id" aria-label="Export id" value="7"></form>' +
-  '<form id="pay" method="post" action="/pay"><input name="amount" aria-label="Amount" value="1"></form>' +
-  '<form id="switch" method="post" action="/switch"><input name="to" aria-label="Switch to" value="member:2"></form>';
-
-/** An app's own inline head script, admitted by hash like every inline script under the CSP. */
-export const INLINE_HEAD = 'window.__inlineRan = (window.__inlineRan || 0) + 1;';
-
-/** The document shape `runtime-render.ts` emits: head tags, then body, then the runtime. */
-const documentOf = (doc: Doc): string => {
-  const kept = islandMarkup('shell');
-  const islands = (doc.islands ?? []).map((name) => islandMarkup(name, doc.holdIslands));
-  const nav =
-    doc.router === false
-      ? ''
-      : renderHead(
-          clientNavigationTags({
-            surface: doc.surface ?? APP,
-            buildId: BUILD,
-            scriptUrl: script.url,
-          }),
-        );
-  return (
-    `<!doctype html><html lang="en"><head><title>${doc.title}</title>` +
-    `<meta name="description" content="about ${doc.title}">${nav}${doc.head ?? ''}` +
-    (doc.scope === undefined ? '' : `<meta name="ultimate-scope" content="${doc.scope}">`) +
-    '</head><body>' +
-    shell(doc.path, kept.html) +
-    `<main><h1>${doc.title}</h1>${LINKS} <a id="to-hash" href="#below">hash</a>` +
-    ` <a id="to-reload" href="/b" data-x-reload>reload</a>${FORMS}${doc.body ?? ''}` +
-    `${islands.map((i) => i.html).join('')}<p id="below">below</p></main>` +
-    hydrateRuntime([kept.directive, ...islands.map((i) => i.directive)]) +
-    '</body></html>'
-  );
-};
 
 /** Every execution of every route, as `METHOD /path purpose` — the verdict of this whole file. */
 export const ran: string[] = [];
@@ -287,6 +185,17 @@ const routes: Route[] = [
     '/site',
     () => ({ title: 'Site', path: '/site', surface: 'web:site' }),
     nav({ surface: 'web:site' }),
+  ),
+  // Any script in the head, ordered as a page's own is; `/late-script` is one the test may `hold`.
+  page('/scripts', (url) => ({
+    title: 'Scripts',
+    path: '/scripts',
+    head: `<script src="${url.searchParams.get('src')}"></script>`,
+  })),
+  route(
+    'GET',
+    '/late-script',
+    () => new Response('window.__late = true;', { headers: { 'content-type': 'text/javascript' } }),
   ),
   // Tall enough to scroll on its own: a reload drops anything a test set through the CSSOM.
   page('/tall', () => ({ title: 'Tall', path: '/tall', body: '<p>row</p>'.repeat(300) })),
@@ -473,10 +382,8 @@ export const MARK = 'window.__kept = "same-document"';
 export const sameDocument = (): Promise<unknown> => read('window.__kept === "same-document"');
 export const click = (id: string): Promise<unknown> =>
   read(`document.getElementById('${id}').click()`);
-export const hover = (id: string): Promise<unknown> =>
-  read(
-    `document.getElementById('${id}').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`,
-  );
+export const hover = (id: string, connection?: string): Promise<unknown> =>
+  read(hovering(id, connection));
 
 /**
  * The answer to the router's fetch of `path` has fully ARRIVED in the page (its resource timing

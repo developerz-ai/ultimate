@@ -4,7 +4,7 @@
 // green in memory and lost everything live. Strict it answers as Postgres does, else it says so once.
 
 import { driverError, sqlState, transactionAborted } from '@ultimat3/db';
-import { memoryJournal } from './memory-journal';
+import { isMemoryTxCutOff, memoryJournal, openMemoryTx } from './memory-journal';
 import { isStrictParity, noteDivergence } from './memory-parity';
 import type { Tx } from './repo';
 
@@ -13,6 +13,8 @@ const IN_FAILED_TRANSACTION = '25P02';
 
 /** The first failure of each scope still running after it. A scope is a transaction or savepoint. */
 const failures = new WeakMap<Tx, unknown>();
+/** What failed in a scope once its own savepoint was gone. */
+const spoiled = new WeakMap<Tx, unknown>();
 
 const SAVEPOINT_FIX =
   'await driver.transactor().run(() => repo.insert(row)).catch(fallback)   # a nested run is a SAVEPOINT, so only it rolls back — or rethrow the error';
@@ -66,6 +68,32 @@ export const settleScope = (scope: Tx): void => {
   if (!failures.has(scope)) return;
   if (isStrictParity()) throw transactionAborted(failures.get(scope));
   noteCarriedOn('transaction', 'commit', 'a transaction committed');
+};
+
+/**
+ * `failed` is undone alone. Where a scope around it was released first, Postgres has no savepoint left
+ * for that, and the one its rows are in by now may not commit: `@ultimat3/db`'s `ScopeEnd.spoiled`.
+ */
+export const spoilAround = (failed: Tx, error: unknown): void => {
+  const around = openMemoryTx(failed);
+  if (around !== failed && !isMemoryTxCutOff(failed) && !spoiled.has(around)) {
+    spoiled.set(around, error);
+  }
+};
+
+/** `settleScope` of a transaction or a nested one, which a savepoint inside it may have spoiled. */
+export const settleTransaction = (scope: Tx): void => {
+  settleScope(scope);
+  if (!spoiled.has(scope)) return;
+  if (isStrictParity()) throw transactionAborted(spoiled.get(scope), 'scope');
+  noteDivergence({
+    code: 'X_DB_TRANSACTION_ABORTED',
+    entity: 'transaction',
+    subject: 'outlived-savepoint',
+    cause:
+      'a transaction committed after a nested one that had outlived the scope around it failed, and the memory driver undid the rows of that one alone: Postgres has no savepoint left for them and refuses the commit',
+    fix: 'await driver.transactor().run(work)   # in the body that opens it, so that it ends before the scope around it',
+  });
 };
 
 /**

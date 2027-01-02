@@ -14,6 +14,7 @@ export {
   LIVE,
   REDIS_ENQUEUE,
   REDIS_ENQUEUE_MANY,
+  REDIS_ENQUEUE_MANY_RECORDED,
   REDIS_HOLDER_IDS,
 } from './driver-redis-enqueue-scripts';
 

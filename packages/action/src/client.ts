@@ -40,6 +40,7 @@ import type { InferInput, InferOutput, StandardSchemaV1 } from '@ultimat3/schema
 import type { Action, StreamAction } from './action';
 import { ActionHttpPathInvalidError, ContractDriftError, RemoteActionError } from './errors-client';
 import type { ActionHttp } from './http-path';
+import { pageStream } from './page-stream';
 import { issuesFromWire } from './wire-issues';
 
 /**
@@ -210,16 +211,18 @@ export function clientMethodFor<TInput extends StandardSchemaV1, TOutput extends
   ): AsyncGenerator<unknown, InferOutput<TOutput>, undefined> {
     // Inside the generator, so a refusal arrives on the first pull like every other one.
     const { url, body } = wireOf(name, base, path, input);
-    return (yield* clientStream<unknown, InferOutput<TOutput>>({
-      url,
-      body,
-      headers: headersFor(options),
-      signal: callOptions.signal,
-      idempotencyKey: callOptions.idempotencyKey,
-      onResponse,
-      decodeError,
-      fetchImpl: options.fetch,
-    })) as InferOutput<TOutput>;
+    return yield* pageStream(name, callOptions.signal, (signal) =>
+      clientStream<unknown, InferOutput<TOutput>>({
+        url,
+        body,
+        headers: headersFor(options),
+        signal,
+        idempotencyKey: callOptions.idempotencyKey,
+        onResponse,
+        decodeError,
+        fetchImpl: options.fetch,
+      }),
+    );
   }
   return Object.assign(call, { stream });
 }

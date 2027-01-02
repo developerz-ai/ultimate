@@ -254,9 +254,9 @@ describe('an adapter of the app’s own that replaces a member', () => {
         return [];
       }
     }
-    expect((await change(new Own(client)))?.swept).toBe(false);
-    expect((await change(pinned))?.swept).toBe(false);
-    expect((await change(adapterWith(pinned, {})))?.swept).toBe(true);
+    expect((await change(new Own(client)))?.again).toBeUndefined();
+    expect((await change(pinned))?.again).toBeUndefined();
+    expect((await change(adapterWith(pinned, {})))?.again).toBeDefined();
   });
 });
 
@@ -282,6 +282,15 @@ describe('a session the write never saw', () => {
     expect(await pinned.getSession(late.id)).toBeNull();
     expect(await pinned.getSessionWithUser?.(late.id)).toBeNull();
     expect(await pinned.listSessions(ADA)).toEqual([]);
+  });
+
+  test('goes with the next change, and is not counted as a session that one ended', async () => {
+    await change(pinned);
+    await unseen(0);
+    await unseen(null);
+    await opened(pinned);
+    expect((await change(pinned))?.sessionsRevoked).toBe(1);
+    expect(await rows()).toEqual([]);
   });
 
   test('gives nobody a new one: no rotation, and no enrolment goes on from it', async () => {

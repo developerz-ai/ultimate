@@ -2,6 +2,7 @@
 // signed GET for its bytes. Never the Bun client's reads: its `stat()` tells no metadata, and its
 // bodies inflate a stored `Content-Encoding`, the uploader's word, past `maxGetBytes`.
 
+import { renderThrowable } from '@ultimat3/core';
 import { pumpBounded } from './byte-pump';
 import { DEFAULT_CONTENT_TYPE, type StorageObject, type StorageRead } from './driver';
 import { isAbsentObject } from './driver-s3-absent';
@@ -19,6 +20,10 @@ export interface S3ReadDeps {
   readonly changed: () => never;
   /** A ranged GET answered with something other than the window asked. */
   readonly unreadable: (key: string, why: string) => never;
+  /** The disk's HEAD, for an answer that leaves the object's size unsaid: what is there by NOW. */
+  readonly stat: (key: string) => Promise<StorageObject>;
+  /** The range asked starts at or past the end of an object of `size` bytes. */
+  readonly pastEnd: (size: number) => never;
 }
 
 const META = 'x-amz-meta-';
@@ -73,7 +78,7 @@ export async function headS3Object(
 export interface S3BodyRead {
   /** Sent as `If-Match`: the provider serves this revision or answers 412. Absent reads what is there. */
   readonly etag?: string | undefined;
-  /** `[first, last]`, already clamped to the object. */
+  /** `[first, last]` as asked: the answer says where the object ends, and no request before it. */
   readonly range?: ByteRange | undefined;
 }
 
@@ -87,44 +92,84 @@ export interface AnsweredRange {
 
 /**
  * The answer's own word for which bytes it holds, or `undefined`: a server may ignore `Range` and
- * send the whole object under a 200, whose first bytes are nobody's slice.
+ * send the whole object under a 200, whose first bytes are nobody's slice, and a window that runs
+ * past the size said beside it is no window of that object.
  */
 export function answeredRange(response: Response): AnsweredRange | undefined {
   const said = CONTENT_RANGE.exec(response.headers.get('content-range') ?? '');
   if (response.status !== 206 || said === null) return undefined;
+  const [first, last] = [Number(said[1]), Number(said[2])];
   const size = said[3] === '*' ? undefined : Number(said[3]);
-  return { window: [Number(said[1]), Number(said[2])], size };
+  if (first > last || (size !== undefined && last >= size)) return undefined;
+  return { window: [first, last], size };
 }
 
-/**
- * Whether the whole object, under a 200, is the slice that was asked for: from its first byte to its
- * last, as a player's first `bytes=0-` is, of a server that knows no ranges.
- */
-const isWhole = (response: Response, [first, last]: ByteRange): boolean =>
-  response.status === 200 &&
-  first === 0 &&
-  Number(response.headers.get('content-length') ?? Number.NaN) === last + 1;
+/** What a server that knows no ranges sent under a 200: the whole object's length, where it is said. */
+const wholeLength = ({ status, headers }: Response): number =>
+  status === 200 ? Number(headers.get('content-length') ?? Number.NaN) : Number.NaN;
 
 /**
- * `body`, counted as it is read: `Content-Range` is a promise, and a body that names no length may end
- * early without a word. A slice that is not `expected` long ends in `wrong`'s error, never as if whole.
+ * The window the body holds of the one asked, or `undefined` where it is another's: the window asked,
+ * or as much of it as the object has. The whole object under a 200 is one too, from its first byte to
+ * no further than the last asked, as a player's first `bytes=0-` is. One cut short whose size is not
+ * said is judged by a HEAD, and only by one of the same `ETag`: after an overwrite nobody can say
+ * whether it was whole, and a part is never passed off as that.
  */
-function countedBody(
+async function servedWindow(
+  response: Response,
+  [first, last]: ByteRange,
+  stat: () => Promise<StorageObject>,
+): Promise<ByteRange | undefined> {
+  const whole = wholeLength(response);
+  if (first === 0 && whole > 0 && whole <= last + 1) return [0, whole - 1];
+  const answered = answeredRange(response);
+  if (answered === undefined || answered.window[0] !== first) return undefined;
+  const end = answered.window[1];
+  if (end === last) return answered.window;
+  // Cut short of what was asked: as it should be only where the object ends.
+  if (end > last) return undefined;
+  let { size } = answered;
+  if (size === undefined) {
+    const there = await stat();
+    if (there.etag === response.headers.get('etag')) size = there.size;
+  }
+  return end + 1 === size ? answered.window : undefined;
+}
+
+/** An answer with no status of its own to refuse it by, as the refusal the disk codes. */
+const unreadableAnswer = (message: string, { status }: Response): S3Refusal => ({
+  name: 'S3Error',
+  code: 'UnreadableAnswer',
+  message,
+  statusCode: status,
+});
+
+/**
+ * `body` handed over chunk by chunk, its failures coded: one that breaks off ends in `broke`'s error
+ * and not in the transport's own. Counted against `expected` where a length was promised outside of
+ * it: `Content-Range` is a promise, and a body that names no length may end early without a word, so
+ * a slice that is not as long ends in `wrong`'s error, never as if whole.
+ */
+function checkedBody(
   body: ReadableStream<Uint8Array>,
-  expected: number,
-  wrong: (got: string) => never,
+  broke: (thrown: unknown) => never,
+  counted?: { readonly expected: number; readonly wrong: (got: string) => never },
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let got = 0;
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        const { done, value } = await reader.read();
-        if (done) return got === expected ? controller.close() : wrong(`${got}B`);
+        const { done, value } = await reader.read().catch(broke);
+        if (done) {
+          return counted === undefined || got === counted.expected
+            ? controller.close()
+            : counted.wrong(`${got}B`);
+        }
         got += value.byteLength;
-        if (got > expected) {
+        if (counted !== undefined && got > counted.expected) {
           await reader.cancel().catch(() => undefined);
-          return wrong(`${got}B or more`);
+          return counted.wrong(`${got}B or more`);
         }
         controller.enqueue(value);
       },
@@ -132,6 +177,16 @@ function countedBody(
     },
     // Nothing is read ahead of the caller: a slice may be a whole film.
     { highWaterMark: 0 },
+  );
+}
+
+/** Whether a whole-object GET was answered with a part of it: the part is never the object. */
+async function refusePart(response: Response, deps: Pick<S3ReadDeps, 'refused'>): Promise<void> {
+  if (response.status !== 206) return;
+  await discardBody(response);
+  const said = response.headers.get('content-range') ?? 'no Content-Range';
+  deps.refused(
+    unreadableAnswer(`asked the whole object, answered a part of it: ${said}`, response),
   );
 }
 
@@ -155,25 +210,43 @@ export async function streamS3Body(
     },
   });
   if (!result.ok) {
-    return result.refusal.statusCode === 412 ? deps.changed() : deps.refused(result.refusal);
+    const { refusal } = result;
+    if (refusal.statusCode === 412) return deps.changed();
+    if (refusal.statusCode === 416) {
+      return deps.pastEnd(refusal.objectSize ?? (await deps.stat(key)).size);
+    }
+    return deps.refused(refusal);
   }
   const { response } = result;
   const body = response.body ?? new Blob([]).stream();
-  if (range === undefined) return body;
-  const asked = `asked bytes ${range[0]}-${range[1]}`;
-  if (!isWhole(response, range)) {
-    const [first, last] = answeredRange(response)?.window ?? [];
-    // The window was clamped to the object, so a shorter one is another object's by now.
-    if (first !== range[0] || last !== range[1]) {
-      await discardBody(response);
-      const said = response.headers.get('content-range') ?? 'no Content-Range';
-      return deps.unreadable(key, `${asked}, answered ${response.status} with ${said}`);
-    }
+  const broke = (thrown: unknown): never =>
+    deps.refused(
+      unreadableAnswer(`the body broke off mid-read: ${renderThrowable(thrown)}`, response),
+    );
+  if (range === undefined) {
+    await refusePart(response, deps);
+    return checkedBody(body, broke);
   }
-  const expected = range[1] - range[0] + 1;
-  return countedBody(body, expected, (got) =>
-    deps.unreadable(key, `${asked}, and of its ${expected}B the body held ${got}`),
+  const asked = `asked bytes ${range[0]}-${range[1]}`;
+  // A lookup that fails is the read's own failure, and the answer it was for is still on the socket.
+  const served = await servedWindow(response, range, () => deps.stat(key)).catch(
+    async (failed: unknown) => {
+      await discardBody(response);
+      throw failed;
+    },
   );
+  if (served === undefined) {
+    await discardBody(response);
+    const whole = wholeLength(response);
+    if (whole <= range[0]) return deps.pastEnd(whole);
+    const said = response.headers.get('content-range') ?? 'no Content-Range';
+    return deps.unreadable(key, `${asked}, answered ${response.status} with ${said}`);
+  }
+  const expected = served[1] - served[0] + 1;
+  return checkedBody(body, broke, {
+    expected,
+    wrong: (got) => deps.unreadable(key, `${asked}, and of its ${expected}B the body held ${got}`),
+  });
 }
 
 export interface S3BodyLimit {
@@ -222,6 +295,7 @@ export async function readS3Object(
   const result = await sendSigned(source, { method: 'GET', key });
   if (!result.ok) return isAbsentObject(result.refusal) ? undefined : deps.refused(result.refusal);
   const { response } = result;
+  await refusePart(response, deps);
   const declared = Number(response.headers.get('content-length') ?? Number.NaN);
   if (declared > limit.maxBytes) {
     await discardBody(response);
@@ -230,8 +304,7 @@ export async function readS3Object(
   const bytes = await bytesOf(response.body ?? new Blob([]).stream(), limit);
   if (Number.isSafeInteger(declared) && declared !== bytes.byteLength) {
     const message = `the GET promised ${declared}B, the body held ${bytes.byteLength}B`;
-    const { status: statusCode } = response;
-    return deps.refused({ name: 'S3Error', code: 'UnreadableAnswer', message, statusCode });
+    return deps.refused(unreadableAnswer(message, response));
   }
   return { object: objectOf(key, bytes.byteLength, response.headers), bytes };
 }

@@ -59,6 +59,8 @@ export interface S3Refusal {
   readonly code: string;
   readonly message: string;
   readonly statusCode: number;
+  /** How long the object is, where a 416 says it. */
+  readonly objectSize?: number | undefined;
 }
 
 export interface S3SignedRequest {
@@ -255,14 +257,24 @@ export function xmlField(xml: string, name: string): string | undefined {
   return XML_FIELD(name).exec(xml)?.[1]?.trim();
 }
 
+/** The size a 416 gives: in HTTP's `Content-Range`, or in S3's own element, which AWS sends instead. */
+function unsatisfiedSize({ status, headers }: Response, body: string): number | undefined {
+  if (status !== 416) return undefined;
+  const said = headers.get('content-range') ?? xmlField(body, 'ActualObjectSize') ?? '';
+  const size = /^(?:bytes \*\/)?(\d+)$/.exec(said)?.[1];
+  return size === undefined ? undefined : Number(size);
+}
+
 /** A non-2xx answer as the refusal it is. A HEAD-style empty body still has its status. */
 async function refusalOf(response: Response): Promise<S3Refusal> {
   const body = await response.text().catch(() => '');
+  const objectSize = unsatisfiedSize(response, body);
   return {
     name: 'S3Error',
     code: xmlField(body, 'Code') ?? `HTTP${response.status}`,
     message: xmlField(body, 'Message') ?? response.statusText,
     statusCode: response.status,
+    ...(objectSize === undefined ? {} : { objectSize }),
   };
 }
 

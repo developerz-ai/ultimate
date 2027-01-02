@@ -160,9 +160,14 @@ export const TRANSPORT_CHECKS: readonly TransportCheck[] = [
         await bus.shared.put(key, 'short', 'v', 1_000);
         await bus.shared.put(key, 'renewed', 'v', 1_000);
         await bus.shared.put(key, 'touched', 'v', 1_000);
+        // Late in its life: at the instant of the put, a touch that changes nothing looks the same.
+        skip(600);
         expect(await bus.shared.touch(key, 'renewed', 60_000)).toBe(true);
         // A touch gives a ttl, and not a life without one: on a server's clock too.
         expect(await bus.shared.touch(key, 'touched', 1_000)).toBe(true);
+        // Where a server counts, the two end together, a moment after the touch: nothing to tell apart.
+        if (await pass(400, async () => !(await members()).includes('short')))
+          expect(await members()).toEqual(['long', 'renewed', 'touched']);
         const ended = async () => !(await members()).some((one) => /short|touched/.test(one));
         const onThisClock = await pass(1_000, ended);
         expect(await members()).toEqual(['long', 'renewed']);

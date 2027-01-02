@@ -114,8 +114,8 @@ envVarGroups:
 
 **The Dockerfile declares `CMD`, not `ENTRYPOINT`.** `x new` has written `CMD` since 2027-01. An app
 from before has `ENTRYPOINT ["bun", "apps/web/server.ts"]` as its last line: `bunx x upgrade` changes
-that one word where the file starts nothing else, and by hand it is the same edit. Look at the line
-before you deploy. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
+that one word where the file starts nothing else and no test of the app expects the older line, and by
+hand it is the same edit. Look at the line before you deploy. Behind an `ENTRYPOINT`, a platform that hands the pre-deploy command over as arguments starts
 a web server instead of the migration, and the deploy waits until it times out.
 
 ### When the app has more

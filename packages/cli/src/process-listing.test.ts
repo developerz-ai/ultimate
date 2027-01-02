@@ -1,6 +1,6 @@
 // The process table a killer reads: only where `/proc` numbers processes the way `kill` does.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { environOf, type ProcfsEntry, procfsEntry, procfsProcesses } from './process-listing';
 
 const HAS_PROCFS = await Bun.file('/proc/self/environ').exists();
@@ -63,6 +63,15 @@ describe('a program the kernel is still loading', () => {
     const { answers } = entry([''], [false]);
     expect(await environOf(answers, 20)).toBe('');
   });
+
+  test('nor does it hold one whose clock a test has stopped', async () => {
+    const now = spyOn(performance, 'now').mockReturnValue(1);
+    try {
+      expect(await environOf(entry([''], [false]).answers, 20)).toBe('');
+    } finally {
+      now.mockRestore();
+    }
+  }, 5_000);
 
   // Asked once, two in five of these said nothing.
   test.skipIf(!HAS_PROCFS)(

@@ -58,6 +58,23 @@ describe('unit · flake-hunt · failedTests', () => {
     expect(first?.excerpt).not.toContain('b.test.ts');
   });
 
+  // Each annotation repeats an error on one line of its own: a dozen of them, and the assertion is gone.
+  test('what Bun repeats for GitHub takes no line of an excerpt, unless nothing else was said', () => {
+    const annotations = Array.from({ length: 12 }, () => '::error file=a.test.ts,line=3::again');
+    const [said, alone] = failedTests(
+      [
+        '::group::packages/a.test.ts:',
+        'Expected: 1',
+        ...annotations,
+        '(fail) adds [1ms]',
+        '::error title=error: Test "waits" timed out after 50ms::',
+        '(fail) waits [51ms]',
+      ].join('\n'),
+    );
+    expect(said?.excerpt).toBe('Expected: 1');
+    expect(alone?.excerpt).toContain('timed out after 50ms');
+  });
+
   test('a green run, or a run that never named a test, has no failures', () => {
     expect(failedTests('packages/a.test.ts:\n(pass) a [1ms]\n 1 pass\n 0 fail')).toEqual([]);
     expect(failedTests('error: Cannot find module "x"\n# Unhandled error between tests')).toEqual(

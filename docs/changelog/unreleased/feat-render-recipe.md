@@ -10,7 +10,7 @@
 
 ### Changed
 
-- `x new`: `docker/Dockerfile` ends in `CMD`, no longer `ENTRYPOINT`. A host that keeps an image's entrypoint handed it the release command as arguments, so `env ROLE=migrate bun apps/web/server.ts` started a server and migrated nothing. `x upgrade` changes that one word in an app that still has the shipped line. Compose and the chart set `ROLE` and are not affected.
+- `x new`: `docker/Dockerfile` ends in `CMD`, no longer `ENTRYPOINT`. A host that keeps an image's entrypoint handed it the release command as arguments, so `env ROLE=migrate bun apps/web/server.ts` started a server and migrated nothing. `x upgrade` changes that one word in an app that still has the shipped line. Where a test of the app expects the older line, it changes nothing, names the test and prints the diff. Compose and the chart set `ROLE` and are not affected.
 
 ### Fixed
 

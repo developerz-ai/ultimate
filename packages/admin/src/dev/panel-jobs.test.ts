@@ -168,6 +168,33 @@ describe('the retry target is the FIRST failed step, so a retry replays nothing 
     expect(data.retryTargets).toEqual([]);
   });
 
+  test('an undo step is never the target: the queue refuses a retry from one', async () => {
+    const undo = step({
+      name: 'compensate:charge',
+      status: 'failed',
+      attempt: 5,
+      error: 'refused',
+    });
+    const data = await jobsPanel.data(
+      staticDevSources({
+        jobRuns: () =>
+          Promise.resolve([
+            // The body threw between two steps, and the undo of the first one failed too.
+            run({ id: 'undo-only', status: 'dead', steps: [step({ name: 'charge' }), undo] }),
+            run({
+              id: 'both',
+              status: 'dead',
+              steps: [undo, step({ name: 'ship', status: 'failed', attempt: 5, error: 'down' })],
+            }),
+          ]),
+      }),
+      new URLSearchParams(),
+    );
+    expect(data.retryTargets.map(({ runId, fromStep }) => [runId, fromStep])).toEqual([
+      ['both', 'ship'],
+    ]);
+  });
+
   test('a healthy run is neither a retry target nor dead-lettered', async () => {
     const data = await jobsPanel.data(
       staticDevSources({

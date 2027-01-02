@@ -5,8 +5,8 @@
 // carrying the cache's old mtimes — so upgrading a dependency to a version already in the cache
 // left every input older than the buildinfo, `-b` skipped the program and reported green while a
 // cold CI went red (#450). `-p` with `incremental` re-reads every input and compares content
-// hashes, so it cannot be fooled by a date. A root WITH references still runs `-b` and keeps
-// that exposure: after a dependency upgrade there, start over with a clean build.
+// hashes, so it cannot be fooled by a date. Neither sees a package that a workspace gained or lost,
+// so both start from nothing after an install (`typecheck-install.ts`).
 
 // why: Bun ships no synchronous file read; a package.json once per gate, a source for one finding.
 import { readFileSync } from 'node:fs';
@@ -19,8 +19,11 @@ import { detectMemoryLimit } from './memory-limit';
 import type { Finding } from './output';
 import { PARENT_RESERVE_BYTES } from './test-workers';
 import { checkRootReferences } from './tsconfig-references';
+import type { TypeError as CompilerError } from './typecheck-errors';
 import { missingKeyIn, typeErrorsIn } from './typecheck-errors';
+import { onThisInstall } from './typecheck-install';
 import { incompleteReferenceFindings } from './typecheck-references';
+import { unlistedPackageFix } from './typecheck-unlisted';
 import { readVerifyFloor } from './verify-floor';
 import { runTypecheck } from './verify-heavy-steps';
 import type { StepOutcome, VerifyContext } from './verify-step';
@@ -108,19 +111,25 @@ const RERUN = 'then: x verify --only typecheck';
  * ends at the finding. The fix opens at that error and re-runs the step: a raw `tsc` repeats the
  * list outside the machine ledger and this checkout's compiler lock. A `t()` key no catalog has is
  * not an edit of that line, so its fix is the command that names the catalog; `sourceOf` answers the
- * file such an error is in, which says whether the call was one. `explained` skips the TS6305 lines
- * an `X_TYPECHECK_REFERENCE_INCOMPLETE` already answers.
+ * file such an error is in, which says whether the call was one. Nor is a type from a package the
+ * workspace does not list: `unlistedFix` answers its `bun add`. `explained` skips the TS6305 lines an
+ * `X_TYPECHECK_REFERENCE_INCOMPLETE` already answers.
  */
 export function typecheckFinding(
   output: string,
   explained = false,
   sourceOf: (file: string) => string | undefined = () => undefined,
+  unlistedFix: (
+    first: CompilerError,
+    errors: readonly CompilerError[],
+  ) => string | undefined = () => undefined,
 ): Omit<Finding, 'docs'> {
   const errors = typeErrorsIn(output).filter(
     (error) => !explained || error.code !== MISSING_DECLARATION,
   );
   const [first] = errors;
   const key = first === undefined ? undefined : missingKeyIn(first, sourceOf);
+  const unlisted = first === undefined ? undefined : unlistedFix(first, errors);
   const count =
     errors.length === 1 ? '1 type error' : `${String(errors.length)} type errors, the first`;
   return {
@@ -129,9 +138,11 @@ export function typecheckFinding(
     fix:
       first?.file === undefined
         ? 'x verify --only typecheck --json   # its output carries what tsc printed'
-        : key === undefined
-          ? `edit ${first.file}:${first.line} — and each other file(line) tsc listed under this finding, ${RERUN}`
-          : `x i18n check   # it names the catalog that has no ${key}, which ${first.file}:${first.line} asks for; after each other file(line) tsc listed, ${RERUN}`,
+        : unlisted !== undefined
+          ? unlisted
+          : key === undefined
+            ? `edit ${first.file}:${first.line} — and each other file(line) tsc listed under this finding, ${RERUN}`
+            : `x i18n check   # it names the catalog that has no ${key}, which ${first.file}:${first.line} asks for; after each other file(line) tsc listed, ${RERUN}`,
   };
 }
 
@@ -155,7 +166,7 @@ const sourceIn =
 export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
   const argv = await plannedTypecheck(ctx.root);
   return runTypecheck(ctx, argv, async (tsc) => {
-    const result = await tsc();
+    const result = await onThisInstall(ctx.root, tsc);
     const [tool = FRAMEWORK_TSC] = argv;
     const missing = notInstalled(result, { tool, step: 'typecheck', code: 'X_TYPECHECK_FAILED' });
     if (missing !== undefined) return missing;
@@ -165,7 +176,9 @@ export async function typecheckStep(ctx: VerifyContext): Promise<StepOutcome> {
     const explained = incomplete.length > 0;
     const outcome = fromExec(
       result,
-      typecheckFinding(result.stdout, explained, sourceIn(ctx.root)),
+      typecheckFinding(result.stdout, explained, sourceIn(ctx.root), (first, errors) =>
+        unlistedPackageFix(ctx.root, first, errors),
+      ),
     );
     if (!explained) return outcome;
     const rest = hasOtherErrors(result.stdout) ? outcome.findings : [];

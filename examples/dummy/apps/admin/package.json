@@ -21,6 +21,7 @@
     "@ultimat3/action": "33.5.1",
     "@ultimat3/admin": "33.5.1",
     "@ultimat3/core": "33.5.1",
+    "@ultimat3/mcp": "33.5.1",
     "@ultimat3/policy": "33.5.1",
     "@ultimat3/schema": "33.5.1"
   }

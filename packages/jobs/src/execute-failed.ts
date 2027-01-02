@@ -79,8 +79,12 @@ export async function failAndSettle(
   const cancelled = settled ? undefined : await options.cancelled();
   if (cancelled !== undefined) {
     // `outcome` is what the throw would have come to: an app's test may read it, so the word for it
-    // waits for the next major. `settle` says beside it what the cancel did.
-    return options.settle({ ...execution, outcome });
+    // waits for the next major, and why it stopped goes with it. `settle` says beside them what the cancel did.
+    return options.settle({
+      ...execution,
+      outcome,
+      ...(stop === undefined ? {} : { stopReason: stop }),
+    });
   }
   logger.warn('jobs.attempt.failed', {
     job: handle.name,

@@ -1,6 +1,8 @@
 // The process table a step's deadline sweeps: each process's pid, its start-time environment
 // (where the step's tag lives) and its parent — procfs on Linux, one `ps` listing elsewhere.
 
+import { elapsedClockMs } from './elapsed-clock';
+
 /** One process and the environment it was started with, as the platform reports it. */
 export interface ProcessEnviron {
   readonly pid: number;
@@ -72,8 +74,8 @@ export async function environOf(
   startingMs: number = STARTING_MS,
 ): Promise<string | undefined> {
   let environ = await entry.environ();
-  const until = performance.now() + startingMs;
-  while (environ === '' && performance.now() < until) {
+  const until = elapsedClockMs() + startingMs;
+  while (environ === '' && elapsedClockMs() < until) {
     const loaded = await entry.isLoaded();
     // Again, and after that question: the program may have been loaded between the two.
     environ = await entry.environ();

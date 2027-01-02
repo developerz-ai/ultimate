@@ -4,7 +4,7 @@
 
 import type { RunnerCore } from './steps-core';
 import type { StepOutput } from './steps-output';
-import type { StepRecord } from './steps-store';
+import type { StepFence, StepRecord } from './steps-store';
 import type { StepWrites } from './steps-write';
 
 export interface Draft<D> {
@@ -12,6 +12,14 @@ export interface Draft<D> {
   readonly kept: D | undefined;
   /** Put down before an effect, and again as each has had its answer. */
   keep(draft: D): Promise<void>;
+  /**
+   * `keep`, by the write that has the effect: `write` is given the record and the claim, `undefined` where
+   * the runner has none, and answers whether it put the one under the other. Once per effect, after a `keep`.
+   */
+  keepWith(
+    draft: D,
+    write: (step: StepRecord, by: StepFence | undefined) => Promise<boolean>,
+  ): Promise<boolean>;
 }
 
 /** Its name is the caller's to claim (`StepRunner.claim`). */
@@ -22,8 +30,9 @@ export type DraftStep = <D, T>(
 
 export function draftStep(
   core: RunnerCore,
-  writes: Pick<StepWrites, 'execute'>,
+  writes: Pick<StepWrites, 'execute' | 'refusal'>,
   unstartable: (name: string) => Error | undefined,
+  by?: StepFence,
 ): DraftStep {
   return async <D, T>(
     name: string,
@@ -41,10 +50,17 @@ export function draftStep(
       runId: core.runId,
       name,
       status: 'started',
-      startedAt: existing?.startedAt ?? core.now(),
+      startedAt: existing?.startedAt ?? core.starts(),
       attempts: existing?.attempts ?? 0,
     };
     let kept = existing?.output as D | undefined;
+    /**
+     * An effect is out and has not been answered for: still to come, or the answer was lost. The record of a
+     * failure would put the draft from before it over the one that is there, and the effect would be had again.
+     * Nor is the store asked first: a statement whose connection was reset may land behind that look. So none
+     * is written: the step stays `started`, as a crash leaves it, and the error is on the job's own row.
+     */
+    let unanswered = false;
     const draft: Draft<D> = {
       kept,
       keep: async (output) => {
@@ -52,7 +68,21 @@ export function draftStep(
         kept = output;
         await core.put({ ...began, output });
       },
+      keepWith: async (output, write) => {
+        const refused = writes.refusal(name);
+        if (refused !== undefined) throw refused;
+        unanswered = true;
+        const recorded = await write({ ...began, output }, by);
+        unanswered = false;
+        if (recorded) kept = output;
+        return recorded;
+      },
     };
-    return writes.execute(name, began, () => fn(draft), { keeps: () => kept });
+    // What it did is done: refused for its size, the record of it would be lost and it would not.
+    return writes.execute(name, began, () => fn(draft), {
+      keeps: () => kept,
+      unanswered: () => unanswered,
+      uncapped: true,
+    });
   };
 }

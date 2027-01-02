@@ -9,6 +9,8 @@ import { TransportProtocolError } from './errors';
 import type { TransportSet, TransportSetEntry } from './fanout';
 import type { NatsClient } from './nats-client';
 import { kvGet, kvLast, kvMaxAgeMs, kvStream, kvWrite } from './nats-jetstream';
+import { RecentAnswer } from './nats-recent';
+import { isDeviceKey } from './shared-ttl';
 
 /** Per-message TTL is expressed in whole seconds, and must never expire before the logical one. */
 const TTL_GRACE_SECONDS = 1;
@@ -53,28 +55,11 @@ const parseStored = (raw: string): StoredValue | undefined => {
 const ttlHeader = (ttlMs: number): ReadonlyMap<string, string> =>
   new Map([['Nats-TTL', String(Math.ceil(ttlMs / 1_000) + TTL_GRACE_SECONDS)]]);
 
-/** Device state predates the presence guard. Match only the canonical internal keys. */
-function isDeviceKey(key: string): boolean {
-  const prefix = /^device\.(?:open\.|nodes\.)?/.exec(key)?.[0];
-  if (prefix === undefined) return false;
-  const suffix = key.slice(prefix.length);
-  try {
-    const value: unknown = JSON.parse(suffix);
-    const matches =
-      prefix === 'device.'
-        ? Array.isArray(value) &&
-          value.length === 3 &&
-          value.every((item) => typeof item === 'string')
-        : typeof value === 'string';
-    return matches && JSON.stringify(value) === suffix;
-  } catch {
-    return false;
-  }
-}
-
 export interface NatsKvSetOptions {
   /** The live client. Awaited per call: the transport dials lazily and re-dials after a loss. */
   readonly client: () => Promise<NatsClient>;
+  /** The client for a read, where that asks more of the bucket than a write does. Default `client`. */
+  readonly reading?: (() => Promise<NatsClient>) | undefined;
   readonly bucket: string;
   /**
    * The app's bus namespace (`bus-subject.ts`), the first token of every key: a bucket shared by
@@ -100,10 +85,19 @@ const serviceNamespace = (): (() => string) => {
 export class NatsKvSet implements TransportSet {
   readonly #options: NatsKvSetOptions;
   readonly #namespace: () => string;
+  /** The stream's `max_age`, which an operator may change under a running process. */
+  readonly #maxAgeMs: RecentAnswer<number>;
 
   constructor(options: NatsKvSetOptions) {
     this.#options = options;
+    this.#maxAgeMs = new RecentAnswer(options.clock, (client) =>
+      kvMaxAgeMs(client, options.bucket),
+    );
     this.#namespace = options.namespace ?? serviceNamespace();
+  }
+
+  #reading(): Promise<NatsClient> {
+    return (this.#options.reading ?? this.#options.client)();
   }
 
   async put(key: string, member: string, value: string, ttlMs: number): Promise<void> {
@@ -121,7 +115,7 @@ export class NatsKvSet implements TransportSet {
     if (!isDeviceKey(key)) {
       // Query on the publishing client, not on dial. Operators must pause and drain writers
       // around stream age edits: JetStream cannot atomically check max_age with a publish.
-      const ceiling = await kvMaxAgeMs(client, bucket);
+      const ceiling = await this.#maxAgeMs.get(client, (maxAgeMs) => ttlMs <= maxAgeMs);
       if (ttlMs > ceiling) {
         const stream = kvStream(bucket);
         throw new TransportProtocolError({
@@ -138,7 +132,7 @@ export class NatsKvSet implements TransportSet {
 
   /** `false` when the member had already expired: the caller must re-`put`, which is a re-join. */
   async touch(key: string, member: string, ttlMs: number): Promise<boolean> {
-    const client = await this.#options.client();
+    const client = await this.#reading();
     const record = await kvGet(client, this.#options.bucket, this.#key(key, member));
     if (record === undefined || record.operation !== undefined) return false;
     const stored = parseStored(record.value);
@@ -167,7 +161,7 @@ export class NatsKvSet implements TransportSet {
 
   async entries(key: string): Promise<readonly TransportSetEntry[]> {
     const records = await kvLast(
-      await this.#options.client(),
+      await this.#reading(),
       this.#options.bucket,
       `${this.#namespace()}.${encodeToken(key)}.*`,
     );

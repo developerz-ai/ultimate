@@ -343,6 +343,7 @@ export const healthAt = async (
     ciRuns: [],
     tagRuns: judged.get('tag-runs-ended-well'),
     lastTag: judged.get('last-tag-published'),
+    nowMs,
   };
   await judge('stamped-version-tagged', readers['stamped-version-tagged'], (read) => {
     evidence = { ...evidence, ciRuns: narrowRuns(read.ciRuns) };

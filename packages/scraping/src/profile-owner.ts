@@ -10,8 +10,6 @@ import {
   lstatSync,
   openSync,
   readdirSync,
-  readFileSync,
-  readlinkSync,
   readSync,
   rmSync,
   writeFileSync,
@@ -20,6 +18,7 @@ import {
 import { hostname } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
+import { pidNumbering } from '@ultimat3/core/adapter';
 
 export const PROFILE_PREFIX = 'x-e2e-chrome-';
 
@@ -30,17 +29,17 @@ const OWNER_FILE = 'ultimate-owner';
 const OWNER_BYTES = 512;
 
 /**
- * Where a pid means something: this boot of the machine and the PID namespace, behind the host's name.
- * A container on the host's network has the host's name, and by the name alone each took the other's
- * live profile for one whose owner is gone. No /proc (macOS, Windows): no namespaces there either.
+ * Where a pid means something (core's `pidNumbering`), behind the host's name. A container on the
+ * host's network has the host's name, and by the name alone each took the other's live profile for
+ * one whose owner is gone. No namespaces (macOS, Windows): the name alone, and a profile of before
+ * the machine was started again is still one to remove. Spelled as 33.5 spelled it: in other words, a
+ * profile it left would be nobody's, and stay.
  */
 const numberedHere = (): string => {
-  try {
-    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-    return `${hostname()}/${boot}/${readlinkSync('/proc/self/ns/pid')}`;
-  } catch {
-    return hostname();
-  }
+  const at = pidNumbering();
+  return at?.namespace === undefined
+    ? hostname()
+    : `${hostname()}/${at.boot}/pid:[${at.namespace}]`;
 };
 
 const running = (pid: number): boolean => {
@@ -81,9 +80,13 @@ function ownerOf(path: string): string {
   }
 }
 
-/** Where it was numbered is asked first: two containers on one volume have the same process ids. */
+/**
+ * Where it was numbered is asked first: two containers on one volume have the same process ids. A record
+ * with no end to its last line was cut off, and what there is of the number may be a dead process'.
+ */
 function abandoned(path: string): boolean {
-  const [host, pid] = ownerOf(path).split('\n');
+  const [host, pid, end] = ownerOf(path).split('\n');
+  if (end === undefined) return false;
   const owner = Number(pid);
   return host === numberedHere() && Number.isInteger(owner) && owner > 0 && !running(owner);
 }

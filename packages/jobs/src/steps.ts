@@ -296,6 +296,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     load,
     put,
     now,
+    starts: () => order.starts(now()),
     replayed: (name) => trace(replayed, name),
     judged: order.judged,
     parking: (park) => inFlight.parking(park),
@@ -394,7 +395,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       runId,
       name,
       status: 'started',
-      startedAt: existing?.startedAt ?? now(),
+      startedAt: existing?.startedAt ?? core.starts(),
       attempts: existing?.attempts ?? 0,
       ...(owes === undefined ? {} : { event: owes }),
     };
@@ -436,7 +437,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
       runId,
       name,
       status: 'sleeping',
-      startedAt: at,
+      startedAt: core.starts(),
       wakeAt,
       attempts: 1,
     });
@@ -445,7 +446,7 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
 
   const waitForEvent = waitForEventStep(core);
   const polled = pollStep(core);
-  const drafted = draftStep(core, writes, unstartable);
+  const drafted = draftStep(core, writes, unstartable, options.fence);
   const step: StepApi = {
     run,
     sleep: (a: string | DurationInput, b?: DurationInput) => {
