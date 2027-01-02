@@ -11,7 +11,8 @@
  * In `sessionStorage`, because half of those endings are a real document load; a sign-out's
  * `Clear-Site-Data` empties it. Never a password, a file, a hidden field, or anything `autocomplete`
  * marks as a card's (`cc-*`), a one-time code or `off`, field or form — the browser's own rule for
- * what it restores on Back. A card number in a field that does not say so is text like any other.
+ * what it restores on Back — nor what `data-x-draft="off"` marks. A card number in a field that does not
+ * say so is text like any other.
  */
 
 import { ACTION_ANSWER_PARAM, CLIENT_SCOPE_META } from '@ultimat3/core/page';

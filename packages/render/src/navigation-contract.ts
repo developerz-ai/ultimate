@@ -14,6 +14,8 @@ export interface NavigateOptions {
   readonly history?: 'push' | 'replace' | 'none';
   /** Redirects already followed for this navigation. */
   readonly hops?: number;
+  /** One of them followed a form that was sent: this is where it leads (`leavesForm`). */
+  readonly fromForm?: boolean;
   /** The URL's hash addressed it: a modal, or nothing — never a page (`presentation`). */
   readonly fromHash?: boolean;
   /** The page on screen again, for the same visitor (`navigation-refresh.ts`). */

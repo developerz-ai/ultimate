@@ -42,6 +42,8 @@ export const NAVIGATION_ERROR_EVENT = 'ultimate:navigation-error';
 export const NAVIGATION_UNSENT_META = 'ultimate-navigation-unsent';
 /** On the `role="alert"` line that says so, at the end of the form. */
 export const NAVIGATION_UNSENT_ATTRIBUTE = 'data-x-unsent';
+/** `off` on a field or its form: what is typed there is never kept (`navigation-draft.ts`). */
+export const NAVIGATION_DRAFT_ATTRIBUTE = 'data-x-draft';
 
 /** How long a prefetched or visited document answers a navigation to the same URL. */
 export const NAVIGATION_CACHE_TTL_MS = 30_000;

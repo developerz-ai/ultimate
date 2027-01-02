@@ -174,7 +174,19 @@ export interface PresentationFacts {
   readonly rendered: string;
   /** The answer belongs to another principal or build (`answerMovesTab`). */
   readonly movesTab: boolean;
+  /** Where a form that was sent leads: a redirect after its POST. */
+  readonly fromForm?: boolean;
+  /** The page on screen is a modal route itself, shown whole. */
+  readonly modalBeneath?: boolean;
 }
+
+/**
+ * The page on screen was the form, and it is sent: nothing to stand over. A dialog there would show the
+ * answer above the text it answers, at the form's address, and closing it would offer to send it again.
+ */
+export const leavesForm = (
+  facts: Pick<PresentationFacts, 'fromForm' | 'modalBeneath' | 'modalOpen'>,
+): boolean => facts.fromForm === true && facts.modalBeneath === true && !facts.modalOpen;
 
 export function presentation(facts: PresentationFacts): Presentation {
   const modal = facts.verdict === 'swap' && facts.modalPage && !facts.movesTab;
@@ -187,7 +199,7 @@ export function presentation(facts: PresentationFacts): Presentation {
   // A POST re-renders a modal only from inside one: the full page's own form stays a page.
   if (facts.method === 'POST') return facts.modalOpen ? 'modal' : 'page';
   // A link to the page on screen is that page, whatever it declared.
-  return facts.landed === facts.rendered ? 'page' : 'modal';
+  return facts.landed === facts.rendered || leavesForm(facts) ? 'page' : 'modal';
 }
 
 /**

@@ -212,7 +212,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
     cancelIntent();
     navigatingTo = withoutFragment(url);
     // A route the document names a modal opens NOW, in the click's own task; the answer fills it.
-    if (method === 'GET' && navigatingTo !== rendered) modal.loading(url);
+    if (method === 'GET' && navigatingTo !== rendered) modal.loading(url, options.fromForm);
     if (options.history !== 'none') scroll.save();
     const mark = (): void => doc.documentElement.setAttribute(NAVIGATING_ATTRIBUTE, '');
     const progress = showsProgress(refresh)
@@ -250,6 +250,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
       };
       const shown = modal.presentationOf(next, landed, {
         fromHash: options.fromHash === true,
+        fromForm: options.fromForm === true,
         method,
         verdict: verdict.kind,
         status: answer.status,
@@ -277,6 +278,7 @@ export function startNavigation(win: RouterWindow = window): NavigationRouter | 
             // Out of a modal, a redirect's target takes the modal's entry: Back never reopens it.
             history: options.history === 'none' || modal.address !== undefined ? 'replace' : 'push',
             hops: hops + 1,
+            fromForm: method === 'POST' || options.fromForm === true,
             refresh,
           });
           return;

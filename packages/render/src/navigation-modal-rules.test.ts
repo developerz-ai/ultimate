@@ -80,6 +80,15 @@ describe('presentation', () => {
     expect(presentation(facts({ method: 'POST', status: 422, modalOpen: false }))).toBe('page');
   });
 
+  test('what the form of a modal route shown whole leads to is a page, in the place of the form', () => {
+    const answered = facts({ fromForm: true, landed: 'https://app.test/runs/7' });
+    expect(presentation(answered)).toBe('modal');
+    expect(presentation({ ...answered, modalBeneath: true })).toBe('page');
+    // A link on that page opens over it, and a form inside a dialog leads on in the dialog.
+    expect(presentation(facts({ modalBeneath: true }))).toBe('modal');
+    expect(presentation({ ...answered, modalBeneath: true, modalOpen: true })).toBe('modal');
+  });
+
   test('an answer for another principal or build is never shown in a modal', () => {
     expect(presentation(facts({ method: 'POST', modalOpen: true, movesTab: true }))).toBe('page');
   });
