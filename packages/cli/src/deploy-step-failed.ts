@@ -19,11 +19,34 @@ function registryOf(image: string): string | undefined {
   return /[.:]/.test(first) || first === 'localhost' ? first : '';
 }
 
-/** Whether Docker's words are about `image`: it leaves the tag out, or puts a registry in front. */
-const names = (output: string, image: string): boolean =>
-  new RegExp(
-    `(?<![\\w.-])${RegExp.escape(image.replace(/(?:@.*|:[^:/]*)$/, ''))}(?![\\w./-])`,
-  ).test(output);
+const REFERENCE = /^(.+?)(?::([\w.-]+))?(?:@(.+))?$/;
+
+/** What Docker may write in front of a name that has no registry, by what `registryOf` answers for it. */
+const hubOf = (registry: string | undefined): string => {
+  if (registry === undefined) return '(?:docker\\.io/library/)?';
+  return registry === '' ? '(?:docker\\.io/)?' : '';
+};
+
+/**
+ * Whether Docker's words are about `image`: it leaves the tag out or names it, and may spell out the
+ * registry a name without one is pulled from. Any other path in front is another image, as is another
+ * tag of the repository: this build makes neither.
+ */
+function names(output: string, image: string): boolean {
+  const [, repository = image, tag, content] = REFERENCE.exec(image) ?? [];
+  const mentions = output.matchAll(
+    new RegExp(
+      `(?<![\\w./-])${hubOf(registryOf(repository))}${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
+      'g',
+    ),
+  );
+  // Docker spells a reference with neither as the `latest` it means.
+  const own = tag ?? (content === undefined ? 'latest' : undefined);
+  return [...mentions].some(
+    ([, said, pinned]) =>
+      (said === undefined || said === own) && (pinned === undefined || pinned === content),
+  );
+}
 
 function fixOf({ output, image, line }: FailedStep): string {
   const rerun = `${line}   # run it directly to see the full output`;

@@ -68,7 +68,7 @@ export interface MfaChallengeOptions {
  * The refusal `login()` and the OAuth path end their first leg with, carrying the challenge in
  * `meta.challenge`. Sealed under the app's master key (`x secrets init`), so it needs no table and
  * no second secret — and a deployment that enrols a second factor without one fails here, loudly,
- * with `X_SEAL_KEY_MISSING`.
+ * with `X_SEAL_KEY_MISSING`. Where `sessionEndsAt` has passed it is refused instead (`refuseEnded`).
  */
 export async function mfaChallengeRequired(
   auth: Auth,
@@ -76,6 +76,8 @@ export async function mfaChallengeRequired(
   keys: SealKeySource = {},
   { passwordHashes: proven, sessionEndsAt }: MfaChallengeOptions = {},
 ): Promise<AuthError> {
+  // One made now would be over as it is handed out, and its page would ask for a code that opens nothing.
+  refuseEnded(auth.sessions, sessionEndsAt);
   const held = proven ?? [(await auth.adapter.findUserById(userId))?.passwordHash ?? null];
   const sessionEndsAtMs = sessionEndsAt?.getTime();
   const expiresAtMs = auth.clock.now().getTime() + MFA_CHALLENGE_TTL_MS;

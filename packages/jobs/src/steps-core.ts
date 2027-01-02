@@ -18,6 +18,8 @@ export interface RunnerCore {
   /** EVERY write, fenced and refused once the attempt is cancelled. */
   put(record: StepRecord): Promise<void>;
   now(): number;
+  /** The `startedAt` of a step that begins now (`StepOrder.starts`). */
+  starts(): number;
   replayed(name: string): void;
   /** This wait is on the record, and its step still at work (`StepsInFlight.parking`). */
   parking(park: StepSuspension): () => void;

@@ -8,6 +8,7 @@ import { histogram, isJsonObject, proveSameOrigin, readWithinLimit } from '@ulti
 import type { RequestContext, Route, UltimateRequest } from '@ultimat3/http';
 import { NO_STORE, selfOrigin } from '@ultimat3/http';
 import { routeEntries } from '@ultimat3/render';
+import { assetRouteMeta } from './asset-route-meta';
 import type { ClientErrorPage } from './client-errors-routes';
 import {
   CLIENT_VITAL_NAMES,
@@ -122,7 +123,7 @@ export function clientVitalsRoutes(
     {
       method: 'GET',
       path: CLIENT_VITALS_SCRIPT_PATH,
-      meta: { name: 'clientVitals.script', auth: 'public' },
+      meta: assetRouteMeta({ name: 'clientVitals.script', auth: 'public' }),
       // Revalidated, as `/x-client-errors.js` is: a changed rate reaches a returning tab.
       handler: (request) => revalidatedResponse(request, source, 'text/javascript; charset=utf-8'),
     },

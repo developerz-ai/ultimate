@@ -53,6 +53,7 @@ import {
   REDIS_DEMAND,
   REDIS_ENQUEUE,
   REDIS_ENQUEUE_MANY,
+  REDIS_ENQUEUE_MANY_RECORDED,
   REDIS_HEARTBEAT,
   REDIS_HOLDER_IDS,
   REDIS_HOLDS,
@@ -60,9 +61,9 @@ import {
   REDIS_STATS,
 } from './driver-redis-scripts';
 import { redisSettleDebt } from './driver-redis-settle';
-import { redisStepStore, stepsOf } from './driver-redis-steps';
+import { redisStepStore, stepsOf, stepText } from './driver-redis-steps';
 import { REDIS_START_STRANDED } from './driver-redis-stranded';
-import { JobDuplicateError } from './errors';
+import { JobDuplicateError, LeaseLostError } from './errors';
 import { MAX_ERROR_STACK_LENGTH } from './introspection';
 import { BEHIND_PAGE, redisBehind } from './job-behind';
 import { redisTenantJobs } from './job-status-redis';
@@ -293,7 +294,7 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
 
     // ONE script for the batch (`REDIS_ENQUEUE_MANY`), the body `enqueue` runs once per request:
     // atomic on the server, and a key twice in it meets its own first request.
-    async enqueueMany(requests): Promise<readonly EnqueueResult[]> {
+    async enqueueMany(requests, along): Promise<readonly EnqueueResult[]> {
       assertEnqueueMany('redis', requests);
       if (requests.length === 0) return [];
       const at = nowMs(clock);
@@ -301,8 +302,17 @@ export function redisJobDriver(options: RedisJobDriverOptions = {}): JobDriver {
       const args = requests.flatMap((request, index) =>
         enqueueArgs(request, runIds[index] ?? uuidV7(), at, deadTtlMs),
       );
-      const reply = list(await run(REDIS_ENQUEUE_MANY, args));
-      return runIds.map((runId, index) => answerOf(reply, index * 3, runId));
+      const answers = (reply: readonly unknown[]): readonly EnqueueResult[] =>
+        runIds.map((runId, index) => answerOf(reply, index * 3, runId));
+      if (along === undefined) return answers(list(await run(REDIS_ENQUEUE_MANY, args)));
+      const { step, by, recorded } = along;
+      const sender = [by.jobId, by.workerId, by.claim, step.runId, step.name, stepText(step)];
+      const [held, put, ...reply] = list(
+        await run(REDIS_ENQUEUE_MANY_RECORDED, [...sender, ...args]),
+      );
+      if (Number(held) !== 1) throw new LeaseLostError({ job: by.job, jobId: by.jobId });
+      if (Number(put) === 1) recorded();
+      return answers(reply);
     },
 
     async claim(claimOptions): Promise<readonly ClaimedJob[]> {

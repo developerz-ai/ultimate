@@ -487,8 +487,11 @@
  * whose savepoint rolled back (`transaction-effects.ts`), a quiet `LISTEN` told from a dead one
  * (`listen-proof.ts`). notify ×2: one tenant's key (`tenant-key.ts`), a purge in parts (`purge-batches.ts`).
  * policy ×2: `signed-in.ts`, a scope with no value (`scope-closed.ts`). And `money/src/amount-refusal.ts`.
+ * raised 1146 → 1148, measured 1148 (2027-01-01, the 33.6.0 follow-ups): `core/src/pid-numbering.ts`, where a
+ * pid means something, in one place for the three packages that each had it, and
+ * `jobs/src/driver-pg-enqueue.ts`, split off its file.
  */
-export const MIGRATE_CEILING = 1146;
+export const MIGRATE_CEILING = 1148;
 
 // One import site for the test, which reads both pins from here.
 export { SERVING_ROLE_CEILING } from './serve-graph-serving-ceiling-fixture';

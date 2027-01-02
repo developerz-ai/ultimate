@@ -201,8 +201,8 @@ tags a reader passes to `tier.get(key, tags)` decide nothing: they save a round 
 entry's own. A tagged entry that 33.4 wrote carries none and is loaded once more. Only a tier with
 `buildId: null`, or a deploy with no build id, meets one.
 
-Cost, `As of 33.5`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
-trip where a generation has to be begun, one script per busted entity, run twice where a
+Cost, `As of 33.6`: one `MGET` per entity before each `load()` and one after the `SET`, one more round
+trip where a generation has to be begun (one script per entity, however many rows), one script per busted entity, run twice where a
 bust names several. A hit reads the generations of its tags with one `MGET` per entity beside its value,
 in the round trip it already makes: it adds about 0.1 ms for 100 row tags and 2 ms for 1,000. Tags of the
 entry that the read did not name cost a second round trip. An entry grows by about 60 bytes a row tag. Redis holds one small key for each row tag and two for
@@ -324,7 +324,7 @@ pod whose clock runs ahead from pruning a member whose value key still lives.
 
 | Step | Commands | Bound |
 |---|---|---|
-| fence | `SET` per generation key (`redis-fence.ts`) | one round trip |
+| fence | one script per entity, over its generation keys (`redis-fence.ts`) | one round trip, two where the bust names several entities |
 | read | `ZSCAN … COUNT 1000` (`BUST_PAGE_SIZE`), buckets concurrently | a page per round trip; returns every member present for the whole scan, so a concurrent prune or re-score skips nothing — a score/offset cursor did |
 | sweep | `ZREM` of what was read, 1,000 members per command, 8 in flight | — |
 | delete | `UNLINK` per value key, 1,024 per burst | `UNLINK` frees off the server's main thread |
@@ -344,7 +344,7 @@ the prune and the lease bound them, and a later bust's `UNLINK` of a dead key is
 
 **The LRU's budget covers the bookkeeping too** (`As of 33.5`). `lruTier({ maxBytes })`, default 64 MiB,
 bounds the keys and values, and as much again (1 MiB at least) for what holding them costs: about 480 bytes an entry,
-100 more for a collection tag and 600 for a row tag. Counted by their text alone, a million cached
+100 more for a collection tag, 600 for a row tag and twice the length of its id. Counted by their text alone, a million cached
 "no such row" answers were 64 MiB on paper and over a gigabyte of process.
 
 **A value is capped too**: `redisTier({ maxValueBytes })`, default `DEFAULT_REDIS_MAX_VALUE_BYTES`

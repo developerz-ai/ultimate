@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { Ctx } from '@ultimat3/core';
-import { ctxOf } from '@ultimat3/core';
+import { ctxOf, structuredLogger } from '@ultimat3/core';
 import { installClock, noWaitClock } from '@ultimat3/core/adapter';
 import type { JobDriver, JobHandle } from '@ultimat3/jobs';
 import { jobWorker, memoryEventBus, memoryJobDriver, resetJobs } from '@ultimat3/jobs';
@@ -15,6 +15,7 @@ import { defineStorage, disk, memoryStorageDriver, resetStorage } from '@ultimat
 import type { PromptRequest } from './auth';
 import type { ScrapeDriver, SessionInit } from './driver';
 import { fakeBrowser } from './driver-fake';
+import { blocked } from './error-throws';
 import { answerPrompt, eventPrompt } from './event-prompt';
 import type { ScrapeDefinition, ScrapeSettled } from './scrape';
 import { scrape } from './scrape';
@@ -77,7 +78,7 @@ const define = (over: Partial<ScrapeDefinition<Input, Row>> = {}): JobHandle<Inp
 };
 
 const context = (): Ctx => ctxOf({ role: 'worker', buildId: 'test' });
-const workerOn = (queue: JobDriver, workerId = 'worker-a') =>
+const workerOn = (queue: JobDriver, workerId = 'worker-a', ctx = context) =>
   jobWorker({
     driver: queue,
     workerId,
@@ -85,7 +86,7 @@ const workerOn = (queue: JobDriver, workerId = 'worker-a') =>
     visibilityTimeoutMs: 30_000,
     heartbeatIntervalMs: 3_600_000,
     pollIntervalMs: 0,
-    context,
+    context: ctx,
     drainOnShutdown: false,
   });
 
@@ -183,6 +184,53 @@ describe('a run’s ending reaches the app', () => {
     expect(settled.code).toMatch(/^X_SCRAPE_/);
     // A failed run has no report and was billed all the same.
     expect(settled.usage).toMatchObject({ navigations: 1 });
+  });
+
+  test('a browser that never opened is told with what was spent on it', async () => {
+    const seen: ScrapeSettled<Input, Row>[] = [];
+    const handle = define({
+      driver: {
+        name: 'theirs',
+        open: async (init) => {
+          init.usage?.httpRequest(12);
+          return await Promise.reject(blocked('sync', LOGIN, 'no browser is free'));
+        },
+      },
+      onSettled: (settled) => {
+        seen.push(settled);
+        return Promise.resolve();
+      },
+    });
+    await enqueue(handle);
+
+    expect((await workerOn(queue).tick()).map((run) => run.outcome)).toEqual(['dead-lettered']);
+    const [settled] = seen;
+    if (settled?.outcome !== 'dead-lettered') return expect.unreachable('expected a dead letter');
+    expect(settled.usage).toMatchObject({ httpRequests: 1, bytesIn: 12 });
+  });
+
+  test('a body that sleeps is suspended: nothing to recover from, to log or to keep', async () => {
+    const recovered: unknown[] = [];
+    const lines: string[] = [];
+    let bodies = 0;
+    const handle = define({
+      recover: ({ failure }) => {
+        recovered.push(failure);
+        return true;
+      },
+      run: async ({ step }) => {
+        bodies += 1;
+        await step.sleep('until the site has made the file', '1h');
+        return [];
+      },
+    });
+    await enqueue(handle);
+
+    const logger = structuredLogger({ writer: (line) => void lines.push(String(line)) });
+    const worker = workerOn(queue, 'worker-a', () => ctxOf({ role: 'worker', logger }));
+    expect((await worker.tick()).map((run) => run.outcome)).toEqual(['suspended']);
+    expect({ recovered, bodies }).toEqual({ recovered: [], bodies: 1 });
+    expect(lines.filter((line) => line.includes('scrape.failed'))).toEqual([]);
   });
 
   test('a refused second run is told too — its body never ran, so it used nothing', async () => {

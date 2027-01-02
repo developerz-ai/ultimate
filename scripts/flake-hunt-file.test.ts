@@ -13,6 +13,7 @@ const round = (over: Partial<RoundDoc>): RoundDoc => ({
   round: 1,
   ok: false,
   failures: [],
+  passed: [],
   findings: [],
   rerun: 'bun run x -- test unit -- --randomize --seed=11',
   tail: '',
@@ -53,6 +54,24 @@ describe('unit · flake-hunt · issuesFor', () => {
       'flake: live run red with no failing test named',
     ]);
     expect(plans[0]?.body).toContain('Segmentation fault');
+  });
+
+  // Its reports still name who had failed by then; that the rest never ran is an issue of its own.
+  test('a round that broke off files its named failures, and the break', () => {
+    const findings = [{ code: 'X_FLAKE_HUNT_UNREADABLE', cause: 'killed', fix: 'F' }];
+    const plans = issuesFor([round({ failures: [flake], findings, tail: 'Killed' })], undefined);
+    expect(plans.map((plan) => plan.title)).toEqual([
+      'flake: packages/core/src/a.test.ts > a > adds',
+      'flake: unit run red with no failing test named',
+    ]);
+  });
+
+  test('a long failure keeps what it expected first and where it ended', () => {
+    const excerpt = `Expected: 1\n${'x'.repeat(9000)}\nat a.test.ts:3`;
+    const [plan] = issuesFor([round({ failures: [{ ...flake, excerpt }] })], undefined);
+    expect(plan?.body).toContain('Expected: 1');
+    expect(plan?.body).toContain('at a.test.ts:3');
+    expect(plan?.body.length).toBeLessThan(5000);
   });
 
   test('a green night files nothing', () => {

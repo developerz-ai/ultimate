@@ -135,7 +135,10 @@ export const config = defineRoute({
   // measured: 241,236 B (2026-12-31, the same way) — why: +490 B, the client router's: a stylesheet or a
   // script that does not answer ends a navigation in a full load, where it held it open for good, and
   // the scripts of a page that was left no longer run in the next one. Raised 235.5kb → 235.6kb.
-  budget: { js: '235.6kb', params: { id: seedId('post:tenancy') } },
+  // measured: 242,638 B (2027-01-01, the same way; main: 241,224) — why: Solid 2.0.6 +779 B; the summary
+  // stops being written when its reader leaves the page, +563 B; the client router gives up a visit still
+  // on its way then, +72 B. Raised 235.6kb → 237kb.
+  budget: { js: '237kb', params: { id: seedId('post:tenancy') } },
   /**
    * The org is required input, not an optional filter: `postRead` decides on it, and a
    * tenant-columned read that names no org is `X_TENANCY_UNSCOPED`. It comes off the actor rather

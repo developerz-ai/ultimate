@@ -24,6 +24,7 @@ export {
   CdpCallFailedError,
   CdpLaunchFailedError,
   CdpTimeoutError,
+  navigatedAway,
 } from './cdp-errors';
 export type { CdpWire, FoundChromeOptions, LaunchedBrowser, LaunchOptions } from './cdp-launch';
 export {

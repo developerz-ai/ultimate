@@ -12,7 +12,7 @@
 import { assert, finiteCount, finiteOption, logger } from '@ultimat3/core';
 import { adapterSlot } from '@ultimat3/core/adapter';
 import type { BackfillLedger } from './backfill-ledger';
-import type { EnqueueRequest, EnqueueResult } from './driver-enqueue';
+import type { EnqueueRequest, EnqueueResult, StepAlong } from './driver-enqueue';
 import type { AckOptions, NackOptions, SettleDebt } from './driver-settle';
 import { ClaimQueuesEmptyError } from './errors';
 import type { JobIntrospection, JobProgress } from './introspection';
@@ -136,7 +136,12 @@ export interface JobRecord {
   readonly settleResult?: string;
 }
 
-export type { ConflictPolicy, EnqueueRequest, EnqueueResult } from './driver-enqueue';
+export type {
+  ConflictPolicy,
+  EnqueueRequest,
+  EnqueueResult,
+  StepAlong,
+} from './driver-enqueue';
 
 export interface ClaimOptions {
   /**
@@ -266,8 +271,15 @@ export interface JobDriver {
    * answered in request order with what `enqueue` would have answered each: a repeat of an `id` or
    * a live key is `deduped: true`, a key twice in the batch is one job. REQUIRED, the one batch
    * path `handle.enqueueMany` and the outbox relay take. Opens with `assertEnqueueMany`.
+   *
+   * `along`, from `jobBatch`, whose requests carry ids: its step is put in the SAME write where each of them
+   * adds a row, so no crash comes in between. Its claim gone, nothing is enqueued and the answer is
+   * `X_JOB_LEASE_LOST`. A driver or a wrapper may leave it unread: the batch then puts the step itself.
    */
-  enqueueMany(requests: readonly EnqueueRequest[]): Promise<readonly EnqueueResult[]>;
+  enqueueMany(
+    requests: readonly EnqueueRequest[],
+    along?: StepAlong,
+  ): Promise<readonly EnqueueResult[]>;
   claim(options: ClaimOptions): Promise<readonly ClaimedJob[]>;
   /**
    * Both settles are fenced on `state = 'running'` AND on the claimer, and both answer whether

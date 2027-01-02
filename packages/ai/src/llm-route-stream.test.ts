@@ -12,6 +12,7 @@ import { t } from '@ultimat3/schema';
 import { providerGateway } from './gateway';
 import { llm } from './llm';
 import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
+import { leavePage, PAGE, pageFetch } from './page-fetch-fixture';
 import { definePrompt } from './prompt';
 import type { GenerateResult, Provider, StreamChunk } from './provider';
 import { costOf } from './provider';
@@ -99,6 +100,27 @@ describe('llm() over its own route', () => {
     release();
     expect(await stream.next()).toEqual({ done: false, value: { type: 'text', text: 'world' } });
     expect(await stream.next()).toEqual({ done: true, value: 'Hello world' });
+  });
+
+  test('a page that is left ends the model call it was reading', async () => {
+    let signal: AbortSignal | undefined;
+    const held = heldProvider(new Promise(() => undefined));
+    const stream: Provider['stream'] = (request) => {
+      signal = request.signal;
+      return held.stream(request);
+    };
+    installAiGateway(
+      providerGateway({ defaultModel: FIXTURE_MODEL, providers: [{ ...held, stream }] }),
+    );
+    const target = summarize();
+    const method = target.client({ baseUrl: PAGE, fetch: pageFetch(target) });
+    const reading = method.stream({ postId: 'p1' });
+    await reading.next();
+    expect(signal?.aborted).toBe(false);
+    leavePage();
+    const failure: unknown = await reading.next().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'X_ABORTED' });
+    expect(signal?.aborted).toBe(true);
   });
 
   test('a JSON caller gets the drained, non-streamed call — the respond tool, not the stream', async () => {

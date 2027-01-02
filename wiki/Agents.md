@@ -69,7 +69,7 @@ The framework ships no default model and no catalogue row (25.0.0): every id is 
 | How do I stop paying full price for the same long prompt every turn? | Nothing — `agent()` asks the provider to cache each turn's prefix by default. Put text every run shares in `system().stable` → [Provider prompt caching](#provider-prompt-caching) |
 | What stops an agent that loops, or hangs, with nobody watching? | `maxRepeatedToolCalls` (default 3) and `deadlineMs` → [Unattended runs](#unattended-runs) |
 | How does an agent wait days for a person's answer? | `inProcessTool({ defer: true })`: the run ends with a signed handle, and `.continue(input, { transcript, toolResults })` answers the call → [A tool answered later](#a-tool-answered-later-defer) |
-| How do I show progress while an agent is thinking? | Ask its route for `accept: text/event-stream`: each turn's `text`, `tool_call`, `tool_result` and `turn` arrive as chunks, then `done`. Server-side, `onTurn` → [Progress](#progress-onturn) |
+| How do I show progress while an agent is thinking? | Ask its route for `accept: text/event-stream`, as the typed client's `.stream(input)` does: each turn's `text`, `tool_call`, `tool_result` and `turn` arrive as chunks, then `done`. Server-side, `onTurn` → [Progress](#progress-onturn) |
 
 ## A worked example
 
@@ -395,7 +395,7 @@ That matters because the transcript **is** the request: a loop that keeps going 
 | Job / `agentJob()` | the attempt times out, or the job is cancelled — `x jobs cancel <id> --reason "…"`. The worker's own `ctx` is what `agentJob` forwards, so the abort reaches the turn loop |
 | Your own code | a signal you pass: `withChildContext({ signal }, () => supportAgent(input, { ctx }))` |
 
-**A closed browser tab DOES abort an in-flight agent, `As of 2026-08`.** `pipeline.ts` hands the inbound `Request.signal` to `startDeadline`, which forwards its abort into the timer's controller — so a disconnect unwinds the turn loop instead of paying for every remaining turn. A handler that unwinds on that hang-up is answered `X_ABORTED` (499) and is not reported as a failure. This page said the opposite until 12.0.0, and it was true when it was written: nothing in `@ultimat3/http` read the inbound signal, so a closed tab held its handler, its pool slot and its vendor connection for the whole budget.
+**A closed browser tab DOES abort an in-flight agent, `As of 2026-08`.** `pipeline.ts` hands the inbound `Request.signal` to `startDeadline`, which forwards its abort into the timer's controller — so a disconnect unwinds the turn loop instead of paying for every remaining turn. A tab that goes somewhere else counts too, `As of 2027-01`: a page the browser keeps for the back button ends its `.stream()` as it is put away ([Actions](Actions#a-page-that-is-left-ends-its-streams)). A handler that unwinds on that hang-up is answered `X_ABORTED` (499) and is not reported as a failure. This page said the opposite until 12.0.0, and it was true when it was written: nothing in `@ultimat3/http` read the inbound signal, so a closed tab held its handler, its pool slot and its vendor connection for the whole budget.
 
 | Want | Do |
 |---|---|
@@ -537,6 +537,8 @@ export async function metered<T>(runId: string, run: () => Promise<T>): Promise<
 | `cost` | the price of `usage`, `Money`, rounded up once to the currency's minor unit: `{ minor: 1, currency: 'USD' }`. Exact instead, with a `scale`, as soon as an answer from beneath the run is in it: a tool that asked another model, a `fallbackModels` model, anything under `meteredRun`. `{ minor: 250000, currency: 'USD', scale: 8 }` is a quarter of a cent, so never store `minor` without its `scale`; `roundUpCost(cost)` (`@ultimat3/ai`) is the amount in cents either way |
 | `calls` | how many calls answered |
 | `unsettled` | calls that were started and never reported usage — aborted by the caller or the deadline, cut mid-stream, failed in transport. **Their bill cannot be known**: a provider may charge for what it generated before the socket closed, and usage is the last thing a response carries. They are counted, never estimated, and their budget reservation is given back |
+
+Read it where the run is caught. Runs that fail with one and the same error object, as all that one abort reason stops do, have one `meta.billed` between them: the bill of the one that failed last. What several runs at once were billed is `meteredRun` around them, below.
 
 A tool that itself calls `llm()` or another `agent()` spends under the run that called it: that spend is in `usage`, `calls` and `cost` here, in `onTurn`'s `run`, and in `AgentRun.usage` — including a nested call that failed and reached the model only as a tool error.
 
@@ -766,7 +768,7 @@ onTurn: ({ turn, maxTurns, model, toolCalls, stopReason, usage, cost }) => {
 | Always on the span too | the same facts land as an `agent.turn` event, so a run that declares no hook is still readable in a trace |
 | Per turn, not per token | tokens on a screen is a different contract |
 
-**An agent streams per turn, on its own route** (As of 2026-11). `agent()` declares `stream: AgentChunk`: a request with `accept: text/event-stream` gets `event: chunk` frames — `{ type: 'text' | 'tool_call' | 'tool_result' | 'turn' }`, ids pairing a call with its result, no arguments or tool output — then one `done` (the answer) or `error` (the problem). Every other surface (JSON, MCP, `.job()`, `.run()`) drains it and gets the answer alone. A tool call arrives whole, so per-turn is the finest granularity a tool loop has; budget and `maxTurns` are unchanged.
+**An agent streams per turn, on its own route** (As of 2026-11). `agent()` declares `stream: AgentChunk`: a request with `accept: text/event-stream` gets `event: chunk` frames — `{ type: 'text' | 'tool_call' | 'tool_result' | 'turn' }`, ids pairing a call with its result, no arguments or tool output — then one `done` (the answer) or `error` (the problem). The typed client reads it: `.stream(input)` is an async generator of those chunks whose return is the answer. The type of an agent's method does not name it yet, so say it once: `api.supportAgent as StreamClientMethod<typeof Input, typeof Output, typeof AgentChunk>` (`StreamClientMethod` from `@ultimat3/action`, `AgentChunk` from `@ultimat3/ai`, both as types). Every other surface (JSON, MCP, `.job()`, `.run()`) drains it and gets the answer alone. A tool call arrives whole, so per-turn is the finest granularity a tool loop has; budget and `maxTurns` are unchanged.
 
 ## `hive()` — many members, one action
 

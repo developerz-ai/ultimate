@@ -9,15 +9,10 @@
 import type { Clock } from '@ultimat3/core';
 import { readCookie, serializeSetCookie, timingSafeEqual } from '@ultimat3/core';
 import type { AuthSession, SessionStore } from './adapter';
-import { noteOpened } from './after-commit';
+import { noteOpened, tellOf, watched } from './after-commit';
 import { AuthError, sessionExpired, sessionUnknown } from './errors';
 import { assertFiniteAuthCount } from './policy-numbers';
-import {
-  announceSessionEvent,
-  endSession,
-  endUserSessions,
-  hasSessionListeners,
-} from './session-events';
+import { endSession, endUserSessions, hasSessionListeners, inTurn } from './session-events';
 import { randomToken, sha256Hex } from './tokens';
 
 export interface SessionPolicy {
@@ -286,28 +281,26 @@ export async function rotateSession(
   session: AuthSession,
   patch?: { readonly mfaSatisfied?: boolean | undefined },
 ): Promise<IssuedSession> {
-  // S' is minted first so `rotated` is announced while S still stands. A listener that fails to
-  // move a device is logged by the announce, not fatal: undoing a mint here cannot undo a row an
-  // earlier listener already moved, and the caller's S is invalidated by the delete below.
+  // S' is minted first: a store that fails here leaves the caller signed in with S.
   const issued = await createSession(runtime, replacing(session, patch));
-  // The same sign-in under a new id: what hung off the old one (a push device) moves with it, or
-  // a privilege change would orphan it where no sign-out can find it. A listener that fails is
-  // reported by the announce; it cannot hold back the rotation S' has already been minted for.
-  await announceSessionEvent({
-    kind: 'rotated',
-    userId: session.userId,
-    from: session.id,
-    to: issued.session.id,
-  } as const);
-  // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
-  // answer resurrected a session revoked between verify and rotate, and let two concurrent
-  // rotations fork one session into two live ones. The caller whose delete did not land ends its
-  // S' — and with it what the announce moved there — so only one replacement survives.
-  if (!(await runtime.store.deleteSession(session.id))) {
-    await endSession(runtime.store, issued.session);
-    throw sessionUnknown();
-  }
-  return issued;
+  // Claimed and told in one turn of the person's: a sign-out of another session between the two would find
+  // what hangs off S (a push device) on a session that is gone, and end that as well.
+  return await inTurn(session.userId, async () => {
+    // The delete IS the claim, in one atomic step — the `consumeRecoveryCode` contract. Ignoring its
+    // answer resurrected a session revoked between verify and rotate, and let two concurrent
+    // rotations fork one session into two live ones. The caller whose delete did not land takes its S'
+    // back and says nothing: told before the claim, a device moved to the S' that lost went with it.
+    const { answer: claimed, held } = await watched(() => runtime.store.deleteSession(session.id));
+    if (!claimed) {
+      await runtime.store.deleteSession(issued.session.id);
+      throw sessionUnknown();
+    }
+    // The same sign-in under a new id: what hung off the old one moves with it, or a privilege change would
+    // orphan it where no sign-out can find it. A listener that fails is reported, and undoes nothing.
+    const { userId, id: from } = session;
+    await tellOf({ kind: 'rotated', userId, from, to: issued.session.id }, held);
+    return issued;
+  });
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   holdRequest,
   noBrowser,
   read,
+  recorded,
   sameDocument,
   start,
   TIMEOUT_MS,
@@ -95,6 +96,38 @@ describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
         'document.title === "Tall" && window.__xNavigation !== undefined && scrollY === 1500',
         'Tall again, where it was',
       );
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    'back to a page left with a visit on its way is that page, never the one it was going to',
+    async () => {
+      await start('/a');
+      const answer = hold('GET /slow soft');
+      try {
+        await read(`(() => {
+          const fetch = window.fetch;
+          window.fetch = (...args) => (window.__visit = fetch(...args));
+        })()`);
+        await click('to-slow');
+        await recorded('GET /slow soft');
+        // The browser's own way out: a link of another site, an address typed over this one.
+        await read(`void setTimeout(() => location.assign('/doc'))`);
+        await currentTab().waitFor('document.title === "Doc"', 'the page left for');
+      } finally {
+        answer();
+      }
+      await documentBack();
+      // Out of the back/forward cache as it was left, so what it was waiting for can still arrive.
+      await currentTab().waitFor('window.__kept === "same-document"', 'the page kept');
+      expect(await read(`window.__visit.then(() => 'answered', (error) => error.name)`)).toBe(
+        'AbortError',
+      );
+      expect(await read('[document.title, location.pathname]')).toEqual(['A', '/a']);
+      await click('to-b');
+      await currentTab().waitFor('document.title === "B"', 'the next visit');
+      expect(await sameDocument()).toBe(true);
     },
     TIMEOUT_MS,
   );

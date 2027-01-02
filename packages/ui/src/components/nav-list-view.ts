@@ -35,3 +35,25 @@ export function currentOf(
   });
   return best;
 }
+
+/**
+ * `currentOf` for a list that stays drawn while the page or a link's target changes: each link asks it
+ * where its own mark is written, so the mark moves and nothing is redrawn. All of them are read each time,
+ * since a mark follows only what it read; the match is worked out once per change, not per link.
+ */
+export function currentIn(
+  items: readonly { readonly href: string }[],
+  href: () => string,
+): () => number {
+  let asked: readonly string[] = [];
+  let found = -1;
+  return () => {
+    const page = href();
+    const now = [page, ...items.map((item) => item.href)];
+    if (now.some((one, index) => one !== asked[index])) {
+      asked = now;
+      found = currentOf(items, page);
+    }
+    return found;
+  };
+}

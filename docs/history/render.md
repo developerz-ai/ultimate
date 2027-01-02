@@ -184,7 +184,7 @@ Verbatim from [`packages/render/CLAUDE.md`](../../packages/render/CLAUDE.md), wh
 
 | | |
 |---|---|
-| Router ↔ the page's lifecycle | `navigation-scroll.ts` owns `scrollRestoration = 'manual'` and RESTORES the entry's saved offset at start, before its first save (a reload, or Back after a full load); `navigation-tabs.ts` owns the `BroadcastChannel`, closed on `pagehide` (it blocks the back/forward cache), reopened and the cache emptied on a persisted `pageshow`. A sheet `loadStylesheets` appends is `owned` at once, so an aborted navigation's sheets are retired by the next swap. A view transition is tracked by identity: an older one finishing never clears the running one. |
+| Router ↔ the page's lifecycle | `navigation-scroll.ts` owns `scrollRestoration = 'manual'` and RESTORES the entry's saved offset at start, before its first save (a reload, or Back after a full load); `navigation-tabs.ts` owns the `BroadcastChannel`, closed on `pagehide` (it blocks the back/forward cache), reopened and the cache emptied on a persisted `pageshow`. The same `pagehide` gives up a GET visit no page of is on screen yet: a page in that cache keeps its requests, so Back showed the page left and then the one the visit had been going to. A refresh, a POST and the holes of the page on screen are that page's own and go on: Chrome 159 holds such a request for 60 s, then drops the page from the cache and Back loads it (measured 2027-01-01). A sheet `loadStylesheets` appends is `owned` at once, so an aborted navigation's sheets are retired by the next swap. A view transition is tracked by identity: an older one finishing never clears the running one. |
 
 ## Moved out for plan 101's wave 5a (`As of 2026-11-05`)
 

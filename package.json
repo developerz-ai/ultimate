@@ -109,12 +109,12 @@
     "x": "./packages/cli/src/bin.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
-    "@electric-sql/pglite": "0.6.3",
-    "@solidjs/web": "2.0.5",
+    "@biomejs/biome": "2.6.12",
+    "@electric-sql/pglite": "0.6.4",
+    "@solidjs/web": "2.0.6",
     "@types/bun": "1.5.0",
-    "solid-js": "2.0.5",
-    "typescript": "^7.0.2"
+    "solid-js": "2.0.6",
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "@solidjs/babel-plugin": {

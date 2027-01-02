@@ -109,7 +109,8 @@ export const planAggregateBy = <Row>(
   spec: AggregateBySpec,
 ): AggregateByPlan => {
   if (!Array.isArray(spec.by)) throw refused(entity, 'the columns to group by are not a list');
-  const keys = spec.by.map((path) => keyOf(entity, path));
+  // `from`, not `map`, which skips a hole and would leave a key nobody judged.
+  const keys = Array.from(spec.by, (path: unknown) => keyOf(entity, path));
   const bucket =
     spec.bucket === undefined || spec.bucket === null
       ? null

@@ -313,8 +313,8 @@ timeout; `evaluate()` and the acts are sent once, and say `meta.documentReplaced
 (`document-replaced.test.ts`).
 
 **A tab the site opened is a page.** Two rules, each over the one record a tab has (`cdp-tab-book.ts`).
-`page.popup()` answers the tabs its page opened since its last trigger, in the order they opened, each
-once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
+`page.popup()` answers the tabs its page opened since the last trigger before the call, in the order they
+opened, each once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
 the run has not taken that tab, and `download()` answers the one that began last of those read since the trigger
 (`cdp-download.ts`). The tab comes in the same vocabulary, host rules, network ring, dialogs and taint.
 Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first. Offline it is an `<a target="_blank">`, which stands in for its opener until
@@ -530,7 +530,7 @@ This is every name's one home: `@ultimat3/testing` no longer re-exports them (31
 | `event-prompt.ts` | `eventPrompt()` and `answerPrompt()`: a prompt answered from another process, over the job event bus, with the browser open |
 | `cdp-resolver.ts` | a browser rented per session: acquired once, released once |
 | `usage.ts` | what one run used, counted where the work happens |
-| `secrets.ts` / `secret-spellings.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
+| `secrets.ts` / `secret-search.ts` / `secret-spellings.ts` / `url-secrets.ts` / `browser-record.ts` | what may leave this package — declared secrets, values learned mid-run (`conceal`), the credential-bearing parts of a URL — and how a browser's own string map is read |
 | `expect.ts` | the silent-green alarm |
 | `watchdog.ts` | the wedge and zombie discipline |
 | `pdf-action.ts` / `pdf-render.ts` / `pdf-cdp-params.ts` / `pdf-slots.ts` / `pdf-fence.ts` | `pdf()` over `action`; one page printed over raw CDP; a layout in the protocol's words; the bound on live browsers; the request fence |

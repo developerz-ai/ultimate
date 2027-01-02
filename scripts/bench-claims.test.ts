@@ -381,6 +381,26 @@ describe('unit · --write', () => {
     expect(after).toContain('green in all five runs, median 61.2 s |');
   });
 
+  // A kernel's own spelling: names padded with spaces, and one with a comma in it. Neither was read
+  // back from the page it was written to, so the command that writes the figures ended red.
+  test.each([
+    ['AMD EPYC  9V74   80-Core Processor', 'AMD EPYC 9V74'],
+    ['Intel Core Processor (Haswell, no TSX)', 'Intel Core Processor (Haswell, no TSX)'],
+  ])('a processor the kernel calls %j is written, and read back', async (cpu, stated) => {
+    const { gaps, after } = await measuredAgain((text) => text.replace(/(?<="cpu": ")[^"]+/, cpu));
+    expect(gaps).toEqual([]);
+    expect(after).toContain(`runner (4-core ${stated}, 16 GB`);
+  });
+
+  test('a runner that grew is another box: its cores and its memory are figures too', async () => {
+    const { gaps, after } = await measuredAgain((text) =>
+      text.replace(/"cores": \d+/, '"cores": 8').replace(/"memoryGb": \d+/, '"memoryGb": 32'),
+    );
+    expect(gaps).toEqual([]);
+    expect(after).toContain('runner (8-core AMD EPYC 9V74, 32 GB');
+    expect(after).toContain('on a 4-core AMD EPYC 7763, 16 GB');
+  });
+
   // The new time stood under the release of the runs before.
   test('one run was of another release: no page is changed', async () => {
     const { gaps, before, after } = await measuredAgain((text) =>

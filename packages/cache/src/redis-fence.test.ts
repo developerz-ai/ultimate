@@ -7,9 +7,10 @@
 import { describe, expect, test } from 'bun:test';
 import { lruTier } from './lru';
 import type { RedisLike } from './redis';
+import { REDIS_TAG_LEASE_SCRIPT } from './redis-buckets';
 import type { FakeRedis } from './redis-fake-fixture';
 import { fakeRedis, keysOf, roundTrips, tierFor } from './redis-fake-fixture';
-import { since } from './redis-fence';
+import { REDIS_BEGIN_SCRIPT, since } from './redis-fence';
 import type { CacheTag } from './tags';
 import { parseTag, tag } from './tags';
 import { cacheStack } from './tiers';
@@ -136,8 +137,8 @@ describe('a generation is a lease, so a fence it can no longer vouch for decline
     const full: FakeRedis = {
       ...client,
       send: (command, args) =>
-        command === 'SET' && args[0]?.includes(':g:') === true
-          ? Promise.resolve('OK')
+        command === 'EVAL' && args[0] === REDIS_BEGIN_SCRIPT
+          ? Promise.resolve([null])
           : client.send(command, args),
     };
     const { lru, stack } = replicaA(full);
@@ -405,8 +406,9 @@ describe('a bust that died on its way still counts', () => {
   test('a generation outlives every entry built under it, by more than a load takes', async () => {
     const client = fakeRedis();
     await cacheStack([tierFor(client)]).read('feed', async () => 'rows', FEED);
-    const leases = client.sent.filter((entry) => entry[0] === 'EVAL' && entry[3]?.includes(':g:'));
-    expect(leases.map((entry) => entry.slice(3))).toEqual([['x:g:{post}:a', '180']]);
+    const leases = client.sent.filter((entry) => entry[1] === REDIS_TAG_LEASE_SCRIPT);
+    const kept = leases.map((entry) => entry.slice(3)).filter(([key]) => key?.includes(':g:'));
+    expect(kept).toEqual([['x:g:{post}:a', '180']]);
   });
 });
 
@@ -448,7 +450,7 @@ describe('what was built after the last bust stays a hit', () => {
     const client = fakeRedis();
     const { slow, reached, release } = holding(
       client,
-      (command, key) => command === 'SET' && key.includes(':g:'),
+      (command, script) => command === 'EVAL' && script === REDIS_BEGIN_SCRIPT,
     );
     const late = cacheStack([tierFor(slow)]).read('late', async () => 'late rows', FEED);
     await reached;

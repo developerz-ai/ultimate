@@ -4,7 +4,7 @@
 // address literal it dials, so what interception cannot see still finds no host to dial.
 
 import type { HostRule } from '@ultimat3/core';
-import { ANY_HOST, hostDecision } from '@ultimat3/core';
+import { ANY_HOST, hostDecision, hostMatches } from '@ultimat3/core';
 
 /** A caller that maps hosts itself keeps its map: Chrome reads one switch, the last. */
 export const HOST_MAP_SWITCHES: ReadonlySet<string> = new Set([
@@ -47,9 +47,13 @@ export function hostResolverRules(allowHosts: readonly HostRule[]): string {
   const patterns = rules.filter(admitsAHost).map((rule) => rule.replace(/^\[|\]$/g, ''));
   // As it is written, for `hostMatches` reads it so: `' * '` lists no host there, and none here.
   if (allowHosts.includes(ANY_HOST)) {
-    return NEVER_ANY_HOST.filter((host) => !patterns.includes(host))
-      .map((host) => `MAP ${host} ~NOTFOUND`)
-      .join(', ');
+    const never = NEVER_ANY_HOST.filter((host) => !patterns.includes(host));
+    // `app.localhost` is one host of `*.localhost`: Chrome asks the exclusions first.
+    const named = patterns.filter((host) => never.some((rule) => hostMatches(host, rule)));
+    return [
+      ...never.map((host) => `MAP ${host} ~NOTFOUND`),
+      ...named.map((host) => `EXCLUDE ${host}`),
+    ].join(', ');
   }
   return ['MAP * ~NOTFOUND', ...patterns.map((pattern) => `EXCLUDE ${pattern}`)].join(', ');
 }

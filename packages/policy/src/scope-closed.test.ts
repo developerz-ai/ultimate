@@ -208,6 +208,84 @@ describe('a condition with no value to compare admits no row', () => {
     expect(Object.isFrozen(none)).toBe(false);
   });
 
+  // Entity refuses each by name (`X_ENTITY_PREDICATE_NODE_INVALID`); a TypeError here came before it.
+  test('a group or a hop with no list is handed on for the read to refuse, at every depth', () => {
+    const none = { column: 'authorId', entity: 'blocks', target: 'blockedId' };
+    const via = { column: 'byId', entity: 'people', target: 'id' };
+    const org: ScopeCondition = { column: 'orgId', op: 'eq', value: 'org-1' };
+    for (const [broken, handed] of [
+      [{ none, where: null }, { none }],
+      [{ via, where: null }],
+      [{ or: null }],
+      [{ and: 'orgId' }],
+    ] as const) {
+      for (const around of [
+        (node: unknown) => node,
+        (node: unknown) => ({ or: [org, node] }),
+        (node: unknown) => ({ via, where: [node] }),
+        (node: unknown) => ({ none, where: [org, node] }),
+      ]) {
+        const answered: unknown = asked(around(broken) as ScopeNode);
+        expect(answered).toEqual([around(handed ?? broken)]);
+      }
+    }
+  });
+
+  // `meta.org = undefined` after the check is sent as `{}`: another question than the one that passed.
+  test('a JSON value is the read’s own copy: whoever holds the object cannot edit the read', () => {
+    const meta: { org?: string | undefined; tags: string[] } = { org: 'a', tags: ['x'] };
+    const at = new Date(0);
+    const node = { column: 'meta', op: 'eq', value: { deep: [meta], at } } as const;
+    const handed = [asked(node), asked({ or: [{ ...node, op: 'in', value: [meta] }] })];
+    meta.org = undefined;
+    meta.tags.push('y');
+    const kept = { org: 'a', tags: ['x'] };
+    expect(handed).toStrictEqual([
+      [{ column: 'meta', op: 'eq', value: { deep: [kept], at } }],
+      [{ or: [{ column: 'meta', op: 'in', value: [kept] }] }],
+    ]);
+    const value = Reflect.get(handed[0]?.[0] ?? {}, 'value');
+    expect(Object.isFrozen(value)).toBe(true);
+    expect(Object.isFrozen(value.deep[0].tags)).toBe(true);
+    // The caller's own stays theirs, and a cycle and a deep value end.
+    expect(Object.isFrozen(meta)).toBe(false);
+    let deep: unknown = 'end';
+    for (let level = 0; level < 50_000; level += 1) deep = [deep];
+    expect(asked({ column: 'meta', op: 'eq', value: deep })).toHaveLength(1);
+  });
+
+  // Spread into a plain list it lost the `toJSON`, and the read compared what the list holds instead.
+  test('a list that writes its own JSON is handed on as it is, at every depth, as a class’s object is', () => {
+    const says = (): string => 'told';
+    class Rows extends Array<unknown> {
+      toJSON(): string {
+        return says();
+      }
+    }
+    const json = (value: unknown): string =>
+      JSON.stringify(
+        asked({ column: 'meta', op: 'eq', value })?.map((one) => Reflect.get(one, 'value')),
+      );
+    for (const own of [
+      Object.assign([1, 2], { toJSON: says }),
+      Rows.of(1, 2),
+      Object.assign(new Date(0), { toJSON: says }),
+      { a: 1, toJSON: says },
+      new (class {
+        toJSON = says;
+      })(),
+    ]) {
+      expect(json(own)).toBe('["told"]');
+      expect(json({ deep: [own] })).toBe('[{"deep":["told"]}]');
+      expect(json([own])).toBe('[["told"]]');
+    }
+    // The list of an `in` is no value: its members are, each the read's own copy.
+    const member = { org: 'a' };
+    const handed = asked({ column: 'meta', op: 'in', value: Rows.of(member, undefined) });
+    member.org = 'b';
+    expect(JSON.stringify(handed)).toBe('[{"column":"meta","op":"in","value":[{"org":"a"}]}]');
+  });
+
   test('neq is handed on as it was written, at every depth: a public page keeps the rows it shows', () => {
     const missing: ScopeNode = { column: 'orgId', op: 'neq', value: undefined };
     for (const node of [

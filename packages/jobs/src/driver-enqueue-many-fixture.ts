@@ -4,8 +4,11 @@
 
 import { expect, test } from 'bun:test';
 import { UltimateError, uuidV7 } from '@ultimat3/core';
-import type { EnqueueRequest, JobDriver, JobRecord } from './driver';
+import type { ClaimedJob, EnqueueRequest, EnqueueResult, JobDriver, JobRecord } from './driver';
 import { claimOf } from './driver';
+import { cancelJobFor } from './job-status';
+import { OWES_UNDO } from './steps-owed';
+import type { StepFence, StepRecord } from './steps-store';
 
 const request = (key: string, extra: Partial<EnqueueRequest> = {}): EnqueueRequest => ({
   name: 'enqueue-many-parity',
@@ -15,6 +18,41 @@ const request = (key: string, extra: Partial<EnqueueRequest> = {}): EnqueueReque
   maxAttempts: 1,
   ...extra,
 });
+
+const ORG = 'org-a';
+
+const claimed = async (driver: JobDriver, queue: string): Promise<ClaimedJob> => {
+  const how = { queues: [queue], limit: 1, visibilityTimeoutMs: 60_000, workerId: 'w' };
+  const [row] = await driver.claim(how);
+  return row ?? expect.unreachable(`a job of "${queue}" was due`);
+};
+
+/** A job at work under its claim, with the list it sends from on record; `sent` is a batch of it. */
+async function sending(driver: JobDriver) {
+  await driver.enqueue(request('sender', { queue: 'senders' }));
+  const sender = await claimed(driver, 'senders');
+  const by: StepFence = { job: sender.name, jobId: sender.id, ...claimOf(sender) };
+  const began: StepRecord = {
+    ...{ runId: sender.runId, name: 'send', status: 'started', startedAt: 1, attempts: 0 },
+  };
+  await driver.steps.put({ ...began, output: 'list' }, by);
+  const put: string[] = [];
+  const sent = (
+    keys: readonly string[],
+    output: string,
+    {
+      as = by,
+      via = driver,
+      ...extra
+    }: { as?: StepFence; via?: JobDriver } & Partial<EnqueueRequest> = {},
+  ) =>
+    via.enqueueMany(
+      keys.map((key) => request(key, { id: uuidV7(), ...extra })),
+      { step: { ...began, output }, by: as, recorded: () => void put.push(output) },
+    );
+  const output = async () => (await driver.steps.get(sender.runId, 'send'))?.output;
+  return { by, began, put, sent, output };
+}
 
 const many = async (driver: JobDriver, requests: readonly EnqueueRequest[]) =>
   driver.enqueueMany(requests);
@@ -31,15 +69,38 @@ export interface EnqueueManyHarness {
   row(driver: JobDriver, id: string): Promise<StoredRow | undefined>;
   /** How many rows the store holds. */
   count(driver: JobDriver): Promise<number>;
+  /**
+   * `driver` from a process of its own, for one batch: `meanwhile` is what others do once the store has given
+   * that batch its first answer, before the sender has read it.
+   */
+  interrupted(driver: JobDriver, meanwhile: () => Promise<void>): JobDriver;
+}
+
+/** A store's own `send`, with `meanwhile` behind its first answer. */
+export function behindFirst<A extends readonly unknown[], R>(
+  send: (...args: A) => Promise<R>,
+  meanwhile: () => Promise<void>,
+): (...args: A) => Promise<R> {
+  let answered = false;
+  return async (...args) => {
+    const answer = await send(...args);
+    if (!answered) {
+      answered = true;
+      await meanwhile();
+    }
+    return answer;
+  };
 }
 
 /** The harness every driver with `introspect` shares; Redis builds its own over its keys. */
 export const introspectedHarness = (
   fresh: () => Promise<JobDriver>,
   now: () => Promise<number>,
+  interrupted: EnqueueManyHarness['interrupted'],
 ): EnqueueManyHarness => ({
   fresh,
   now,
+  interrupted,
   row: async (driver, id) => driver.introspect?.job(id),
   count: async (driver) => (await driver.introspect?.list())?.length ?? Number.NaN,
 });
@@ -138,8 +199,122 @@ export function driverEnqueueManyScenarios(label: string, harness: EnqueueManyHa
     expect(await harness.count(driver)).toBe(2);
   });
 
+  // What a batch of jobs sends by: a worker dies between two writes, and never inside one.
+  test(`${label}: a step put along is there with the rows, and only under its claim`, async () => {
+    const driver = await fresh();
+    const { by, put, sent, output } = await sending(driver);
+
+    expect((await sent(['a', 'b'], 'a and b')).map((one) => one.deduped)).toEqual([false, false]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    // One of them met a row: whose, the sender learns from the answer, and puts it down itself.
+    expect((await sent(['b', 'c'], 'b and c')).map((one) => one.deduped)).toEqual([true, false]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    expect((await sent(['a', 'b'], 'again')).map((one) => one.deduped)).toEqual([true, true]);
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+
+    const refused = await sent(['d'], 'd', { as: { ...by, claim: by.claim + 1 } }).catch(
+      (thrown) => thrown,
+    );
+    expect((refused as UltimateError).code).toBe('X_JOB_LEASE_LOST');
+    expect([put, await output()]).toEqual([['a and b'], 'a and b']);
+    expect(await harness.count(driver)).toBe(4);
+  });
+
+  test(`${label}: a claim that goes while its batch is on the way parts no job from the step`, async () => {
+    const driver = await fresh();
+    const { by, put, sent, output } = await sending(driver);
+    const via = harness.interrupted(
+      driver,
+      async () => void expect(await driver.ack(by.jobId, by)).toBe(true),
+    );
+    const answers = await sent(['a', 'b', 'c'], 'all of them', { via });
+    expect(answers.map((one) => one.deduped)).toEqual([false, false, false]);
+    expect([put, await output()]).toEqual([['all of them'], 'all of them']);
+    expect(await harness.count(driver)).toBe(4);
+  });
+
+  // The attempt may have given the step up, at its ceiling, with the claim still its own.
+  test(`${label}: nor does a failure recorded on the step while its batch was on the way`, async () => {
+    const driver = await fresh();
+    const { by, began, put, sent, output } = await sending(driver);
+    await driver.steps.put({ ...began, status: 'failed', attempts: 1, output: 'list' }, by);
+    expect(await sent(['a'], 'a')).toMatchObject([{ deduped: false }]);
+    expect([put, await output()]).toEqual([['a'], 'a']);
+    expect(await harness.count(driver)).toBe(2);
+  });
+
+  const OVER = {
+    'has ended': async (driver: JobDriver, held: ClaimedJob) => {
+      expect(await driver.ack(held.id, claimOf(held))).toBe(true);
+    },
+    'is being undone': async (driver: JobDriver, held: ClaimedJob) => {
+      expect(await cancelJobFor(driver, { jobId: held.id, tenantId: ORG })).toBeDefined();
+    },
+  };
+  for (const [how, over] of Object.entries(OVER)) {
+    for (const claim of ['held', 'gone'] as const) {
+      test(`${label}: a batch met another's job, which ${how} before the sender asks whose it is, its claim ${claim}`, async () => {
+        const driver = await fresh();
+        const { by, put, sent, output } = await sending(driver);
+        await driver.enqueue(request('met', { queue: 'others', tenantId: ORG }));
+        const other = await claimed(driver, 'others');
+        const charge = { runId: other.runId, name: 'charge', status: 'completed' } as const;
+        await driver.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
+        const via = harness.interrupted(driver, async () => {
+          await over(driver, other);
+          if (claim === 'gone') expect(await driver.ack(by.jobId, by)).toBe(true);
+        });
+        const said = await sent(['met', 'own'], 'both', { via, tenantId: ORG }).catch(
+          (thrown: unknown) => thrown,
+        );
+
+        // Put by the sender, which alone knows from the answer whose job it was.
+        expect([put, await output()]).toEqual([[], 'list']);
+        const answers = Array.isArray(said) ? (said as readonly EnqueueResult[]) : [];
+        const ids = [other.id, ...answers.map((one) => one.id)];
+        const waiting = (await driver.behind?.('enqueue-many-parity', ids)) ?? [];
+        const added = (await harness.count(driver)) + waiting.length;
+        if (claim === 'gone') {
+          // The store that says whose job it was in its first answer is not asked again.
+          if (answers.length === 0) expect((said as UltimateError).code).toBe('X_JOB_LEASE_LOST');
+          else expect(answers[0]).toMatchObject({ id: other.id, deduped: true });
+          expect(added).toBe(3);
+        } else {
+          expect(answers).toHaveLength(2);
+          expect(added).toBe(2 + answers.filter((one) => !one.deduped).length);
+        }
+      });
+    }
+  }
+
+  // The wiki says so of Postgres ("What can still run twice"): its statement adds rows and no more, so the
+  // request goes behind that run by one of its own, and the sender puts the step once it has the answer.
+  test(`${label}: a batch with a job behind a run being undone is one write with its step, on Postgres two`, async () => {
+    const driver = await fresh();
+    const { put, sent, output } = await sending(driver);
+    await driver.enqueue(request('met', { queue: 'others', tenantId: ORG }));
+    const other = await claimed(driver, 'others');
+    const charge = { runId: other.runId, name: 'charge', status: 'completed' } as const;
+    await driver.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
+    await OVER['is being undone'](driver, other);
+    const answers = await sent(['met', 'own'], 'both', { tenantId: ORG });
+    expect(answers.map((one) => one.deduped)).toEqual([false, false]);
+    expect(await driver.behind?.('enqueue-many-parity', [answers[0]?.id ?? ''])).toHaveLength(1);
+    const one = driver.name !== 'pg';
+    expect([put, await output()]).toEqual(one ? [['both'], 'both'] : [[], 'list']);
+  });
+
   test(`${label}: an empty batch answers []`, async () => {
     const driver = await fresh();
     expect(await many(driver, [])).toEqual([]);
+  });
+
+  test(`${label}: an empty batch puts no step along, its claim held or gone`, async () => {
+    const driver = await fresh();
+    const { by, put, sent, output } = await sending(driver);
+    expect(await sent([], 'nothing')).toEqual([]);
+    expect([put, await output()]).toEqual([[], 'list']);
+    expect(await sent([], 'nothing', { as: { ...by, claim: by.claim + 1 } })).toEqual([]);
+    expect([put, await output()]).toEqual([[], 'list']);
   });
 }

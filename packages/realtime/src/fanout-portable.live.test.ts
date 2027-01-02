@@ -90,4 +90,19 @@ describe.skipIf(url === undefined)('live · what the in-process bus warns about'
       expect(heard).not.toContain(subject);
     }
   });
+
+  test.each([
+    ['presence.room', 60_001, 'X_TRANSPORT_PROTOCOL'],
+    ['presence.room', 60_000, undefined],
+    ['channel-position:chat', 86_400_000, undefined],
+    ['device.open."/d"', 600_000, undefined],
+  ])('%s kept for %i ms: what is warned about is refused, and nothing else', async (...of) => {
+    const [key, ttlMs, code] = of;
+    const write = nats().shared.put(key, 'ada', 'here', ttlMs);
+    const refusal: unknown = await write.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(stringField(refusal, 'code')).toBe(code);
+  });
 });

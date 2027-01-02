@@ -50,6 +50,8 @@ export interface HtmlTargetInit {
   /** Where recordings come from, for the cause line: a directory, or `fakeBrowser()`. */
   readonly source: string;
   readonly start?: PageRecording | undefined;
+  /** What was typed into `start` while it stood in the place of the page that opened it. */
+  readonly typed?: TypedState | undefined;
   readonly maxAgeMs?: number | undefined;
   readonly cookies?: readonly ScrapeCookie[] | undefined;
   /** What `page.session()` answers, so a fixture can assert on the browser-to-HTTP handoff. */
@@ -58,6 +60,12 @@ export interface HtmlTargetInit {
   readonly onDocument?: DocumentWatch | undefined;
   /** What a tab opened from another shares with it. Absent: this target is the session's first. */
   readonly opener?: { readonly network: NetworkRing; readonly dialogs: OfflineDialogs } | undefined;
+}
+
+/** What a run typed into a page and into each of its frames, over the recorded markup. */
+interface TypedState {
+  readonly page: ReadonlyMap<string, string>;
+  readonly frames: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
 
 const EMPTY: PageRecording = { url: 'about:blank', html: '' };
@@ -92,6 +100,14 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
    * `fill` performs. Keyed by name and URL together: two frames may share either one alone.
    */
   const frameOverlays = new Map<string, Map<string, string>>();
+  const typedNow = (): TypedState => ({ page: new Map(overlay), frames: new Map(frameOverlays) });
+  const typeBack = (typed: TypedState | undefined): void => {
+    overlay.clear();
+    for (const [key, value] of typed?.page ?? []) overlay.set(key, value);
+    frameOverlays.clear();
+    for (const [key, value] of typed?.frames ?? []) frameOverlays.set(key, new Map(value));
+  };
+  typeBack(init.typed);
   let page: PageRecording = init.start ?? EMPTY;
   const site = ownSite(() => page.url);
   let armed: string | undefined;
@@ -173,8 +189,8 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
   };
 
   /** A tab of this session: its own document and form state, over the same recordings. */
-  const tab = (start?: PageRecording): ScrapeTarget =>
-    htmlTarget({ ...init, start, session, opener: { network: networkRing, dialogs } });
+  const tab = (start?: PageRecording, typed?: TypedState): ScrapeTarget =>
+    htmlTarget({ ...init, start, typed, session, opener: { network: networkRing, dialogs } });
 
   /** What a click does beside navigating. Every click re-arms, a plain one to nothing. */
   const clicked = async (selector: string, element: ElementSnapshot): Promise<void> => {
@@ -196,19 +212,18 @@ export function htmlTarget(init: HtmlTargetInit): ScrapeTarget {
   /**
    * An `<a target="_blank">`. This driver has always shown its page in place of the one the link
    * was on, and run bodies written for that still pass; `popup()` is what tells the two apart: it
-   * hands out the page that loaded as a tab and puts this one back as it was.
+   * hands out the page that loaded as a tab, with what was typed into it here, and puts this one
+   * back as it was.
    */
   const openBlank = async (href: string): Promise<void> => {
-    const left = { page, typed: [...overlay], frames: [...frameOverlays] };
+    const left = { page, typed: typedNow() };
     await navigate(href, markupBase(page.html, page.url));
     const landed = page;
     opened = () => {
+      const popup = tab(landed, typedNow());
       page = left.page;
-      overlay.clear();
-      for (const [key, value] of left.typed) overlay.set(key, value);
-      frameOverlays.clear();
-      for (const [key, value] of left.frames) frameOverlays.set(key, value);
-      return tab(landed);
+      typeBack(left.typed);
+      return popup;
     };
   };
 

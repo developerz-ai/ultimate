@@ -44,6 +44,10 @@ const motionSource = (names: readonly string[]): string =>
  * ~24.5 kB minified for `createSignal` alone, and the row roots now carry `getOwner` /
  * `runWithOwner`; the ruler had also been reading Solid's dev core under `bun test` until
  * `ui-bytes-fixture.ts` defined NODE_ENV as an island build does.
+ *
+ * Lowered 2027-01-01, measured on Solid 2.0.6 and Bun 1.5.0: Presence 42,245 B (-5,867), PresenceList
+ * 46,465 (-5,731). The script half holds no Solid and is where it was: motionTiming 2,707, animate
+ * 7,379, inView+stagger 8,973, layout 8,089, frameLoop 6,650, scrollLinked 2,019.
  */
 const MOTION_CEILINGS: readonly (readonly [string, readonly string[], number])[] = [
   ['motionTiming', ['motionTiming'], 3_000],
@@ -52,8 +56,8 @@ const MOTION_CEILINGS: readonly (readonly [string, readonly string[], number])[]
   ['layout', ['layout'], 8_750],
   ['frameLoop', ['frameLoop'], 7_250],
   ['scrollLinked', ['scrollLinked'], 2_250],
-  ['Presence', ['Presence'], 53_000],
-  ['PresenceList', ['PresenceList'], 57_500],
+  ['Presence', ['Presence'], 46_500],
+  ['PresenceList', ['PresenceList'], 51_000],
 ];
 
 describe('@ultimat3/ui/motion: a subpath, measured', () => {
