@@ -1353,7 +1353,8 @@ Every other code keeps core's fail-closed `terminal` default.
 | `X_NOT_IMPLEMENTED` | a remote driver with no key or transport; the fix names the env var |
 
 A failure thrown after a provider call was started carries what the run was billed on `meta.billed` (`billedOf(error)` → `{ usage, cost, calls, unsettled }`); `cost` is in cents, or exact with a `scale` once
-spend from beneath the run is in it, so read the two together; `unsettled` counts the calls whose bill cannot be known. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
+spend from beneath the run is in it, so read the two together; `unsettled` counts the calls whose bill cannot be known. Two runs that fail with one error object (an abort
+reason is one) leave the later bill on it: read it where each is caught, and for runs at once put `meteredRun` around them. [Agents → Unattended runs](https://github.com/developerz-ai/ultimate/wiki/Agents#unattended-runs).
 
 ### Error classes
 

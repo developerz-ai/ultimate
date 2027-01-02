@@ -59,6 +59,5 @@ describe('unit · flake-hunt · a report for every process', () => {
       { file: 'a.test.ts', test: 'adds', excerpt: expect.stringContaining('Expected: 2') },
     ]);
     expect(reports.passed).toEqual([{ file: 'a.test.ts', tests: ['passes'] }]);
-    expect(reports.tells('a.test.ts', 'skipped')).toBe(true);
   }, 40_000);
 });

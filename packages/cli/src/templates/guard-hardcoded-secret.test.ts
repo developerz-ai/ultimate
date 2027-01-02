@@ -107,6 +107,16 @@ describe('unit · shipped guard · hardcoded-secret', () => {
     expect(gated.warnings.map((finding) => finding.at)).toEqual(expected);
   });
 
+  test('a workspace named for fixtures is code like any other: its settings are read', async () => {
+    const line = `{ "key": "sk_live_${drawn(24)}" }\n`;
+    const read = ['apps/fixtures/settings.json', 'packages/fixture-tools/settings.json'];
+    const data = 'packages/fixture-tools/src/fixtures/charge.json';
+    const files = Object.fromEntries([...read, data].map((path) => [path, line]));
+    expect((await reported(files)).map((finding) => finding.at)).toEqual(
+      read.map((path) => `${path}:1`),
+    );
+  });
+
   test('two on one line are two, and the lines after them are counted right', async () => {
     const path = 'scripts/a.ts';
     const key = `sk_live_${drawn(24)}`;

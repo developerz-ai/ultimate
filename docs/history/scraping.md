@@ -164,6 +164,15 @@ out of `&#6%35;` before the address had its turn; and where an escape ends is ke
 costs up to twice the CPU above on a page or a text of escapes, and 2.6 s for a megabyte of bare `%`, which was
 skipped before. Measured on a busy machine.
 
+A second review found `\v` missing. The table then held what JSON has, `\x`, `\u{}` and the signs, so it was settled
+against the grammars: JavaScript's single escapes, `\0`, octal, a letter or sign that means nothing there, and a
+line that goes on in the next, which stands for no character and is a step of the value's that takes none (a
+key on several lines of a script is `\n\` and a line break after each). JSON has a subset, HTML and addresses
+had all of theirs. `CSS.escape('4x')` is `\34 x`, and a page prints that in the error of a selector, so a style's
+hex digits are read as well, as the last reader only: a reader of its own would double the work on every
+backslash. Not taken: a style's `\n` for `n`, which no writer writes, and `\1` to `\7`, controls in either. An
+inner address no longer makes a space of a `+`; only the last reading does.
+
 ## The traffic of an idle Chrome: 2027-01 (33.6)
 
 Chrome 159, a fresh profile, 35 s on `about:blank` behind a counting proxy: 41.6 MB with the flags of 33.5,

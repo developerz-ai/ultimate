@@ -173,7 +173,7 @@ describe('streamRange() — an answer judged by the window asked', () => {
       'as much as the HEAD says the object has, the answer naming no size',
       [2, 50],
       206,
-      { 'content-range': 'bytes 2-9/*' },
+      { 'content-range': 'bytes 2-9/*', etag: '"e"' },
       OBJECT.slice(2),
     ],
     ['the whole object where more was asked', [0, 50], 200, { 'content-length': '10' }, OBJECT],

@@ -161,11 +161,13 @@ export function batches(driverName: string, harness: BatchHarness): void {
     'its worker died with it sent',
     'it was met by the look, and not sent',
     'its answer was lost, and the store could not say what it had',
+    'its answer was lost, and the store had it only after that',
   ] as const) {
     test(`${driverName}: a job that is over and deleted by the retry is not sent again: ${when}`, async () => {
       const { driver, world, sent, after, send, work, drain } = await shop(['a', 'b']);
       const met = when === 'it was met by the look, and not sent';
-      const lost = when === 'its answer was lost, and the store could not say what it had';
+      const late = when === 'its answer was lost, and the store had it only after that';
+      const lost = late || when === 'its answer was lost, and the store could not say what it had';
       const died = Promise.withResolvers<void>();
       const ended: string[] = [];
       const die = () => {
@@ -177,10 +179,11 @@ export function batches(driverName: string, harness: BatchHarness): void {
       if (met) ended.push((await send.enqueue({ part: 'a' })).id);
       // Before the send, or right behind it.
       if (met) world.onChunk = die;
+      else if (late) world.reset = true;
       else world.onCommitted = die;
-      if (lost) world.unread = true;
+      if (lost && !late) world.unread = true;
       const first = work('month');
-      await died.promise;
+      if (!late) await died.promise;
       // That worker lives, and writes down what became of its attempt to a store that is back by then.
       if (lost) expect(await first).toBe('retried');
       delete world.unread;
@@ -206,7 +209,7 @@ export function batches(driverName: string, harness: BatchHarness): void {
 
   // A key is held while its job lives and no longer, so whoever sends second, with the first one over,
   // sends a job of his own. A crash after the send is no different from a send that came that late, and
-  // the wiki says so of both ("What can still run twice").
+  // the wiki says so ("What can still run twice").
   for (const how of [
     'the send comes late',
     'the worker dies before it reads the answer',

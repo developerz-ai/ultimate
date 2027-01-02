@@ -9,7 +9,7 @@ import { type Auth, authenticate, type LoginResult } from './auth';
 import { adapterWith, caught } from './auth-fixture';
 import { authWriteFailed } from './errors';
 import { refusal } from './live-database-fixture';
-import { recoveryCodeHash, totpStep } from './mfa';
+import { recoveryCodeHash, type TotpReplayGuard, totpStep } from './mfa';
 import { completeMfa } from './mfa-challenge';
 import type { MfaRequiredFor } from './mfa-enrolment';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
@@ -426,6 +426,43 @@ describe('what `null` has cost', () => {
     expect(await confirm(first.actor, again, current)).not.toBeNull();
     expect((await factorNow()).secret).toBe(next.secret);
   });
+
+  // Whatever the guard was asked before: a sign-in elsewhere takes the new phone's step right ahead of that call.
+  test.each([
+    ['the guard of the framework', 0, true],
+    ['the guard of the framework', 1, true],
+    ['a guard of the app’s that claims one step at a time', 0, false],
+    ['a guard of the app’s that claims one step at a time', 1, false],
+  ] as const)(
+    'nor the current code, spent meanwhile: %s, before its call %i',
+    async (_, before, ours) => {
+      const { auth, clock, id, enter, phone, confirm } = await claimWorld();
+      const old = phone();
+      const first = unwrap(await confirm((await enter(HOME)).actor, old));
+      clock.advance(60_000);
+      const [next, step, inner] = [phone(), totpStep(clock.now()), auth.totpReplay];
+      let [calls, taken] = [0, false];
+      const meanwhile = async <T>(call: () => T): Promise<Awaited<T>> => {
+        if (calls++ === before) taken = await inner.claim(id, step + 1, clock.now());
+        return await call();
+      };
+      const claim: TotpReplayGuard['claim'] = (...asked) => meanwhile(() => inner.claim(...asked));
+      const totpReplay = new Proxy(ours ? inner : { claim }, {
+        get: (guard, name) => {
+          const member: unknown = Reflect.get(guard, name);
+          if (!ours || typeof member !== 'function') return member;
+          return (...asked: unknown[]) => meanwhile(() => member.apply(guard, asked) as unknown);
+        },
+      });
+      const answer = await confirmTotpEnrolment(
+        { ...auth, totpReplay },
+        { actor: first.actor, secret: next.secret, code: next.code(1), currentCode: old.code() },
+      );
+      // Refused, and the current code is as good as it was; or the other one came too late, and it is replaced.
+      expect(answer === null).toBe(taken);
+      expect(await inner.claim(id, step, clock.now())).toBe(answer === null);
+    },
+  );
 
   test('nor a dead end, where the authenticator was taken off meanwhile: the next code is a first one’s', async () => {
     const { adapter, clock, id, enter, phone, confirm, factorNow } = await claimWorld();

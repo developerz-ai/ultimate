@@ -1637,3 +1637,6 @@ and a `defineDriver` store, and four memory answers and one kit answer were not 
   inside it and by the first again goes back to what it was.
 - Which scope may still write, and where one opened late stands, are `@ultimat3/db`'s rules:
   `docs/history/db.md`, "A task that outlives its savepoint".
+- **A lock's callback holds its key while a scope relies on it** (`heldHere`, `memory-lock.ts`), not for as
+  long as it runs: a rollback gives the key back, as Postgres does, and the callback then waits for it as
+  anybody does. The chain carried the key's name alone and went in beside the next holder.

@@ -7,11 +7,12 @@ import { type AggregateBucket, aggregateByUnsupported, type GroupedReads } from 
 import type {
   AskedMeasures,
   CountByOptions,
+  MeasureCall,
   MeasureFn,
   MeasureMap,
   MeasureReads,
 } from './measures';
-import { assertMeasureCount, measuresUnsupported } from './measures';
+import { assertMeasureCount, filterSlots, measuresUnsupported } from './measures';
 import type { MoneyPath } from './money-path';
 import { checkedPredicate, type Operator } from './operator';
 import type { Repo } from './repo';
@@ -267,21 +268,25 @@ type AggregateRepo = Pick<Repo<unknown>, 'aggregate' | 'approximateCount' | 'ser
   readonly aggregateBy?: GroupedReads['aggregateBy'];
 };
 
+const isTuple = (slot: unknown): slot is MeasureFilter<Readonly<Record<string, unknown>>> =>
+  Array.isArray(slot) && typeof slot[0] === 'string';
+
 /** A chain's tuples as the repository's predicates, each refused on the line that wrote it. */
-const predicatesOf = (
-  entityName: string,
-  where: readonly (readonly [string, Operator, unknown?])[] | undefined,
-) => (where ?? []).map(([column, op, value]) => checkedPredicate(entityName, column, op, value));
+const predicatesOf = (entity: { readonly $name: string }, where: unknown, call: MeasureCall) =>
+  filterSlots(entity, call, where, isTuple).map(([column, op, value]) =>
+    checkedPredicate(entity.$name, column, op, value),
+  );
 
 const isObject = (value: unknown): boolean => typeof value === 'object' && value !== null;
 
-/** What untyped code sent for a map, a measure or its filter goes on as it is: `planMeasures` refuses it by name. */
+/** What untyped code sent for a map or a measure goes on as it is: `planMeasures` refuses it by name. */
 const unjudged = <T>(sent: unknown): T => sent as T;
 
 /** A chain's measures as the repository's, every filter judged on the line that wrote it. */
 const measuresFrom = <Row, S extends SealedKeySet>(
-  entityName: string,
+  entity: { readonly $name: string },
   measures: Readonly<Record<string, MeasureInput<Row, S>>>,
+  call: MeasureCall,
 ): AskedMeasures => {
   if (!isObject(measures)) return unjudged(measures);
   // `fromEntries` and never `map[name] = …`: a name is the caller's, and `__proto__` is a setter there.
@@ -290,8 +295,7 @@ const measuresFrom = <Row, S extends SealedKeySet>(
       if (!isObject(measure)) return [name, unjudged(measure)];
       const { where, ...rest } = measure;
       if (where === undefined) return [name, rest];
-      if (!Array.isArray(where)) return [name, unjudged(measure)];
-      return [name, { ...rest, where: predicatesOf(entityName, where) }];
+      return [name, { ...rest, where: predicatesOf(entity, where, call) }];
     }),
   );
 };
@@ -340,12 +344,14 @@ export const readAggregates = <Row, S extends SealedKeySet>(
     (await repo.countBy(
       column,
       args(),
-      options?.where === undefined ? {} : { where: predicatesOf(entity.$name, options.where) },
+      options?.where === undefined
+        ? {}
+        : { where: predicatesOf(entity, options.where ?? [], 'aggregate') },
     )) as ReadonlyMap<Row[K], number>,
 
   aggregate: async <M extends Readonly<Record<string, MeasureInput<Row, S>>>>(measures: M) => {
     if (repo.aggregates === undefined) throw measuresUnsupported(entity.$name);
-    const asked = measuresFrom(entity.$name, measures);
+    const asked = measuresFrom(entity, measures, 'aggregate');
     // Both came in one release: a repository without `aggregateBy` knows a `MeasureFn` and no more.
     const isNew = ([, measure]: [string, AskedMeasures[string] | null]): boolean =>
       repo.aggregateBy === undefined && measure?.fn === 'countDistinct';
@@ -378,7 +384,11 @@ export const readAggregates = <Row, S extends SealedKeySet>(
   ) => {
     if (repo.aggregateBy === undefined) throw aggregateByUnsupported(entity.$name);
     const rows = await repo.aggregateBy(
-      { by: columns, measures: measuresFrom(entity.$name, measures), bucket: options?.bucket },
+      {
+        by: columns,
+        measures: measuresFrom(entity, measures, 'aggregateBy'),
+        bucket: options?.bucket,
+      },
       args(),
     );
     return rows as readonly AggregateByRow<Row, C, M, B>[];

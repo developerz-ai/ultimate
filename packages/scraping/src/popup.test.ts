@@ -27,7 +27,8 @@ const init: SessionInit = {
   logger: structuredLogger({ writer: () => undefined }),
   rules: { allowHosts: ['shop.test'] },
   clock: noWaitClock,
-  timeoutMs: 200,
+  // Real milliseconds, and no test here waits for them to pass: 200 were too few on a busy machine.
+  timeoutMs: 4_000,
 };
 
 const codeOf = (promise: Promise<unknown>): Promise<string | undefined> =>

@@ -2,6 +2,7 @@
 // of them. A claim is one `insert … on conflict do nothing`, because a read and a write are two
 // round trips and two replicas fit between them; the primary key is what decides the race.
 import type { PgExecutor } from '@ultimat3/core';
+import { SQLSTATE, sqlState } from '@ultimat3/db';
 import { TOTP_DRIFT_STEPS, TOTP_STEP_SECONDS, type TotpReplayGuard, totpStep } from './mfa';
 
 /** `$1` subject, `$2` step, `$3` the caller's clock. A row back is the first use; none, a replay. */
@@ -12,9 +13,22 @@ on conflict (subject, step) do nothing
 returning 1 as claimed
 `;
 
-/** `$1` subject, `$2` step. Spends nothing and so decides nothing: whoever needs the step claims it after. */
-export const SQL_TOTP_IS_USED = `
-select 1 as used from x_totp_steps where subject = $1 and step = $2::bigint
+/**
+ * `$1` subject, `$2` and `$3` two steps, `$4` the caller's clock. The rows back are the steps spent before, and then
+ * it writes neither; none, both are spent now. No `on conflict`: that would keep one of the two where somebody spends
+ * the other meanwhile. Lowest first, so two of these never wait for each other.
+ */
+export const SQL_TOTP_CLAIM_BOTH = `
+with spent as (
+  select step from x_totp_steps where subject = $1::text and step in ($2::bigint, $3::bigint)
+), claimed as (
+  insert into x_totp_steps (subject, step, used_at)
+  select $1::text, wanted.step, $4::timestamptz
+    from unnest(array[$2::bigint, $3::bigint]) as wanted (step)
+   where not exists (select 1 from spent)
+   order by wanted.step
+)
+select step from spent
 `;
 
 /**
@@ -61,8 +75,19 @@ export function postgresTotpReplayGuard(
       return rows.length > 0;
     },
 
-    async isUsed(subject, step): Promise<boolean> {
-      return (await exec.query(SQL_TOTP_IS_USED, [subject, step])).length > 0;
+    async claimBoth(subject, [one, other], at): Promise<readonly number[]> {
+      const values = [subject, one, other, at.toISOString()];
+      const ask = async (): Promise<readonly number[]> =>
+        (await exec.query<{ readonly step: number | string }>(SQL_TOTP_CLAIM_BOTH, values)).map(
+          ({ step }) => Number(step),
+        );
+      try {
+        return await ask();
+      } catch (error) {
+        // One of them was spent while the statement ran, and it wrote neither. Asked again, it sees which.
+        if (sqlState(error) !== SQLSTATE.uniqueViolation) throw error;
+        return await ask();
+      }
     },
 
     async purgeExpired(nowMs): Promise<number> {

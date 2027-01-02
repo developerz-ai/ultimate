@@ -173,6 +173,14 @@ const readArgs = async <A extends FindManyArgs>(
   return { ...args, where };
 };
 
+/** What untyped code sent in the place of a list names no column: its planner refuses it. */
+const listed = <T>(list: readonly T[] | undefined): readonly T[] =>
+  Array.isArray(list) ? (list as readonly T[]) : [];
+
+/** The columns a measure's filter names. A slot that holds no predicate is its planner's to refuse too. */
+const filteredBy = (where: readonly (Predicate | null | undefined)[] | undefined) =>
+  listed(where).flatMap((one) => (typeof one?.column === 'string' ? [one.column] : []));
+
 /**
  * `repo`, sealing. Every method stays `async` and rejects rather than throws, as the contract
  * requires. Written as a spread over the inner repository so a member this file does not know —
@@ -248,8 +256,7 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
     async countBy(column, args, options) {
       refuseNamed(entity, fields, [column], 'a grouped count');
       // A filter inside the aggregate is evaluated by the database too: no sealed column in it.
-      const filtered = (options?.where ?? []).map((one) => one.column);
-      refuseNamed(entity, fields, filtered, 'a grouped count');
+      refuseNamed(entity, fields, filteredBy(options?.where), 'a grouped count');
       return repo.countBy(column, await readArgs(entity, fields, args, sealKeysOnce()), options);
     },
     async aggregate(fn: AggregateFn, column, args) {
@@ -308,14 +315,11 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
       return updateMany.call(repo, sealed, options);
     };
   }
-  // Every measure's column and every column its filter names is evaluated over ciphertext. What
-  // untyped code sent in the place of a list or a measure names no column: its planner refuses it.
-  const listed = <T>(list: readonly T[] | undefined): readonly T[] =>
-    Array.isArray(list) ? (list as readonly T[]) : [];
+  // Every measure's column and every column its filter names is evaluated over ciphertext.
   const measured = (measures: AskedMeasures): readonly string[] =>
     Object.values(measures ?? {}).flatMap((measure: AskedMeasures[string] | null) => [
       ...(typeof measure?.column === 'string' ? [measure.column] : []),
-      ...listed(measure?.where).map((one) => one.column),
+      ...filteredBy(measure?.where),
     ]);
   const aggregates = repo.aggregates?.bind(repo);
   if (aggregates !== undefined) {

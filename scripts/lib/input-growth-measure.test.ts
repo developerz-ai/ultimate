@@ -268,6 +268,21 @@ describe('how far it reads', () => {
     expect(slow).toEqual([]);
   });
 
+  // 2027-01-01, in the gate: 1.56 ms on 16 characters of a page, the least of five readings, and 20
+  // times less for each of the five after them, which were of a shorter text.
+  test.each([6, 10])(
+    'nor is a reader still being compiled for its first %d readings',
+    async (cold) => {
+      let call = 0;
+      const cost = (n: number): number => {
+        call += 1;
+        return 20 * n + (call <= cold ? 1.5 * STEPS_PER_MS : 0);
+      };
+      expect(await found(cost)).toEqual([]);
+      expect(call).toBeGreaterThan(cold);
+    },
+  );
+
   test.each([1, 5, 9])('one pause as long as that is none of it, at reading %d', async (at) => {
     let call = 0;
     const cost = (n: number): number => {

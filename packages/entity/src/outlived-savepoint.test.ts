@@ -31,10 +31,15 @@ interface Driver {
   readonly repo: Repo<{ id: string; body: string }>;
 }
 
-/** A transaction stepped from outside its body, so that a script is the order things happen in. */
+/**
+ * A transaction stepped from outside its body, so that a script is the order things happen in. The steps
+ * are a task the body leaves behind, so they go on once it has ended.
+ */
 interface Scope {
-  /** `work` inside the body: under this transaction, whatever became of the ones around it. */
+  /** `work` as that task: under this transaction, whatever became of it and of the ones around it. */
   within<T>(work: () => Promise<T>): Promise<T>;
+  /** An effect with no row, which no commit may run where this transaction is gone. */
+  tell(id: string): Promise<void>;
   /** A row, its effect and its undo, all three on this transaction. Answers `wrote` or a refusal's code. */
   write(id: string): Promise<string>;
   /** The row `id` with another body: what undoes it has to run in the order written, last first. */
@@ -75,13 +80,19 @@ class Play {
     run: (body: (tx: Tx, options: RepoOptions) => Promise<void>) => Promise<void>,
   ): Promise<Scope> {
     const begun = Promise.withResolvers<{ tx: Tx; options: RepoOptions }>();
-    let next = Promise.withResolvers<(() => Promise<unknown>) | undefined>();
-    const ended = run(async (handed, named) => {
-      begun.resolve({ tx: handed, options: named });
-      for (let step = await next.promise; step !== undefined; step = await next.promise) {
+    const over = Promise.withResolvers<void>();
+    let next = Promise.withResolvers<() => Promise<unknown>>();
+    const steps = async (): Promise<never> => {
+      for (;;) {
+        const step = await next.promise;
         next = Promise.withResolvers();
         await step();
       }
+    };
+    const ended = run((handed, named) => {
+      begun.resolve({ tx: handed, options: named });
+      void steps();
+      return over.promise;
     }).then(() => 'ended', answerOf);
     const began = await Promise.race([begun.promise, ended]);
     if (typeof began === 'string') return expect.unreachable(`it never began: ${began}`);
@@ -95,6 +106,7 @@ class Play {
       within,
       open: () => within(this.open),
       lock: (id) => within(() => this.lock(id)),
+      tell: (id) => within(async () => tx.onCommit?.(() => this.said.push(id))),
       write: (id) =>
         within(async () => {
           await this.driver.repo.insert({ id, body: '' }, options);
@@ -108,7 +120,8 @@ class Play {
           answerOf,
         ),
       end: (how) => {
-        next.resolve(how === undefined ? undefined : () => Promise.reject(new Failed(how)));
+        if (how === undefined) over.resolve();
+        else over.reject(new Failed(how));
         return ended;
       },
     };
@@ -222,6 +235,51 @@ describe('a nested transaction that outlives one around it', () => {
         },
       ));
   }
+
+  test('itself rolled back: its handle writes no more, and no commit runs what it is told', () =>
+    bothAnswer(
+      async (play) => {
+        const root = await play.open();
+        const inner = await root.open();
+        const told = [await inner.write('gone'), await inner.end('fails')];
+        told.push(await inner.write('half'), await root.write('root'));
+        await inner.tell('before the root ended');
+        told.push(await root.end());
+        await inner.tell('after');
+        return [...told, await inner.write('later')];
+      },
+      { told: ['wrote', 'failed', CLOSED, 'wrote', 'ended', CLOSED], rows: ['root'] },
+    ));
+
+  test('itself released: what its handle writes next is the scope’s around it, and goes with that one', () =>
+    bothAnswer(
+      async (play) => {
+        const root = await play.open();
+        const outer = await root.open();
+        const inner = await outer.open();
+        const told = [await inner.end(), await inner.write('outer’s'), await outer.end('fails')];
+        told.push(await inner.write('half'));
+        const sibling = await root.open();
+        told.push(await sibling.end(), await sibling.write('root’s'), await root.end());
+        await inner.tell('after');
+        return told;
+      },
+      {
+        told: ['ended', 'wrote', 'failed', CLOSED, 'ended', 'wrote', 'ended'],
+        rows: ['root’s'],
+      },
+    ));
+
+  test('still running in one that rolled back: an effect it is told once the root committed is none', () =>
+    bothAnswer(
+      async (play) => {
+        const { root, outer, inner } = await three(play);
+        const told = [await outer.end('fails'), await root.end()];
+        await inner.tell('after');
+        return [...told, await inner.end()];
+      },
+      { told: ['failed', 'ended', CLOSED], rows: [] },
+    ));
 
   test('the one around it was released: it is the root’s, and both commit', () =>
     bothAnswer(

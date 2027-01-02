@@ -3,8 +3,7 @@
 // step answers. `mapBounded` rejects at once, which left rows `sending` behind an exiting process.
 // And no failure stands in a neighbour's way: it is thrown once everybody else was tried.
 
-import { classifyThrown } from '@ultimat3/core';
-import type { StepCounts } from './fanout-walk';
+import type { StepCounts, Walk } from './fanout-walk';
 import { NOTIFY_DELIVERY_WIDTH } from './fanout-walk';
 
 /**
@@ -34,10 +33,11 @@ export async function settledPool<T, R>(
  * One chunk's sends, `NOTIFY_DELIVERY_WIDTH` at a time, each with its own ledger claim: `send` answers
  * whether it went out now or was `sent` already. A failure is held, never thrown at once: its
  * neighbours still go out (and settle `sent`), so the retry re-sends the failed one alone. Then the
- * step fails with the first RETRYABLE failure in input order when there is one (a terminal one first
- * would end the job with somebody a retry could still have reached), else the first.
+ * step fails with the first failure, in input order, that does not end the run (`Walk.endsRun`), else
+ * the first: one that ends it, thrown instead, left behind somebody a retry could still have reached.
  */
-export async function sendEach<T>(
+export async function sendEach<Params, T>(
+  walk: Pick<Walk<Params>, 'endsRun'>,
   items: readonly T[],
   signal: AbortSignal,
   send: (item: T, signal: AbortSignal) => Promise<boolean>,
@@ -65,7 +65,7 @@ export async function sendEach<T>(
     else failures.push(outcome.failed);
   }
   if (failures.length > 0) {
-    throw failures.find((error) => classifyThrown(error) !== 'terminal') ?? failures[0];
+    throw failures.find((error) => !walk.endsRun(error)) ?? failures[0];
   }
   return answer;
 }

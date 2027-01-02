@@ -75,6 +75,9 @@ describe('unit · a failed deploy step', () => {
     ['repo/app:1', 'No such image: docker.io/repo/app:1', true],
     ['app:1', 'No such image: docker.io/library/app:1', true],
     ['ghcr.io/team/app:1', 'No such image: ghcr.io/team/app:1', true],
+    // A name with a registry of its own is under no other one.
+    ['ghcr.io/team/app:1', 'No such image: docker.io/ghcr.io/team/app:1', false],
+    ['localhost/app:1', 'No such image: docker.io/localhost/app:1', false],
   ])('%s is the image of "%s": %p', (image, output, ours) => {
     expect(failed(output, image).fix.includes(`x build --target docker --tag ${image}`)).toBe(ours);
   });

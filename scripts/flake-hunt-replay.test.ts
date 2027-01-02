@@ -167,6 +167,15 @@ describe('unit · flake-hunt · whose issue is asked about', () => {
     );
   });
 
+  // Cut at its length, the name of another test reads to the letter like this one's whole name.
+  test('a title that may have been cut is a person’s to close, though a test has that very name', async () => {
+    const name = `${'x'.repeat(239 - `flake: ${FILE} > `.length)}…`;
+    await none(
+      roundsOf(() => ({ passed: [{ file: FILE, tests: [name] }] })),
+      ghOf([{ number: 7, title: `flake: ${FILE} > ${name}`, body: body(90) }]),
+    );
+  });
+
   test('a list gh refuses is an error with its code, never an empty answer', async () => {
     const refusing = async (): Promise<RunResult> => answer('HTTP 502', false);
     const refusal = await replayOpen({ root: '.', rounds: roundsOf(), gh: refusing }).catch(

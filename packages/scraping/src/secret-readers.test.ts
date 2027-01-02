@@ -6,8 +6,19 @@ import { describe, expect, test } from 'bun:test';
 import { decodeReferences } from './html-references';
 import { redactSecrets, secretBag } from './secrets';
 
-const CONTROLS: Readonly<Record<string, string>> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
-const ofHex = (digits: string): string => String.fromCodePoint(Number.parseInt(digits, 16));
+/** What JavaScript calls its single escape characters, signs left out. */
+const CONTROLS: Readonly<Record<string, string>> = {
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+};
+const ofHex = (digits: string): string => {
+  const point = Number.parseInt(digits, 16);
+  return point > 0x10_ffff ? '\uFFFD' : String.fromCodePoint(point);
+};
 
 /** Each takes a text as a lenient decoder does: what is no escape of its own stays as it is. */
 const READERS: Readonly<Record<string, (text: string) => string>> = {
@@ -18,14 +29,31 @@ const READERS: Readonly<Record<string, (text: string) => string>> = {
         : ofHex(unit),
     ),
   html: (text) => decodeReferences(text, false),
+  // Every escape of a string that is not strict, in the order of the language's grammar.
   script: (text) =>
     text.replace(
-      /\\(?:u\{([\da-f]{1,5})\}|u([\da-f]{4})|x([\da-f]{2})|([bfnrt])|([^\da-z]))/gi,
-      (whole, point?: string, unit?: string, byte?: string, control?: string, sign?: string) => {
+      /\\(?:u\{([\da-fA-F]{1,5})\}|u([\da-fA-F]{4})|x([\da-fA-F]{2})|([0-3][0-7]{0,2}|[4-7][0-7]?)|(\r\n|[\n\r\u2028\u2029])|([^ux]))/g,
+      (
+        _whole,
+        point?: string,
+        unit?: string,
+        byte?: string,
+        octal?: string,
+        lineEnd?: string,
+        char = '',
+      ) => {
         const digits = point ?? unit ?? byte;
         if (digits !== undefined) return ofHex(digits);
-        return sign ?? CONTROLS[control ?? ''] ?? whole;
+        if (octal !== undefined) return String.fromCharCode(Number.parseInt(octal, 8));
+        return lineEnd === undefined ? (CONTROLS[char] ?? char) : '';
       },
+    ),
+  // CSS has one more than a script, and it is the last to read: what it is made of is no escape.
+  style: (text) =>
+    text.replace(
+      /\\(?:([\da-fA-F]{1,6})[ \t\n\r\f]?|(\n)|([^\da-fA-F]))/g,
+      (_whole, digits?: string, lineEnd?: string, char = '') =>
+        digits === undefined ? (lineEnd === undefined ? char : '') : ofHex(digits),
     ),
 };
 
@@ -57,8 +85,19 @@ const WRITERS: Readonly<Record<string, (char: string) => string>> = {
     );
   },
   script: (char) => {
+    const code = char.charCodeAt(0);
+    const hex = code.toString(16);
+    return of(
+      `\\u${hex.padStart(4, '0')}`,
+      `\\x${hex.padStart(2, '0')}`,
+      `\\u{${hex}}`,
+      `\\${code.toString(8).padStart(3, '0')}`,
+      /[\dbux]/.test(char) ? `\\u{${hex}}` : `\\${char}`,
+    );
+  },
+  style: (char) => {
     const hex = char.charCodeAt(0).toString(16);
-    return of(`\\u${hex.padStart(4, '0')}`, `\\x${hex.padStart(2, '0')}`, `\\u{${hex}}`);
+    return of(`\\${hex} `, `\\${hex.padStart(6, '0')}`);
   },
 };
 
@@ -66,7 +105,10 @@ const WRITERS: Readonly<Record<string, (char: string) => string>> = {
 function drawn(): { readonly value: string; readonly text: string; readonly names: string[] } {
   const length = 4 + below(3);
   const value = Array.from({ length }, () => of('a', ...'A4bc1xZ/%&+é"#;u\\')).join('');
-  const names = Array.from({ length: 1 + below(3) }, () => of('address', 'html', 'script'));
+  const names = [
+    of('address', 'html', 'script', 'style'),
+    ...Array.from({ length: below(3) }, () => of('address', 'html', 'script')),
+  ];
   let text = value;
   for (const name of names) {
     const odds = 1 + below(3);
@@ -105,11 +147,49 @@ describe('unit · escapes in escapes', () => {
     ['ab&#6%35;xyz', 'address, html'],
     ['ab&\\x2365;xyz', 'script, html'],
     ['ab%\\u003&#52;1xyz', 'html, script, address'],
+    ['ab\\1%301xyz', 'address, script'],
+    ['ab\\0000&#52;1xyz', 'html, style'],
   ])('%s, read by %s', (text, names) => {
     expect(names.split(', ').reduce((said, name) => READERS[name]?.(said) ?? '', text)).toBe(
       'abAxyz',
     );
     const secrets = secretBag(['KEY'], () => 'abAxyz');
+    expect(redactSecrets(`k=${text}!`, secrets)).toBe('k=[redacted]!');
+  });
+
+  // All that a script's own grammar lists, and a style's, each inside a value that it may stand in.
+  test.each([
+    ...Object.entries(CONTROLS).map(([name, control]) => ['script', `\\${name}`, control] as const),
+    ['script', '\\0', '\0'],
+    ['script', '\\7', '\x07'],
+    ['script', '\\47', "'"],
+    ['script', '\\477', "'7"],
+    ['script', '\\101', 'A'],
+    ['script', '\\1018', 'A8'],
+    ['script', '\\9', '9'],
+    ['script', '\\q', 'q'],
+    ['script', '\\N', 'N'],
+    ['script', "\\'", "'"],
+    ['script', '\\\n', ''],
+    ['script', '\\\r\n', ''],
+    ['script', '\\\r', ''],
+    ['script', '\\\u2028', ''],
+    ['script', '\\\u2029', ''],
+    // As a key on more than one line is written in a script.
+    ['script', '\\n\\\n', '\n'],
+    ['script', '\\\n\\\n\\x41', 'A'],
+    ['style', '\\b ', '\v'],
+    ['style', '\\41 ', 'A'],
+    ['style', '\\41\t', 'A'],
+    ['style', '\\000041', 'A'],
+    ['style', '\\0000411', 'A1'],
+    ['style', '\\/', '/'],
+    ['style', '\\\n', ''],
+  ] as const)('a %s has %j', (reader, written, char) => {
+    const text = `secret${written}-zz`;
+    const value = `secret${char}-zz`;
+    expect(READERS[reader]?.(text)).toBe(value);
+    const secrets = secretBag(['KEY'], () => value);
     expect(redactSecrets(`k=${text}!`, secrets)).toBe('k=[redacted]!');
   });
 });

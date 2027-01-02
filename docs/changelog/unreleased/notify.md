@@ -25,8 +25,12 @@
   first, and the failing provider asked once more.
 - `@ultimat3/notify`: an address refused for good (a number that is not E.164, an expired push key) no
   longer ends a digest for everybody behind it in the window, nor an audience over 500 at the 500 it was in.
-  The run still fails with that error, after the others were told. Nor does an `if` or `unless` that throws
-  about one event of a digest: only the address that event is for waits for the retry.
+  The run still fails with that error, after the others were told. Nor does an `if`, an `unless` or a
+  preference store that throws about one event of a digest: only the address that event is for waits for the
+  retry.
+- `@ultimat3/notify`: of several failures in one attempt, the run fails with one that a retry follows. A
+  delivery another attempt held was never asked for again when the last attempt had failed for somebody
+  else, and was lost if the attempt that held it had died.
 - `@ultimat3/notify`: a digest event is sent in the language of the run that added it. One person known to
   two orgs by two numbers got both texts in the first org's language; quiet hours that go by `tz` were
   asked with the first org's zone. Events that were in a window before the upgrade keep the old behaviour.

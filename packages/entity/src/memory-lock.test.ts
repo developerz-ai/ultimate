@@ -175,6 +175,76 @@ describe('unit · memoryLocks', () => {
     });
   });
 
+  // A rollback to a savepoint gives back what was locked in it, on Postgres and here, however long its
+  // callback runs on: the key it then asks for again is somebody else's.
+  for (const op of ['run', 'turn'] as const) {
+    test(`${op}: a callback whose savepoint rolled back has lost its key, and waits for it again`, async () => {
+      const locks = memoryLocks();
+      const order: string[] = [];
+      const [begun, go, held, free] = Array.from({ length: 4 }, () =>
+        Promise.withResolvers<void>(),
+      );
+      let late: Promise<unknown> = Promise.resolve();
+      const first = memoryTransactor().run(async (root) => {
+        await memoryTransactor()
+          .run(async () => {
+            late = locks
+              .run('k', undefined, async () => {
+                begun?.resolve();
+                await go?.promise;
+                await locks[op]('k', root, async () => order.push('the callback'));
+              })
+              .catch((error: unknown) => error);
+            await begun?.promise;
+            throw CALLBACK_FAILED;
+          })
+          .catch(() => undefined);
+        await late;
+      });
+      await begun?.promise;
+      const second = locks.run('k', undefined, async () => {
+        held?.resolve();
+        await free?.promise;
+        order.push('the other root');
+      });
+      await held?.promise;
+      go?.resolve();
+      await tick();
+      expect(order).toEqual([]);
+      free?.resolve();
+      await Promise.all([first, second]);
+      expect(order).toEqual(['the other root', 'the callback']);
+      expect(isUltimateError(await late) && (await late)).toMatchObject({
+        code: 'X_DB_TRANSACTION_CLOSED',
+      });
+    });
+  }
+
+  test('a hand-written Tx that cannot say when it ends: its key is gone with the callback that held it', async () => {
+    const locks = memoryLocks();
+    const order: string[] = [];
+    const go = Promise.withResolvers<void>();
+    const free = Promise.withResolvers<void>();
+    const bare: Tx = { id: 'hand-written', onRollback: () => undefined };
+    let late: Promise<unknown> = Promise.resolve();
+    await locks.run('k', bare, async () => {
+      // In the callback the key is its own.
+      await locks.run('k', undefined, async () => order.push('within'));
+      late = go.promise.then(() => locks.run('k', bare, async () => order.push('the callback')));
+    });
+    const other = locks.run('k', undefined, async () => {
+      go.resolve();
+      await free.promise;
+      order.push('the other root');
+    });
+    await go.promise;
+    await tick();
+    expect(order).toEqual(['within']);
+    free.resolve();
+    await Promise.all([late, other]);
+    expect(order).toEqual(['within', 'the other root', 'the callback']);
+  });
+
   test('the same tx may take its own key again after the scope that took it ended', async () => {
     const locks = memoryLocks(5);
     await memoryTransactor().run(async (root) => {

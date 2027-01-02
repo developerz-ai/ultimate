@@ -13,6 +13,12 @@ interface Case {
   readonly classes: readonly string[];
 }
 
+/** CPU time of this thread: what other processes take on a busy machine is not the scanner's cost. */
+const cpuMs = (): number => {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1_000;
+};
+
 const check = ({ css, out, classes }: Case): void => {
   const scoped = scopeClasses(css, 'h');
   expect(scoped.css).toBe(out);
@@ -272,9 +278,9 @@ describe('every scan moves forward only', () => {
     for (const opener of openers) {
       for (const unit of [opener, `${opener}.x `, `.a{} ${opener}\n`]) {
         const css = unit.repeat(20_000);
-        const started = performance.now();
+        const started = cpuMs();
         scopeClasses(css, 'h');
-        expect(performance.now() - started, JSON.stringify(unit)).toBeLessThan(1_000);
+        expect(cpuMs() - started, JSON.stringify(unit)).toBeLessThan(1_000);
       }
     }
   }, 30_000);

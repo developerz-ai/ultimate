@@ -155,7 +155,8 @@ describe('unit · flake-hunt · file', () => {
     const gh = async (args: readonly string[]): Promise<RunResult> => {
       if (args[1] === 'list')
         return result(JSON.stringify([{ number: 7, title, state: 'OPEN' }]), 0);
-      if (args[1] === 'view') return result(JSON.stringify({ body, comments }), 0);
+      if (args[1] === 'view')
+        return result(JSON.stringify({ title, state: 'OPEN', body, comments }), 0);
       told.push(args.slice(0, 3).join(' '));
       comments.push({ author: { login: 'github-actions' }, body: args[4] ?? '' });
       return result('', 0);
@@ -163,21 +164,30 @@ describe('unit · flake-hunt · file', () => {
     return { gh, told, comments };
   };
 
-  /** Hunt `number`: four rounds that pass, the issue's seed run alone, and what is said of it. */
-  async function hunt(number: number, { gh }: ReturnType<typeof openIssue>) {
+  /**
+   * Hunt `number`: four rounds that pass, the issue's seed run alone, and what is said of it. `first` is
+   * the seed of its first round, and `between` runs after the issue was read and before it is answered.
+   */
+  async function hunt(
+    number: number,
+    { gh }: ReturnType<typeof openIssue>,
+    { first = number * 10, between = () => {} }: { first?: number; between?: () => void } = {},
+  ) {
     const dir = await mkdtemp(join(tmpdir(), 'ultimate-flake-hunt-'));
     const before = Bun.env['GITHUB_RUN_NUMBER'];
     Bun.env['GITHUB_RUN_NUMBER'] = String(number);
     try {
       const paths: string[] = [];
-      for (const round of ['1', '2', '3', '4']) {
-        const argv = ['run', '--suite', 'unit', '--round', round, '--seed', `${number}${round}`];
+      for (const round of [1, 2, 3, 4]) {
+        const asked = ['--round', String(round), '--seed', String(first + round)];
+        const argv = ['run', '--suite', 'unit', ...asked];
         paths.push(join(dir, `unit-${round}.json`));
         await Bun.write(paths.at(-1) ?? '', JSON.stringify(await flakeHunt(argv, '.', { runner })));
       }
       const replay = await flakeHunt(['replay', ...paths], '.', { gh, replayer });
       const replayed = join(dir, 'replay.json');
       await Bun.write(replayed, JSON.stringify(replay));
+      between();
       return { replay, filed: await flakeHunt(['file', ...paths, replayed], '.', { gh }) };
     } finally {
       if (before === undefined) delete Bun.env['GITHUB_RUN_NUMBER'];
@@ -202,5 +212,29 @@ describe('unit · flake-hunt · file', () => {
     expect(issue.told).toEqual(['issue comment 7', 'issue comment 7']);
     await hunt(60, issue);
     expect(issue.told.at(-1)).toBe('issue close 7');
+  });
+
+  test('the same hunt run again, under four fresh seeds, is still one hunt', async () => {
+    const issue = openIssue();
+    await hunt(57, issue);
+    await hunt(57, issue, { first: 900 });
+    expect(issue.told).toEqual(['issue comment 7', 'issue comment 7']);
+    await hunt(58, issue);
+    expect(issue.told.at(-1)).toBe('issue close 7');
+  });
+
+  test('an issue somebody wrote on after it was read is left as it is', async () => {
+    const issue = openIssue();
+    await hunt(57, issue);
+    const between = (): void => {
+      const body = '`flake-hunt` saw this fail\n\n| unit | 1 | 77 |';
+      issue.comments.push({ author: { login: 'somebody' }, body });
+    };
+    const { filed } = await hunt(58, issue, { between });
+    expect(issue.told).toEqual(['issue comment 7']);
+    expect(filed.ok).toBe(true);
+    expect(filed.lines).toEqual([
+      '  left #7 as it is, for it changed since this hunt read it: flake: packages/a.test.ts > a > b',
+    ]);
   });
 });

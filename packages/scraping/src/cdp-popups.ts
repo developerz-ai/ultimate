@@ -14,6 +14,7 @@ const POLL_MS = 50;
  * The next of them, or `X_SCRAPE_TIMEOUT`. One still loading is waited for while there is time, and
  * then the first that has a page is the answer: a tab whose address answers 204 never gets one. A
  * call keeps to the trigger it was made after: a click while it waits does not hide the tab it is for.
+ * That click's own tab is an answer as well: waiting first and clicking then is how it is often written.
  */
 export async function nextPopup(
   tabs: TabBook,

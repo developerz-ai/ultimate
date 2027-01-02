@@ -263,7 +263,14 @@ async function explodes(
       : { shape, size, ms: Math.min(first, again), ratio: steep };
   }
   const ratio = over(ms, await least(run, shape, Math.ceil(size / LOW_STEP), limit, clock));
-  return ratio < EXPLODES ? undefined : { shape, size, ms, ratio };
+  if (ratio < EXPLODES) return undefined;
+  // The five dear readings came before the five cheap ones, and so they do for a reader the engine was
+  // still compiling. What explodes is no cheaper now, for a text a little longer than any of them.
+  for (const longer of ms < BLOWN_MS ? [1, 2] : []) {
+    const again = await once(run, shape.build(Math.min(limit, size + longer)), clock);
+    if (again < ms / 2) return undefined;
+  }
+  return { shape, size, ms, ratio };
 }
 
 /** The first climb, over short texts: a finding where one was slow and proved so. */

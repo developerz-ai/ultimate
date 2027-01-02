@@ -104,10 +104,18 @@ const findingOf = (value: unknown): Finding[] => {
 
 const runner: Runner = (command, cwd) => run(command, { cwd, timeoutMs: ROUND_TIMEOUT_MS });
 
-/** What the reports say, and for a process that left none what the console names. */
-const failuresOf = (reports: RoundReports, output: readonly string[]): readonly FailedTest[] => [
-  ...reports.failures,
-  ...output.flatMap(issueFailures).filter(({ file, test }) => !reports.tells(file, test)),
+/**
+ * The failures the reports hold, and those the console alone names, of a process that left none. Such a
+ * one counts though another process reports a pass of that name: one of the two did fail.
+ */
+const failuresOf = (
+  { failures }: RoundReports,
+  output: readonly string[],
+): readonly FailedTest[] => [
+  ...failures,
+  ...output
+    .flatMap(issueFailures)
+    .filter(({ file, test }) => !failures.some((one) => one.file === file && one.test === test)),
 ];
 
 export async function huntRound(input: {

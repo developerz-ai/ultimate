@@ -53,17 +53,6 @@ export const enrolMemoryTx = (tx: Tx, around: Tx | undefined): void => {
   );
 };
 
-/** The scopes around `tx`, the nearest first. */
-function* scopesAround(tx: Tx): Generator<Scope> {
-  let at = scopes.get(tx)?.around;
-  while (at !== undefined) {
-    const scope = scopes.get(at);
-    if (scope === undefined) return;
-    yield scope;
-    at = scope.around;
-  }
-}
-
 const isInside = (by: Tx, tx: Tx): boolean => {
   for (let at: Tx | undefined = by; at !== undefined; at = scopes.get(at)?.around) {
     if (at === tx) return true;
@@ -110,12 +99,12 @@ export const endMemoryTx = (tx: Tx, how: 'released' | 'rolled-back'): void => {
 export const memoryOutcomeOf = (tx: Tx): Root['outcome'] | undefined =>
   scopes.get(tx)?.root.outcome;
 
-/** `@ultimat3/db`'s `isCutOff`: still running when a scope around it rolled back, its rows with it. */
+/** `@ultimat3/db`'s `isCutOff`: it rolled back, or one around it did, and its rows went along. */
 export const isMemoryTxCutOff = (tx: Tx): boolean => {
-  const scope = scopes.get(tx);
-  if (scope?.end === 'released' && scope.around !== undefined)
-    return isMemoryTxCutOff(scope.around);
-  return scope?.end === 'open' && [...scopesAround(tx)].some(({ end }) => end === 'rolled-back');
+  for (let at: Tx | undefined = tx; at !== undefined; at = scopes.get(at)?.around) {
+    if (scopes.get(at)?.end === 'rolled-back') return true;
+  }
+  return false;
 };
 
 /**
@@ -160,7 +149,7 @@ export const refuseIfMemoryRootClosed = (tx: Tx | undefined): void => {
   throw memoryTxClosed(tx.id, outcome);
 };
 
-/** Refuses a write on a memory `tx` whose root has ended, or that ended with a scope around it. */
+/** Refuses a write on a memory `tx` whose root has ended, or that is cut off. */
 export const refuseIfMemoryTxClosed = (tx: Tx | undefined): void => {
   refuseIfMemoryRootClosed(tx);
   if (tx !== undefined && isMemoryTxCutOff(tx)) throw memoryTxClosed(tx.id, 'rolled-back');

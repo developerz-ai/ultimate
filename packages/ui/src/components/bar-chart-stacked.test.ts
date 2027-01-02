@@ -246,6 +246,18 @@ describe('unit · a segment too thin to see', () => {
     expect(FLOOR - (rects[2]?.y ?? 0)).toBeCloseTo(whole);
   });
 
+  test('a stack is as tall as one bar of its sum, the 2px of a tiny one included: never under a zero', () => {
+    const tall = (rects: readonly (BarRect | null)[]) => rects.map((rect) => rect?.height ?? 0);
+    const sums = [1000, 2, 30, 0];
+    const bars = tall(barRects(sums.map((value) => ({ key: String(value), value }))));
+    const halves = { label: 'half', values: sums.map((value) => value / 2) };
+    const [under = [], over = []] = stackedBarRects(sums.length, [halves, halves]).map(tall);
+    for (const [k, bar] of bars.entries()) {
+      expect((under[k] ?? 0) + (over[k] ?? 0)).toBeCloseTo(bar);
+      expect(bar).toBeGreaterThanOrEqual(2);
+    }
+  });
+
   test('a stack in which each segment can be seen is drawn to scale', () => {
     const heights = stackedBarRects(1, stack(20, 80, 400)).map((row) => row[0]?.height ?? 0);
     expect(heights).toEqual([20, 80, 400].map((value) => (value / 500) * BAR_CHART.plot));

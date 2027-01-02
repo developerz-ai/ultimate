@@ -131,9 +131,10 @@ describe('spawnE2eApp', () => {
           response.on('end', resolve);
         });
       });
-      // The pipe is drained in the background: give it the turns it needs, never a wall-clock wait.
-      for (let turn = 0; turn < 200 && !app.log().includes('X_FIXTURE_LOUD'); turn += 1) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+      // The pipe is drained in the background. 200 turns of this loop are over in a millisecond.
+      for (let look = 0; look < 1_000 && !app.log().includes('X_FIXTURE_LOUD'); look += 1) {
+        // real-clock: the child writes its line on its own time, after its answer went out
+        await Bun.sleep(10);
       }
       expect(app.log()).toContain('X_FIXTURE_LOUD: what the server said');
     } finally {

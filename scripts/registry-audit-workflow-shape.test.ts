@@ -26,6 +26,7 @@ interface Step {
 }
 
 interface Job {
+  readonly if?: string;
   readonly 'timeout-minutes'?: number;
   readonly permissions?: Readonly<Record<string, string>>;
   readonly steps?: readonly Step[];
@@ -37,6 +38,7 @@ interface Workflow {
     readonly workflow_dispatch?: unknown;
   };
   readonly permissions?: Readonly<Record<string, string>>;
+  readonly concurrency?: { readonly group?: string };
   readonly jobs?: Readonly<Record<string, Job>>;
 }
 
@@ -123,6 +125,13 @@ test('unit · the tree audited is the branch after the wait, never the event`s c
   expect(checkout?.with?.['ref']).toBe(
     ['$', '{{ steps.wait.outputs.sha || github.ref }}'].join(''),
   );
+});
+
+// The wait answers with a commit of `main`, and the alarm is about `main`: a run dispatched from another
+// branch would audit `main` under that branch's name, or file `main`'s alarm on that branch's version.
+test('unit · a dispatch from another branch audits nothing, and cancels no audit of main', () => {
+  expect(workflow.jobs?.['audit']?.if).toBe("github.ref == 'refs/heads/main'");
+  expect(workflow.concurrency?.group).toBe(['registry-audit-$', '{{ github.ref }}'].join(''));
 });
 
 describe('unit · the issue step provisions the label before its first gh issue call', () => {

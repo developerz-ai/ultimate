@@ -54,7 +54,7 @@ A job body runs **before** its checkpoint lands, so both layers are load-bearing
    once per chunk (`PreferenceStore.allowsMany`, required since 31.0.0): 10k recipients is 20 reads
    and 20 step rows a channel, not 20k (`fanout-chunks.test.ts`). Inside a chunk,
    `NOTIFY_DELIVERY_WIDTH` (16) recipients are in flight; a failed one is thrown only after its
-   neighbours were tried (first retryable failure wins). **`if`, `unless` and preferences are asked
+   neighbours were tried (the first that does not end the run wins, `Walk.endsRun`). **`if`, `unless` and preferences are asked
    INSIDE the step** (`fanout-gate.ts`), never in the body around it: the body replays from the top
    after a later `wait`, and an answer no step holds is taken again then. A digest checkpoints who is
    appended per chunk (`digest-allowed:<channel>:chunk-<n>`), asks again at the send and sends per

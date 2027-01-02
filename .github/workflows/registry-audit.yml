@@ -24,7 +24,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: registry-audit
+  # By ref: a dispatch from a branch is skipped below, and cancels no audit of `main` before it is.
+  group: registry-audit-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,6 +35,9 @@ env:
 
 jobs:
   audit:
+    # `main` alone: the alarm is about what `main` stamps, and another branch's version would open it, or
+    # close it, for no reason of `main`'s.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # One npm round trip per package, measured well under a minute, after half an hour's wait at most
     # (below). Without a bound a hung registry call holds the runner for GitHub's default of 6 hours,
@@ -94,7 +98,7 @@ jobs:
       # `persist-credentials: false`: the checkout would otherwise leave the job's `issues: write`
       # token in .git/config through `bun install`, readable by every dependency's install script.
       # The issue step below passes its own `GH_TOKEN` and needs nothing from the checkout.
-      # `ref`: the commit the step above saw at rest, or the branch as it is now when it gave up.
+      # `ref`: the commit the step above saw at rest, or `main` as it is now when it gave up.
       # Without it the tree is the event's commit, older than the release that step waited for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

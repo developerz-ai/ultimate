@@ -50,21 +50,41 @@ export function batchShop(harness: BatchHarness) {
       onCommitted?: () => Promise<unknown>;
       /** The store says nothing of a step it is asked for. */
       unread?: true;
+      /** The connection is reset under the next such statement, which the store has still to commit. */
+      reset?: true;
     } = {};
+    /** It is committed behind the next thing the store is asked, and before the row can go back. */
+    let onTheWire: (() => Promise<unknown>) | undefined;
+    const lands = async (): Promise<void> => {
+      const commit = onTheWire;
+      onTheWire = undefined;
+      await commit?.();
+    };
     const driver: JobDriver = {
       ...store,
       enqueueMany: async (...sent) => {
         await world.onChunk?.();
+        if (world.reset === true) {
+          delete world.reset;
+          onTheWire = () => store.enqueueMany(...sent);
+          throw new MailDown('the connection was reset');
+        }
         const answers = await store.enqueueMany(...sent);
         await world.onCommitted?.();
         return answers;
       },
+      nack: async (...settled) => {
+        await lands();
+        return store.nack(...settled);
+      },
       steps: {
         ...store.steps,
-        get: (...asked) =>
-          world.unread === true
-            ? Promise.reject(new MailDown('the store failed over'))
-            : store.steps.get(...asked),
+        get: async (...asked) => {
+          if (world.unread === true) throw new MailDown('the store failed over');
+          const found = await store.steps.get(...asked);
+          await lands();
+          return found;
+        },
         put: async (record, by) => {
           const { onSent } = world;
           const { name, status } = record;

@@ -21,7 +21,7 @@ import {
   visibleTreeIds,
   withLoadedChildren,
 } from './tree-view';
-import { typedWord } from './typed-word';
+import { ROVES, typedWord } from './typed-word';
 
 interface TreeBaseProps {
   nodes: readonly TreeNode[];
@@ -138,10 +138,10 @@ export function Tree(props: TreeProps): JSX.Element {
       activate(current);
       return;
     }
+    if (ROVES.test(event.key)) typing.end();
     const move = treeMove(flat(), open(), current, event.key, ui.dir);
     if (move !== undefined) {
       event.preventDefault();
-      typing.end();
       if (move.kind === 'focus') focusNode(move.id);
       else setNodeOpen(move.id, move.kind === 'open');
       return;

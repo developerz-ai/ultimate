@@ -180,7 +180,7 @@ that, fire `onCommit`, and store nothing.
 | a nested body swallows a failed statement | the nested call rejects with `X_DB_TRANSACTION_ABORTED`; its savepoint is rolled back and the outer scope is usable again |
 | `ROLLBACK TO SAVEPOINT` itself fails | the nested call still rejects with the body's error; the root is marked aborted and its `COMMIT` is refused, never sent |
 | two nested scopes under `Promise.all` | run one after the other, per parent scope — savepoints are a stack, and interleaved ones destroyed each other |
-| a task outlives the nested scope it began in, the outermost one still open, and opens another | `As of 2027-01`: it is a scope of the innermost one that has nothing ended around it: its turn among that one's, its `onCommit` at the outermost COMMIT. A single statement such a task sends lands there too, and an `onCommit` it registers on a handle that rolled back is dropped: `await` it, or `outsideTransaction(fn)` |
+| a task outlives the nested scope it began in, the outermost one still open, and opens another | `As of 2027-01`: it is a scope of the innermost one that has nothing ended around it: its turn among that one's, its `onCommit` at the outermost COMMIT. A single statement it sends lands there too where the nested scope was released; where that one, or one around it, rolled back, it is `X_DB_TRANSACTION_CLOSED` |
 | a nested scope still runs when one around it rolls back, as the loser of a `Promise.all` inside a nested scope does | `As of 2027-01`: what it wrote is undone with that one and its `onCommit` is dropped. Its next statement, and its own end, are `X_DB_TRANSACTION_CLOSED`. The outermost scope commits as if it had not been there |
 | a nested scope still runs when one around it is released | `As of 2027-01`: its rows are part of the scope outside that one and its `onCommit` runs at the outermost COMMIT. If it fails after that, no savepoint is left to undo its rows alone, so the scope they are part of is refused, `X_DB_TRANSACTION_ABORTED` |
 | a nested scope still runs when the outermost one commits | that COMMIT keeps the rows it has, so its `onCommit` effects run and its `onRollback` undos do not; its next statement is `X_DB_TRANSACTION_CLOSED` |
@@ -189,7 +189,7 @@ that, fire `onCommit`, and store nothing.
 | `COMMIT` rejects with a SQLSTATE (a deferred constraint, `40001`) | rolled back: the server's error surfaces, undos run |
 | `COMMIT` rejects with NO SQLSTATE | `X_DB_COMMIT_UNKNOWN`: neither `onCommit` nor `onRollback` runs, and it is never retried |
 | a nested scope passes `isolation`, `readOnly: true`, `deferrable: true`, or a `client` other than the root's | `X_INVARIANT` — a savepoint can honour none of them; `retry` was already refused |
-| a statement on a handle whose scope ended, committed or rolled back: an un-awaited promise, a `Promise.all` loser | `X_DB_TRANSACTION_CLOSED` `As of 2026-11-02`, where it fell through to the pool and autocommitted. `await` it, or `outsideTransaction(fn)` |
+| a statement on a handle once the outermost scope ended, or once its own scope or one around it rolled back: an un-awaited promise, a `Promise.all` loser | `X_DB_TRANSACTION_CLOSED`. `As of 2026-11-02` for the outermost scope, where it fell through to the pool and autocommitted; `As of 2027-01` for a nested one, where it was committed with the outermost one. An `onCommit` registered on a handle that rolled back is dropped, an `onRollback` runs at once. `await` it, or `outsideTransaction(fn)` |
 | `ctx.signal` aborted with a coded reason (`X_TIMEOUT`, a job's cancellation), at a statement, a nested scope, a `BEGIN` or a `COMMIT` | `As of 2026-11-02`: that reason is rethrown, the same object, and the scope rolls back. An uncoded abort (a client hang-up) changes nothing. `ROLLBACK` and `ROLLBACK TO` are never refused. A statement on the pool, outside any transaction, is not refused here: `@ultimat3/entity`'s writes ask at their own funnel |
 | the same abort after `completeTransaction()` marked the root | statements and `COMMIT` go through: `withIdempotency` marks a reservation it created, because the settle rides that COMMIT |
 
@@ -531,7 +531,7 @@ Proof: `generate-partition-fixture.ts`, on PGlite (`generate-partition-embedded.
 ## The schema dump
 
 **Imported from `@ultimat3/db/schema-dump`, never from the barrel** (23.0.0): `introspectCatalog`,
-`emptyCatalog`, the `Catalog*` types, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
+`emptyCatalog`, the `Catalog*` types, `calendarPartitions`, `renderSchemaDump`, `loadSchemaDump`, `compareSchemaDump`,
 `reloadDifferences`, `schemaDumpDrift`, `schemaDumpDifferenceOf` and `unexpectedObjects`. Three
 callers run them — `x db gen`, `x db migrate`, the gate's `drift` step — and `@ultimat3/db` is in
 every role's boot graph, where these ten modules served nothing. `schema-dump-entry.test.ts` holds
@@ -551,6 +551,8 @@ object kind, numbered in the order a database is built in, one file per named ob
 | `07_views/` | views; a materialized view with its indexes |
 | `08_functions/` | per name, overloads together |
 | `09_triggers/` | per table |
+| `10_policies/` | per table, `enable`, `force`, its policies |
+| `11_partitions/` | per table `partitionBy`'s function maintains, the call that makes its partitions |
 
 - An object whose owner — its table, else itself — starts with `x_` goes to a `framework/` twin of
   the same layout. The rule is `FRAMEWORK_TABLE_PREFIX`, the one `appTables()` already holds.
@@ -563,6 +565,12 @@ object kind, numbered in the order a database is built in, one file per named ob
 - A partitioned table is rendered with `partition by`, each partition `partition of … for values` in
   its root's file, parent first (`partition-order.ts`); a partition's attached indexes, cloned keys
   and cloned triggers are not, the parent's recreate them. `As of 2026-11-06`.
+- What the calendar made is left out, `As of 2027-01-01`. `calendarPartitions({ client, catalog, migrations })` asks a
+  SCRATCH database which partitions the call in `11_partitions/` makes again just as they are: it drops each, makes
+  the call, compares, and undoes it, then makes the call once more with all that stays in place: refused there, the dump
+  has every partition and no call (`calendar-partitions.ts`). Anything else stays, and so does a partition a migration
+  names. Hand the answer to `renderSchemaDump(catalog, { calendar })`; without it every partition is rendered. An app
+  that has the function of 33.3 or older alone keeps them all: that one holds no list of its tables.
 - Row security is `10_policies/<table>.sql`: `enable`, `force`, then each policy with every clause
   (`catalog-policies.ts`, `schema-dump-policies.ts`). `As of 2026-11-06`.
 - What cannot be spelled — inheritance children, foreign tables, composite and range types,

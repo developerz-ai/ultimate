@@ -202,11 +202,16 @@ export interface TotpReplayGuard {
    */
   claim(subject: string, step: number, at: Date): Promise<boolean>;
   /**
-   * Whether the subject has spent the step, spending nothing. Never in the place of `claim`, which alone decides:
-   * `confirmTotpEnrolment` needs two steps of one person, and asks for the second before it spends the first.
-   * Optional until the next major: without it a new phone's spent code costs the current code as well.
+   * Two different steps of one subject, spent together or not at all, in one atomic question: answers which of them
+   * were spent already, and an empty list when both are now. `confirmTotpEnrolment` needs a code of each phone, and
+   * one that is refused may not cost the other. Optional until the next major: without it the new phone's step is
+   * claimed first, and is lost where the current one turns out to be spent.
    */
-  isUsed?(subject: string, step: number): boolean | Promise<boolean>;
+  claimBoth?(
+    subject: string,
+    steps: readonly [number, number],
+    at: Date,
+  ): Promise<readonly number[]>;
 }
 
 /** What `memoryTotpReplayGuard` returns: the interface, plus the table it keeps, observable. */
@@ -294,27 +299,33 @@ export function memoryTotpReplayGuard(
     }
   };
 
+  const isUsed = (subject: string, step: number): boolean => used.get(subject)?.has(step) === true;
+
+  // No `await` in it: it runs to its `return` in one turn, so two concurrent completions carrying
+  // one code cannot both find the step unspent.
+  const spend = (subject: string, wanted: readonly number[], at: Date): readonly number[] => {
+    const spent = wanted.filter((step) => isUsed(subject, step));
+    if (spent.length > 0) return spent;
+    const now = totpStep(at);
+    const floor = now - drift;
+    const steps = used.get(subject) ?? new Set<number>();
+    prune(steps, floor);
+    for (const step of wanted) steps.add(step);
+    // Deleted before it is set, so this subject moves to the back of the iteration order and
+    // that order is least-recently-remembered first. Nothing else observes it.
+    used.delete(subject);
+    used.set(subject, steps);
+    if (used.size > cap || now - lastSweepStep >= SWEEP_EVERY_STEPS) sweep(now, floor);
+    return spent;
+  };
+
   return {
     get size() {
       return used.size;
     },
-    isUsed: (subject, step) => used.get(subject)?.has(step) === true,
-    // `async` with no `await` in the body: it runs to its `return` in one turn, so two concurrent
-    // completions carrying one code cannot both find the step unspent.
-    claim: async (subject, step, at) => {
-      if (used.get(subject)?.has(step) === true) return false;
-      const now = totpStep(at);
-      const floor = now - drift;
-      const steps = used.get(subject) ?? new Set<number>();
-      prune(steps, floor);
-      steps.add(step);
-      // Deleted before it is set, so this subject moves to the back of the iteration order and
-      // that order is least-recently-remembered first. Nothing else observes it.
-      used.delete(subject);
-      used.set(subject, steps);
-      if (used.size > cap || now - lastSweepStep >= SWEEP_EVERY_STEPS) sweep(now, floor);
-      return true;
-    },
+    isUsed,
+    claim: async (subject, step, at) => spend(subject, [step], at).length === 0,
+    claimBoth: async (subject, steps, at) => spend(subject, steps, at),
   };
 }
 

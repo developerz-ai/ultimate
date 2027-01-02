@@ -55,12 +55,12 @@ export function draftStep(
     };
     let kept = existing?.output as D | undefined;
     /**
-     * An effect is out, and whether the store has it under this step is not known: its answer is still to
-     * come, or was lost. The record of a failure would put the draft from before it over the one that is
-     * there, and the effect would be had again. So none is written: the step stays `started`, as a crash
-     * leaves it, and the error is on the job's own row.
+     * An effect is out and has not been answered for: still to come, or the answer was lost. The record of a
+     * failure would put the draft from before it over the one that is there, and the effect would be had again.
+     * Nor is the store asked first: a statement whose connection was reset may land behind that look. So none
+     * is written: the step stays `started`, as a crash leaves it, and the error is on the job's own row.
      */
-    let unknown = false;
+    let unanswered = false;
     const draft: Draft<D> = {
       kept,
       keep: async (output) => {
@@ -71,28 +71,17 @@ export function draftStep(
       keepWith: async (output, write) => {
         const refused = writes.refusal(name);
         if (refused !== undefined) throw refused;
-        unknown = true;
-        try {
-          const recorded = await write({ ...began, output }, by);
-          if (recorded) kept = output;
-          unknown = false;
-          return recorded;
-        } catch (error) {
-          // Its answer may be all that was lost: what the store has is what is kept. Where the store does not
-          // say, it stays unknown.
-          const stored = await core.stored(name).catch(() => undefined);
-          if (stored?.output !== undefined) {
-            kept = stored.output as D;
-            unknown = false;
-          }
-          throw error;
-        }
+        unanswered = true;
+        const recorded = await write({ ...began, output }, by);
+        unanswered = false;
+        if (recorded) kept = output;
+        return recorded;
       },
     };
     // What it did is done: refused for its size, the record of it would be lost and it would not.
     return writes.execute(name, began, () => fn(draft), {
       keeps: () => kept,
-      unknown: () => unknown,
+      unanswered: () => unanswered,
       uncapped: true,
     });
   };

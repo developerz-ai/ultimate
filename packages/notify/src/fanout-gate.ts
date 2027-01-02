@@ -133,18 +133,25 @@ export interface ClosedWindow<Params> {
   readonly events: readonly HeldEvent<Params>[];
 }
 
+export interface AllowedEvents<Params> {
+  /** What is left of each window, by recipient: nobody who has nothing left. */
+  readonly left: ReadonlyMap<Recipient, readonly HeldEvent<Params>[]>;
+  /** `wants`, for an event left because its preferences could not be read: it throws what they threw. */
+  readonly answered: (wants: EventGate<Params>) => EventGate<Params>;
+}
+
 /**
- * The preference gate over a chunk of closed windows: what is left of each, by recipient, and nobody
- * who has nothing left. One read for every EVENT in them, about the people who have it: a store may go
- * by what the event is about (a muted project), and an answer about one says nothing of the next. It is
- * asked with the person as that event's own run had them: an opt-out kept by address, or the quiet hours of
- * a zone, were read for another org's.
+ * The preference gate over a chunk of closed windows. One read for every EVENT in them, about the people
+ * who have it: a store may go by what the event is about (a muted project), and an answer about one says
+ * nothing of the next. It is asked with the person as that event's own run had them: an opt-out kept by
+ * address, or the quiet hours of a zone, were read for another org's. A read that fails is about its own
+ * event, as a gate's is: thrown here, it ended the run for everybody in the chunk, whose windows are drained.
  */
 export async function allowedEvents<Params>(
   walk: Walk<Params>,
   channel: string,
   windows: readonly ClosedWindow<Params>[],
-): Promise<ReadonlyMap<Recipient, readonly HeldEvent<Params>[]>> {
+): Promise<AllowedEvents<Params>> {
   const about = new Map<string, { event: NotifyEvent<Params>; people: Recipient[] }>();
   for (const { recipient, events } of windows) {
     for (const event of events) {
@@ -155,18 +162,32 @@ export async function allowedEvents<Params>(
     }
   }
   const allowed = new Map<string, ReadonlySet<string>>();
+  const unread = new Map<string, { readonly failed: unknown }>();
   await mapBounded(
     [...about],
     async ([id, { event, people }]) => {
-      const left = await allowedBy(walk, channel, people, event);
-      allowed.set(id, new Set(left.map((recipient) => recipient.id)));
+      try {
+        const left = await allowedBy(walk, channel, people, event);
+        allowed.set(id, new Set(left.map((recipient) => recipient.id)));
+      } catch (failed) {
+        unread.set(id, { failed });
+      }
     },
     { width: NOTIFY_DELIVERY_WIDTH },
   );
-  return new Map(
-    windows.flatMap(({ recipient, events }) => {
-      const left = events.filter((event) => allowed.get(idOf(walk, event))?.has(recipient.id));
-      return left.length === 0 ? [] : [[recipient, left] as const];
-    }),
-  );
+  const isLeft = (id: string, recipient: Recipient): boolean =>
+    unread.has(id) || allowed.get(id)?.has(recipient.id) === true;
+  return {
+    left: new Map(
+      windows.flatMap(({ recipient, events }) => {
+        const left = events.filter((event) => isLeft(idOf(walk, event), recipient));
+        return left.length === 0 ? [] : [[recipient, left] as const];
+      }),
+    ),
+    answered: (wants) => async (event) => {
+      const why = unread.get(idOf(walk, event));
+      if (why !== undefined) throw why.failed;
+      return wants(event);
+    },
+  };
 }

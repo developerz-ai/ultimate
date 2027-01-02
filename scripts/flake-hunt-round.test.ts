@@ -144,6 +144,22 @@ describe('unit · flake-hunt · one round', () => {
     ]);
   });
 
+  // Two files of one name in two processes, or one file run in both: the pass hid the failure.
+  test('a failure the console names is one, whatever another process reported of that name', async () => {
+    const printed = 'packages/a.test.ts:\nExpected: 1\n(fail) a > adds [2.00ms]';
+    const runner = async (command: readonly string[]): Promise<RunResult> => {
+      await Bun.write(
+        join(command[3] ?? '', '1.xml'),
+        '<testsuites><testsuite name="f"><testcase name="a &gt; adds" file="packages/a.test.ts"/></testsuite></testsuites>',
+      );
+      return result(JSON.stringify({ ok: false, steps: [{ ok: false, output: printed }] }));
+    };
+    const doc = await huntRound({ root: '.', suite: 'unit', seed: 5, round: 1, runner });
+    expect(doc.failures).toEqual([
+      { file: 'packages/a.test.ts', test: 'a > adds', excerpt: 'Expected: 1' },
+    ]);
+  });
+
   // An issue's title has the first line alone, so a pass under it may be another test's.
   test('a test whose name goes on past its first line passed for no issue', async () => {
     const runner = async (command: readonly string[]): Promise<RunResult> => {

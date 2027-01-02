@@ -31,13 +31,13 @@ export interface ScopeEnd {
 }
 
 /**
- * Still running when a scope around it rolled back: what it had written is gone, so what it writes
- * next would be half a unit of work. A released one is part of the scope it was released into.
+ * Over with its rows gone: it rolled back, or one around it did, whether it still ran by then or had been
+ * released into it. What it wrote next would be half a unit of work, and its handle takes no more: a
+ * statement is refused, an effect has no commit to wait for, an undo is due at once. What a task opens
+ * from there is a unit of its own (`openScope`).
  */
 export function isCutOff(end: ScopeEnd | undefined): boolean {
-  if (end?.value === 'released') return isCutOff(end.around);
-  if (end?.value !== 'open') return false;
-  for (let at = end.around; at !== undefined; at = at.around) {
+  for (let at = end; at !== undefined; at = at.around) {
     if (at.value === 'rolled-back') return true;
   }
   return false;
@@ -99,7 +99,7 @@ export function refuseIfFinished(id: string, outcome: string): void {
   if (outcome !== 'open') throw txClosed(id, outcome);
 }
 
-/** The same rule for a savepoint that ended with the one around it. */
+/** The same rule for a savepoint that rolled back, or that one around it took along. */
 export function refuseIfCutOff(id: string, over: ScopeEnd): void {
   if (isCutOff(over)) throw txClosed(id, 'rolled-back');
 }

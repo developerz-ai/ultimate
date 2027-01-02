@@ -32,8 +32,9 @@ export interface UnwindOptions {
   /** Why the body stopped where it did, for a step it never got back to. Default the failure. */
   readonly stopped?: string;
   /**
-   * Called before the first undo, with `unwinding` on record. Not where a `once` step nobody knows the
-   * outcome of will stop the undo: that is the failure to tell, and it is thrown.
+   * Called as soon as `unwinding` is on record: behind the wait for what the body left, a deploy came in
+   * between. Not where a `once` step nobody knows the outcome of stops the undo, as far as is known by
+   * then: that is the failure to tell, and it is thrown.
    */
   readonly begins?: () => void;
 }
@@ -112,9 +113,9 @@ export function compensationStack(
       if (mark === undefined) {
         await writes.put(unwindingRecord(core.runId, core.starts(), { error: original }), 'unwind');
       }
+      if (entries.every((entry) => entry.undo !== undefined)) options.begins?.();
       await settled();
       writes.seal();
-      if (entries.every((entry) => entry.undo !== undefined)) options.begins?.();
       // Last in, first out, or not at all: an undo may rest on a later one having run, so a step
       // nothing here can undo stops the ones before it. The next try replays, and may reach it.
       const [missing] = [...unreached()].reverse();

@@ -370,7 +370,12 @@ describe('unit · a driver written for 33.4, whose page has no tabs and no dialo
     await run.goto(URL_A);
     expect(await run.text('.row')).toBe('One');
     // A body that passes its page on in parts is given all of them, and the driver's has no new one.
-    expect(Object.keys({ ...run })).toEqual(expect.arrayContaining(['goto', 'popup']));
+    const spread = { ...run };
+    expect(Object.keys(spread)).toEqual(expect.arrayContaining(['goto', 'popup']));
+    // Those of its class as well: 33.5 wrote each of the four onto the page.
+    expect(spread.dialogs()).toMatchObject([{ message: 'theirs' }]);
+    expect(spread.dialogsDropped()).toBe(3);
+    await expect(spread.popup()).rejects.toThrow('the theirs driver has no popup()');
     expect(Object.hasOwn(theirs, 'popup')).toBe(false);
   });
 

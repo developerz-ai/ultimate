@@ -4,7 +4,7 @@
 
 import { dropStore, putEntry, removeEntry, storeFor } from './memo-store';
 import type { CacheTag } from './tags';
-import { tagsIntersect } from './tags';
+import { heldTags, tagsIntersect } from './tags';
 import type { CacheEntry, CacheSetOptions, CacheTier, TierInvalidation } from './tiers';
 import { assertTtl } from './tiers';
 import { decodeCacheValue, encodeCacheValue } from './value-codec';
@@ -35,7 +35,7 @@ export function memoTier(): CacheTier {
       // never under a tier key (its keys are namespaced), so `kind` is a type guard, not a branch.
       if (entry?.kind !== 'text') return Promise.resolve(undefined);
       const { v } = decodeCacheValue(entry.text) as { readonly v: T };
-      return Promise.resolve({ value: v, tags: entry.tags });
+      return Promise.resolve({ value: v, tags: [...entry.tags] });
     },
 
     /**
@@ -60,7 +60,7 @@ export function memoTier(): CacheTier {
       const text = encodeCacheValue({ v: value }, { key, tier: 'request-memo' });
       const store = storeFor(true);
       if (store !== undefined) {
-        putEntry(store, key, { kind: 'text', text, tags: options?.tags ?? [], bytes: 0 });
+        putEntry(store, key, { kind: 'text', text, tags: heldTags(options?.tags), bytes: 0 });
       }
     },
 

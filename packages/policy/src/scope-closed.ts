@@ -34,9 +34,12 @@ function assertOneShape(node: ScopeNode): void {
   });
 }
 
+/** It writes its own JSON: a `Date`, a library's, a list that was given a `toJSON`. */
+const writesItself = (value: object): boolean => typeof Reflect.get(value, 'toJSON') === 'function';
+
 /**
  * Whether a value is missing, itself or anywhere inside: `{ org: undefined }` is sent as `{}`, another
- * question than the one asked. An object that writes its own JSON (a `Date`, a library's) is its own business.
+ * question than the one asked. An object that writes its own JSON is its own business.
  * `seen` is the bound: each object is looked into once, so a cycle ends.
  */
 const missing = (value: unknown): boolean => {
@@ -47,7 +50,7 @@ const missing = (value: unknown): boolean => {
     if (one === undefined) return true;
     if (typeof one !== 'object' || one === null || seen.has(one)) continue;
     seen.add(one);
-    if (ArrayBuffer.isView(one) || typeof Reflect.get(one, 'toJSON') === 'function') continue;
+    if (ArrayBuffer.isView(one) || writesItself(one)) continue;
     // One by one: a list spread into a call is as many arguments as it has members. And a list by its places:
     // a hole is no value of the object, and is sent as `null` all the same.
     for (const each of Array.isArray(one) ? one : Object.values(one)) waiting.push(each);
@@ -57,11 +60,9 @@ const missing = (value: unknown): boolean => {
 
 /** JSON as a literal writes it. Anything of a class is its own business, as it is to `missing`. */
 const isPlain = (value: unknown): value is object => {
-  if (typeof value !== 'object' || value === null) return false;
-  if (Array.isArray(value)) return true;
+  if (typeof value !== 'object' || value === null || writesItself(value)) return false;
   const proto: unknown = Object.getPrototypeOf(value);
-  const bare = proto === null || proto === Object.prototype;
-  return bare && typeof Reflect.get(value, 'toJSON') !== 'function';
+  return Array.isArray(value) || proto === null || proto === Object.prototype;
 };
 
 /**
@@ -152,7 +153,7 @@ export const closedNode = (node: ScopeNode, sayUnequal: (column: string) => void
   // Copied: it may be a fact of the actor, which changes while the read is on its way.
   const value =
     op === 'in' && Array.isArray(node.value)
-      ? node.value.filter((one) => !missing(one))
+      ? [...node.value].filter((one) => !missing(one))
       : node.value;
   return Object.freeze({ column, op, value: snapshot(value) });
 };

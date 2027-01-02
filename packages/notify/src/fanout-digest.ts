@@ -157,7 +157,7 @@ async function flushDigest<Params>(
     // recipient by the ledger claim below, so a chunk that failed part-way re-sends nobody it
     // already reached (counted `replayed`), exactly as `deliver:<channel>:chunk-<n>`.
     const counts = await step.run(name, async (signal) => {
-      const allowed = await allowedEvents(
+      const { left, answered } = await allowedEvents(
         walk,
         channel.name,
         drained.map(({ recipient, batch }) => ({
@@ -168,18 +168,18 @@ async function flushDigest<Params>(
       const sends: (Addressed<Params> | Unanswered)[] = [];
       let skipped = 0;
       for (const { recipient, endsAt } of drained) {
-        const window = allowed.get(recipient);
+        const window = left.get(recipient);
         if (window === undefined) continue;
         // The window, not the event: a digest is one delivery for many events, so its identity, in the
         // ledger and at a provider, is the slot plus the window it closed. Two different windows for the
         // same recipient are two deliveries and must not dedupe into one. THIS recipient's end, never
         // the run's maximum: two runs whose maxima coincide would share one key.
         const closed = `digest:${slotFor(recipient.id).group}:${String(endsAt)}`;
-        const addressed = await byAddress(recipient, window, stillWants, closed);
+        const addressed = await byAddress(recipient, window, answered(stillWants), closed);
         if (addressed.length === 0) skipped += 1;
         sends.push(...addressed);
       }
-      const sent = await sendEach(sends, signal, async (one, stop) => {
+      const sent = await sendEach(walk, sends, signal, async (one, stop) => {
         if ('failed' in one) throw one.failed;
         const { recipient, key, newest, batch } = one;
         return attemptDelivery(
@@ -207,7 +207,7 @@ async function flushDigest<Params>(
           stop,
         );
       });
-      return { ...sent, skipped, suppressed: drained.length - allowed.size };
+      return { ...sent, skipped, suppressed: drained.length - left.size };
     });
     countStep(tally, counts);
   });
@@ -223,7 +223,7 @@ interface Addressed<Params> {
   readonly batch: readonly NotifyEvent<Params>[];
 }
 
-/** An address with an event nobody could say of whether it is wanted: a failed send, and no other's. */
+/** An event nobody could say of whether it is wanted: a failed send for its address, and no other's. */
 interface Unanswered {
   readonly failed: unknown;
 }
@@ -240,7 +240,9 @@ async function byAddress<Params>(
   wants: EventGate<Params>,
   closed: string,
 ): Promise<readonly (Addressed<Params> | Unanswered)[]> {
-  const unanswered = new Map<string | undefined, Unanswered>();
+  // Each of them, and not one an address: `sendEach` says which of all the failures is thrown.
+  const unanswered: Unanswered[] = [];
+  const waiting = new Set<string | undefined>();
   const addressed = new Map<
     string | undefined,
     { recipient: Recipient; newest: NotifyEvent<Params>; readonly batch: NotifyEvent<Params>[] }
@@ -251,16 +253,17 @@ async function byAddress<Params>(
       if (!(await wants(event))) continue;
     } catch (failed) {
       // The address waits for the answer: told without this event, its window is `sent`, and the event lost.
-      if (!unanswered.has(recipient.to)) unanswered.set(recipient.to, { failed });
+      unanswered.push({ failed });
+      waiting.add(recipient.to);
       continue;
     }
     const batch = addressed.get(recipient.to)?.batch ?? [];
     batch.push(event);
     addressed.set(recipient.to, { recipient, newest: event, batch });
   }
-  const answered = [...addressed].filter(([to]) => !unanswered.has(to));
+  const answered = [...addressed].filter(([to]) => !waiting.has(to));
   return [
-    ...unanswered.values(),
+    ...unanswered,
     ...answered.map(([to, one]) => ({
       ...one,
       key: to === own.to ? closed : `${closed}:${fingerprint(to ?? null)}`,

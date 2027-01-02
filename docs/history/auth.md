@@ -639,6 +639,10 @@ a current fact: the rules that still hold are in that file, and where the two di
   synchronous and could not be made atomic across a network: a guard with async methods answered a
   truthy `Promise`, locking every account out, and the default memory guard let one code sign in
   once per replica. A boot now installs `postgresTotpReplayGuard` (`x_totp_steps`).
+- **Two codes are one question, `claimBoth`, `As of 2027-01`.** Replacing an authenticator spends a code of each phone.
+  Two claims, the current one's first, lost that code where the new one was refused, and a look before them only made
+  the moment shorter. In Postgres it is one `insert` of two rows with no `on conflict`: a row somebody else wrote
+  meanwhile fails it whole, and it is asked again. A guard with `claim` alone is asked for the new phone's first.
 
 ## Moved out for plan 101's wave 9 (`As of 2026-11-06`)
 
@@ -762,7 +766,10 @@ many told is the safe side there, and the retry needs the session still to be th
   request could renew the session again while a listener was still moving the device to it: the second move found
   nothing, and the first then left the device on a session that was gone. Three limits. A caller inside a transaction
   does not wait: on one connection it would hold what the listener needs. Nobody waits longer than five seconds: a
-  listener that never answers would keep a person from signing out. And it is one process's order: across two servers
+  listener that never answers would keep a person from signing out. One deadline holds for the turn and for the event's
+  own listeners (`timed`, `told`): only the turn had one at first, and a listener that hung on the sign-out itself kept
+  the session for good. Who was late is not waited for again until they answer, or a sweep of a thousand sessions would
+  wait five seconds for each. And it is one process's order: across two servers
   the same overlap is there still, as it is between a subscribe and a sign-out (`push-session.ts`).
 - **`rotated` is told by the renewal that claimed the old session, after the claim.** Told before, the device could
   follow the one of two that was then refused, and go with it. The one that lost takes its session back and tells

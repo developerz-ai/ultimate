@@ -8,13 +8,12 @@ import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and n
 import { tmpdir } from 'node:os'; // why: Bun exposes no tmpdir().
 import { join } from 'node:path'; // why: Bun ships no path-join primitive.
 import { historyOf, type IssueHistory, type Order } from './flake-hunt-close';
-import { LABEL, testNamedBy, testTitle } from './flake-hunt-file';
+import { testNamedBy, testTitle } from './flake-hunt-file';
+import { type OpenIssue, openIssues, readIssue } from './flake-hunt-issue';
 import { type RoundReports, readReports } from './flake-hunt-reports';
 import { HUNT_SUITES, type HuntSuite, type RoundDoc } from './flake-hunt-round';
-import { jsonDocument } from './lib/health-narrow';
 import type { Gh } from './lib/issue-ledger';
 import { type RunResult, run } from './lib/run';
-import { ScriptError } from './lib/script-error';
 
 /** Different orders a suite has to have been read in: a lost round, or one seed replayed in all, is not that. */
 export const ORDERS_ASKED = 4;
@@ -27,6 +26,8 @@ const BUDGET_MS = 20 * 60_000;
 export interface Replay extends IssueHistory {
   readonly number: number;
   readonly title: string;
+  /** What the issue said when it was read: it is answered only while it says the same. */
+  readonly mark: string;
   readonly suite: HuntSuite;
   readonly file: string;
   readonly test: string;
@@ -45,11 +46,6 @@ export type FileRunner = (
 
 interface Candidate extends Pick<Replay, 'number' | 'title' | 'suite' | 'file' | 'test'> {
   readonly orders: readonly Order[];
-}
-
-interface OpenIssue {
-  readonly number: number;
-  readonly title: string;
 }
 
 /** The test of `round` that `title` names in full, when it passed. */
@@ -78,49 +74,6 @@ export function candidatesIn(
       return [{ number: issue.number, title: issue.title, suite, ...first, orders }];
     });
   });
-}
-
-const refused = (what: string, result: RunResult): ScriptError =>
-  new ScriptError({
-    code: 'X_FLAKE_HUNT_FILE_FAILED',
-    cause: `gh could not ${what}: ${result.output.replace(/\s+/g, ' ').trim().slice(0, 500) || `exit ${result.code}`}`,
-    fix: 'gh auth status && bun run scripts/flake-hunt.ts replay <round.json…>',
-  });
-
-const rec = (value: unknown): Readonly<Record<string, unknown>> =>
-  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
-async function openIssues(root: string, gh: Gh): Promise<readonly OpenIssue[]> {
-  const fields = ['--limit', '1000', '--json', 'number,title'];
-  const listed = await gh(['issue', 'list', '--label', LABEL, '--state', 'open', ...fields], root);
-  const doc = listed.ok ? jsonDocument(listed.output) : undefined;
-  if (!Array.isArray(doc)) throw refused(`list the open ${LABEL} issues`, listed);
-  return (doc as unknown[])
-    .map(rec)
-    .flatMap(({ number, title }) =>
-      typeof number === 'number' && typeof title === 'string' ? [{ number, title }] : [],
-    );
-}
-
-/** Read issue by issue: a list gives no more than the first hundred comments of each. */
-async function readHistory(
-  number: number,
-  root: string,
-  gh: Gh,
-  hunt: number | undefined,
-): Promise<IssueHistory> {
-  const viewed = await gh(['issue', 'view', String(number), '--json', 'body,comments'], root);
-  const doc = rec(viewed.ok ? jsonDocument(viewed.output) : undefined);
-  const comments = doc['comments'];
-  if (!Array.isArray(comments)) throw refused(`read issue #${number}`, viewed);
-  return historyOf(
-    text(doc['body']),
-    (comments as unknown[])
-      .map(rec)
-      .map((one) => ({ author: text(rec(one['author'])['login']), body: text(one['body']) })),
-    hunt,
-  );
 }
 
 /** The job's token is for `gh` alone: no test is handed it. */
@@ -177,7 +130,8 @@ export async function replayOpen(input: {
   const replays: Replay[] = [];
   for (const candidate of candidatesIn(rounds, await openIssues(root, gh))) {
     const { file, test } = candidate;
-    const history = await readHistory(candidate.number, root, gh, input.hunt);
+    const { body, comments, mark } = await readIssue(candidate.number, root, gh);
+    const history = historyOf(body, comments, input.hunt);
     const red: { seed: number; excerpt: string }[] = [];
     const unread: number[] = [];
     for (const seed of history.recorded) {
@@ -191,7 +145,7 @@ export async function replayOpen(input: {
         unread.push(seed);
     }
     // Filed by hand: nothing on it says how the test failed, so nothing here can answer it.
-    if (history.recorded.length > 0) replays.push({ ...candidate, ...history, red, unread });
+    if (history.recorded.length > 0) replays.push({ ...candidate, ...history, mark, red, unread });
   }
   return replays;
 }

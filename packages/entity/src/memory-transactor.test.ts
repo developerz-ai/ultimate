@@ -5,6 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { isUltimateError } from '@ultimat3/core';
 import { text } from './columns';
 import { entity } from './entity';
+import { outsideMemoryJournal } from './memory-journal';
 import { memoryRepo, memoryTransactor } from './memory-repo';
 import { clearRegistry } from './registry';
 import type { Tx } from './repo';
@@ -300,13 +301,69 @@ describe('a task that outlives its savepoint, the root still open', () => {
       await memoryTransactor().run(async () => {
         const resume = await leaveBehind(fails, async () => {
           await repo.lock?.('r', async () => undefined);
-          await repo.holdKey?.('k');
+          await repo.lockKey?.('k', async () => undefined);
+          // One statement and no savepoint of its own, so it is the ended one's, as a write is.
+          return repo.holdKey?.('k').then(() => 'held', codeOf);
         });
-        await resume();
+        expect(await resume()).toBe(fails ? 'X_DB_TRANSACTION_CLOSED' : 'held');
       });
       await repo.update('r', { body: 'free' });
       await repo.lockKey?.('k', async () => undefined);
       expect(await ids(repo)).toEqual(['r:free']);
     });
   }
+
+  for (const op of ['update', 'delete'] as const) {
+    test(`rolled back: its ${op} of a row another root holds is refused at once, and waits for nobody`, async () => {
+      const repo = memoryRepo(notes);
+      await repo.insert({ id: 'r', body: 'x' });
+      const free = Promise.withResolvers<void>();
+      const locked = Promise.withResolvers<void>();
+      let other: Promise<unknown> = Promise.resolve();
+      await memoryTransactor().run(async () => {
+        const resume = await leaveBehind(true, () =>
+          op === 'update' ? repo.update('r', { body: 'late' }) : repo.delete('r'),
+        );
+        other = outsideMemoryJournal(async () =>
+          repo.lock?.('r', async () => {
+            locked.resolve();
+            await free.promise;
+          }),
+        );
+        await locked.promise;
+        const late = resume().catch(codeOf);
+        // A refusal takes no turn of the event loop, and the row is free only after this one.
+        const turn = new Promise((resolve) => setImmediate(resolve, 'it waits'));
+        expect(await Promise.race([late, turn])).toBe('X_DB_TRANSACTION_CLOSED');
+        free.resolve();
+      });
+      await other;
+      expect(await ids(repo)).toEqual(['r:x']);
+    });
+  }
+
+  test('rolled back while a hold of its waited: the key goes back, and the root’s commit strands nobody', async () => {
+    const repo = memoryRepo(notes);
+    const [asked, held, free] = [0, 1, 2].map(() => Promise.withResolvers<void>());
+    const other = repo.lockKey?.('k', async () => {
+      held?.resolve();
+      await free?.promise;
+    });
+    await held?.promise;
+    let waited: Promise<unknown> = Promise.resolve();
+    await memoryTransactor().run(async () => {
+      await memoryTransactor()
+        .run(async () => {
+          waited = Promise.resolve(repo.holdKey?.('k')).then(() => 'held', codeOf);
+          asked?.resolve();
+          throw new Rollback('the savepoint failed');
+        })
+        .catch(() => undefined);
+      await asked?.promise;
+      free?.resolve();
+      expect(await waited).toBe('X_DB_TRANSACTION_CLOSED');
+    });
+    await other;
+    expect(await repo.lockKey?.('k', async () => 'free')).toBe('free');
+  });
 });

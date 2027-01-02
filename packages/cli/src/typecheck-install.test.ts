@@ -144,6 +144,54 @@ describe('unit · a stored typecheck is good for the install it was made against
     expect(await raw(root, '-b')).toBe(0);
     expect((await step(root)).ok).toBe(false);
   }, 60_000);
+
+  // The real installer: a dependency that is a folder has one version and one line in the lockfile for good, and
+  // is hardlinked with the dates its files have there.
+  test.each(['isolated', 'hoisted'] as const)(
+    'a dependency that is a folder is read again once it holds something else, %s',
+    async (linker) => {
+      const root = trees.make('typecheck-folder-');
+      const old = new Date('2020-01-01T00:00:00Z');
+      const vendored = async (type: string): Promise<void> => {
+        await write(root, 'vendor/dep/index.d.ts', `export declare const n: ${type};\n`);
+        await utimes(join(root, 'vendor/dep/index.d.ts'), old, old);
+        const bun = [process.execPath, 'install', '--linker', linker];
+        expect((await exec(bun, { cwd: root })).code).toBe(0);
+      };
+      await write(root, 'package.json', { name: 'app', workspaces: ['packages/*'] });
+      await write(root, 'vendor/dep/package.json', {
+        name: '@s/dep',
+        version: '1.0.0',
+        types: './index.d.ts',
+      });
+      await write(root, 'packages/db/package.json', {
+        name: '@app/db',
+        dependencies: { '@s/dep': 'file:../../vendor/dep' },
+      });
+      await write(root, 'tsconfig.json', { files: [], references: [{ path: 'packages/db' }] });
+      await write(root, 'packages/db/tsconfig.json', {
+        compilerOptions: { ...OPTIONS, composite: true },
+        include: ['src'],
+      });
+      await write(
+        root,
+        'packages/db/src/index.ts',
+        "import { n } from '@s/dep';\nexport const one: number = n;\n",
+      );
+      await vendored('number');
+      expect((await step(root)).ok).toBe(true);
+      const before = await installDigest(root);
+      const lock = await Bun.file(join(root, 'bun.lock')).text();
+      await vendored('string');
+      expect(await Bun.file(join(root, 'bun.lock')).text()).toBe(lock);
+      // The defect, pinned: nothing the compiler compares has moved.
+      expect(await raw(root, '-b')).toBe(0);
+      expect((await step(root)).ok).toBe(false);
+      await vendored('number');
+      expect(await installDigest(root)).toBe(before);
+    },
+    60_000,
+  );
 });
 
 describe('unit · what counts as another install', () => {
@@ -174,6 +222,25 @@ describe('unit · what counts as another install', () => {
     await write(root, 'packages/db/src/more.ts', 'export {};\n');
     await write(root, 'node_modules/.cache/ultimate/a', '');
     expect(await kept(root)).toBe(true);
+  });
+
+  // A patch edited and installed again leaves the version, the link and the lockfile as they were.
+  test.each([
+    ['one that is patched is read', { 'zod@3.0.0': 'patches/zod.patch' }, 'zod', false],
+    ['one it links to is not', { 'zod@3.0.0': 'patches/zod.patch' }, 'deep', true],
+    ['any other is its version, and costs no run a read', {}, 'zod', true],
+  ])('of a package with the same version, %s', async (_, patchedDependencies, changed, same) => {
+    const root = await app('-p');
+    const packages = { zod: ['zod@3.0.0', '', {}, 'sha512-a'] };
+    await write(root, 'bun.lock', { packages, patchedDependencies });
+    const inStore = (name: string) => `node_modules/.bun/${name}@3.0.0/node_modules/${name}`;
+    const declared = `${inStore(changed)}/index.d.ts`;
+    await write(root, `${inStore('zod')}/package.json`, { name: 'zod' });
+    await link(root, 'node_modules/.bun/zod@3.0.0/node_modules/deep', inStore('deep'));
+    await write(root, declared, 'export declare const z: number;\n');
+    expect([await kept(root), await kept(root)]).toEqual([false, true]);
+    await write(root, declared, 'export declare const z: string;\n');
+    expect(await kept(root)).toBe(same);
   });
 
   test('a result no run here vouched for is not trusted', async () => {

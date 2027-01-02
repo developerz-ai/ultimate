@@ -233,6 +233,16 @@ describe('invalidateTags', () => {
     expect((await cache.lookup<string>([0, 0, 1]))?.value).toBe('u1');
   });
 
+  test('a tag its writer changes afterwards still sweeps the entry it was given for', async () => {
+    const cache = memorySemanticCache();
+    const row = { entity: 'post', id: '1' };
+    const tags = [row];
+    await cache.remember('a', [1, 0], 'A', { tags });
+    row.id = '2';
+    tags.length = 0;
+    expect(await cache.invalidateTags([tag('post', '1')])).toEqual(['a']);
+  });
+
   test('a collection tag sweeps every row of that entity', async () => {
     const cache = memorySemanticCache();
 

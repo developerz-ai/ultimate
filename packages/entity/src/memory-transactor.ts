@@ -41,11 +41,11 @@ const runEffects = (effects: readonly (() => void)[]): void =>
  * runs only once the root commits and never after the root rolls back.
  *
  * Ended, the scope still rides every promise `work` forgot to await. A write there is refused
- * (`X_DB_TRANSACTION_CLOSED`) once the root has ended; on a nested handle while the root is open it
- * is the enclosing transaction's, as a statement on a released savepoint's handle is in Postgres,
- * and so is a transaction opened from there. A nested one still running when the root ends goes where
- * the root goes, whatever it does next: a COMMIT keeps its rows and runs its effects. One still running
- * when a scope around it rolled back went with that one: its next write and its own end are refused.
+ * (`X_DB_TRANSACTION_CLOSED`) once the root has ended, or this one or one around it has rolled back; on
+ * a nested one that committed it is the enclosing transaction's, as a statement on a released
+ * savepoint's handle is in Postgres, and so is a transaction opened from there. A nested one still
+ * running when the root ends goes where the root goes, whatever it does next: a COMMIT keeps its rows and
+ * runs its effects. One still running when a scope around it rolled back is refused at its end as well.
  * An effect registered after the root ended runs at once after a COMMIT and never after a ROLLBACK.
  */
 export const memoryTransactor = (): Transactor => ({

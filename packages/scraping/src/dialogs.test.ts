@@ -22,7 +22,8 @@ const init: SessionInit = {
   logger: structuredLogger({ writer: () => undefined }),
   rules: { allowHosts: ['shop.test'] },
   clock: noWaitClock,
-  timeoutMs: 200,
+  // No test here waits it out: a busy machine can take more than 200 ms over one read.
+  timeoutMs: 4_000,
 };
 
 /** The library's dialog, as its page hands it out: what it was answered is what is asserted on. */

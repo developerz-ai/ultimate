@@ -1,7 +1,9 @@
 // Single responsibility: a push device ends with the sign-in that made it. `installWebPush`
 // registers this on `@ultimat3/auth`'s `onSessionEvent`, so signing out, revoking a session,
-// signing out everywhere else and disabling an account each remove the devices they took — before
-// the sessions are deleted, so a failure here fails the revocation instead of leaving a device on.
+// signing out everywhere else and disabling an account each remove the devices they took.
+//
+// Before the sessions are deleted, so a failure here fails the revocation instead of leaving a device
+// on. Past the five seconds anybody waits for it, the session ends without it and a failure is a log line.
 //
 // `revokeOrgSessions` names its members, and each one's devices go; a member who joined during the
 // sweep is named after it. `revokeSessionsCreatedBefore` announces each session it deletes as

@@ -177,7 +177,7 @@ function barAt(x: number, width: number, value: number, extent: BarExtent): BarR
 /**
  * The heights of the segments on one side of zero, from it outwards: each as its size says and at least
  * `STUB`, or an equal share of a stack with no room for that. What the short ones gain the tall ones
- * give, so the stack still ends where its sum does.
+ * give, so the stack still ends where one bar of its sum does: at `STUB` too, or it would read as under zero.
  */
 function segmentHeights(sizes: readonly number[], extent: BarExtent): readonly number[] {
   const heights = sizes.map((size) => heightOf(size, extent));

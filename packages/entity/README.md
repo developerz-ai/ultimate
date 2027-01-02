@@ -1441,7 +1441,7 @@ a `null` also matches the NULL rows, which `col = null` never does).
 | ambient | a memory-store write inside `memoryTransactor().run` that names no `tx` joins it, as one inside `withTransaction` does |
 | nested | a nested commit hands its undos **and its effects** up: an `onCommit` effect runs once the root commits, and never after the root rolls back |
 | ended | a write after the root ended — a promise `work` forgot to await — is `X_DB_TRANSACTION_CLOSED`, as a statement on a finished Postgres transaction is |
-| rolled back | takes back what a nested `run` or a lock's callback still running inside it wrote, at once; the next write of that one, and its own end, are `X_DB_TRANSACTION_CLOSED`. One still running when a scope around it committed belongs to the scope outside that one, and if it then fails, that scope may not commit on Postgres: see the table below |
+| rolled back | takes back what a nested `run` or a lock's callback still running inside it wrote, at once; from then on a write in the one that rolled back or in any inside it, and the end of one still running, are `X_DB_TRANSACTION_CLOSED`, and a key locked in it is anybody's. One still running when a scope around it committed belongs to the scope outside that one, and if it then fails, that scope may not commit on Postgres: see the table below |
 | locks | a row or key lock taken with no `tx` inside a memory transaction is a savepoint of it, held to the root's end |
 | observers | `entity.row` and the action's cache bust wait for the root commit, and see nothing of a rollback |
 

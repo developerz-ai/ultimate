@@ -538,6 +538,8 @@ export async function metered<T>(runId: string, run: () => Promise<T>): Promise<
 | `calls` | how many calls answered |
 | `unsettled` | calls that were started and never reported usage — aborted by the caller or the deadline, cut mid-stream, failed in transport. **Their bill cannot be known**: a provider may charge for what it generated before the socket closed, and usage is the last thing a response carries. They are counted, never estimated, and their budget reservation is given back |
 
+Read it where the run is caught. Runs that fail with one and the same error object, as all that one abort reason stops do, have one `meta.billed` between them: the bill of the one that failed last. What several runs at once were billed is `meteredRun` around them, below.
+
 A tool that itself calls `llm()` or another `agent()` spends under the run that called it: that spend is in `usage`, `calls` and `cost` here, in `onTurn`'s `run`, and in `AgentRun.usage` — including a nested call that failed and reached the model only as a tool error.
 
 **What a piece of work cost.** One total across several calls — a job that runs two `llm()` calls and an `agent()` — is `meteredRun(fn)`: every provider call `fn` makes, however deeply nested, summed once. A throw is rethrown with that total on `meta.billed`, so the `billedOf(error)` above reads the whole job's bill, not the last call's. It meters; it refuses nothing — a ceiling is `budget`'s.

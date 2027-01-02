@@ -294,7 +294,6 @@ export function stepRunner(options: StepRunnerOptions): StepRunner {
     pollMs,
     claim: names.claim,
     load,
-    stored: (name) => store.get(runId, name),
     put,
     now,
     starts: () => order.starts(now()),

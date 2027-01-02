@@ -102,6 +102,10 @@ export interface RouteMeta {
   alternates?: readonly AlternateLocale[];
   /** The href `x-default` points at. Defaults to the canonical. */
   xDefault?: string;
+  /** Adds `viewport-fit=cover` to the document viewport. Omit to keep the default viewport. */
+  viewport?: 'cover';
+  /** Browser color scheme for the initial document. Omit to advertise `light dark`. */
+  colorScheme?: 'light' | 'dark';
   themeColor?: readonly ThemeColor[];
   /** JSON-LD nodes from `ld.*`. Rendered as one script tag per node. */
   ld?: readonly Readonly<Record<string, unknown>>[];

@@ -86,6 +86,7 @@ const site = async () => {
   const asked: Promise<string>[] = [];
   const verbs: Readonly<Record<string, (what: string, where: string) => unknown>> = {
     click: (tab) => target(tab).click('#a'),
+    goto: (tab) => target(tab).goto(HOME, { timeoutMs: LONG }),
     open: (name, opener) => {
       openers.set(name, opener);
       browser.emitBrowser('Target.targetCreated', {
@@ -243,6 +244,14 @@ describe('unit · a tab answers the trigger that opened it, in the order they op
     ],
     ['asked for before the click that opens it', 'ask T1; click T1; open A in T1; told A; got A'],
     [
+      'asked for before the click that opens it, behind a click that opened none',
+      'click T1; ask T1; click T1; open A in T1; told A; got A',
+    ],
+    [
+      'asked for between the navigation and the click that opens it',
+      'click T1; goto T1; ask T1; click T1; open A in T1; told A; got A',
+    ],
+    [
       'one that closed, in a browser that tells of no tab',
       'click T1; told A; told B; gone A; T1 popup() = B; T1 popup() = none',
     ],
@@ -256,6 +265,21 @@ describe('unit · a tab answers the trigger that opened it, in the order they op
     ],
   ])('%s', async (_what, script) => {
     await (await site()).play(script);
+  });
+
+  test('one the library says is closed while it is asked which tab it is, is closed', async () => {
+    const { play, told } = await site();
+    const named = Promise.withResolvers<void>();
+    const session = {
+      send: () => named.promise.then(() => ({ targetInfo: { targetId: 'A' } })),
+      detach: () => Promise.resolve(),
+    };
+    await play('click T1; open A in T1');
+    await told('A', { createCDPSession: async () => session });
+    // The browser's own word of it, `Target.targetDestroyed`, is still on its way.
+    await play('gone A');
+    named.resolve();
+    await play('T1 popup() = none; open B in T1; told B; T1 popup() = B; close A');
   });
 
   test('a run stopped while the browser is asked which tab it is has no tab', async () => {

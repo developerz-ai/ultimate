@@ -118,14 +118,20 @@ const stopsNow = (error: unknown, ctx: Ctx): boolean =>
   ctx.signal.aborted ||
   (isUltimateError(error) && error.code === 'X_JOB_LEASE_LOST');
 
+/**
+ * What jobs waits out with the attempt uncounted (its `rateLimitDeferralMs`), so after the last one too.
+ * By code, as there: every other `retry-after` is counted, and on the last attempt nothing follows it.
+ */
+const WAITED_OUT: ReadonlySet<string> = new Set(['X_RATE_LIMITED', 'X_NOTIFY_DELIVERY_HELD']);
+
 /** Whether jobs will retry no more after `error`: not when it stops the run here, nor a "not yet". */
 function endsRun(
   error: unknown,
   { ctx, finalAttempt }: Pick<JobRunArgs<unknown>, 'ctx' | 'finalAttempt'>,
 ): boolean {
   if (stopsNow(error, ctx)) return false;
-  const kind = classifyThrown(error);
-  return kind === 'terminal' || (finalAttempt && kind !== 'retry-after');
+  if (isUltimateError(error) && WAITED_OUT.has(error.code)) return false;
+  return finalAttempt || classifyThrown(error) === 'terminal';
 }
 
 /**
@@ -232,7 +238,7 @@ function deliverChunk<Params>(
   signal: AbortSignal,
 ): Promise<StepCounts> {
   const { event, ctx } = walk;
-  return sendEach(allowed, signal, (recipient, abort) =>
+  return sendEach(walk, allowed, signal, (recipient, abort) =>
     attemptDelivery(
       {
         ledger: notifyStores().ledger,

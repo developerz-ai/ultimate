@@ -278,7 +278,8 @@ table — and every series has a dash and a marker as well as a colour (`chart-1
 and reads `ui.chart.none` in the table, and zero is a 2px stub. Never zero-fill a gap. A segment of a
 stacked bar is at least 2px too, taken from the tall ones: one failure on a thousand done is seen, and
 the stack still ends where its sum does. A stack too short to give each of its segments 2px is shared out
-equally among them. A series
+equally among them, and is 2px tall itself at least, as one bar of its sum is: shorter, it would read as
+less than a zero. A series
 whose `values` length differs from `keys`, an `at` that is not strictly ascending and unsorted
 `thresholds` are `X_UI_INVALID_VALUE`. A series' `tone` replaces its slot colour; its dash and
 marker stay. `deltaOf(current, baseline, { absoluteBelow })` is a signed difference from zero or

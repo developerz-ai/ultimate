@@ -1,9 +1,9 @@
 // `flake-hunt-close.ts`: what an issue's own comments count for, and what a green hunt says there or
-// closes. One hunt is not enough, a failure starts the count again, and a pass is believed of the
-// workflow alone.
+// closes. One hunt is not enough, anything said after it starts the two again, and a pass is believed
+// of the workflow alone.
 
 import { describe, expect, test } from 'bun:test';
-import { answersTo, historyOf, ORDERS_TO_CLOSE, orderTable, SAW_FAIL } from './flake-hunt-close';
+import { answersTo, historyOf, orderTable, SAW_FAIL } from './flake-hunt-close';
 import { issuesFor } from './flake-hunt-file';
 import type { Replay } from './flake-hunt-replay';
 
@@ -13,12 +13,13 @@ const ordersOf = (...seeds: readonly number[]): Replay['orders'] =>
 const replay = (over: Partial<Replay> = {}): Replay => ({
   number: 7,
   title: 'flake: packages/a.test.ts > a',
+  mark: 'as read',
   suite: 'unit',
   file: 'packages/a.test.ts',
   test: 'a',
   orders: ordersOf(1, 2, 3, 4),
   recorded: [90, 91],
-  passedSince: [],
+  passedBefore: false,
   red: [],
   unread: [],
   ...over,
@@ -28,78 +29,74 @@ const bot = (body: string) => ({ author: 'github-actions', body });
 const failure = (...seeds: readonly number[]): string =>
   `${SAW_FAIL} in https://example.test/run/1.\n\n${orderTable(ordersOf(...seeds))}`;
 /** What green hunt `hunt` really writes on the issue, read back by the next one. */
-const passNote = (over: Partial<Replay> = {}, hunt = 1): string =>
-  answersTo([replay(over)], 'https://example.test/run/1', hunt).noted[0]?.body ?? '';
+const passOf = (hunt: number | undefined, over: Partial<Replay> = {}): string =>
+  answersTo([replay(over)], 'https://example.test/run/1', hunt)[0]?.body ?? '';
+const passedBefore = (
+  hunt: number | undefined,
+  ...said: readonly { author: string; body: string }[]
+) => historyOf(failure(90), said, hunt).passedBefore;
 
 describe('unit · flake-hunt · an open issue whose test is green', () => {
   test('a first green hunt is said on the issue, which stays open', () => {
-    const { resolved, noted } = answersTo([replay()], 'https://example.test/run/2');
-    expect(resolved).toEqual([]);
-    expect(noted[0]?.title).toBe('flake: packages/a.test.ts > a');
-    for (const needle of ['https://example.test/run/2', '90, 91', '| unit | 4 | 4 |', '4 of the 8'])
-      expect(noted[0]?.body).toContain(needle);
+    const [said] = answersTo([replay()], 'https://example.test/run/2', 57);
+    expect(said).toMatchObject({ number: 7, mark: 'as read', close: false });
+    for (const needle of ['hunt 57.', 'https://example.test/run/2', '90, 91', '| unit | 4 | 4 |'])
+      expect(said?.body).toContain(needle);
   });
 
-  test('the second in a row closes it, with both the count and the seeds as evidence', () => {
-    const said = [bot(failure(91)), bot(passNote())];
-    const { recorded, passedSince } = historyOf(failure(90), said, 2);
-    expect({ recorded, passedSince }).toEqual({ recorded: [90, 91], passedSince: [1, 2, 3, 4] });
-    const next = replay({ recorded, passedSince, orders: ordersOf(5, 6, 7, 8) });
-    const { resolved, noted } = answersTo([next], undefined);
-    expect(noted).toEqual([]);
-    expect(resolved[0]?.body).toContain(`${ORDERS_TO_CLOSE} orders since it last failed`);
-    expect(resolved[0]?.body).toContain('(90, 91)');
+  test('the second in a row closes it, with the seeds as evidence', () => {
+    const said = [bot(failure(91)), bot(passOf(1))];
+    const history = historyOf(failure(90), said, 2);
+    expect(history).toEqual({ recorded: [90, 91], passedBefore: true });
+    const [answer] = answersTo([replay(history)], undefined, 2);
+    expect(answer?.close).toBe(true);
+    expect(answer?.body).toContain('two in a row close an issue');
+    expect(answer?.body).toContain('(90, 91)');
   });
 
   // A hunt with a lost round, or a recorded seed nobody could replay, writes nothing on the issue.
-  test('a hunt between the two that could not say it passed starts the count again', () => {
-    const first = bot(passNote());
-    expect(historyOf(failure(90), [first], 3).passedSince).toEqual([]);
-    const third = bot(passNote({ orders: ordersOf(5, 6, 7, 8) }, 3));
-    expect(historyOf(failure(90), [first, third], 4).passedSince).toEqual([5, 6, 7, 8]);
-    // That hunt run again is the same one; a run that has no number follows none.
-    expect(historyOf(failure(90), [first], 1).passedSince).toEqual([1, 2, 3, 4]);
-    expect(historyOf(failure(90), [first]).passedSince).toEqual([]);
+  test('a hunt between the two that could not say it passed starts them again', () => {
+    expect(passedBefore(58, bot(passOf(57)))).toBe(true);
+    expect(passedBefore(59, bot(passOf(57)))).toBe(false);
+    expect(passedBefore(60, bot(passOf(57)), bot(passOf(59)))).toBe(true);
+    // The dot after the number: hunt 5 did not pass because hunt 57 did.
+    expect(passedBefore(6, bot(passOf(57)))).toBe(false);
   });
 
-  test('one order read twice is one order', () => {
-    const again = replay({ passedSince: [1, 2, 3, 4] });
-    expect(answersTo([again], undefined).resolved).toEqual([]);
+  test('the same hunt run again is no second one, and a run with no number follows none', () => {
+    expect(passedBefore(57, bot(passOf(57)))).toBe(false);
+    expect(passedBefore(undefined, bot(passOf(undefined)))).toBe(false);
+    expect(passedBefore(1, bot(passOf(undefined)))).toBe(false);
   });
 
   test('a recorded seed that is still red is said, with what failed, and closes nothing', () => {
     const red = [{ seed: 91, excerpt: 'Expected: 1' }];
-    const full = replay({ passedSince: [5, 6, 7, 8], red });
-    const { resolved, noted } = answersTo([full], undefined);
-    expect(resolved).toEqual([]);
-    expect(noted[0]?.body).toContain('Expected: 1');
-    expect(noted[0]?.body).toContain('bun test ./packages/a.test.ts --randomize --seed=91');
+    const [said] = answersTo([replay({ passedBefore: true, red })], undefined, 2);
+    expect(said?.close).toBe(false);
+    expect(said?.body).toContain('Expected: 1');
+    expect(said?.body).toContain('bun test ./packages/a.test.ts --randomize --seed=91');
     // The next hunt reads it as the failure it is.
-    const read = historyOf(failure(90), [bot(passNote()), bot(noted[0]?.body ?? '')], 2);
-    expect(read).toEqual({ recorded: [90, 91], passedSince: [] });
+    const read = historyOf(failure(90), [bot(passOf(1)), bot(said?.body ?? '')], 2);
+    expect(read).toEqual({ recorded: [90, 91], passedBefore: false });
   });
 
-  test('a recorded seed with no answer leaves the issue as it is, whatever the count', () => {
-    const open = replay({ passedSince: [5, 6, 7, 8], unread: [90] });
-    expect(answersTo([open], undefined)).toEqual({ resolved: [], noted: [] });
+  test('a recorded seed with no answer leaves the issue as it is, whatever was said before', () => {
+    expect(answersTo([replay({ passedBefore: true, unread: [90] })], undefined, 2)).toEqual([]);
   });
 });
 
 describe('unit · flake-hunt · what an issue says of its test', () => {
-  test('a failure starts the count again, and so does a close somebody took back', () => {
-    expect(historyOf(failure(90), [bot(passNote()), bot(failure(92))], 2)).toEqual({
-      recorded: [90, 92],
-      passedSince: [],
-    });
-    const closing = answersTo([replay({ passedSince: [5, 6, 7, 8] })], undefined).resolved[0]?.body;
-    const closed = [bot(passNote()), bot(closing ?? '')];
-    expect(historyOf(failure(90), closed, 2).passedSince).toEqual([]);
+  test('anything said after the pass starts the two again: a failure, a close, a person', () => {
+    const closing = bot(passOf(1, { passedBefore: true }));
+    const person = { author: 'somebody', body: 'Still red on my machine.' };
+    for (const last of [bot(failure(92)), closing, person])
+      expect(passedBefore(2, bot(passOf(1)), last)).toBe(false);
+    expect(passedBefore(2, person, bot(passOf(1)))).toBe(true);
   });
 
   test('a pass anybody else wrote counts for nothing; a failure does, whoever wrote it', () => {
-    const said = [passNote(), failure(93)].map((body) => ({ author: 'somebody', body }));
-    expect(historyOf(failure(90), said.slice(0, 1), 2).passedSince).toEqual([]);
-    expect(historyOf(failure(90), said, 2).recorded).toEqual([90, 93]);
+    const said = [failure(93), passOf(1)].map((body) => ({ author: 'somebody', body }));
+    expect(historyOf(failure(90), said, 2)).toEqual({ recorded: [90, 93], passedBefore: false });
   });
 
   test('a row in what a test printed is no seed of the issue', () => {
@@ -108,7 +105,7 @@ describe('unit · flake-hunt · what an issue says of its test', () => {
     const rest = { passed: [], findings: [], rerun: 'R', tail: '' };
     const [filed] = issuesFor([{ ...round, ...rest }], undefined);
     const red = [{ seed: 91, excerpt: '| live | replay | 78 |' }];
-    const [told] = answersTo([replay({ red })], undefined).noted;
+    const [told] = answersTo([replay({ red })], undefined);
     expect(filed?.body).toContain('| unit | 1 | 77 |');
     expect(told?.body).toContain('| live | replay | 78 |');
     const { recorded } = historyOf(filed?.body ?? '', [bot(told?.body ?? '')]);
@@ -116,9 +113,9 @@ describe('unit · flake-hunt · what an issue says of its test', () => {
   });
 
   test('an issue filed by hand records no seed', () => {
-    expect(historyOf('It fails now and then, seed 12.', [])).toEqual({
+    expect(historyOf('It fails now and then, seed 12.', [], 2)).toEqual({
       recorded: [],
-      passedSince: [],
+      passedBefore: false,
     });
   });
 });

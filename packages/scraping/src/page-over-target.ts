@@ -275,24 +275,24 @@ export const pageOverTarget = (target: ScrapeTarget, ctx: PageContext): Required
  * the page itself, which is where a class keeps its private fields.
  */
 export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage> => {
-  const missing: Partial<ScrapePage> = {
-    ...(page.popup ? {} : { popup: async () => Promise.reject(targetIncomplete(driver, 'popup')) }),
-    ...(page.answerDialogs
-      ? {}
-      : {
-          answerDialogs: () => {
-            throw targetIncomplete(driver, 'answerDialogs');
-          },
-        }),
-    ...(page.dialogs ? {} : { dialogs: () => [] }),
-    ...(page.dialogsDropped ? {} : { dialogsDropped: () => 0 }),
+  const { popup, answerDialogs, dialogs, dialogsDropped } = page;
+  if (popup && answerDialogs && dialogs && dialogsDropped) return page as Required<ScrapePage>;
+  const verbs = {
+    popup: popup?.bind(page) ?? (async () => Promise.reject(targetIncomplete(driver, 'popup'))),
+    answerDialogs:
+      answerDialogs?.bind(page) ??
+      (() => {
+        throw targetIncomplete(driver, 'answerDialogs');
+      }),
+    dialogs: dialogs?.bind(page) ?? (() => []),
+    dialogsDropped: dialogsDropped?.bind(page) ?? (() => 0),
   };
-  if (Object.keys(missing).length === 0) return page as Required<ScrapePage>;
-  // The copy is what a body that spreads its page is given; each read goes to the page.
-  return new Proxy({ ...page, ...missing } as Required<ScrapePage>, {
+  // The copy is what a body that spreads its page is given: what is the page's own, and all four of
+  // these, its class's too. Each read of another goes to the page.
+  return new Proxy({ ...page, ...verbs } as Required<ScrapePage>, {
     get(copy, key) {
-      const held: unknown = Reflect.get(Object.hasOwn(missing, key) ? missing : page, key);
-      if (held === undefined) return Reflect.get(copy, key);
+      if (Object.hasOwn(verbs, key)) return Reflect.get(copy, key);
+      const held: unknown = Reflect.get(page, key);
       return typeof held === 'function' ? held.bind(page) : held;
     },
   });

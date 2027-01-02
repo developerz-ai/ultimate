@@ -13,7 +13,7 @@ import { type Auth, defineAuth, login, register } from './auth';
 import { caught, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { installTotpReplay, resetTotpReplay } from './limiter-install';
 import { memoryAuthAdapter } from './memory-adapter';
-import { TOTP_STEP_SECONDS, totpCode, totpStep } from './mfa';
+import { TOTP_STEP_SECONDS, type TotpReplayGuard, totpCode, totpStep } from './mfa';
 import { completeMfa } from './mfa-challenge';
 import type { PostgresTotpReplayGuard } from './mfa-replay-postgres';
 import { postgresTotpReplayGuard } from './mfa-replay-postgres';
@@ -75,14 +75,51 @@ describeLive('live · postgres · the shared TOTP replay guard', () => {
     expect(await other.claim('user-1', STEP, AT)).toBe(false);
   });
 
-  test('a look at a step sees what another replica spent, and spends nothing itself', async () => {
-    const other = postgresTotpReplayGuard({ executor: executorOn(sql) });
-    expect(await other.isUsed?.('user-1', STEP)).toBe(false);
-    expect(await guard.claim('user-1', STEP, AT)).toBe(true);
-    expect(await other.isUsed?.('user-1', STEP)).toBe(true);
-    expect(await other.isUsed?.('user-1', STEP + 1)).toBe(false);
-    expect(await other.isUsed?.('user-2', STEP)).toBe(false);
-    expect(await rowCount()).toBe(1);
+  describe('two steps at once', () => {
+    const both = (on: TotpReplayGuard, one: number, other: number) =>
+      on.claimBoth?.('user-1', [one, other], AT);
+
+    test('are both spent, or neither is, and it says which one stood in the way', async () => {
+      const other = postgresTotpReplayGuard({ executor: executorOn(sql) });
+      expect(await both(guard, STEP, STEP + 1)).toEqual([]);
+      expect(await guard.claim('user-1', STEP, AT)).toBe(false);
+      expect(await guard.claim('user-1', STEP + 1, AT)).toBe(false);
+      expect(await both(other, STEP - 1, STEP)).toEqual([STEP]);
+      expect(await guard.claim('user-1', STEP - 1, AT)).toBe(true);
+      expect([...((await both(other, STEP, STEP - 1)) ?? [])].sort()).toEqual([STEP - 1, STEP]);
+      expect(await guard.claim('user-2', STEP, AT)).toBe(true);
+    });
+
+    test.each([0, 1])(
+      'one of them spent while the statement runs, number %i: it keeps neither',
+      async (late) => {
+        const held = Promise.withResolvers<void>();
+        const written = Promise.withResolvers<void>();
+        const elsewhere = sql.begin(async (tx) => {
+          await postgresTotpReplayGuard({
+            executor: { query: async (text, values) => await tx.unsafe(text, [...values]) },
+          }).claim('user-1', STEP + late, AT);
+          written.resolve();
+          await held.promise;
+        });
+        await written.promise;
+        const pair = both(guard, STEP, STEP + 1);
+        const waiting = async (): Promise<boolean> => {
+          const rows = await sql.unsafe(
+            "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%x_totp_steps%'",
+            [],
+          );
+          return rows.length > 0;
+        };
+        // real-clock: the server says when the statement waits for the other one
+        for (let tries = 0; tries < 400 && !(await waiting()); tries += 1) await Bun.sleep(5);
+        expect(await waiting()).toBe(true);
+        held.resolve();
+        await elsewhere;
+        expect(await pair).toEqual([STEP + late]);
+        expect(await rowCount()).toBe(1);
+      },
+    );
   });
 
   test('the sweep takes steps no replica can offer again, and counts what went', async () => {

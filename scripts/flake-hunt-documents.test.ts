@@ -27,12 +27,13 @@ const round: RoundDoc = {
 const replay: Replay = {
   number: 7,
   title: 'flake: a.test.ts > b',
+  mark: 'as read',
   suite: 'live',
   file: 'a.test.ts',
   test: 'b',
   orders: [{ suite: 'live', round: 1, seed: 3 }],
   recorded: [90],
-  passedSince: [],
+  passedBefore: false,
   red: [{ seed: 90, excerpt: 'Expected: 1' }],
   unread: [],
 };

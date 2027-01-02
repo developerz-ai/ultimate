@@ -68,6 +68,10 @@ const thrownMetaBill = (error: unknown): unknown =>
  * What `error` says was billed, or `undefined` when it carries no bill — it was thrown before any
  * provider answered, or it is not one of this package's failures. Total: the value came out of a
  * `catch`, and `meta` is data an app stores and reads back, so every field is checked.
+ *
+ * One object holds one bill, of the run that failed with it LAST: one abort reason ends every run that hears it,
+ * and is what each of them throws. Read it where that run is caught; of runs at once, `meteredRun` around them
+ * knows the sum.
  */
 export function billedOf(error: unknown): Billed | undefined {
   return billIn(metaBill(error));
@@ -80,8 +84,9 @@ export function billedOf(error: unknown): Billed | undefined {
 export const thrownBillOf = (error: unknown): Billed | undefined => billIn(thrownMetaBill(error));
 
 /**
- * Write a run's `total` where `billedOf` reads it. In place rather than on a wrapper: that would be
- * a second error with a different stack, and every reader upstream matches on the ORIGINAL's code.
+ * Write a run's `total` where `billedOf` reads it. In place rather than on a wrapper or a copy: that would be
+ * a second error with a different stack, every reader upstream matches on the ORIGINAL's code, and whoever
+ * aborted asks whether what came back is their own reason (`error === signal.reason`).
  */
 export function writeTotal(error: unknown, total: Billed): void {
   if (!isUltimateError(error)) return;

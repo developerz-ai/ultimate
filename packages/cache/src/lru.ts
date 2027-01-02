@@ -8,7 +8,7 @@ import { systemClock } from '@ultimat3/core';
 import { utf8ByteLength } from './byte-length';
 import { CacheTooLargeError } from './errors';
 import type { CacheTag } from './tags';
-import { serializeTag } from './tags';
+import { heldTags, serializeTag } from './tags';
 import { assertFiniteCapacity, assertFiniteDurationMs } from './tier-bounds';
 import type {
   CacheEntry,
@@ -191,7 +191,7 @@ export class LruCache {
     this.touch(node);
     this.hits += 1;
     const { v } = decodeCacheValue(node.text) as { readonly v: T };
-    // A copy, as at the `set`: what its reader does to the list is not done to the index.
+    // A copy: what its reader does to the list is not done to the index.
     return { value: v, tags: [...node.tags], expiresAt: node.expiresAt };
   }
 
@@ -204,8 +204,7 @@ export class LruCache {
       throw new CacheTooLargeError({ key, bytes, maxBytes: this.maxBytes, tier: 'lru' });
     }
     // Its tags alone may not fit: let in, it would push out every other entry and then itself.
-    // A copy: a list its caller goes on adding to would take out more than was put in.
-    const tags = [...(options.tags ?? [])];
+    const tags = heldTags(options.tags);
     const overhead = overheadOf(tags);
     if (overhead > this.maxOverhead()) {
       const over = { bytes: overhead, maxBytes: this.maxOverhead(), tags: tags.length };

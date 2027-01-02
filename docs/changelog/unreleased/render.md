@@ -12,7 +12,8 @@
 - `@ultimat3/ui`: a segment of a stacked `BarChart` is at least 2px tall. One failure on top of a thousand
   done was a tenth of a pixel, so nobody saw it. What a thin segment gains is taken from the tall ones of
   the same stack, whose end stays where the sum puts it. A stack too short to give each of its segments 2px
-  is shared out equally among them, and one with no segment under 2px is drawn as it was.
+  is shared out equally among them, itself 2px tall at least, as a bar of its sum is. One with no segment
+  under 2px is drawn as it was.
 - `@ultimat3/ui`: a `NavList` in an island keeps its links when `currentHref` changes: the mark moves, and the
   link just pressed keeps its focus, a group the reader opened stays open. It was drawn anew each time.
   A `BottomNav` in an island now follows `currentHref` at all; it kept the mark it was first drawn with.

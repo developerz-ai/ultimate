@@ -13,6 +13,7 @@ import { answersTo } from './flake-hunt-close';
 import { readDocuments } from './flake-hunt-documents';
 import type { Gh } from './flake-hunt-file';
 import { fileIssues, issuesFor } from './flake-hunt-file';
+import { giveAnswers } from './flake-hunt-issue';
 import { type FileRunner, type Replay, replayOpen } from './flake-hunt-replay';
 import type { RoundDoc, Runner } from './flake-hunt-round';
 import { HUNT_SUITES, huntRound, isSeed, isSuite, randomSeed } from './flake-hunt-round';
@@ -54,7 +55,7 @@ const huntNumber = (): number | undefined => {
 async function fileCommand(
   paths: readonly string[],
   root: string,
-  gh: Gh | undefined,
+  gh: Gh = ghRun,
 ): Promise<ScriptResult> {
   if (paths.length === 0) throw badArgs('file names no round document to read');
   const { rounds, replays, unreadable } = await readDocuments(paths);
@@ -63,13 +64,16 @@ async function fileCommand(
   const id = Bun.env['GITHUB_RUN_ID'];
   const url = server && repo && id ? `${server}/${repo}/actions/runs/${id}` : undefined;
   const plans = issuesFor(rounds, url);
-  const { resolved, noted } = answersTo(replays, url, huntNumber());
-  const { filed, findings } = await fileIssues(plans, root, gh, resolved, noted);
+  const answers = answersTo(replays, url, huntNumber());
+  const failed = await fileIssues(plans, root, gh);
+  const answered = await giveAnswers(answers, root, gh);
+  const filed = [...failed.filed, ...answered.filed];
+  const findings = [...unreadable, ...failed.findings, ...answered.findings];
   return {
-    ok: unreadable.length === 0 && findings.length === 0,
+    ok: findings.length === 0,
     script: SCRIPT,
-    summary: `${rounds.length} round(s) read, ${plans.length} issue(s) to file, ${resolved.length} to close, ${filed.length} call(s) made`,
-    findings: [...unreadable, ...findings],
+    summary: `${rounds.length} round(s) read, ${plans.length} issue(s) to file, ${answers.length} open one(s) to answer`,
+    findings,
     lines: filed.map((line) => `  ${line}`),
     data: { rounds: rounds.length, filed },
   };

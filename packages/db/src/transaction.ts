@@ -192,8 +192,8 @@ async function runNested<T>(
   outer.savepoints.value += 1;
   const name = `x_sp_${outer.savepoints.value}`;
   outer.holder.value = name;
-  const effects = scopeEffects(outer.outcome, outer.effects);
   const over: ScopeEnd = { value: 'open', around: outer.over };
+  const effects = scopeEffects(outer.outcome, outer.effects, over);
   const tx = makeTx(
     `${outer.tx.id}/${name}`,
     outer.connection,

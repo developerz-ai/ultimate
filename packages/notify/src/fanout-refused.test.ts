@@ -2,7 +2,8 @@
 // whoever had not been reached by then never was, and the events of a digest were drained with it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { resetJobs } from '@ultimat3/jobs';
+import { UltimateError } from '@ultimat3/core';
+import { executeJob, memoryJobDriver, resetJobs } from '@ultimat3/jobs';
 import { t } from '@ultimat3/schema';
 import { installNotifyStores, resetNotifyStores } from './adapter';
 import { deliveryChannel } from './channel';
@@ -174,6 +175,112 @@ describe('unit · one address refused for good keeps nobody else from being told
         code: 'X_NOTIFY_DELIVERY_FAILED',
       });
       expect(told).toHaveLength(everybody.length - 1);
+    });
+  }
+});
+
+/** A failure of `code`, which says by itself what a retry is worth. */
+const coded = (code: string) =>
+  new UltimateError({ code, cause: 'as the test says', fix: 'x doctor --json' });
+
+/** The ledger with `held`'s deliveries in the hands of another attempt, for as long as they are in it. */
+const ledgerHolding = (held: ReadonlySet<string>) => {
+  const ledger = memoryDeliveryLedger();
+  const claim: typeof ledger.claim = async (asked, at) =>
+    held.has(asked.recipient ?? '')
+      ? { outcome: 'held', retryAfterMs: 1_000 }
+      : ledger.claim(asked, at);
+  return { ...ledger, claim };
+};
+
+// The run fails with one of them, and jobs goes by that one: whether a retry comes, and whether it counts.
+describe('unit · of several failures, one that a retry follows decides', () => {
+  for (const window of [undefined, '15m'] as const) {
+    const what = window === undefined ? 'a delivery' : 'a digest';
+
+    test(`${what} another attempt holds gets its retry, though the last attempt failed for somebody else`, async () => {
+      const held = new Set(['r1']);
+      installNotifyStores({ ledger: ledgerHolding(held), digest: memoryDigestStore() });
+      const { told, handle } = weekly(new Map([['r0', PROVIDER_503]]), window);
+      const run = driver<Week>();
+      const payload = of('org-a', crowd(3));
+      if (window !== undefined) await run.once(handle, payload);
+      const last = () => run.once(handle, payload, { finalAttempt: true });
+      await expect(last()).rejects.toMatchObject({ code: 'X_NOTIFY_DELIVERY_HELD' });
+      expect(told).toEqual(['r2: org-a']);
+      // Its claimant died: the one that was sent is not sent again for it.
+      held.clear();
+      await expect(last()).rejects.toMatchObject({ code: 'X_NOTIFY_DELIVERY_FAILED' });
+      expect(told).toEqual(['r2: org-a', 'r1: org-a']);
+    });
+  }
+
+  for (const asked of ['condition', 'preferences'] as const) {
+    test(`a digest whose ${asked} fail for two events is retried, whichever failed for good`, async () => {
+      const failing = new Map<string, unknown>();
+      const answer = (orgId: string): boolean => {
+        if (failing.has(orgId)) throw failing.get(orgId);
+        return true;
+      };
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        digest: memoryDigestStore(),
+        preferences: {
+          allowsMany: async ({ recipients, event }) => {
+            if (asked === 'preferences') answer((event.params as Week).orgId);
+            return recipients.map(({ id }) => id);
+          },
+        },
+      });
+      const { told, handle } = weekly(new Map(), '15m', asked === 'condition' ? answer : undefined);
+      const ana = { id: 'ana', to: '+491' };
+      const first = driver<Week>({ runId: 'org-a' });
+      const payload = of('org-a', [ana, { id: 'ben', to: '+492' }]);
+      await first.once(handle, payload);
+      for (const orgId of ['org-b', 'org-c']) {
+        await driver<Week>({ runId: orgId }).once(handle, of(orgId, [ana]));
+      }
+      failing.set('org-b', REFUSED).set('org-c', PROVIDER_503);
+      await expect(first.once(handle, payload)).rejects.toBe(PROVIDER_503);
+      // Nobody else's digest waits for the two.
+      expect(told).toEqual(['+492: org-a']);
+      failing.clear();
+      await first.once(handle, payload);
+      expect(told).toEqual(['+492: org-a', '+491: org-a,org-b,org-c']);
+    });
+  }
+
+  // Through the queue: what the fan-out takes for the end of the run is what jobs ends it on.
+  for (const [code, outcome] of [
+    ['X_NOTIFY_DELIVERY_HELD', 'retried'],
+    ['X_RATE_LIMITED', 'retried'],
+    // "Later", and counted all the same.
+    ['X_BREAKER_OPEN', 'dead-lettered'],
+  ] as const) {
+    test(`${code} on the last attempt: the run is ${outcome}, and the next chunk ${outcome === 'retried' ? 'waits for it' : 'goes out'}`, async () => {
+      installNotifyStores({
+        ledger: memoryDeliveryLedger(),
+        preferences: {
+          allowsMany: async ({ recipients }) => {
+            if (recipients.some(({ id }) => id === 'r0')) throw coded(code);
+            return recipients.map(({ id }) => id);
+          },
+        },
+      });
+      const { told, handle } = weekly(new Map());
+      const { clock, ctx } = driver<Week>();
+      const queue = memoryJobDriver({ clock });
+      const attempts = handle.retry.attempts;
+      const input = of('org-a', crowd(NOTIFY_CHUNK_SIZE + 1));
+      const where = { name: handle.name, queue: 'default', tenantId: 'org-a' };
+      await queue.enqueue({ ...where, input, idempotencyKey: 'k', maxAttempts: attempts });
+      const how = { queues: ['default'], limit: 1, visibilityTimeoutMs: 60_000, workerId: 'w' };
+      const [claimed] = await queue.claim(how);
+      if (claimed === undefined) return expect.unreachable('the run was due');
+      const last = { ...claimed, attempt: attempts };
+      const ended = await executeJob({ driver: queue, claimed: last, handle, ctx, clock });
+      expect([ended.outcome, ended.code]).toEqual([outcome, code]);
+      expect(told).toHaveLength(outcome === 'retried' ? 0 : 1);
     });
   }
 });

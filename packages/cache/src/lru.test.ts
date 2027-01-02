@@ -109,6 +109,21 @@ describe('LruCache byte budget', () => {
     expect(cache.stats().entries).toBeLessThan(2_500);
   });
 
+  test('a tag record its writer or a reader changes moves no bust off the entry, and none onto the next', () => {
+    const cache = new LruCache();
+    const given = { entity: 'post', id: '1' };
+    cache.set('k', 'tagged', { tags: [given] });
+    given.id = '2';
+    const held = cache.get('k')?.tags[0];
+    expect(held).toEqual(tag('post', '1'));
+    // Refused where it is written: the records are one copy for every reader.
+    expect(() => Object.assign(held ?? {}, { id: '2' })).toThrow(TypeError);
+    cache.del('k');
+    cache.set('k', 'untagged');
+    expect(cache.invalidateTags([tag('post', '1'), tag('post', '2')])).toEqual([]);
+    expect(cache.get('k')?.value).toBe('untagged');
+  });
+
   test('nor does a list a reader goes on adding to, or empties', () => {
     const cache = new LruCache({ maxBytes: 1024 * 1024, defaultTtlMs: 3_600_000 });
     for (let i = 0; i < 1_000; i += 1) {

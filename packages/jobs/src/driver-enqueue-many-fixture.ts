@@ -287,6 +287,23 @@ export function driverEnqueueManyScenarios(label: string, harness: EnqueueManyHa
     }
   }
 
+  // The wiki says so of Postgres ("What can still run twice"): its statement adds rows and no more, so the
+  // request goes behind that run by one of its own, and the sender puts the step once it has the answer.
+  test(`${label}: a batch with a job behind a run being undone is one write with its step, on Postgres two`, async () => {
+    const driver = await fresh();
+    const { put, sent, output } = await sending(driver);
+    await driver.enqueue(request('met', { queue: 'others', tenantId: ORG }));
+    const other = await claimed(driver, 'others');
+    const charge = { runId: other.runId, name: 'charge', status: 'completed' } as const;
+    await driver.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
+    await OVER['is being undone'](driver, other);
+    const answers = await sent(['met', 'own'], 'both', { tenantId: ORG });
+    expect(answers.map((one) => one.deduped)).toEqual([false, false]);
+    expect(await driver.behind?.('enqueue-many-parity', [answers[0]?.id ?? ''])).toHaveLength(1);
+    const one = driver.name !== 'pg';
+    expect([put, await output()]).toEqual(one ? [['both'], 'both'] : [[], 'list']);
+  });
+
   test(`${label}: an empty batch answers []`, async () => {
     const driver = await fresh();
     expect(await many(driver, [])).toEqual([]);

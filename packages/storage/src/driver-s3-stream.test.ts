@@ -72,8 +72,9 @@ describe('unit · s3 driver · streamRange() is one request', () => {
     }
   });
 
-  /** A disk whose GET answers `bytes 2-3/*`, and whose HEAD answers `size`, or that it may not say. */
-  const sizeUnsaid = (size: number | undefined) => {
+  const etagged = (etag: string): Record<string, string> => (etag === '' ? {} : { etag });
+  /** A disk whose GET answers `bytes 2-3/*` of `got`, and whose HEAD answers `size` of `there`, or a 403. */
+  const sizeUnsaid = (size: number | undefined, got = '"A"', there = got) => {
     const sent: string[] = [];
     let cancelled = false;
     const disk = over(async (_url, init) => {
@@ -81,7 +82,9 @@ describe('unit · s3 driver · streamRange() is one request', () => {
       if (init.method === 'HEAD') {
         return size === undefined
           ? new Response(null, { status: 403 })
-          : new Response(null, { headers: { 'content-length': String(size) } });
+          : new Response(null, {
+              headers: { 'content-length': String(size), ...etagged(there) },
+            });
       }
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
@@ -92,7 +95,8 @@ describe('unit · s3 driver · streamRange() is one request', () => {
           cancelled = true;
         },
       });
-      return new Response(body, { status: 206, headers: { 'content-range': 'bytes 2-3/*' } });
+      const headers = { 'content-range': 'bytes 2-3/*', ...etagged(got) };
+      return new Response(body, { status: 206, headers });
     });
     return { disk, sent, cancelled: () => cancelled };
   };
@@ -102,6 +106,52 @@ describe('unit · s3 driver · streamRange() is one request', () => {
     expect(await drain(await disk.streamRange(KEY, [2, 9]))).toBe('23');
     expect(sent).toEqual(['GET', 'HEAD']);
   });
+
+  // The object was written over between the two requests: whether the part was cut short is not known.
+  test.each([
+    ['another revision, as long as the part says', 4, '"A"', '"B"'],
+    ['another revision, longer', 10, '"A"', '"B"'],
+    ['a revision the part did not name', 4, '', '"B"'],
+    ['none', 4, '', ''],
+  ] as const)('a HEAD of %s says nothing of a shorter window', async (_what, size, got, there) => {
+    for (const options of [undefined, { etag: '"A"' }]) {
+      const { disk, sent, cancelled } = sizeUnsaid(size, got, there);
+      const caught = await catchError(() => disk.streamRange(KEY, [2, 9], options));
+      expect(codeOf(caught)).toBe('X_STORAGE_READ_FAILED');
+      expect(causeOf(caught)).toContain('asked bytes 2-9, answered 206 with bytes 2-3/*');
+      expect(sent).toEqual(['GET', 'HEAD']);
+      expect(cancelled()).toBe(true);
+    }
+  });
+
+  test.each([
+    ['as HTTP says it', { 'content-range': 'bytes */4' }, ''],
+    [
+      'as S3 says it',
+      {},
+      '<Error><Code>InvalidRange</Code><ActualObjectSize>4</ActualObjectSize></Error>',
+    ],
+  ])(
+    'a 416 that gives the size, %s, is believed, and no HEAD is asked',
+    async (_how, headers, body) => {
+      const sent: string[] = [];
+      const disk = over(async (_url, { method }) => {
+        sent.push(method);
+        return method === 'HEAD'
+          ? new Response(null, { status: 403 })
+          : new Response(body, { status: 416, headers });
+      });
+      for (const read of [
+        () => disk.streamRange(KEY, [4, 9]),
+        () => disk.get(KEY, { range: [4, 9] }),
+      ]) {
+        const caught = await catchError(read);
+        expect(codeOf(caught)).toBe('X_STORAGE_RANGE_UNSATISFIABLE');
+        expect(causeOf(caught)).toContain('is 4B');
+      }
+      expect(sent).toEqual(['GET', 'GET']);
+    },
+  );
 
   test('a refused HEAD is the read’s own refusal, and the GET’s body is not left open', async () => {
     const { disk, sent, cancelled } = sizeUnsaid(undefined);

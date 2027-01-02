@@ -152,6 +152,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
   adapter, a wrapper of ours too, sweeps after its COMMIT (`writeEndingSessions`). A challenge seals the hash digest.
 - **Session events of a transaction wait for its COMMIT** (`tellOf`; `watched` asks the write, never the adapter); a
   revocation tells first. One person's are told one at a time (`inTurn`), and `rotated` after the claim, by its winner.
+  No listener is awaited but through `told`: past `TURN_MS` the session ends without its answer.
 - **Every credential read is the primary's** (`primary-client.ts`); `findUsersByIds` alone is routed.
 - **A session sweep runs twice** (`sweptTwice`): one DELETE misses what an open transaction rotated.
 - **`verifyApiKey` refuses a relabelled `env`; `lastUsedAt` moves once per `API_KEY_TOUCH_MS`.** †
@@ -176,7 +177,8 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 - **`mfaSatisfied` says nothing was owed then**, never that a code was shown: `proveSecondFactor` asks.
 - **A TOTP secret that decodes to zero bytes is NO key** (`X_MFA_SECRET_INVALID`), and the secret
   never reaches `cause:`/`fix:`. †
-- **`TotpReplayGuard` is one atomic `claim(subject, step, at)`**; a rejection is none. **`memoryTotpReplayGuard`'s
+- **`TotpReplayGuard` is one atomic `claim(subject, step, at)`** (`claimBoth`: two or neither, never two `claim`s with the
+  current phone's first); a rejection is none. **`memoryTotpReplayGuard`'s
   eviction ORDER is the guarantee.** Full rule: `docs/history/auth.md`.
 - **Passkeys are verified by hand** (`passkey-*.ts`, `cbor.ts`, `cose-key.ts`): UV required, exact
   origin, compare-and-set counter, single-use challenges. †

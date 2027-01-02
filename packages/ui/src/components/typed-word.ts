@@ -4,6 +4,12 @@
 /** Characters typed within this many ms of each other are one word. */
 export const TYPEAHEAD_MS = 500;
 
+/**
+ * The keys that move through a list: each ends the word, whether or not there is anywhere to go. Never
+ * any named key: Shift is one, in the middle of a word with a capital.
+ */
+export const ROVES = /^(?:Arrow|Home$|End$)/;
+
 interface TypedKey {
   readonly key: string;
   readonly timeStamp: number;

@@ -29,6 +29,13 @@ const makeTag = <E extends string>(entity: E, id?: string): CacheTag<E> =>
   id === undefined ? { entity } : { entity, id };
 
 /**
+ * The tags an entry keeps: a list and records of its own, since what a bust looks for is what they said
+ * at the write. The records are frozen, and a hit hands them out as they are; its list is the reader's.
+ */
+export const heldTags = (tags: readonly CacheTag[] | undefined): readonly CacheTag[] =>
+  (tags ?? []).map(({ entity, id }) => Object.freeze(makeTag(entity, id)));
+
+/**
  * `tag('post', id)` for a row, `tag.post` for the collection. The property form is a Proxy
  * so a registry augmentation, which is types only, needs no runtime counterpart.
  */

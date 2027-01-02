@@ -15,8 +15,6 @@ export interface RunnerCore {
   /** Claims a body's step name: a reserved one or a second use is refused here. */
   claim(name: string): void;
   load(name: string): Promise<StepRecord | undefined>;
-  /** As the store has it now, where `load` answers what this attempt knows. */
-  stored(name: string): Promise<StepRecord | undefined>;
   /** EVERY write, fenced and refused once the attempt is cancelled. */
   put(record: StepRecord): Promise<void>;
   now(): number;

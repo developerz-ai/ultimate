@@ -137,9 +137,12 @@ const READ = [
   '*.{ts,js,mjs,json,yml,yaml,toml}',
   '.env.{development,example}',
 ];
-/** Settings, and the key file a cloud provider hands out. Not data: what its folder or name calls a fixture. */
+/**
+ * Settings, and the key file a cloud provider hands out. Not data: what its folder or name calls a fixture,
+ * inside the app or the package and not by the name of that.
+ */
 const JSON_CONFIG = '{apps,packages}/**/*.json';
-const DATA = /\\bfixtures?\\b/i;
+const DATA = /^[^/]+\\/[^/]+\\/.*\\bfixtures?\\b/i;
 
 export const guard: Guard = {
   summary: 'no credential is written into the code or its configuration',

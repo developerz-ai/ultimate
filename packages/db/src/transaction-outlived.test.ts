@@ -3,11 +3,13 @@
 // that commit was dropped. On a real Postgres in-process, which keeps or destroys a savepoint itself.
 
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { isUltimateError } from '@ultimat3/core';
 import { type DbClient, db, setDbClient } from './client';
 import { recordingClient } from './fake';
 import { pgliteClient } from './pglite';
 import { sql } from './sql';
 import { withTransaction } from './transaction';
+import type { DbTx } from './transaction-options';
 
 // Foreign failures handed to the subject: test input, never its verdict.
 const SCOPE_FAILED = new RangeError('the savepoint failed');
@@ -163,6 +165,88 @@ describe('a transaction opened by a task that outlived its savepoint', () => {
     end.resolve();
     expect(await late).toMatchObject({ code: 'X_DB_TRANSACTION_CLOSED' });
     expect(effects).toEqual(['late']);
+  });
+
+  // A scope that rolled back is over, as a finished root is; a released one is part of the one around it.
+  for (const [ended, ends] of [
+    ['rolled back', { inner: 'fails', middle: 'returns' }],
+    ['released into one that rolled back', { inner: 'returns', middle: 'fails' }],
+    ['released', { inner: 'returns', middle: 'returns' }],
+  ] as const) {
+    test(`${ended}: what is sent and registered on its handle from then on goes where its rows went`, async () => {
+      const said: string[] = [];
+      let handle: DbTx | undefined;
+      const settle = (how: 'fails' | 'returns'): void => {
+        if (how === 'fails') throw SCOPE_FAILED;
+      };
+      const late = async (note: string): Promise<unknown> => {
+        handle?.onCommit(() => said.push(`${note}: kept`));
+        handle?.onRollback(() => said.push(`${note}: undone`));
+        return handle?.execute(sql`insert into outlived values (${note})`).then(
+          () => 'landed',
+          (error: unknown) => (isUltimateError(error) ? error.code : error),
+        );
+      };
+      const told: unknown[] = [];
+      await withTransaction(async () => {
+        await withTransaction(async () => {
+          await withTransaction(async (tx) => {
+            handle = tx;
+            settle(ends.inner);
+          }).catch(() => undefined);
+          settle(ends.middle);
+        }).catch(() => undefined);
+        told.push(await late('root open'), [...said]);
+      });
+      told.push(await late('root committed'));
+      const isKept = ended === 'released';
+      expect(told).toEqual([
+        isKept ? 'landed' : 'X_DB_TRANSACTION_CLOSED',
+        isKept ? [] : ['root open: undone'],
+        'X_DB_TRANSACTION_CLOSED',
+      ]);
+      expect(await notes()).toEqual(isKept ? ['root open'] : []);
+      expect(said).toEqual(
+        isKept
+          ? ['root open: kept', 'root committed: kept']
+          : ['root open: undone', 'root committed: undone'],
+      );
+    });
+  }
+
+  test('a scope still running in one that rolled back: an effect told once the root committed is none', async () => {
+    const said: string[] = [];
+    const begun = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    let late: Promise<unknown> = Promise.resolve();
+    await withTransaction(async () => {
+      await withTransaction(async () => {
+        late = withTransaction(async (tx) => {
+          begun.resolve();
+          await go.promise;
+          tx.onRollback(() => said.push('undone'));
+          tx.onCommit(() => said.push('kept'));
+        }).catch((error: unknown) => error);
+        await begun.promise;
+        throw SCOPE_FAILED;
+      }).catch(() => undefined);
+    });
+    go.resolve();
+    expect(await late).toMatchObject({ code: 'X_DB_TRANSACTION_CLOSED' });
+    expect(said).toEqual(['undone']);
+  });
+
+  test('the root itself rolled back: an undo registered on its handle from then on is due at once', async () => {
+    const said: string[] = [];
+    let handle: DbTx | undefined;
+    await withTransaction(async (tx) => {
+      handle = tx;
+      tx.onRollback(() => said.push('in time'));
+      throw ROOT_FAILED;
+    }).catch(() => undefined);
+    handle?.onRollback(() => said.push('late'));
+    handle?.onCommit(() => said.push('kept'));
+    expect(said).toEqual(['in time', 'late']);
   });
 
   test('its handle is the root’s own: the client and the connection are the ones in use', async () => {

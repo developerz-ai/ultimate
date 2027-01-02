@@ -6,7 +6,7 @@
 // hashed, in hex, or with markup or a line break inside it, it is not.
 
 import type { Said } from './secret-spellings';
-import { opens, readOnce, spellingsIn } from './secret-spellings';
+import { isNothing, opens, readOnce, spellingsIn } from './secret-spellings';
 
 /** One text to look for, and the characters beside it that carry some of its bits. */
 export interface Needle {
@@ -106,7 +106,7 @@ const partsOf = (needle: Needle): readonly Part[] => {
 
 interface Escapes {
   readonly at: (place: number) => readonly Said[];
-  /** Those that may be a wanted character, by where they stand, in that order. */
+  /** Those that may be a wanted character, or stand for none, by where they stand, in that order. */
   readonly wanted: ReadonlyMap<number, readonly Said[]>;
   /** Where one of a character of base64 begins, by where it ends: it may be of any length. */
   readonly base64: ReadonlyMap<number, number>;
@@ -122,7 +122,7 @@ function escapesIn(text: string, chars: { has(char: string): boolean }, cut: boo
     if (!opens(text.charCodeAt(at))) continue;
     const spellings = spellingsAt(at);
     const said = spellings.filter(
-      (each) => chars.has(each.text.charAt(0)) || (cut && each.cut === true),
+      (each) => chars.has(each.text.charAt(0)) || isNothing(each) || (cut && each.cut === true),
     );
     if (said.length > 0) wanted.set(at, said);
     for (const each of spellings) {
@@ -157,8 +157,8 @@ export function finderOf(
 ): (text: string, cut: boolean) => readonly Stretch[] {
   /** What each character would carry on. */
   const awaiting = new Map<string, Part[]>();
-  const parts = needles.flatMap(partsOf);
-  for (const part of parts) {
+  const parts = needles.map(partsOf);
+  for (const part of parts.flat()) {
     const char = part.needle.text.charAt(part.done);
     const known = awaiting.get(char);
     if (known === undefined) awaiting.set(char, [part]);
@@ -216,12 +216,16 @@ export function finderOf(
       awaiting.get(text.charAt(at))?.forEach(begin);
       for (const each of said) awaiting.get(each.text.charAt(0))?.forEach(begin);
       const isCut = cut && said.some((each) => each.cut === true);
-      if (isCut) parts.forEach(begin);
+      // It says nothing of which character is next, so any part may stand in front of it.
+      if (isCut || said.some(isNothing)) {
+        for (const all of parts) all.slice(0, at - free + 1).forEach(begin);
+      }
       for (const { part, from } of waiting.get(at) ?? []) {
         const { needle, done } = part;
         if (text[at] === needle.text[done]) goOn(part, 1, from, at + 1);
         for (const each of said) {
-          if (each.text !== '' && needle.text.startsWith(each.text, done)) {
+          if (each.text === '' && !isNothing(each)) continue;
+          if (needle.text.startsWith(each.text, done)) {
             goOn(part, each.text.length, from, each.to);
           }
         }

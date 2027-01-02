@@ -59,6 +59,7 @@ const isRound = shaped<RoundDoc>({
 const isReplay = shaped<Replay>({
   number: whole,
   title: text,
+  mark: text,
   suite: isSuite,
   file: text,
   test: text,
@@ -66,7 +67,7 @@ const isReplay = shaped<Replay>({
     shaped<Order>({ suite: isSuite, round: (value) => value === 'replay' || whole(value), seed }),
   ),
   recorded: listOf(seed),
-  passedSince: listOf(seed),
+  passedBefore: (value) => typeof value === 'boolean',
   red: listOf(shaped<Replay['red'][number]>({ seed, excerpt: text })),
   unread: listOf(seed),
 });

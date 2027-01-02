@@ -11,6 +11,7 @@ import {
   deleteUserSessions,
   endSession,
   endUserSessions,
+  inOneSweep,
   queued,
   type SessionEvent,
 } from './session-events';
@@ -33,7 +34,7 @@ export const clientNow = (client: DbClient): DbClient =>
 /** `look`, asked again while the store is away. The request's end does not end it, and a failure is the log's. */
 async function insisted(userId: string, look: () => Promise<unknown>): Promise<void> {
   try {
-    await runToCompletion(() => retry(look, AGAIN));
+    await runToCompletion(() => retry(() => inOneSweep(look), AGAIN));
   } catch (error) {
     logger.error('auth.session.check_after_commit_failed', {
       userId,

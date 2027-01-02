@@ -167,7 +167,7 @@ export function s3Driver(options: S3DriverOptions): StorageDriver {
       throw revisionChanged(diskName, key, etag);
     },
     unreadable,
-    sizeOf,
+    stat: statObject,
     pastEnd: (size: number): never => {
       throw streamRangeUnsatisfiable(DRIVER_NAME, key, range, size);
     },

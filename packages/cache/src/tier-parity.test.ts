@@ -5,10 +5,12 @@
 // `cacheTierConformance` (`@ultimat3/testing`), run over memo and LRU in unit and Redis live.
 
 import { describe, expect, test } from 'bun:test';
+import { ctxOf, runWithContext } from '@ultimat3/core';
 import { CacheTooLargeError, CacheTtlInvalidError } from './errors';
 import { lruTier } from './lru';
 import { memoTier } from './memo';
 import { bucketsJoined, bucketsRead, fakeRedis, keysOf, tierFor } from './redis-fake-fixture';
+import type { CacheTag } from './tags';
 import { tag } from './tags';
 import type { CacheTier } from './tiers';
 
@@ -79,6 +81,28 @@ describe('a COLLECTION bust takes every row of its entity', () => {
     await tierFor(client).set('post-1', 'one', { ttlMs: 60_000, tags: [tag('post', '1')] });
 
     expect(bucketsJoined(client.sent)).toEqual(['x:t2:{post}:1', 'x:e2:{post}']);
+  });
+});
+
+describe('the tags an entry was written under are its own, on every rung', () => {
+  test('neither its writer, while the write is in the air, nor a reader moves what a bust finds', async () => {
+    await runWithContext(ctxOf(), async () => {
+      for (const tier of [memoTier(), lruTier(), tierFor(fakeRedis())]) {
+        const row = { entity: 'post', id: '1' };
+        const tags: CacheTag[] = [row];
+        const written = tier.set('k', 'v', { tags });
+        row.id = '2';
+        tags.push(tag('user'));
+        await written;
+        // `readonly` is the compiler's word; a caller in JavaScript has never heard it.
+        const held = (await tier.get('k'))?.tags as CacheTag[];
+        expect(held, tier.name).toEqual([tag('post', '1')]);
+        held.length = 0;
+        expect((await tier.get('k'))?.tags, tier.name).toEqual([tag('post', '1')]);
+        const { keys } = await tier.invalidateTags([tag('post', '1')]);
+        expect(keys, tier.name).toEqual(['k']);
+      }
+    });
   });
 });
 

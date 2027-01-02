@@ -185,7 +185,7 @@ export const exportStatement = async (page: Required<ScrapePage>) => {
 
 | | |
 |---|---|
-| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. A call keeps to the click it came after: one that is waiting still answers that click's tab if you click again. Called after the next click, it never answers the tab of the one before |
+| Which tab | the first one opened since the last click, key or navigation. Two from one click are two calls, in the order they opened: one still loading is waited for until the timeout, and then the next one there is comes first. A call keeps to the click it came after: one that is waiting still answers that click's tab if you click again, and the next click's where its own opened none, so you may call it before the click. Called after the next click, it never answers the tab of the one before |
 | What it is | a whole page: every verb on this list, and `close()`. Leaving the `await using` block closes it |
 | What it shares | cookies, `allowHosts`, `rate`, robots, secrets, `network()`, `dialogs()`. A secret typed in one tab refuses a picture of any |
 | What is its own | the document, `url()`, `console()`, `pageErrors()`, `prepare()`, `offline()`, `colorScheme()` |
@@ -370,12 +370,14 @@ characters stands there in one of these forms, mixed or not:
 | as it is | `é` |
 | the bytes of an address, in either case; `+` for a space | `%C3%A9`, and on a page from before UTF-8 `%E9` |
 | a name of HTML, or a number with any zeros in front, the `;` left out as well where HTML allows it | `&eacute;` `&#233;` `&#0233;` `&#xE9;` |
-| an escape of JSON or JavaScript; a backslash before a sign, as in `\'` or `\/`; `\n` and its kind | `\u00e9` `\u{e9}` `\xe9` `\xC3\xA9` |
+| an escape of JSON or JavaScript; a backslash before a sign, as in `\'` or `\/`; `\n` and its kind; a line of a script that goes on in the next | `\u00e9` `\u{e9}` `\xe9` `\351` `\xC3\xA9` |
+| what a style or `CSS.escape()` writes, the blank behind it a part of it | `\e9 ` `\0000e9` |
 | what JavaScript's `escape()` writes | `%u00E9` |
 
 Up to three of these in one another are found: an address in the query of another, JSON in an attribute.
 Each character is read as an address, HTML and a script read it, one behind the other in any order, so an
 escape with only a part of it escaped again is found as well: `%%34%31` is `%41`, and that is `A`.
+A style is the last of the three: an address written in a style's escapes is not read on.
 So is the value inside base64, as in a `Basic` header or a token's claims, with the characters beside it
 that hold some of its bits. **No other encoding is**, nor a value with markup or a line break put inside
 it, nor one whose letters changed case.

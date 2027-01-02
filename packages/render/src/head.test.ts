@@ -404,14 +404,18 @@ describe('documentBaseline', () => {
 
   // Baseline, not a lock: an app that wants `maximum-scale` or a fixed width must be able to say
   // so, and merge order is what makes "first, but overridable" one rule instead of two.
-  test('a route override still wins', () => {
+  test('an explicit override wins without changing the other route metadata', () => {
     const html = renderHead(
-      headFromMeta({ title: 'T' } as never, { renderMeta: () => [] }, [
-        { kind: 'meta', key: 'meta:viewport', attrs: { name: 'viewport', content: 'width=420' } },
-      ]),
+      headFromMeta(
+        { title: 'T', viewport: 'cover', colorScheme: 'dark' },
+        { renderMeta: () => [] },
+        [{ kind: 'meta', key: 'meta:viewport', attrs: { name: 'viewport', content: 'width=420' } }],
+      ),
     );
-    expect(html).toContain('content="width=420"');
-    expect(html).not.toContain('width=device-width');
+    expect(html).toBe(
+      '<meta charset="utf-8"><meta name="viewport" content="width=420">' +
+        '<meta name="color-scheme" content="dark">',
+    );
   });
 });
 

@@ -51,9 +51,64 @@ async function installedAs(path: string): Promise<string> {
   return isJsonObject(manifest) ? String(manifest['version']) : '';
 }
 
+/** One package name of a lockfile's path: `@scope/name` is one segment, not two. */
+const SEGMENT = /@[^/]+\/[^/]+|[^/]+/g;
+
+/**
+ * Where the packages are that change under one version and one line of the lockfile: a dependency that is a
+ * folder (`file:`), and a patched one. By `store`, the folders of Bun's store, else where a hoisted install
+ * puts what the lockfile names.
+ */
+function unversioned(lock: string, store: readonly string[]): readonly string[] {
+  let read: unknown;
+  try {
+    read = Bun.JSONC.parse(lock);
+  } catch {
+    // Half-written, or a merge nobody finished: `bun install` refuses it, and its text is in the digest.
+  }
+  const { packages, patchedDependencies } = isJsonObject(read) ? read : {};
+  const patched = new Set(
+    isJsonObject(patchedDependencies) ? Object.keys(patchedDependencies) : [],
+  );
+  return Object.entries(isJsonObject(packages) ? packages : {}).flatMap(([key, entry]) => {
+    const resolved = Array.isArray(entry) ? String(entry[0]) : '';
+    if (!/.@file:/.test(resolved) && !patched.has(resolved)) return [];
+    const stored = `${resolved.slice(0, resolved.indexOf('@', 1)).replace('/', '+')}@`;
+    const found = store.filter((folder) => folder.startsWith(stored));
+    return found.length > 0
+      ? found.map((folder) => `.bun/${folder}`)
+      : [(key.match(SEGMENT) ?? []).join('/node_modules/')];
+  });
+}
+
+/** What a compiler may read of a package. */
+const TYPED = new Bun.Glob('**/*.{ts,tsx,mts,cts,json}');
+
+/** Every such file below `dir`, by content. No link is followed: it leads to another package. */
+async function contentOf(dir: string): Promise<string> {
+  const names = await Array.fromAsync(TYPED.scan({ cwd: dir, followSymlinks: false })).catch(
+    // No such folder: what the lockfile names is not installed yet.
+    () => [],
+  );
+  const held = await mapBounded(
+    names.sort(),
+    // Gone since it was listed: an install is under way, and the run after it finds another digest.
+    async (name) =>
+      `${toPosix(name)} ${await Bun.file(join(dir, name))
+        .text()
+        .catch(() => '')}`,
+    { width: READS_AT_ONCE },
+  );
+  return contentHash(held.join('\0'));
+}
+
 /**
  * The install as one string: the lockfile, and what each workspace's `node_modules` holds. Both,
  * because a pull moves the first before `bun install` moves the second, with a gate run between.
+ *
+ * A package is its version, and is read only where the version does not say what is in it (`unversioned`): reading
+ * them all took ten times as long here. So one edited by hand is known by its new date, by `tsc` itself, and one put
+ * back by a fresh install is not: delete `TYPECHECK_INSTALL_FILE` after that.
  */
 export async function installDigest(root: string): Promise<string> {
   const lockDir = await lockDirOf(root);
@@ -77,7 +132,12 @@ export async function installDigest(root: string): Promise<string> {
     { width: READS_AT_ONCE },
   );
   const lock = lockDir === undefined ? '' : await Bun.file(join(lockDir, 'bun.lock')).text();
-  return contentHash([lock, ...stores.flat().sort(), ...held].join('\0'));
+  const read = await Promise.all(
+    unversioned(lock, stores.flat()).map((at) =>
+      contentOf(join(lockDir ?? root, 'node_modules', at)),
+    ),
+  );
+  return contentHash([lock, ...stores.flat().sort(), ...held, ...read].join('\0'));
 }
 
 /** Where the compiler keeps what it found, for `root` and every project it references. */

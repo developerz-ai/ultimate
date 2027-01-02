@@ -10,13 +10,13 @@ import { answeredRange, discardBody, objectOf } from './driver-s3-stream';
 import { rangeTooLarge, rangeUnsatisfiable } from './errors-range';
 import type { ByteRange } from './range';
 
-/** What the driver lends this read: its coded refusals and its own HEAD for a 416's size. */
+/** What the driver lends this read: its coded refusals and its own HEAD for a 416 that gives no size. */
 export interface S3RangeDeps {
   readonly driver: string;
   readonly maxGetBytes: number;
   /** A refusal the provider gave (403, 503, a wrong region, a 404) as the disk's coded error. */
   readonly refused: (key: string, refusal: S3Refusal) => never;
-  /** The disk's HEAD — asked only after a 416, for the size the refusal names. */
+  /** The disk's HEAD — asked only after a 416 that does not say how long the object is. */
   readonly sizeOf: (key: string) => Promise<number>;
   /** A response the read cannot use: no `Content-Range`, or one that is not the window asked. */
   readonly unreadable: (key: string, why: string) => never;
@@ -42,8 +42,9 @@ export async function readS3Range(
   });
   if (!result.ok) {
     if (result.refusal.statusCode !== 416) return deps.refused(key, result.refusal);
-    // A first byte at or past the end — of the object as it is NOW, which the HEAD names.
-    throw rangeUnsatisfiable(deps.driver, key, range, await deps.sizeOf(key));
+    // A first byte at or past the end.
+    const size = result.refusal.objectSize ?? (await deps.sizeOf(key));
+    throw rangeUnsatisfiable(deps.driver, key, range, size);
   }
   const { response } = result;
   const answered = answeredRange(response);

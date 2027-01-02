@@ -1,8 +1,8 @@
 ### Added
 
 - `hardcoded-secret` reads the JSON under `apps/` and `packages/`: a settings file, and the key file a cloud
-  provider hands out. A path with `fixture` or `fixtures` in it is left alone. What it finds there is a
-  warning in every app, also in one whose `guards/shipped.json` gates the rule.
+  provider hands out. A path with `fixture` or `fixtures` in it is left alone, unless that is only the name of the
+  app or the package. What it finds there is a warning in every app, also in one whose `guards/shipped.json` gates the rule.
 
 ### Changed
 
@@ -16,7 +16,9 @@
 - `x verify`, step `typecheck`: an error that `bun add` had ended was reported again, until somebody deleted
   the `.tsbuildinfo`; after `bun remove` the step stayed green where a cold run was red. TypeScript 7.1 does
   this for TS2883 (a workspace exports a type of a package it does not list). An app with project `references`
-  could also be green after an upgrade to a version the install already had in its cache.
+  could also be green after an upgrade to a version the install already had in its cache, and after a dependency
+  that is a folder (`file:`) was changed and installed again. A package edited by hand in `node_modules` and then put
+  back by a fresh install is still not noticed there: delete `.x/typecheck-install`.
 - `X_TYPECHECK_FAILED` for TS2883 prints the command that ends it, where the compiler's message shows which
   installed package the type is from: `bun add <package>@<version> --cwd <workspace>`, or `bun install` for
   one that workspace already lists. It said to edit the line, and still does where no package is shown.
@@ -32,3 +34,5 @@
   with a dot is suggested as `./.name/…`.
 - `hardcoded-secret`: a file in `docker/` that two of its patterns name, such as `Dockerfile.config.json`, is
   one finding, not two.
+- `x heavy run --short`, on Linux: a process that is being killed counts until it is gone. Its place could be
+  given back a moment sooner, because the kernel hides its environment first.

@@ -43,4 +43,33 @@ describe('currentIn', () => {
     page = '/';
     expect(current()).toBe(0);
   });
+
+  test('follows the links as well: one that goes elsewhere gives the mark up, and may take it', () => {
+    const links = [{ href: '/' }, { href: '/runs' }, { href: '/people' }];
+    const current = currentIn(links, () => '/runs');
+    expect(current()).toBe(1);
+    links[1] = { href: '/deploys' };
+    expect(current()).toBe(0);
+    links[2] = { href: '/runs' };
+    expect(current()).toBe(2);
+  });
+
+  test('every mark that asks reads the page and every link: what it did not read, it cannot follow', () => {
+    const read: string[] = [];
+    const seen = (href: string): string => {
+      read.push(href);
+      return href;
+    };
+    const links = ['/', '/runs'].map((href) => ({
+      get href() {
+        return seen(href);
+      },
+    }));
+    const current = currentIn(links, () => seen('/people'));
+    for (let mark = 0; mark < 3; mark += 1) {
+      read.length = 0;
+      current();
+      expect([...new Set(read)].sort()).toEqual(['/', '/people', '/runs']);
+    }
+  });
 });

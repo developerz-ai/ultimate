@@ -203,9 +203,21 @@ export function poolListeners(
     entry.ended = true;
     entry.cancelRetry();
     held.delete(entry);
-    // No caller waits on a connection that went silent, and it is the others' too: ask it.
-    const sessions = [entry.session, entry.leaving].filter((session) => session !== undefined);
-    if (!(await endWithin(sessions))) lost();
+    const { session, leaving } = entry;
+    const mine = round;
+    const ended = await endWithin([session, leaving].filter((one) => one !== undefined));
+    // What it was leaving is of a pool replaced before, and by now `session` may be as well.
+    if (ended || session === undefined || round !== mine) return;
+    // No caller waits on a connection that went silent, and it is the others' too: ask it. With none of
+    // them established there is nothing to ask, and whoever is dialled next would wait on it for good.
+    if ([...held].some((one) => one.session !== undefined)) lost();
+    else leave(1);
+  }
+
+  /** Off a connection with sessions that did not end: the driver dials the next one on it all the same. */
+  function leave(sessions: number): void {
+    logger.warn('db.listen.connection_left', { sessions, waitedMs: END_MS });
+    replacePool?.();
   }
 
   /** Once a caller's session stands, so the driver puts this one on its connection. */
@@ -281,13 +293,11 @@ export function poolListeners(
     });
     const sessions = taken.flatMap(({ entry }) => entry.session ?? []);
     for (const { entry } of taken) entry.session = undefined;
+    const mine = round;
     const ended = await endWithin(sessions);
-    const left = taken.filter(({ isMine }) => isMine());
-    if (!ended && left.length > 0 && replacePool !== undefined) {
-      logger.warn('db.listen.connection_left', { sessions: sessions.length, waitedMs: END_MS });
-      return replacePool();
-    }
-    for (const { entry } of left) redialOne(entry, 1);
+    // Whether or not one of them is still wanted: the next `listen` meets what is left here.
+    if (!ended && round === mine && replacePool !== undefined) return leave(sessions.length);
+    for (const { entry, isMine } of taken) if (isMine()) redialOne(entry, 1);
   }
 
   /** Whether every one of `sessions` ended in time. */
@@ -330,7 +340,8 @@ export function poolListeners(
       let ended: Promise<void> | undefined;
       return {
         unlisten: () => {
-          ended ??= release(entry).then(stopProving);
+          // Together, for both are on one connection: its silence costs the caller `END_MS` once.
+          ended ??= Promise.all([release(entry), stopProving()]).then(() => undefined);
           return ended;
         },
       };

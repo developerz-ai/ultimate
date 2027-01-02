@@ -184,8 +184,14 @@ nothing: a listener that throws there cannot fail the call, and is told again in
 revocations still tell before they delete, inside a transaction as well.
 A rotation announces once the new session stands and the old id is deleted (`As of 2027-01`; through 33.5 it was
 ahead of the delete), and of two at once only the one that stands does. One person's events are told one after the
-other within one process, each waiting at most five seconds for the one before it. Across servers, and for a
-revocation made inside a transaction, nothing orders them. A throwing `rotated` cleanup listener is reported through
+other within one process. Across servers, and for a revocation made inside a transaction, nothing orders them.
+**A listener that does not answer ends no session late by more than five seconds**, the wait for the events before it
+included (a renewal waits that long for each): then the session ends without it, as if it had answered, and
+`auth.session.listener_slow` is in the log with the event and the listener's place in the order. Every other listener
+is still told. A call that ends many sessions, one after the other, waits for a slow one once and not for each. What it is still doing goes on, and may end after the person's next event was told. If it fails then, no call
+fails with it: that is `auth.session.listener_failed`. Alert on both lines: what it was to clean up may be left, and
+`revokeUserSessions(auth, userId, reason)` tells it once more. Before the five seconds are over, a throw does what is
+said above. A throwing `rotated` cleanup listener is reported through
 the core log sink without session ids or credentials, and the rotation still succeeds, returning the replacement.
 Every listener still runs. `@ultimat3/pwa` reconciles any orphaned push
 subscriptions on sign-out using the user's remaining session ids. The set is process-wide. Events: `ended`

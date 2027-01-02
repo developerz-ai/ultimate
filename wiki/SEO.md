@@ -58,6 +58,17 @@ over-long meta fail the gate. Canonical checks are skipped there, because an app
 URL; JSON-LD, sitemaps and robots are enforced where they are built — each builder throws. Performance
 budgets are **not** here: they are the `budgets` step and `X_BUDGET_EXCEEDED`.
 
+## Viewport fit and browser color scheme
+
+Return `viewport: 'cover'` from `defineRoute({ meta })` to opt into edge-to-edge layout and use
+CSS safe-area insets for padding on supported devices. The initial viewport tag keeps
+`width=device-width, initial-scale=1` and appends `viewport-fit=cover`. Omit `viewport` to keep
+the width and scale alone.
+
+Return `colorScheme: 'light'` or `colorScheme: 'dark'` to declare a single scheme for
+browser-painted UI, such as form controls and scrollbars. Omit `colorScheme` to keep `light dark`.
+Both settings are independent and emitted in the initial HTML. Neither requires an island.
+
 ## Head links
 
 `meta.links` puts `<link>` tags in `<head>` — a font preload, a preconnect, a feed — typed, in

@@ -313,8 +313,8 @@ timeout; `evaluate()` and the acts are sent once, and say `meta.documentReplaced
 (`document-replaced.test.ts`).
 
 **A tab the site opened is a page.** Two rules, each over the one record a tab has (`cdp-tab-book.ts`).
-`page.popup()` answers the tabs its page opened since its last trigger, in the order they opened, each
-once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
+`page.popup()` answers the tabs its page opened since the last trigger before the call, in the order they
+opened, each once, none that closed (`cdp-popups.ts`). A file is the tab's whose frame it began in, its opener's while
 the run has not taken that tab, and `download()` answers the one that began last of those read since the trigger
 (`cdp-download.ts`). The tab comes in the same vocabulary, host rules, network ring, dialogs and taint.
 Chrome delivers no input to a tab behind another, so a verb brings its own tab to the front first. Offline it is an `<a target="_blank">`, which stands in for its opener until

@@ -12,8 +12,9 @@
 ### Changed
 
 - `@ultimat3/storage`: `streamRange()` on S3 is one signed GET with no HEAD before it. It was a HEAD and then a
-  GET, for every seek of a player. A HEAD follows only where that answer leaves the size unsaid: a `416`, or a
-  `206` shorter than asked whose `Content-Range` ends in `/*`. A disk given a `client` of its own still asks for
+  GET, for every seek of a player. A HEAD follows only where that answer leaves the size unsaid: a `206`
+  shorter than asked whose `Content-Range` ends in `/*`, or a `416` that gives none (S3's does). A short `206` whose
+  object was written over before that HEAD is `X_STORAGE_READ_FAILED`. A disk given a `client` of its own still asks for
   the size first, unless the read is pinned to an `etag`.
 
 ### Security

@@ -249,8 +249,9 @@ in a bucket unmeasured, so a later `get()` of it was heap growth the uploader pi
 ## Large objects — `streamRange(key, [first, last])` and `putStream(key, stream, { maxBytes })`
 
 `streamRange` reads no byte before `first`: local through `slice(...).stream()`, memory from its
-copy, s3 by one signed GET with no HEAD before it. A HEAD follows only where that answer leaves the size unsaid: a `416`,
-or a `206` shorter than asked whose `Content-Range` ends in `/*`. A disk given a `client` of its own asks the size first,
+copy, s3 by one signed GET with no HEAD before it. A HEAD follows only where that answer leaves the size unsaid: a `206`
+shorter than asked whose `Content-Range` ends in `/*`, or a `416` that gives none (S3's does). Where that HEAD has not the
+`ETag` of the `206`, nobody can say whether the part was whole, and the read is `X_STORAGE_READ_FAILED`. A disk given a `client` of its own asks the size first,
 unless the read is pinned to an `etag`. Inclusive and clamped like `get`'s range, with no ceiling because nothing is buffered;
 past the end is `X_STORAGE_RANGE_UNSATISFIABLE`. On s3 the answer has to be a 206 for that window, or for
 as much of it as the object has: an endpoint that ignores `Range` sends the whole object, and is

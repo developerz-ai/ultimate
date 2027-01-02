@@ -21,6 +21,12 @@ function registryOf(image: string): string | undefined {
 
 const REFERENCE = /^(.+?)(?::([\w.-]+))?(?:@(.+))?$/;
 
+/** What Docker may write in front of a name that has no registry, by what `registryOf` answers for it. */
+const hubOf = (registry: string | undefined): string => {
+  if (registry === undefined) return '(?:docker\\.io/library/)?';
+  return registry === '' ? '(?:docker\\.io/)?' : '';
+};
+
 /**
  * Whether Docker's words are about `image`: it leaves the tag out or names it, and may spell out the
  * registry a name without one is pulled from. Any other path in front is another image, as is another
@@ -28,10 +34,9 @@ const REFERENCE = /^(.+?)(?::([\w.-]+))?(?:@(.+))?$/;
  */
 function names(output: string, image: string): boolean {
   const [, repository = image, tag, content] = REFERENCE.exec(image) ?? [];
-  const hub = repository.includes('/') ? 'docker\\.io/' : 'docker\\.io/library/';
   const mentions = output.matchAll(
     new RegExp(
-      `(?<![\\w./-])(?:${hub})?${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
+      `(?<![\\w./-])${hubOf(registryOf(repository))}${RegExp.escape(repository)}(?::([\\w.-]+))?(?:@(\\w+:\\w+))?(?![\\w./-])`,
       'g',
     ),
   );

@@ -20,8 +20,8 @@ export interface S3ReadDeps {
   readonly changed: () => never;
   /** A ranged GET answered with something other than the window asked. */
   readonly unreadable: (key: string, why: string) => never;
-  /** The disk's HEAD: for an answer that leaves the object's size unsaid, and a 416's. */
-  readonly sizeOf: (key: string) => Promise<number>;
+  /** The disk's HEAD, for an answer that leaves the object's size unsaid: what is there by NOW. */
+  readonly stat: (key: string) => Promise<StorageObject>;
   /** The range asked starts at or past the end of an object of `size` bytes. */
   readonly pastEnd: (size: number) => never;
 }
@@ -111,12 +111,14 @@ const wholeLength = ({ status, headers }: Response): number =>
 /**
  * The window the body holds of the one asked, or `undefined` where it is another's: the window asked,
  * or as much of it as the object has. The whole object under a 200 is one too, from its first byte to
- * no further than the last asked, as a player's first `bytes=0-` is.
+ * no further than the last asked, as a player's first `bytes=0-` is. One cut short whose size is not
+ * said is judged by a HEAD, and only by one of the same `ETag`: after an overwrite nobody can say
+ * whether it was whole, and a part is never passed off as that.
  */
 async function servedWindow(
   response: Response,
   [first, last]: ByteRange,
-  sizeOf: () => Promise<number>,
+  stat: () => Promise<StorageObject>,
 ): Promise<ByteRange | undefined> {
   const whole = wholeLength(response);
   if (first === 0 && whole > 0 && whole <= last + 1) return [0, whole - 1];
@@ -125,9 +127,13 @@ async function servedWindow(
   const end = answered.window[1];
   if (end === last) return answered.window;
   // Cut short of what was asked: as it should be only where the object ends.
-  return end < last && end + 1 === (answered.size ?? (await sizeOf()))
-    ? answered.window
-    : undefined;
+  if (end > last) return undefined;
+  let { size } = answered;
+  if (size === undefined) {
+    const there = await stat();
+    if (there.etag === response.headers.get('etag')) size = there.size;
+  }
+  return end + 1 === size ? answered.window : undefined;
 }
 
 /** An answer with no status of its own to refuse it by, as the refusal the disk codes. */
@@ -206,7 +212,9 @@ export async function streamS3Body(
   if (!result.ok) {
     const { refusal } = result;
     if (refusal.statusCode === 412) return deps.changed();
-    if (refusal.statusCode === 416) return deps.pastEnd(await deps.sizeOf(key));
+    if (refusal.statusCode === 416) {
+      return deps.pastEnd(refusal.objectSize ?? (await deps.stat(key)).size);
+    }
     return deps.refused(refusal);
   }
   const { response } = result;
@@ -221,7 +229,7 @@ export async function streamS3Body(
   }
   const asked = `asked bytes ${range[0]}-${range[1]}`;
   // A lookup that fails is the read's own failure, and the answer it was for is still on the socket.
-  const served = await servedWindow(response, range, () => deps.sizeOf(key)).catch(
+  const served = await servedWindow(response, range, () => deps.stat(key)).catch(
     async (failed: unknown) => {
       await discardBody(response);
       throw failed;

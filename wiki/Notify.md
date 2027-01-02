@@ -90,7 +90,8 @@ message disappears is your decision ([Configuration](Configuration)).
   and drain stay one step per recipient; its send is one step per chunk.
 - Inside a chunk, deliveries run 16 at a time (`NOTIFY_DELIVERY_WIDTH`), each with its own ledger
   claim. One failing recipient never stops its neighbours: they go out and settle `sent`, then the
-  step fails (a retryable failure first) and the retry re-sends the failed one alone. A drain (the
+  step fails (with the first failure that a retry follows, if there is one) and the retry re-sends the
+  failed one alone. A drain (the
   run's signal aborting) claims nobody new and waits for every send already claimed to settle
   before the step answers, so no row is left `sending` behind an exiting process. Measured
   `As of 2026-11-12`: 100 recipients on a 50 ms channel, 5.1 s → 0.36 s. A digest's send too, since 33.6:

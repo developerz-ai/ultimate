@@ -309,6 +309,79 @@ describe('a lost connection', () => {
     expect(events.at(-1)).toBe('unlisten a');
   });
 
+  for (const isProven of [true, false]) {
+    test(`the last subscription${isProven ? ' and the client’s own' : ''} did not end in time: the next one is dialled on another pool`, async () => {
+      const { listeners, events, waits, armed, fire } = rig(
+        isProven ? async () => undefined : undefined,
+      );
+      const a = await listeners.listen('a', () => undefined);
+      waits.unlisten = Promise.withResolvers<void>().promise;
+      const ended = a.unlisten();
+      while ((await fire()) === END_MS && !events.includes('replace')) await Bun.sleep(0);
+      await ended;
+      expect(events.filter((event) => event === 'replace')).toHaveLength(1);
+      // Nobody is left to ask about, and nothing of the old pool's is waited for.
+      expect(armed.size).toBe(0);
+      await listeners.listen('b', () => undefined);
+      expect(events).toContain('replace');
+      expect(events.indexOf('listen b')).toBeGreaterThan(events.indexOf('replace'));
+    });
+  }
+
+  test('nor did it while another is being dialled on that connection: that one is dialled again', async () => {
+    const { listeners, events, waits, fire } = rig();
+    const a = await listeners.listen('a', () => undefined);
+    const silence = Promise.withResolvers<void>();
+    waits.listen = silence.promise;
+    waits.unlisten = silence.promise;
+    const b = listeners.listen('b', () => undefined);
+    const ended = a.unlisten();
+    expect(await fire()).toBe(END_MS);
+    await ended;
+    expect(events).toEqual(['listen a', 'listen b', 'unlisten a', 'replace', 'listen b']);
+    silence.resolve();
+    await b;
+  });
+
+  test('a pool replaced while the last one was ending is not replaced again', async () => {
+    const { listeners, events, waits, fire } = rig();
+    const a = await listeners.listen('a', () => undefined);
+    const moving = await listeners.listen('moving', () => undefined);
+    const silence = Promise.withResolvers<void>().promise;
+    waits.unlisten = silence;
+    const ended = a.unlisten();
+    // Another pool is in force; the dial on it has yet to land, and the old session is still left.
+    waits.listen = silence;
+    listeners.move();
+    const left = moving.unlisten();
+    expect([await fire(), await fire()]).toEqual([END_MS, END_MS]);
+    await Promise.all([ended, left]);
+    expect(events).not.toContain('replace');
+  });
+
+  test('the last one ended by its caller while the silent sessions are being ended: replaced all the same', async () => {
+    const { listeners, events, waits, fire } = rig();
+    const a = await listeners.listen('a', () => undefined);
+    waits.unlisten = Promise.withResolvers<void>().promise;
+    listeners.lost();
+    expect(await fire()).toBe(DRIVER_REDIAL_MS);
+    const ended = a.unlisten();
+    while ((await fire()) !== undefined) await Bun.sleep(0);
+    await ended;
+    expect(events).toEqual(['listen a', 'unlisten a', 'replace']);
+  });
+
+  test('a client closed while the last one was ending opens no other pool', async () => {
+    const { listeners, events, waits, fire } = rig();
+    const a = await listeners.listen('a', () => undefined);
+    waits.unlisten = Promise.withResolvers<void>().promise;
+    const ended = a.unlisten();
+    listeners.drop();
+    expect(await fire()).toBe(END_MS);
+    await ended;
+    expect(events).toEqual(['listen a', 'unlisten a']);
+  });
+
   test('a first dial that a new pool overtook is proven all the same', async () => {
     const { listeners, events, sessions, waits, fire } = rig(async () => {
       sessions.at(-1)?.notify('');

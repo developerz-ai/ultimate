@@ -139,11 +139,12 @@ export function tabBook(first: CdpPageLike): TabBook {
       tab.load(page);
       return;
     }
-    // One tab, and the browser's word of it is the older.
-    open.delete(tab);
+    // One tab, and the browser's word of it is the older. Of its end, the library's may be.
+    const isClosed = !open.delete(tab);
     tab.load(undefined);
     tabOfPage.set(page, known);
     for (const each of open) if (each.opener === tab) each.opener = known;
+    if (isClosed) close(known);
     if (!open.has(known)) return;
     known.page = page;
     known.load(page);

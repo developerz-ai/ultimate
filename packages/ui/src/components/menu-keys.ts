@@ -6,7 +6,7 @@ import type { Direction } from '@ultimat3/i18n';
 import { focusRoving, rovingTabindex } from '../a11y';
 import { MENU_ITEM_SELECTOR } from '../roving';
 import { normalizeQuery } from './combobox-filter';
-import { typeaheadStart, typedWord } from './typed-word';
+import { ROVES, typeaheadStart, typedWord } from './typed-word';
 
 /** The item a typed word moves to (`typeaheadStart`'s rule), `-1` for none. */
 export function typeaheadIndex(labels: readonly string[], current: number, typed: string): number {
@@ -27,8 +27,6 @@ export interface MenuKeysOptions {
   readonly close: () => void;
 }
 
-const ROVES = /^(?:Arrow|Home$|End$)/;
-
 /** An item's label is its last node: the icon before it is decoration, never part of the name. */
 const labelOf = (item: HTMLElement): string => item.lastChild?.textContent ?? '';
 
@@ -47,7 +45,6 @@ export function menuKeys(options: MenuKeysOptions): (event: KeyboardEvent) => vo
     }
     const character = [...event.key].length === 1;
     if (!character || event.ctrlKey || event.metaKey || event.altKey) {
-      // Never any named key: Shift is one, in the middle of a word with a capital.
       if (ROVES.test(event.key)) typing.end();
       roving(event);
       return;

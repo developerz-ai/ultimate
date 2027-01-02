@@ -1868,6 +1868,13 @@ correct database terminally.
   drops the `ONLY`. `unrendered.sql` loses `partitioned table` and `partition`; `partition or
   inheritance child` is now `inheritance child`. A `timestamptz` bound is spelled in the session
   `TimeZone`, so the bytes are the scratch engine's (PGlite: UTC). `schema-dump-partitioned.test.ts`.
+  Since 2027-01-01 not the ones `partitionBy`'s function made: they are those around the day of the
+  replay, so the committed dump was wrong on the first of each month with no change to the app.
+  Judged by name and bounds at first, which lost a policy or an index on one, or broke a view over it;
+  now the scratch database drops and makes each again, and only the very same one is left out.
+  `11_partitions/` holds the call, after the policies, because the function closes what it makes. It
+  closes declared ones too, which the replay left open, so the file opens those again and load
+  equals replay. `schema-dump-calendar.test.ts`, `schema-dump-calendar-kept.test.ts`.
 - **Moved out of `CLAUDE.md` for the ceiling, same day:** the schema dump's embedded boots are
   `schema-dump.test.ts`, `schema-dump-fidelity.test.ts` and `schema-dump-partitioned.test.ts`;
   `dbDrift()` is the only one because `@ultimat3/entity`'s copy was deleted.
@@ -1967,6 +1974,8 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   still unanswered on it, none of them settles and the driver dials no second connection. A
   subscription being dialled at the cut: no notification in 40 s before, the next after 11 s since.
   The pool is replaced (`replacePool`), not only the `LISTEN` connection: the driver closes no single one.
+  The same where the last subscription does not end and nobody is left to ask about (`release`): the next
+  `listen` would be dialled on that connection, and wait there.
 - **A session that was left is not heard** (`isHeard`), so one that comes back with what it missed is no
   second delivery. **A proof's answer is void once other sessions stand** (`round`): a move, a redial, a
   closed client.
@@ -2035,11 +2044,16 @@ Verbatim from [`packages/db/CLAUDE.md`](../../packages/db/CLAUDE.md), which keep
   `25P02`), and after a rollback its `onCommit` effects were dropped while its rows committed. The whole
   chain is asked: a scope still running inside one that ended has no savepoint either. `over` is set before
   the `RELEASE` or `ROLLBACK TO` is sent: a sibling still waiting for its turn moves out as well.
-- **Not refused**, as a finished root refuses: those rows commit today, and refusing them is a break.
-- **A scope still running when one around it ROLLED BACK is cut off** (`isCutOff`): statements and its own
-  end are `X_DB_TRANSACTION_CLOSED`. Its first rows were undone, so the rest of them would be half a unit of
-  work, committed where the root ended first. Refusing that is no break: where the root was still open, the
-  scope's `RELEASE` was `3B001` and the whole transaction was lost.
+- **Not refused**, as a finished root refuses: it is a unit of its own, whole, those rows commit today, and
+  refusing them is a break.
+- **A scope that rolled back, or that one around it took along, is cut off** (`isCutOff`, one question for
+  all of it): a statement on its handle and, where it still runs, its own end are `X_DB_TRANSACTION_CLOSED`;
+  an `onCommit` is dropped and an `onRollback` registered after its list has run is run at once. Its first
+  rows were undone, so the rest would be half a unit of work. First only the scope still running was asked:
+  a task left behind by one that had rolled back wrote on, and its rows were committed with the root. That
+  stood as a break to keep for a major, but the README and the code's own page had promised the refusal
+  since 2026-11-02, and no code can want half of what it rolled back. A RELEASED scope's handle stays the
+  parent's: those rows were kept.
 - **Still running when one around it was RELEASED, it sends nothing at its end**, for the same `3B001`.
   Failing then, it spoils the scope its rows are in (`ScopeEnd.spoiled`): that one may not commit. The
   doomed `ROLLBACK TO` used to say it, and the `ROLLBACK TO` of any savepoint taken since cleared that

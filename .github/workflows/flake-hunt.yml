@@ -5,9 +5,9 @@ name: flake-hunt
 # (`bun test --randomize --seed`), and each test that fails gets ONE `flake-hunt` issue — found
 # again by its title, so a test red every week collects comments instead of duplicates — naming
 # the seed and the command that replays its round in the same order (`scripts/flake-hunt.ts`).
-# An open issue whose test ran and passed in every round has its recorded seeds replayed; after two
-# such hunts in a row it is closed with that evidence (`scripts/flake-hunt-close.ts`), and the next
-# failure reopens it.
+# An open issue whose test ran and passed in every round has its recorded seeds replayed; the second
+# such hunt in a row closes it with that evidence, unless anything else was written on it since the
+# first (`scripts/flake-hunt-close.ts`), and the next failure reopens it.
 #
 # Its own workflow, never a `ci` job and never a gate: four rounds of the two slowest suites cost far
 # more than `ci`'s five minutes, and a red run is a lead to read, not a merge to block. Its run

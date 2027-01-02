@@ -6,7 +6,7 @@
 import { orderTable, SAW_FAIL } from './flake-hunt-close';
 import { fileAloneCommand, type RoundDoc, UNREADABLE } from './flake-hunt-round';
 import type { Filed, Gh, IssuePlan, Ledger } from './lib/issue-ledger';
-import { fence, fileIssues as fileLedger, ledgerTitle } from './lib/issue-ledger';
+import { fence, fileIssues as fileLedger, ledgerTitle, mayBeCut } from './lib/issue-ledger';
 import { issueExcerpt } from './lib/issue-text';
 import { gh as ghRun } from './lib/release-due-gh';
 
@@ -29,10 +29,10 @@ const titleOf = (name: string): string => ledgerTitle(`flake: ${name}`);
 /** The title a test's issue is filed and found again under. */
 export const testTitle = (file: string, test: string): string => titleOf(`${file} > ${test}`);
 
-/** The test of `file` that `title` names. Of a title cut short that is no test's whole name. */
+/** The test of `file` that `title` names in full; none when the title may have been cut short. */
 export const testNamedBy = (title: string, file: string): string | undefined => {
   const before = `flake: ${file} > `;
-  return title.startsWith(before) ? title.slice(before.length) : undefined;
+  return title.startsWith(before) && !mayBeCut(title) ? title.slice(before.length) : undefined;
 };
 
 const bodyOf = (
@@ -89,6 +89,4 @@ export const fileIssues = (
   plans: readonly IssuePlan[],
   root: string,
   gh: Gh = ghRun,
-  resolved: readonly IssuePlan[] = [],
-  noted: readonly IssuePlan[] = [],
-): Promise<Filed> => fileLedger(plans, root, LEDGER, gh, resolved, noted);
+): Promise<Filed> => fileLedger(plans, root, LEDGER, gh);

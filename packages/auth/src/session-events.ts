@@ -16,6 +16,9 @@
 //
 // One person's events are told one at a time, in their order (`inTurn`), within one process.
 //
+// Nobody waits for a listener longer than `TURN_MS`: the session ends without its answer. What it is still doing
+// then goes on, and may end after the next event of the same person was told.
+//
 // The listener set is PROCESS-wide, as the runtimes that register on it are (`installWebPush` holds
 // one push store per process): a process running two `defineAuth` over two user tables whose ids
 // collide hears both, and its listeners must tell them apart themselves.
@@ -67,6 +70,12 @@ export type SessionEventListener = (
 
 const listeners = new Set<SessionEventListener>();
 
+/** Who was not done in time in the sweep that runs here, until they answer again. */
+const SWEEP = asyncContext<Set<SessionEventListener>>('a sweep of many sessions');
+
+/** `work` tells of many sessions: it waits for a late listener once, not once for each. Anybody else's event waits. */
+export const inOneSweep = <T>(work: () => Promise<T>): Promise<T> => SWEEP.run(new Set(), work);
+
 /** Hear every session event in this process; answers the release, as every `install*` does. */
 export function onSessionEvent(listener: SessionEventListener): () => void {
   listeners.add(listener);
@@ -82,57 +91,93 @@ export const hasSessionListeners = (): boolean => listeners.size > 0;
 const turns = new Map<string, Promise<void>>();
 const IN_TURN = asyncContext<true>('a session event being told');
 
-/** A listener that never answers holds up what comes after it this long, and never keeps anybody signed in. */
+/** What an event waits for, those before it and its own listeners together: a hung one keeps nobody signed in. */
 const TURN_MS = 5_000;
+const LATE: unique symbol = Symbol('late');
+type Late = Promise<typeof LATE>;
 
-async function turnOver(userId: string, before: Promise<void>): Promise<void> {
-  const { promise: late, resolve } = Promise.withResolvers<true>();
-  const timer = setTimeout(resolve, TURN_MS, true);
+/** `work`, handed what settles once `TURN_MS` are over. */
+async function timed<T>(work: (late: Late) => Promise<T>): Promise<T> {
+  const { promise: late, resolve } = Promise.withResolvers<typeof LATE>();
+  const timer = setTimeout(resolve, TURN_MS, LATE);
   try {
-    if ((await Promise.race([before, late])) !== true) return;
+    return await work(late);
   } finally {
     clearTimeout(timer);
   }
-  logger.warn('auth.session.listener_slow', { userId, waitedMs: TURN_MS });
 }
 
 /**
  * `work` after everything asked for before it of the same person. A listener still moving a device to the session
  * that took the place of another would put it there after the next event, which looked for it there, had passed.
  */
-export async function queued<T>(userId: string, work: () => Promise<T>): Promise<T> {
-  const before = turns.get(userId);
-  const mine = (async () => {
-    if (before !== undefined) await turnOver(userId, before);
-    return await IN_TURN.run(true, work);
-  })();
-  const over = mine.then(
-    () => undefined,
-    () => undefined,
-  );
-  turns.set(userId, over);
-  try {
-    return await mine;
-  } finally {
-    if (turns.get(userId) === over) turns.delete(userId);
-  }
-}
+export const queued = <T>(userId: string, work: (late: Late) => Promise<T>): Promise<T> =>
+  timed(async (late) => {
+    const before = turns.get(userId);
+    const mine = (async () => {
+      if (before !== undefined) await Promise.race([before, late]);
+      return await IN_TURN.run(true, () => work(late));
+    })();
+    const over = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    turns.set(userId, over);
+    try {
+      return await mine;
+    } finally {
+      if (turns.get(userId) === over) turns.delete(userId);
+    }
+  });
 
 /**
  * `queued`, for a caller who waits for it. At once inside a turn, where a listener ends a session itself, and
  * inside a transaction: that may hold the one connection the listener before it needs.
  */
-export const inTurn = <T>(userId: string, work: () => Promise<T>): Promise<T> =>
-  IN_TURN.get() === true || liveTxConnection() !== undefined ? work() : queued(userId, work);
+export const inTurn = <T>(userId: string, work: (late: Late) => Promise<T>): Promise<T> =>
+  IN_TURN.get() === true || liveTxConnection() !== undefined ? timed(work) : queued(userId, work);
 
 /** One event to everybody who listens, in the turn of the person it names. */
 export const announceSessionEvent = (
   event: SessionEvent,
   listSessionIds?: () => Promise<readonly string[]>,
-): Promise<void> =>
-  'userId' in event
-    ? inTurn(event.userId, () => toListeners(event, listSessionIds))
-    : toListeners(event, listSessionIds);
+): Promise<void> => {
+  const tell = (late: Late): Promise<void> => toListeners(event, late, listSessionIds);
+  return 'userId' in event ? inTurn(event.userId, tell) : timed(tell);
+};
+
+/** Without the rejection: even an error's message or metadata can carry credentials. */
+const reportFailed = (event: SessionEvent, listenerIndex: number): void =>
+  logger.warn('auth.session.listener_failed', {
+    event: event.kind,
+    listenerIndex,
+    detail:
+      event.kind === 'rotated'
+        ? 'Rotation cleanup listener failed'
+        : 'Listener failed after the session it was told of had ended without it',
+  });
+
+/** One listener told, and its answer while there is time. After that it works on by itself, and the log says so. */
+async function told(
+  listener: SessionEventListener,
+  listenerIndex: number,
+  event: SessionEvent,
+  late: Late,
+  listSessionIds?: () => Promise<readonly string[]>,
+): Promise<void> {
+  const slow = SWEEP.get();
+  const answer = listSessionIds === undefined ? listener(event) : listener(event, listSessionIds);
+  if ((await Promise.race([answer, slow?.has(listener) === true ? LATE : late])) !== LATE) return;
+  slow?.add(listener);
+  logger.warn('auth.session.listener_slow', {
+    event: event.kind,
+    listenerIndex,
+    ...('userId' in event ? { userId: event.userId } : {}),
+  });
+  void Promise.resolve(answer)
+    .catch(() => reportFailed(event, listenerIndex))
+    .finally(() => slow?.delete(listener));
+}
 
 /**
  * Every listener, in registration order, on a snapshot of the set: a listener that installs
@@ -142,30 +187,21 @@ export const announceSessionEvent = (
  */
 async function toListeners(
   event: SessionEvent,
+  late: Late,
   listSessionIds?: () => Promise<readonly string[]>,
 ): Promise<void> {
   const snapshot = [...listeners];
   if (event.kind === 'rotated') {
     const settled = await Promise.allSettled(
-      snapshot.map(async (listener) => {
-        await listener(event);
-      }),
+      snapshot.map((listener, index) => told(listener, index, event, late)),
     );
-    for (const [listenerIndex, outcome] of settled.entries()) {
-      if (outcome.status === 'rejected') {
-        // Omit the entire rejection. Even an error's message or metadata can carry credentials.
-        logger.warn('auth.session.listener_failed', {
-          event: event.kind,
-          listenerIndex,
-          detail: 'Rotation cleanup listener failed',
-        });
-      }
+    for (const [index, outcome] of settled.entries()) {
+      if (outcome.status === 'rejected') reportFailed(event, index);
     }
     return;
   }
-  for (const listener of snapshot) {
-    if (listSessionIds === undefined) await listener(event);
-    else await listener(event, listSessionIds);
+  for (const [index, listener] of snapshot.entries()) {
+    await told(listener, index, event, late, listSessionIds);
   }
 }
 

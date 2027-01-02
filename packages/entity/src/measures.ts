@@ -104,6 +104,33 @@ const refused = (
 const shown = (value: unknown): string =>
   typeof value === 'string' ? `'${value}'` : value === null ? 'null' : `a ${typeof value}`;
 
+const FILTERED = "{ paid: { fn: 'count', where: [['<column>', 'eq', '<value>']] } }";
+
+/**
+ * A measure's filter as a list of what `isOne` reads: a chain's tuples, a repository's predicates. Every
+ * slot is asked, a hole in the list as well, which `map` steps over and a driver does not.
+ */
+export const filterSlots = <T>(
+  entity: { readonly $name: string },
+  call: MeasureCall,
+  where: unknown,
+  isOne: (slot: unknown) => slot is T,
+): readonly T[] => {
+  const fix = `${entity.$name}.${written(call, FILTERED)}`;
+  if (!Array.isArray(where)) {
+    const cause = `a measure's where is ${shown(where)}, not a list of predicates`;
+    throw refused(entity, call, cause, fix);
+  }
+  return Array.from(where as readonly unknown[], (slot, at) => {
+    if (isOne(slot)) return slot;
+    const cause = `a measure's where holds ${shown(slot)} at ${at}, not a predicate`;
+    throw refused(entity, call, cause, fix);
+  });
+};
+
+const isPredicate = (slot: unknown): slot is Predicate =>
+  typeof (slot as Partial<Predicate> | null | undefined)?.column === 'string';
+
 /**
  * Filters judged as the chain's own are: an operator outside the vocabulary, a whole money value.
  * A column the entity never declared is refused too — `physicalName` would refuse it in Postgres
@@ -114,12 +141,10 @@ export const screenMeasureFilter = <Row>(
   where: readonly Predicate[],
   call: MeasureCall = 'aggregate',
 ): readonly Predicate[] => {
-  if (!Array.isArray(where)) {
-    throw refused(entity, call, `a measure's where is ${shown(where)}, not a list of predicates`);
-  }
+  const slots = filterSlots(entity, call, where, isPredicate);
   // The measure's own refusal first: `screenPredicates` refuses an undeclared column too, under the
   // read path's code, and a measure's caller is owed the aggregate's.
-  for (const predicate of where) {
+  for (const predicate of slots) {
     const [property = predicate.column] = predicate.column.split('.');
     if (predicate.op !== 'matches' && columnFor(entity.$columns, property) === undefined) {
       throw refused(
@@ -130,8 +155,8 @@ export const screenMeasureFilter = <Row>(
       );
     }
   }
-  screenPredicates(entity, where);
-  return settledWhere(entity as EntityCore, where);
+  screenPredicates(entity, slots);
+  return settledWhere(entity as EntityCore, slots);
 };
 
 /**
