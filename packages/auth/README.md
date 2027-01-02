@@ -569,7 +569,8 @@ In a `repeatable read` transaction of yours the later one is `X_DB_SERIALIZATION
 code, clears the secret and the recovery codes, keeps this session (rotated: send `cookie`) and ends every other one,
 in one write. It answers what `login()` does, or `null` where there was no authenticator. Never clear `mfaSecret`
 with `updateUser`, and never after `completeMfa`: that ends the session the page is on, or leaves the others live.
-Somebody `mfa.requiredFor` names is held back again from then on.
+Somebody `mfa.requiredFor` names is held back again from then on. An account that changes before each of its four
+writes keeps its authenticator, its codes and its sessions: `X_MFA_REQUIRED`, and they try again.
 
 Checking a code at sign-in is `completeMfa` (below) — it opens the secret, meters the guess and
 refuses a spent code; an app does not call `verifyTotp` on a stored secret itself.

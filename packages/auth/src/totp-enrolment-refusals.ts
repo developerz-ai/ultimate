@@ -41,6 +41,8 @@ const CODE_OWED = {
     'this account already has an authenticator, and currentCode is not a code of it, or one already used',
   overtaken:
     'another authenticator was set on this account while this call was under way, and replacing or removing that one takes a code of it: nothing this call was given was stored',
+  changed:
+    'the account was changed by somebody else before each write of this call, and an authenticator comes off only the account that mfa.requiredFor was asked about: nothing was taken off, and no session ended',
 } as const;
 
 export type FactorChangeKind = 'replace' | 'remove';
@@ -56,8 +58,11 @@ export const currentCodeOwed = (
       change === 'remove'
         ? 'await removeTotpEnrolment(auth, { actor, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost'
         : 'await confirmTotpEnrolment(auth, { actor, secret, code, currentCode })   // currentCode: what the authenticator in use shows now, or one recovery code where the phone is lost',
+    // The digits it was given are spent, a recovery code is not.
     callerFix:
-      'enter the code your current authenticator app shows now, or one of your recovery codes if you no longer have it',
+      why === 'changed'
+        ? 'your account was being changed at the same moment, so nothing was done: wait for the next code of your authenticator app, or use a recovery code, and try again'
+        : 'enter the code your current authenticator app shows now, or one of your recovery codes if you no longer have it',
     meta: { field: 'currentCode' },
   });
 

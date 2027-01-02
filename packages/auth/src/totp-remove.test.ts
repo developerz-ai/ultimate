@@ -1,7 +1,8 @@
 // Taking an authenticator off: `removeTotpEnrolment`. As much is asked as for a replacement, a code of the one
 // in use, and the session that showed it goes on: clearing the secret by hand ends that one with the others.
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { logger } from '@ultimat3/core';
 import type { AuthAdapter } from './adapter';
 import { authenticate } from './auth';
 import { adapterWith, caught } from './auth-fixture';
@@ -27,6 +28,18 @@ async function enrolledWorld(...rule: Parameters<typeof factorWorld>) {
     removeTotpEnrolment(world.auth, { actor, currentCode, ip: HOME });
   return { ...world, mine, here, stored, remove };
 }
+
+type FactorWrite = Parameters<Required<AuthAdapter>['replaceSecondFactor']>;
+
+/** `adapter`, each of whose writes of a factor is `during`'s to change something before. */
+const writing = (
+  adapter: AuthAdapter,
+  during: (...change: FactorWrite) => Promise<FactorWrite>,
+): AuthAdapter =>
+  adapterWith(adapter, {
+    replaceSecondFactor: async (...change: FactorWrite) =>
+      await unwrap(adapter.replaceSecondFactor ?? null).apply(adapter, await during(...change)),
+  });
 
 describe('removeTotpEnrolment', () => {
   test('takes the authenticator and its codes, and this session goes on under a new id', async () => {
@@ -179,27 +192,82 @@ describe('removeTotpEnrolment', () => {
     const { auth, adapter, id, mine, here } = await enrolledWorld((user) =>
       user.roles.includes('admin'),
     );
-    const older: AuthAdapter = adapterWith(adapter, {
-      replaceSecondFactor: async (
-        ...[userId, expected, next, goesOn]: Parameters<
-          Required<AuthAdapter>['replaceSecondFactor']
-        >
-      ) => {
-        await adapter.updateUser(id, { roles: ['admin'] });
-        const { judged: _unknown, ...swap } = unwrap(goesOn ?? null);
-        return unwrap(adapter.replaceSecondFactor ?? null).call(
-          adapter,
-          userId,
-          expected,
-          next,
-          swap,
-        );
-      },
+    const older = writing(adapter, async (userId, expected, next, goesOn) => {
+      await adapter.updateUser(id, { roles: ['admin'] });
+      const { judged: _unknown, ...swap } = unwrap(goesOn ?? null);
+      return [userId, expected, next, swap];
     });
     const removing = { actor: here.actor, currentCode: mine.code(), ip: HOME };
     const done = unwrap(await removeTotpEnrolment({ ...auth, adapter: older }, removing));
     expect(owesMfaEnrolment(done.actor)).toBe(true);
     expect(done.actor.roles).toEqual([]);
+  });
+
+  // There is no way back from that write, and with the session it ended gone too, a throw would leave them none.
+  test('and where the rule fails after such a write, the person has their session, held back', async () => {
+    const away = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const { auth, adapter, id, mine, here } = await enrolledWorld((user) => {
+      if (user.roles.includes('admin')) throw away;
+      return false;
+    });
+    const older = writing(adapter, async (userId, expected, next, goesOn) => {
+      await adapter.updateUser(id, { roles: ['admin'] });
+      const { judged: _unknown, ...swap } = unwrap(goesOn ?? null);
+      return [userId, expected, next, swap];
+    });
+    const error = spyOn(logger, 'error').mockImplementation(() => undefined);
+    try {
+      const removing = { actor: here.actor, currentCode: mine.code(), ip: HOME };
+      const done = unwrap(await removeTotpEnrolment({ ...auth, adapter: older }, removing));
+      expect(owesMfaEnrolment(done.actor)).toBe(true);
+      expect(done.cookie).toContain(done.token);
+      expect(error.mock.calls).toMatchObject([
+        ['auth.mfa.rule_failed_after_write', { userId: id, code: 'X_CONFIG_INVALID' }],
+      ]);
+      await adapter.updateUser(id, { roles: ['owner'] });
+      expect((await authenticate(auth, done.token)).id).toBe(id);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  // The last write is held to the account the rule was asked about like the first: past it there is no way back.
+  test('an account changed before every write keeps its authenticator, and its owner tries again', async () => {
+    const away = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const { auth, adapter, clock, id, mine, here, stored, remove } = await enrolledWorld((user) => {
+      if (user.roles.includes('admin')) throw away;
+      return false;
+    });
+    const before = await stored();
+    const comes = ['editor', 'author', 'owner', 'admin'];
+    let writes = 0;
+    const raced = writing(adapter, async (...change) => {
+      const role = comes[writes] ?? expect.unreachable('it was written over a fifth change');
+      writes += 1;
+      await adapter.updateUser(id, { roles: [role] });
+      return change;
+    });
+    for (const code of [mine.code(), here.recoveryCodes[0] ?? '']) {
+      writes = 0;
+      const removing = { actor: here.actor, currentCode: code, ip: HOME };
+      const refused = await caught(() =>
+        removeTotpEnrolment({ ...auth, adapter: raced }, removing),
+      );
+      expect(refused?.code).toBe('X_MFA_REQUIRED');
+      expect(refused?.meta?.['field']).toBe('currentCode');
+      expect(refused?.callerFix).toContain('try again');
+      expect(writes).toBe(comes.length);
+      expect(await stored()).toEqual({ ...before, roles: ['admin'] });
+      expect((await adapter.listSessions(id)).map((session) => session.id)).toEqual([
+        here.session.id,
+      ]);
+      await adapter.updateUser(id, { roles: ['owner'] });
+    }
+    expect((await authenticate(auth, here.token)).id).toBe(id);
+    // And that is the way on: the next code, on an account nobody changes.
+    clock.advance(60_000);
+    unwrap(await remove(mine.code()));
+    expect((await stored()).mfaSecret).toBeNull();
   });
 
   test('a rule that fails on the account as it is written leaves everything as it was', async () => {

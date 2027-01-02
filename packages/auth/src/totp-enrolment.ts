@@ -2,7 +2,13 @@
 // (`removeTotpEnrolment`) by its owner. A code of the one in use proves who is asking, a first code the new
 // phone, and only the session that showed them goes on: every other one ends with the write.
 
-import { type Actor, backoffDelay, type SealKeySource } from '@ultimat3/core';
+import {
+  type Actor,
+  backoffDelay,
+  isUltimateError,
+  logger,
+  type SealKeySource,
+} from '@ultimat3/core';
 import { currentTx, isRetryableState } from '@ultimat3/db';
 import type { AuthSession, AuthUser, SessionSwap } from './adapter';
 import { insistedOn, noteOpened, standsAfter, tellOf, watched } from './after-commit';
@@ -138,7 +144,8 @@ export interface RemoveTotpEnrolmentInput {
  * `null` for an account that has no authenticator: nothing changed.
  *
  * Refused as `confirmTotpEnrolment` refuses a replacement: `X_MFA_REQUIRED` without a code of the authenticator, or
- * with a wrong or spent one, `X_UNAUTHENTICATED` for a caller with no sign-in session of their own. Somebody
+ * with a wrong or spent one, `X_UNAUTHENTICATED` for a caller with no sign-in session of their own. `X_MFA_REQUIRED`
+ * too where the account changed before each of its writes: nothing is taken off, and they try again. Somebody
  * `mfa.requiredFor` names may take theirs off, and is held back like anybody it names who has none
  * (`owesMfaEnrolment`).
  */
@@ -173,7 +180,7 @@ interface FactorChange {
   readonly owes?: boolean;
 }
 
-/** How often the rule is asked again about an account that changed meanwhile, before it is written as it stands. */
+/** How often the rule is asked again about an account that changed meanwhile, before the change is refused. */
 const JUDGED_AGAIN = 3;
 
 /** The write, and what `login()` answers for the session that goes on over it. `null` as `notStored` has it. */
@@ -188,10 +195,10 @@ async function carriedOn(
   if (!isLive(auth, session)) throw sessionUnknown();
   // Stored by the write below and by nothing else. Satisfied as a sign-in says it: nothing is owed.
   const issued = newSession(auth.sessions, replacing(session, { mfaSatisfied: !owes }));
-  // The rule was asked before the write, which a failure of it leaves undone. So the write is held to the very
-  // account it was asked about: a role may have come meanwhile. With a secret nothing is asked.
+  // The rule was asked before the write, which a failure of it leaves undone. So every write, the last one too,
+  // is held to the very account it was asked about: a role may have come meanwhile. With a secret nothing is asked.
   const ruled = next.mfaSecret === null && auth.mfa.requiredFor !== undefined;
-  const judged = ruled && again > 0 ? user : undefined;
+  const judged = ruled ? user : undefined;
   // One step for all of it: the phone and its codes, this session under its new id, the end of every other.
   // Over the authenticator this call read and no other, so of two at once the first wins and the second is told.
   const goesOn: SessionSwap = { from: session.id, to: issued.session, spends, judged };
@@ -202,6 +209,7 @@ async function carriedOn(
     const why = await notStored(auth, { user, next, spends, judged });
     if (why === null) return null;
     if (why instanceof AuthError) throw why;
+    if (again === 0) throw currentCodeOwed('changed', 'remove');
     const now = { user: why, session, next, spends };
     return await carriedOn(
       auth,
@@ -222,7 +230,7 @@ async function carriedOn(
   // then the rule is asked about what was written, as it is on the next request.
   const asJudged = !ruled || sameAccount(stored, { ...user, ...next });
   return {
-    actor: actorOf(stored, issued.session, asJudged ? owes : await owesFactor(auth.mfa, stored)),
+    actor: actorOf(stored, issued.session, asJudged ? owes : await owesSince(auth, stored)),
     session: issued.session,
     token: issued.token,
     // By the clock now: a listener may have taken its time.
@@ -230,6 +238,24 @@ async function carriedOn(
       maxAgeSeconds: remainingMaxAgeSeconds(issued.session, auth.clock.now()),
     }),
   };
+}
+
+/**
+ * The rule, asked about what is written already. One that fails holds the person back, as the next request may not:
+ * thrown, it would keep the cookie of the only session they have left.
+ */
+async function owesSince({ mfa }: Auth, stored: AuthUser): Promise<boolean> {
+  try {
+    return await owesFactor(mfa, stored);
+  } catch (error) {
+    logger.error('auth.mfa.rule_failed_after_write', {
+      userId: stored.id,
+      // The code alone: a store's own words may carry what was asked of it.
+      code: isUltimateError(error) ? error.code : undefined,
+      fix: 'defineAuth({ mfa: { requiredFor } })   // it threw for this account, which is held back until it is asked again',
+    });
+    return true;
+  }
 }
 
 /** What a page posted, `null` for an empty field. */
