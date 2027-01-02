@@ -9,7 +9,7 @@ import type { Runner } from './exec';
 import { runBatches, testBatches } from './test-batches';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
-import { failureOf } from './test-failure';
+import { failureOf, namingMemory } from './test-failure';
 import { judgeFinished } from './test-finished';
 import { tidyBeforeTestRun } from './test-housekeeping';
 import type { TestFile } from './test-select';
@@ -116,7 +116,13 @@ export async function runParallel(options: ParallelRunOptions): Promise<StepOutc
   const findings = [
     ...(result.ok
       ? []
-      : [failureOf(result.code, files.length, plan, failingFiles(result.output, files))]),
+      : [
+          namingMemory(
+            failureOf(result.code, files.length, plan, failingFiles(result.output, files)),
+            result.results,
+            workers,
+          ),
+        ]),
     ...finished.findings,
   ];
   // Where the time went: Bun rewrote the timings cache (`--update-timings`) as the batches ended.

@@ -7,6 +7,7 @@ import { t } from '@ultimat3/schema';
 import { agent } from './agent';
 import type { AgentCheckpoint, AgentTranscript } from './agent-continue';
 import { ctx, INPUT, Input, Output, readDoc } from './agent-continue-fixture';
+import type { AgentBudget } from './agent-def';
 import type { AgentParked } from './agent-deferred';
 import { parkedOf } from './agent-deferred';
 import { inProcessTool } from './in-process-tool';
@@ -28,6 +29,8 @@ export function declare(
     maxTurns?: number;
     maxToolResultChars?: number;
     compact?: 'off';
+    maxTokens?: number;
+    budget?: AgentBudget;
     tools?: readonly ProjectableAction[];
     onCheckpoint?: (event: AgentCheckpoint) => void;
   } = {},

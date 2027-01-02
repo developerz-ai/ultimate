@@ -379,6 +379,36 @@ describe('unit · a driver written for 33.4, whose page has no tabs and no dialo
     expect(Object.hasOwn(theirs, 'popup')).toBe(false);
   });
 
+  test('what its page answers from a getter is read when the body asks for it', async () => {
+    const inner = fakeBrowser([{ url: URL_A, html: HTML }]);
+    const asked: string[] = [];
+    const theirs: ScrapeDriver = {
+      name: 'theirs',
+      async open(init) {
+        const session = await inner.open(init);
+        const { popup, answerDialogs, dialogs, dialogsDropped, ...page } = session.page;
+        const video = {
+          get video(): never {
+            asked.push('video');
+            throw launcherIncomplete('theirs', ['video']);
+          },
+        };
+        // Its getter is its own, as one written into an object is.
+        const described = Object.getOwnPropertyDescriptors(video);
+        return { ...session, page: Object.defineProperties(page as ScrapePage, described) };
+      },
+    };
+    const run = async ({ page }: { readonly page: ScrapePage }) => {
+      await page.goto(URL_A);
+      expect(asked).toEqual([]);
+      expect(Object.keys(page)).toContain('video');
+      expect(() => ({ ...page })).toThrow('video');
+      return [];
+    };
+    await runScrape(define({ driver: theirs, run }), runArgs('org-1'));
+    expect(asked).toEqual(['video']);
+  });
+
   test('one that makes its page as it is asked for, and cannot: its session is closed', async () => {
     const inner = fakeBrowser([{ url: URL_A, html: HTML }]);
     let closed = 0;

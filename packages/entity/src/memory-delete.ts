@@ -4,7 +4,7 @@
 import type { EntityCore } from './entity';
 import { undoingBatch } from './memory-batch';
 import { applyForeignKeys, registerReferencingRows } from './memory-foreign-keys';
-import { memoryJournal } from './memory-journal';
+import { memoryJournal, undoRow } from './memory-journal';
 import type { MemoryTables } from './memory-same-tenant';
 import type { Tx } from './repo';
 
@@ -27,7 +27,7 @@ export const memoryDeletes = <Row>({
 }: DeletableRows<Row>): ((doomed: readonly Row[], given: Tx | undefined) => void) => {
   const remove = (row: unknown, tx: Tx, inTransaction: boolean): void => {
     const key = storeKey(row);
-    tx.onRollback(() => rows.set(key, row as Row));
+    undoRow(tx, () => rows.set(key, row as Row));
     rows.delete(key);
     changed(row, undefined, tx, inTransaction);
   };
@@ -37,7 +37,7 @@ export const memoryDeletes = <Row>({
     remove,
     replace: (before, after, tx, inTransaction) => {
       const key = storeKey(before);
-      tx.onRollback(() => rows.set(key, before as Row));
+      undoRow(tx, () => rows.set(key, before as Row));
       rows.set(key, after as Row);
       changed(before, after, tx, inTransaction);
     },

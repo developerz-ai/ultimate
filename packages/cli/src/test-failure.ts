@@ -2,6 +2,8 @@
 // the files that failed in its cause, and the first of them, alone, in its fix.
 
 import { errorDocsUrl } from '@ultimat3/core';
+import type { ExecResult } from './exec';
+import { detectMemoryLimit } from './memory-limit';
 import type { Finding } from './output';
 import { type ReproduceOptions, reproduceFor } from './test-reproduce';
 
@@ -41,3 +43,25 @@ export const failureOf = (
     docs: errorDocsUrl('X_TEST_FAILED'),
   };
 };
+
+/**
+ * `finding`, where the kernel ended a process of the run for want of memory: no test failed there, and a
+ * rerun on the same memory ends the same way. One worker is planned wherever there is a suite to run,
+ * also where the limit holds less than it is planned at: most suites need less, so a green run is the
+ * proof, and only a kill says that this one does not fit.
+ */
+export function namingMemory(
+  finding: Finding,
+  results: readonly Pick<ExecResult, 'memoryKills'>[],
+  workers: number,
+): Finding {
+  const kills = results.reduce((sum, { memoryKills = 0 }) => sum + memoryKills, 0);
+  if (kills === 0) return finding;
+  const limit = `${(detectMemoryLimit().bytes / 2 ** 30).toFixed(1)} GB`;
+  const narrower = workers > 1 ? ', or run one worker at a time: ULTIMATE_TEST_MAX_WORKERS=1' : '';
+  return {
+    ...finding,
+    cause: `${finding.cause}; the kernel ended ${String(kills)} process(es) for want of memory while it ran, and the limit here is ${limit}`,
+    fix: `${finding.fix}   # the same memory ends it the same way: raise the limit of this container or runner first${narrower}`,
+  };
+}

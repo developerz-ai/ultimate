@@ -227,10 +227,9 @@ function assertFits({ job, outputMaxBytes, now }: BatchSeams, batch: string, lis
  * all the same, the input ran again where the job's row was gone by then.
  *
  * What a statement sends leaves the list for its ids in that very statement, so a retry sends the rest
- * and no crash comes in between. Where one of its jobs met a row all the same, queued since the look or, on
- * Postgres, of a run a cancel is undoing, its id is known from the answer and put down after it. A crash
- * right there, and on a driver that puts no step along (`StepAlong`), leaves the look of the retry to find
- * each by its id.
+ * and no crash comes in between. Where one of its jobs met a row all the same, queued since the look, its
+ * id is known from the answer and put down after it. A crash right there, and on a driver that puts no step
+ * along (`StepAlong`), leaves the look of the retry to find each by its id.
  */
 async function send<I>(
   seams: BatchSeams,

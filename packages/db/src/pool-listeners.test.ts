@@ -266,6 +266,52 @@ describe('poolListeners across a retired pool', () => {
     expect(second.unlistens).toBe(1);
   });
 
+  test('a first dial that nobody answers holds the caller no longer than the next one takes', async () => {
+    const silent = fakePool();
+    const second = fakePool();
+    const answered = Promise.withResolvers<void>();
+    silent.gate = answered.promise;
+    let current = silent;
+    const listeners = poolListeners(() => current);
+    const dialling = listeners.listen('x_jobs_wake', () => undefined);
+
+    current = second;
+    listeners.redial();
+    const aWhile = async (): Promise<string> => {
+      for (let turns = 0; turns < 20; turns += 1) await turn();
+      return 'still waiting';
+    };
+    expect(await Promise.race([dialling.then(() => 'listening'), aWhile()])).toBe('listening');
+    expect(second.channels).toEqual(['x_jobs_wake']);
+
+    // The kernel gives the peer up, or it comes back after all: that session is nobody's.
+    answered.resolve();
+    await turn();
+    expect([silent.unlistens, second.unlistens]).toEqual([1, 0]);
+    await (await dialling).unlisten();
+    expect(second.unlistens).toBe(1);
+  });
+
+  test('nor does one that is refused once the next one stands: the caller keeps what it has', async () => {
+    const silent = fakePool();
+    const second = fakePool();
+    const answered = Promise.withResolvers<void>();
+    silent.gate = answered.promise;
+    let current = silent;
+    const listeners = poolListeners(() => current);
+    const dialling = listeners.listen('x_jobs_wake', () => undefined);
+    current = second;
+    listeners.redial();
+    const subscription = await dialling;
+
+    silent.refuse = true;
+    answered.resolve();
+    await turn();
+    expect([silent.channels, second.channels, second.unlistens]).toEqual([[], ['x_jobs_wake'], 0]);
+    await subscription.unlisten();
+    expect(second.unlistens).toBe(1);
+  });
+
   test('a first dial refused with no retirement is the caller to hear, and is not held', async () => {
     const pool = fakePool();
     pool.refuse = true;

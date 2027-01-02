@@ -9,6 +9,7 @@ import type { Socket } from 'bun';
 import { type PostgresClient, postgresClient } from './client';
 import { checkDb } from './db-health';
 import type { DbError } from './errors';
+import { LOOK_MS } from './listen-look';
 import { SWEEP_INTERVAL_MS, UNANSWERED_GRACE_MS } from './pool-sweep';
 import { unrefSchedule } from './pool-timer';
 import { sql } from './sql';
@@ -19,12 +20,16 @@ const hasPostgres = typeof url === 'string' && url.length > 0;
 interface Link {
   readonly upstream: Promise<Socket<{ client: Socket<Link> }>>;
   dead: boolean;
+  /** A `LISTEN` went over it. */
+  listens: boolean;
 }
 
 interface Blackhole {
   readonly url: string;
   /** Every connection open now goes silent, both ways, with no FIN and no RST. */
   swallowOpenConnections(): void;
+  /** Only the one that listens does, and how many that were. */
+  swallowListening(): number;
   opened(): number;
   stop(): void;
 }
@@ -41,6 +46,7 @@ function blackholeProxy(target: URL): Blackhole {
         opened += 1;
         const link: Link = {
           dead: false,
+          listens: false,
           upstream: Bun.connect<{ client: Socket<Link> }>({
             hostname: target.hostname,
             port: Number(target.port || 5432),
@@ -62,6 +68,7 @@ function blackholeProxy(target: URL): Blackhole {
       data(client, bytes) {
         const link = client.data;
         if (link.dead) return;
+        link.listens ||= bytes.includes('LISTEN ');
         void link.upstream.then((upstream) => upstream.write(bytes));
       },
       close(client) {
@@ -77,6 +84,11 @@ function blackholeProxy(target: URL): Blackhole {
     url: proxied.href,
     swallowOpenConnections() {
       for (const link of links) link.dead = true;
+    },
+    swallowListening() {
+      const listening = [...links].filter((link) => link.listens && !link.dead);
+      for (const link of listening) link.dead = true;
+      return listening.length;
     },
     opened: () => opened,
     stop() {
@@ -236,4 +248,37 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
     await client.query(sql`select pg_notify(${channel}, 'after')`);
     expect(await delivered.promise).toBe('after');
   }, 20_000);
+
+  test('only the LISTEN connection goes silent, and nobody says so: it is heard again on another', async () => {
+    const proxy = blackholeProxy(new URL(url ?? ''));
+    proxies.push(proxy);
+    const client = postgresClient({
+      url: proxy.url,
+      role: 'web',
+      profile: { max: 2, drainTimeoutMs: 1_000 },
+      // The minute between two looks, and nothing else, is not waited for.
+      schedule: (fire, ms) => unrefSchedule(fire, ms === LOOK_MS ? 100 : ms),
+    });
+    clients.push(client);
+    const channel = `x_silent_${crypto.randomUUID().replaceAll('-', '_')}`;
+    const delivered = Promise.withResolvers<string>();
+    let established = 0;
+    await client.listen(channel, delivered.resolve, () => {
+      established += 1;
+    });
+    await client.query(sql`select 1`);
+    expect(proxy.swallowListening()).toBe(1);
+    const cuesBefore = established;
+
+    // The pool goes on answering. The cue of the loss, then the one of the new session.
+    const deadline = performance.now() + 20_000;
+    while (established < cuesBefore + 2 && performance.now() < deadline) {
+      await client.query(sql`select 2`);
+      // real-clock: the new session is dialled on the server's time
+      await Bun.sleep(50);
+    }
+    expect(established).toBe(cuesBefore + 2);
+    await client.query(sql`select pg_notify(${channel}, 'after')`);
+    expect(await delivered.promise).toBe('after');
+  }, 30_000);
 });

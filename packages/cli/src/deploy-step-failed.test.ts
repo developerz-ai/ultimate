@@ -79,7 +79,25 @@ describe('unit · a failed deploy step', () => {
     ['ghcr.io/team/app:1', 'No such image: docker.io/ghcr.io/team/app:1', false],
     ['localhost/app:1', 'No such image: docker.io/localhost/app:1', false],
   ])('%s is the image of "%s": %p', (image, output, ours) => {
-    expect(failed(output, image).fix.includes(`x build --target docker --tag ${image}`)).toBe(ours);
+    const built = image.split('@')[0];
+    expect(failed(output, image).fix.includes(`x build --target docker --tag ${built}`)).toBe(ours);
+  });
+
+  // `docker build --tag repo/app@sha256:…`: "build tag cannot contain a digest".
+  test.each([
+    ['repo/app:1@sha256:0a1b', 'repo/app:1'],
+    ['repo/app@sha256:0a1b', 'repo/app'],
+    ['localhost:5000/app@sha256:0a1b', 'localhost:5000/app'],
+  ])('a digest is never a tag to build: %s', (image, named) => {
+    const gone = failed(`manifest for ${image} not found: manifest unknown`, image).fix;
+    expect(gone).toBe(
+      `x build --target docker --tag ${named}   # then x deploy --image ${named}; an image a registry holds: x deploy --image <its reference>`,
+    );
+    const denied = failed(`pull access denied for ${image}`, image).fix;
+    expect(denied).toStartWith('docker login');
+    expect(denied).toEndWith(
+      `x build --target docker --tag ${named}, then x deploy --image ${named}`,
+    );
   });
 
   test('an image reference is quoted for the shell that pastes it', () => {

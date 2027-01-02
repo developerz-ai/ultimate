@@ -7,7 +7,10 @@ import { mkdtemp, rm } from 'node:fs/promises'; // why: Bun has no mkdtemp and n
 import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive; Bun.write takes one already joined.
 import { join } from 'node:path';
+import { installLogSink } from '@ultimat3/core';
 import type { RouteDescriptor } from '@ultimat3/render';
+import { siteAssetTable } from '@ultimat3/render/server';
+import { fixProblem } from './error-contract';
 import { loadPwaArtifacts } from './pwa-artifacts';
 import { pwaRoutes } from './sw-precache-plan';
 
@@ -77,6 +80,70 @@ test('a picture`s query and fragment stay behind the hashed address', async () =
     expect(large).toMatch(/^\/assets\/icon-512\.[0-9a-z]+\.png\?v=1#x$/);
     expect(at(screenshots)[0]).toMatch(/^\/assets\/wide\.[0-9a-z]+\.png\?v=2$/);
   }
+});
+
+/** The manifests of one icon, one screenshot and one shortcut icon, all `src`, and what was warned. */
+const named = async (src: string) => {
+  const image = (size = '512x512'): string =>
+    `{ src: ${JSON.stringify(src)}, sizes: '${size}', type: 'image/png' }`;
+  const lines: string[] = [];
+  const release = installLogSink((line, level) => void (level === 'warn' && lines.push(line)));
+  const all = await manifests(
+    `icons: [${image('192x192')}, ${image()}], screenshots: [${image()}], ` +
+      `shortcuts: [{ name: 'Deck', url: '/deck', icons: [${image()}] }]`,
+  ).finally(release);
+  const sources = all.flatMap(({ icons, screenshots, shortcuts }) =>
+    [icons, screenshots, (shortcuts as readonly { icons: unknown }[])[0]?.icons].map(
+      (list) => (list as readonly { src: string }[])[0]?.src,
+    ),
+  );
+  const warned = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+  return { sources: [...new Set(sources)], warned };
+};
+
+// A browser reads `/assets/./icon.png` as `/assets/icon.png`, and the site serves that one hashed alone.
+test.each([
+  ['a dot', '/assets/./icon.png', ''],
+  ['a way there', '/assets/old/../icon.png?v=1', '?v=1'],
+  ['another folder first', '/media/../assets/icon.png', ''],
+  ['a letter spelled out', '/%61ssets/icon.png#x', '#x'],
+])('a picture`s address is read as a browser reads it: %s', async (_as, src, rest) => {
+  await Bun.write(join(root, 'apps/web/site/assets/icon.png'), 'icon');
+  const { sources, warned } = await named(src);
+  const [icon] = siteAssetTable(root).all();
+  expect(sources).toEqual([`${String(icon?.url)}${rest}`]);
+  expect(warned).toEqual([]);
+});
+
+test.each([
+  ['of a kind the site serves none of', '/assets/icon.bmp'],
+  ['that is not there', '/assets/./gone.png'],
+  ['by a hash it does not have', '/assets/icon.0badc0de.png?v=1'],
+])('a picture no file answers is named in a warning, and boots as before: %s', async (_as, src) => {
+  await Bun.write(join(root, 'apps/web/site/assets/icon.png'), 'icon');
+  await Bun.write(join(root, 'apps/web/site/assets/icon.bmp'), 'icon');
+  const { sources, warned } = await named(src);
+  expect(sources).toEqual([src]);
+  // Once a key, however many locales have a manifest.
+  expect(warned.map(({ key, path }) => [key, path])).toEqual([
+    ['pwa.icons', src],
+    ['pwa.screenshots', src],
+    ['pwa.shortcuts[].icons', src],
+  ]);
+  for (const { cause, fix } of warned) {
+    expect(cause).toContain('no file of this build answers it');
+    expect(fixProblem(String(fix))).toBeUndefined();
+  }
+});
+
+test.each([
+  ['the address the site mints', () => String(siteAssetTable(root).all()[0]?.url)],
+  ['a route of the app`s own', () => '/media/icon.png'],
+  ['one outside the folder after all', () => '/assets/../icons/icon.png'],
+])('a picture is left as written, and nothing said, for %s', async (_as, address) => {
+  await Bun.write(join(root, 'apps/web/site/assets/icon.png'), 'icon');
+  const src = address();
+  expect(await named(src)).toEqual({ sources: [src], warned: [] });
 });
 
 test("a route's own strategy reaches the worker's rules, in every locale", () => {

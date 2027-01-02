@@ -15,10 +15,11 @@ import {
   type PostgresClient,
   postgresClient,
   raw,
+  withMigrationLock,
   withTransaction,
 } from '@ultimat3/db';
 import { adminAuditPurgeTarget, prepareAdminAuditRetention } from './audit-retention';
-import { ADMIN_AUDIT_RETENTION_INDEX } from './audit-retention-index';
+import { ADMIN_AUDIT_RETENTION_INDEX, PLAIN_BUILD } from './audit-retention-index';
 import { SQL_ADMIN_AUDIT_TABLE } from './audit-schema';
 
 const url = Bun.env['TEST_DATABASE_URL'] ?? '';
@@ -147,6 +148,46 @@ describe.skipIf(url === '')('live · postgres · the audit retention index', () 
       await held.end();
       expect(await becomes(true)).toBe(true);
       expect(await sweep()).toBe(50_000);
+    },
+    SETUP_MS,
+  );
+
+  // The migrate step gives up on its lock after a minute, and a backup runs for an hour.
+  test(
+    'a deploy migrates while the build waits for an older transaction, and a second boot leaves it be',
+    async () => {
+      await other.execute(raw(seed(60_000)));
+      const second = connect('retention-second');
+      try {
+        await using held = await older();
+        const lines: string[] = [];
+        const release = installLogSink((line) => lines.push(JSON.parse(line).msg));
+        try {
+          await prepareAdminAuditRetention(app);
+          expect(await becomes(false)).toBe(true);
+          expect(await withMigrationLock(other, 2_000, async () => 'migrated')).toBe('migrated');
+          // One that makes this index itself waits for the table: it never passes over a half-built one.
+          const makesIt = withTransaction(
+            async (tx) => {
+              await tx.execute(raw("set local lock_timeout = '300ms'"));
+              await tx.execute(raw(PLAIN_BUILD));
+            },
+            { client: other },
+          );
+          await expect(makesIt).rejects.toBeUltimateError('X_DB_LOCK_TIMEOUT');
+          // It finds an INVALID index, which is not one to drop: somebody is building it.
+          await prepareAdminAuditRetention(second);
+          expect(await withMigrationLock(other, 2_000, async () => 'migrated')).toBe('migrated');
+          expect(await valid()).toBe(false);
+          await held.end();
+          expect(await becomes(true)).toBe(true);
+        } finally {
+          release();
+        }
+        expect(lines.filter((line) => line.endsWith('index building'))).toHaveLength(1);
+      } finally {
+        await second.close();
+      }
     },
     SETUP_MS,
   );

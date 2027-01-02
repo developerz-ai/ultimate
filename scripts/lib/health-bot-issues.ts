@@ -37,8 +37,9 @@ const ISSUE_ARGS = [
   'number,title,labels,updatedAt,url',
 ] as const;
 const CLOSERS = [...new Set(Object.values(BOT_ALARMS).filter((one) => one !== null))];
+/** On `main` alone: it is where each closer closes, and a branch's green run proves nothing of it. */
 const runArgs = (workflow: string): readonly string[] => [
-  ...['run', 'list', '--workflow', workflow, '--status', 'success'],
+  ...['run', 'list', '--workflow', workflow, '--branch', 'main', '--status', 'success'],
   ...['--limit', '1', '--json', 'createdAt,url'],
 ];
 

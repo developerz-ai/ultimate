@@ -6,7 +6,7 @@ import type { Clock, Ctx } from '@ultimat3/core';
 import { failureStack, logger } from '@ultimat3/core';
 import { nowMs } from './clock';
 import type { ClaimedJob, JobDriver, JobState, SettleBy } from './driver';
-import { reportAttemptFailure } from './execute-report';
+import { reportAttemptFailure, settledOrTold } from './execute-report';
 import type { JobExecution } from './execute-result';
 import type { AnyJobHandle } from './job';
 import type { JobRetryDecision } from './retry-classification';
@@ -52,16 +52,21 @@ export async function failAndSettle(
   const outcome = decision.retry ? 'retried' : dropped ? 'dropped' : 'dead-lettered';
   const stack = failureStack(thrown);
   const code = settledCode(thrown);
+  // A retry is counted and a dead letter is reported (`execute-report.ts`); a job driven by
+  // `@ultimat3/testing`'s fixture takes this path too — one place a failed job becomes visible.
+  const report = (): void =>
+    reportAttemptFailure({ handle, claimed, error: thrown, retry: decision.retry, stop });
+  const nacked = driver.nack(claimed.id, {
+    ...options.by(),
+    delayMs: decision.delayMs,
+    error: recorded,
+    ...(stack === undefined ? {} : { stack }),
+    countsAsAttempt: true,
+    deadLetter: !decision.retry && decision.deadLetter,
+    fail: dropped,
+  });
   const settled = options.landed(
-    await driver.nack(claimed.id, {
-      ...options.by(),
-      delayMs: decision.delayMs,
-      error: recorded,
-      ...(stack === undefined ? {} : { stack }),
-      countsAsAttempt: true,
-      deadLetter: !decision.retry && decision.deadLetter,
-      fail: dropped,
-    }),
+    await (decision.retry ? nacked : settledOrTold(nacked, report)),
     outcome,
   );
   const execution = {
@@ -99,9 +104,7 @@ export async function failAndSettle(
   // Only by the worker whose settle landed. A run this one no longer owns goes on elsewhere: its
   // retry is not this worker's to count, nor its ending this worker's to report or announce.
   if (settled) {
-    // A retry is counted and a dead letter is reported (`execute-report.ts`); a job driven by
-    // `@ultimat3/testing`'s fixture takes this path too — one place a failed job becomes visible.
-    reportAttemptFailure({ handle, claimed, error: thrown, retry: decision.retry, stop });
+    report();
     // Under the body's own scope, so the hook's tenant-scoped writes — "mark this connection
     // broken" — are the job's tenant's.
     if (!decision.retry) {

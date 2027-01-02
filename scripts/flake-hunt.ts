@@ -96,7 +96,7 @@ async function replayCommand(
 ): Promise<ScriptResult> {
   if (paths.length === 0) throw badArgs('replay names no round document to read');
   const { rounds, unreadable } = await readDocuments(paths);
-  const replays = await replayOpen({
+  const { replays, findings } = await replayOpen({
     root,
     rounds,
     gh: deps.gh ?? ghRun,
@@ -104,10 +104,10 @@ async function replayCommand(
     ...(deps.replayer === undefined ? {} : { runner: deps.replayer }),
   });
   return {
-    ok: unreadable.length === 0,
+    ok: unreadable.length === 0 && findings.length === 0,
     script: SCRIPT,
     summary: `${rounds.length} round(s) read, ${replays.length} open issue(s) whose test passed in all of them`,
-    findings: unreadable,
+    findings: [...unreadable, ...findings],
     lines: replays.map(replayLine),
     data: { replays },
   };

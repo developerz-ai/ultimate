@@ -1,5 +1,5 @@
 // Single responsibility: the Postgres driver's aggregate reads — `countBy`, `aggregate`,
-// `approximateCount` and `series` — each one statement (money: two) under the read path's plan.
+// `approximateCount` and `series` — each one statement under the read path's plan.
 // Split from `pg-driver.ts` at its line ceiling; the rules are the shared files' (`aggregate.ts`,
 // `count-by.ts`, `time-bucket.ts`), so memory and Postgres answer every one of these alike.
 
@@ -10,24 +10,23 @@ import { decodeAggregate } from './aggregate-decode';
 import { moneyColumns } from './column';
 import { countsFrom, groupColumnOf, groupValue, MAX_GROUPS } from './count-by';
 import type { EntityCore } from './entity';
-import { type CountByOptions, type MeasureReads, screenMeasureFilter } from './measures';
+import { type CountByOptions, countByFilter, type MeasureReads } from './measures';
 import { postgresAggregateBy } from './pg-aggregate-by';
-import { postgresMeasures } from './pg-measures';
+import { postgresMeasures, unitsFrom } from './pg-measures';
 import type { ReadShape } from './pg-sql';
 import {
   type AggregateRow,
   aggregateStatement,
   countByStatement,
-  currenciesStatement,
   estimateStatement,
   type GroupRow,
-  type MoneyUnitRow,
+  moneyAggregateStatement,
+  moneySeriesStatement,
   type SeriesRow,
   seriesStatement,
 } from './pg-sql-aggregate';
 import { readPlan } from './plan';
 import type { FindManyArgs, Repo } from './repo';
-import type { QueryPlan } from './tenancy';
 import { assertBucketCount, type SeriesPlan, seriesFrom, seriesPlanOf } from './time-bucket';
 import type { MoneyValue } from './types';
 
@@ -42,42 +41,12 @@ const shapeOf = (args: FindManyArgs): ReadShape => ({
   includeDeleted: args.includeDeleted === true,
 });
 
-const unitOf = (row: MoneyUnitRow): MoneyUnit => ({
-  currency: String(row.group_value ?? '').trim(),
-  scale: row.group_scale === null || row.group_scale === undefined ? null : Number(row.group_scale),
-});
-
 export const postgresAggregates = <Row>(
   entity: EntityCore<Row>,
   client: () => DbClient,
 ): AggregateReads<Row> => {
   const attributed = <T>(op: string, send: () => Promise<T>): Promise<T> =>
     withStatementAttribution(entity.$name, op, send);
-
-  /**
-   * Money is judged in its own statement, before an amount is made of any sum: `sum(minor)` over two
-   * currencies is a number in neither, and the refusal has to name them.
-   */
-  const moneyUnit = async (
-    op: string,
-    fn: 'sum' | 'avg' | 'min' | 'max',
-    column: string,
-    money: ReturnType<typeof moneyColumns>,
-    plan: QueryPlan,
-    shape: ReadShape,
-  ): Promise<MoneyUnit | undefined> =>
-    assertOneUnit(
-      entity,
-      fn,
-      column,
-      (
-        await attributed(op, () =>
-          client().query<MoneyUnitRow>(
-            currenciesStatement(entity, plan, shape, money.currency, money.scale),
-          ),
-        )
-      ).map(unitOf),
-    );
 
   const moneyOf = (column: string, unit: MoneyUnit, text: string): MoneyValue => ({
     minor: aggregateMinor(entity, 'sum', column, text),
@@ -102,7 +71,7 @@ export const postgresAggregates = <Row>(
     async countBy(column, args = {}, options: CountByOptions = {}) {
       const op = 'countBy';
       const grouped = groupColumnOf(entity, column, op);
-      const where = screenMeasureFilter(entity, options.where ?? []);
+      const where = countByFilter(entity, options);
       const plan = readPlan(entity, args, op);
       // One group past the bound, for the same reason a page reads one row past its limit: the
       // presence of that group is what says the answer was never going to fit, and `countsFrom`
@@ -125,16 +94,23 @@ export const postgresAggregates = <Row>(
       const declared = aggregateColumnOf(entity, fn, column);
       const plan = readPlan(entity, args, op);
       const shape = shapeOf(args);
-      const money = declared.$meta.kind === 'money' ? moneyColumns(column, declared.$meta) : null;
-      const unit = money === null ? undefined : await moneyUnit(op, fn, column, money, plan, shape);
+      // `aggregateColumnOf` refused an average of money, which no unit would make an amount.
+      const money =
+        declared.$meta.kind === 'money' && fn !== 'avg'
+          ? { fn, columns: moneyColumns(column, declared.$meta) }
+          : null;
       const row = await attributed(op, () =>
         client().one<AggregateRow>(
-          aggregateStatement(entity, plan, shape, fn, money === null ? column : `${column}.minor`),
+          money === null
+            ? aggregateStatement(entity, plan, shape, fn, column)
+            : moneyAggregateStatement(entity, plan, shape, money.fn, money.columns),
         ),
       );
       const text = row?.agg_value;
       if (text === null || text === undefined) return null;
       if (money === null) return decodeAggregate(fn, declared.$meta.kind, String(text));
+      // Judged before an amount is made of it: over two units it is a number in neither.
+      const unit = assertOneUnit(entity, fn, column, unitsFrom(row?.agg_units));
       if (unit === undefined) return null;
       return {
         minor: aggregateMinor(entity, fn, column, String(text)),
@@ -170,21 +146,25 @@ export const postgresAggregates = <Row>(
       const sum = series.sum;
       const money =
         sum?.column.$meta.kind === 'money' ? moneyColumns(sum.property, sum.column.$meta) : null;
-      const target = sum === null ? null : money === null ? sum.property : `${sum.property}.minor`;
       // One bucket past the bound, as `countBy` reads one group past it: its presence is the
       // refusal, never a chart missing its tail.
-      const rows = await attributed(op, () =>
+      const limit = MAX_GROUPS + 1;
+      const answered = await attributed(op, () =>
         client().query<SeriesRow>(
-          seriesStatement(entity, plan, shape, series, target, MAX_GROUPS + 1),
+          money === null
+            ? seriesStatement(entity, plan, shape, series, sum?.property ?? null, limit)
+            : moneySeriesStatement(entity, plan, shape, series, money, limit),
         ),
       );
+      // The one row of a money series without a bucket says its units and no more.
+      const rows = answered.filter((row) => row.bucket_ms !== null);
       // Before a sum is judged or decoded, as memory asks before it folds one: too many is one refusal,
       // whatever the amounts in them would say.
       assertBucketCount(entity, series, rows.length);
       const unit =
         money === null || sum === null
           ? undefined
-          : await moneyUnit(op, 'sum', sum.property, money, plan, shape);
+          : assertOneUnit(entity, 'sum', sum.property, unitsFrom(answered[0]?.bucket_units));
       return seriesFrom(
         entity,
         series,

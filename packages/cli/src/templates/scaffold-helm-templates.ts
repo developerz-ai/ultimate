@@ -191,9 +191,10 @@ nobody bound. Derived here rather than stated twice in values.yaml, where the tw
   nothing, then drain and exit 0 — and waits until PID 1 is gone, so the SIGTERM that follows finds
   nothing left to cut off. It re-sends the signal every 5 s while it waits: PID 1 has no default
   signal action, so a preStop that lands before the boot arms the listener is dropped by the kernel
-  (the pod then idles to its grace); a repeat joins the retire in flight. bun -e, never kill/sleep: bun is the image's ENTRYPOINT (exec form, so it
-  IS PID 1). The kubelet counts the preStop against the grace period, so retireSeconds is added to
-  it and is the longest a retire may take.
+  (the pod then idles to its grace); a repeat joins the retire in flight. bun -e, never kill/sleep:
+  bun is the image's CMD, exec form, and the base image's entrypoint execs it, so it IS PID 1. The
+  kubelet counts the preStop against the grace period, so retireSeconds is added to it and is the
+  longest a retire may take.
   */}}
   {{- if and (eq $role "worker") (gt (int $cfg.retireSeconds) 0) }}
   lifecycle:

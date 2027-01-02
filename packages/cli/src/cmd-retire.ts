@@ -1,5 +1,5 @@
 // `x retire` — what a container's `preStop` runs to retire its serving process: send the pid
-// (PID 1 by default, the ENTRYPOINT) the framework's retire signal (`serve-retire.ts`) and, with
+// (PID 1 by default, the server) the framework's retire signal (`serve-retire.ts`) and, with
 // `--wait`, return only once it has drained and exited, or exit 1 at the bound with a coded verdict.
 
 import {
@@ -26,7 +26,7 @@ import type { CommandResult } from './output';
 import { flagBool, flagString } from './parse';
 import { RETIRE_SIGNAL } from './serve-retire';
 
-/** A container's ENTRYPOINT: the one pid whose default action for an unhandled signal is none. */
+/** A container's first process: the one pid whose default action for an unhandled signal is none. */
 const INIT_PID = 1;
 
 /** SIGUSR2 by number, as `pidfd_send_signal` takes it: Linux's, the one platform with a pidfd. */

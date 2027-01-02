@@ -38,14 +38,86 @@ export const stopping = (row: string): string => `coalesce((
          select coalesce(u.output->>'cancelled', u.output->>'stopped') from x_job_steps u
           where u.run_id = ${row}.run_id and u.name = '${UNWINDING_STEP}'), 'false') = 'true'`;
 
+type NextColumn =
+  'id' | 'queue' | 'input' | 'maxAttempts' | 'runAt' | 'traceparent' | 'enqueuedBy' | 'expiresAt';
+
 /**
- * The request an enqueue binds as `$1`–`$12`, as the record `startNextRun` inserts a row from. Its run
- * id is its OWN id and never the one it names in `$6` (`EnqueueRequest.runId`).
+ * A request, each column as SQL, as the record `startNextRun` inserts a row from. Its run id is its OWN
+ * id and never the one it names (`EnqueueRequest.runId`).
  */
-export const NEXT_REQUEST = `jsonb_build_object('id', $1::uuid, 'queue', $3::text, 'input', $4::jsonb,
-           'runId', $1::uuid, 'maxAttempts', $7::int, 'runAt', $8::numeric::bigint,
-           'traceparent', $10::text, 'enqueuedBy', $11::text,
-           'expiresAt', $12::numeric::bigint)`;
+const nextRequest = (of: Readonly<Record<NextColumn, string>>): string =>
+  `jsonb_build_object('id', ${of.id}, 'queue', ${of.queue}, 'input', ${of.input},
+           'runId', ${of.id}, 'maxAttempts', ${of.maxAttempts}, 'runAt', ${of.runAt},
+           'traceparent', ${of.traceparent}, 'enqueuedBy', ${of.enqueuedBy},
+           'expiresAt', ${of.expiresAt})`;
+
+/** The one an enqueue binds as `$1`–`$12`. */
+export const NEXT_REQUEST = nextRequest({
+  ...{ id: '$1::uuid', queue: '$3::text', input: '$4::jsonb', maxAttempts: '$7::int' },
+  ...{ runAt: '$8::numeric::bigint', traceparent: '$10::text', enqueuedBy: '$11::text' },
+  expiresAt: '$12::numeric::bigint',
+});
+
+/** One of a batch's `req`, as `undoing` has it: a batch carries no expiry (`assertEnqueueMany`). */
+const BATCH_REQUEST = nextRequest({
+  ...{ id: 'u.id', queue: 'u.queue', input: 'u.input', maxAttempts: 'u.max_attempts' },
+  ...{ runAt: 'u.run_ms', traceparent: 'u.traceparent', enqueuedBy: 'u.enqueued_by' },
+  expiresAt: 'null::bigint',
+});
+
+const LIVE = `('ready', 'delayed', 'running', 'suspended')`;
+
+/**
+ * `SQL_ENQUEUE_AFTER_CANCEL` for a batch under its sender's claim, as CTEs behind its `held` and its
+ * `inserted`: each of `req` that met a run a cancel is undoing is recorded as that run's next one. By the
+ * statement that inserts the rest, so the step that says all of them are sent can go with it. `behind`
+ * answers one line a run: `attempts` 0 where the request of that `id` is recorded, below 0 where another
+ * waited there first and the `id` is that one's.
+ *
+ * `met` looks a holder up by a scalar, always a seek of the key, and asks nothing where all were inserted.
+ * It does not leave out those that were: joined to what was inserted, 1,000 new keys took 300 ms and not
+ * 100. None of them has a holder by the time `undoing` has the lock, for one key has one live row.
+ *
+ * The runs are locked in one order whatever the batch's own is, or two batches behind the same runs wait
+ * for each other, and Postgres ends one of them. A run that has ended by then is no holder either: its
+ * request is in neither answer, and the driver sends it by itself, the key now free.
+ */
+export const RECORD_BEHIND = `met as (
+  select q.*, (
+      select j.id from x_jobs j
+       where j.name = q.name and j.idempotency_key = q.idempotency_key
+         and coalesce(j.tenant_id, '') = coalesce(q.tenant_id, '') and j.state in ${LIVE}
+    ) as holder
+    from req q
+   where exists (select 1 from held)
+     and (select count(*) from inserted) < (select count(*) from req)
+     and not exists (select 1 from x_jobs published where published.id = q.id)
+), undoing as (
+  select m.*, j.run_id as holder_run, j.debounced_id
+    from met m join x_jobs j on j.id = m.holder
+   where j.state in ${LIVE} and ${stopping('j')}
+   order by j.id
+     for update of j
+), behind as (
+  insert into x_job_steps (run_id, name, status, output, attempts)
+  select distinct on (u.holder_run) u.holder_run, '${NEXT_RUN_STEP}', 'cleared',
+         ${BATCH_REQUEST}, 0
+    from undoing u
+   where u.debounced_id is distinct from u.id or exists (
+     select 1 from x_job_steps w where w.run_id = u.holder_run and w.name = '${NEXT_RUN_STEP}')
+   order by u.holder_run, u.ord
+  on conflict (run_id, name) do update
+     set output = case when x_job_steps.attempts > 0 then excluded.output
+                       else x_job_steps.output end,
+         attempts = case when x_job_steps.attempts > 0 then 0 else x_job_steps.attempts - 1 end
+  returning run_id, (output->>'id')::uuid as id, attempts
+), stamped as (
+  update x_jobs j
+     set debounced_id = case when greatest(u.debounced_id, u.id) = j.id then u.id
+                             else greatest(u.debounced_id, u.id) end
+    from undoing u join behind b on b.run_id = u.holder_run and b.id = u.id
+   where j.id = u.holder
+)`;
 
 /**
  * Two CTEs behind `ended`, a CTE of the rows this statement just ended (`returning *`): the recorded

@@ -51,16 +51,22 @@ const SENDER = [SEEDED.running, SEEDED.worker, 1];
 const SENT_AGAIN = AFTER_CANCEL.with(4, 'batch:again').with(5, crypto.randomUUID());
 
 /** A batch of 200, its sender the running row: the requests, then the step put with them and its claim. */
-const BATCH_SEND = [
+const batchSend = (of: (at: number) => { readonly [column: string]: unknown }) => [
   JSON.stringify(
-    Array.from({ length: 200 }, (_, ord) => ({
+    Array.from({ length: 200 }, (_, at) => ({
       ...{ id: crypto.randomUUID(), runId: crypto.randomUUID(), name: 'mail.send', queue: 'mail' },
-      ...{ input: { ord }, idempotencyKey: `batch:${ord}`, maxAttempts: 3, runAt: 0 },
-      tenantId: 'org-3',
+      ...{ input: { at }, maxAttempts: 3, runAt: 0, tenantId: 'org-3', ...of(at) },
     })),
   ),
   ...[SEEDED.runningRun, 'fetch', '{}', ...SENDER],
 ];
+
+/** The seed's ready rows 1 to 200, by the name and the tenant it gives each. */
+const HELD_KEYS = batchSend((at) => ({
+  idempotencyKey: `ready:${at + 1}`,
+  name: ['mail.send', 'report.build', 'invoice.sync', 'webhook.deliver'][(at + 1) % 4],
+  tenantId: (at + 1) % 7 === 0 ? undefined : `org-${(at + 1) % 20}`,
+}));
 
 export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
   SQL_JOB_REQUEUE: {
@@ -71,7 +77,13 @@ export const cancelPlans: Readonly<Record<string, PlannedStatement>> = {
       { label: 'that run from a step', params: [SEEDED.undone, 'page:1450', 0] },
     ],
   },
-  SQL_ENQUEUE_MANY_RECORDED: { sql: SQL_ENQUEUE_MANY_RECORDED, cases: one(BATCH_SEND) },
+  SQL_ENQUEUE_MANY_RECORDED: {
+    sql: SQL_ENQUEUE_MANY_RECORDED,
+    cases: [
+      ...one(batchSend((at) => ({ idempotencyKey: `batch:${at}` }))),
+      { label: 'over keys that live jobs hold', params: HELD_KEYS },
+    ],
+  },
   SQL_JOB_TALLY: {
     sql: SQL_JOB_TALLY,
     cases: one([[SEEDED.running, SEEDED.dead, crypto.randomUUID()]]),

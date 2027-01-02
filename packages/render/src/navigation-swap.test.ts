@@ -14,6 +14,7 @@ import {
   runScripts,
   swapDocument,
   syncPersisted,
+  takeStylesheets,
 } from './navigation-swap';
 import { REVEAL_BODY, REVEAL_CALL } from './stream-scripts';
 
@@ -66,35 +67,36 @@ describe('stylesheets', () => {
   test('a sheet that fails to load does not hang the navigation; each one is owned', async () => {
     const doc = new FakeDocument();
     const owned = new WeakSet<Element>();
-    const appended: FakeElement[] = [];
-    const append = doc.head.append.bind(doc.head);
-    doc.head.append = (...nodes: FakeElement[]) => {
-      appended.push(...nodes);
-      append(...nodes);
-    };
+    const visit = new AbortController().signal;
     const loaded = await loadStylesheets(
       dom(doc),
       ['https://app.test/ok.css', 'https://app.test/fail.css'],
       owned,
+      visit,
     );
     // Reported, never swallowed: the controller must not swap an unstyled page in.
     expect(loaded).toBe(false);
-    // Owned as appended: a navigation aborted before its swap leaves nothing the next swap
-    // cannot retire.
-    expect(appended.map((l) => owned.has(l as unknown as Element))).toEqual([true, true]);
     // The failed one leaves the head, so a later navigation asks for it again.
     expect(doc.head.querySelectorAll('link').map((l) => l.getAttribute('href'))).toEqual([
       'https://app.test/ok.css',
     ]);
-    expect(await loadStylesheets(dom(doc), ['https://app.test/b.css'], owned)).toBe(true);
-    expect(await loadStylesheets(dom(doc), [], owned)).toBe(true);
+    expect(await loadStylesheets(dom(doc), ['https://app.test/b.css'], owned, visit)).toBe(true);
+    expect(await loadStylesheets(dom(doc), [], owned, visit)).toBe(true);
+    // Owned once a page that links it is shown, and not before: until then its visit takes it back.
+    const isOwned = () =>
+      doc.head.querySelectorAll('link').map((l) => owned.has(l as unknown as Element));
+    expect(isOwned()).toEqual([false, false]);
+    const next = ['/ok.css', '/b.css'].map((href) => h('link', { rel: 'stylesheet', href }));
+    takeStylesheets(dom(doc), dom(new FakeDocument(next)), owned);
+    expect(isOwned()).toEqual([true, true]);
   });
 
   // Every later `refresh()` yields to a navigation in flight, so one that never ended stopped them all.
   test('a sheet that never answers is a sheet that failed, once the wait is over', async () => {
     const doc = new FakeDocument();
     const hrefs = ['https://app.test/ok.css', 'https://app.test/stalled.css'];
-    expect(await loadStylesheets(dom(doc), hrefs, new WeakSet(), 5)).toBe(false);
+    const visit = new AbortController().signal;
+    expect(await loadStylesheets(dom(doc), hrefs, new WeakSet(), visit, 5)).toBe(false);
     expect(doc.head.querySelectorAll('link').map((l) => l.getAttribute('href'))).toEqual([
       'https://app.test/ok.css',
     ]);

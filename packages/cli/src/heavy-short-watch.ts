@@ -9,7 +9,7 @@
 // loads nothing but the listings.
 
 // why: a process ends between two reads, and Bun reads no file synchronously.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileWriters } from './file-writers';
 import { HEAVY_HOLD_ENV } from './heavy-env';
 import type { ProcessEnviron } from './process-listing';
@@ -59,7 +59,8 @@ async function groupsOf(pids: readonly number[]): Promise<ReadonlyMap<number, nu
 
 /**
  * The run's processes: whose environment names `hold`, who has it open to write, whom `seen` has from
- * an earlier look, and their children. `seen` has all of them afterwards.
+ * an earlier look, and their children. `seen` has all of them afterwards, and no longer those that are
+ * gone: a run may start thousands, and each look would ask about every one again.
  */
 export async function holdersOf(
   hold: string,
@@ -81,7 +82,13 @@ export async function holdersOf(
   );
   // One that is being killed refuses its environment before it is gone, and is in no listing then:
   // it was taken for ended, and the place given back, while it was still there.
-  for (const [pid, start] of seen) if (startOf(pid) === start) found.add(pid);
+  for (const [pid, start] of seen) {
+    const now = startOf(pid);
+    if (now === start) found.add(pid);
+    // By proof alone: another has its number, or nobody. One that only cannot be read is asked again.
+    else if (listed !== undefined && (now !== undefined || !existsSync(`/proc/${String(pid)}`)))
+      seen.delete(pid);
+  }
   for (const pid of await fileWriters(hold)) if (pid !== process.pid) found.add(pid);
   // The wrapper has the hold open itself. It and its watcher are no part of the run.
   for (let before = -1; before !== found.size; ) {

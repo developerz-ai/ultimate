@@ -2,7 +2,7 @@
 // by the call that ends the session, by the person's next event and by a sweep of many.
 
 import { afterEach, describe, expect, jest, test } from 'bun:test';
-import { type FrozenClock, frozenClock, installLogSink } from '@ultimat3/core';
+import { type FrozenClock, frozenClock, inflightCount, installLogSink } from '@ultimat3/core';
 import { type Auth, defineAuth, logout } from './auth';
 import { AuthError, authWriteFailed } from './errors';
 import { type MemoryAuthAdapter, memoryAuthAdapter } from './memory-adapter';
@@ -13,7 +13,7 @@ import {
   revokeSessionsCreatedBefore,
   revokeUserSessions,
 } from './revocation';
-import { createSession, revokeSession, rotateSession } from './session';
+import { createSession, revokeOtherSessions, revokeSession, rotateSession } from './session';
 import { onSessionEvent, type SessionEvent } from './session-events';
 
 const START = 1_700_000_000_000;
@@ -121,6 +121,77 @@ describe('a listener that never answers', () => {
     expect([told, slow.length]).toEqual([5, 5]);
   });
 
+  /** Everything that can happen without the clock has. */
+  const settled = async (): Promise<void> => {
+    for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+  };
+
+  test('that answers one event of a sweep and still owes the one before is not waited for again', async () => {
+    const { auth, adapter, clock } = await setup();
+    for (let i = 0; i < 4; i += 1) await createSession(auth.sessions, { userId: 'alice' });
+    clock.advance(1_000);
+    let told = 0;
+    releases.push(
+      onSessionEvent(async () => {
+        told += 1;
+        if (told !== 2) return await never();
+        // Not at once: the sweep has gone on without it, and then it is done.
+        for (let turn = 0; turn < 3; turn += 1) await Promise.resolve();
+      }),
+    );
+    const releaseLogSink = installLogSink(() => undefined);
+    jest.useFakeTimers();
+    try {
+      let over = false;
+      void revokeSessionsCreatedBefore(auth, clock.now(), 'test').then(() => {
+        over = true;
+      });
+      await settled();
+      expect([told, over]).toEqual([1, false]);
+      jest.advanceTimersByTime(5_000);
+      await settled();
+      expect([told, over]).toEqual([5, true]);
+    } finally {
+      jest.useRealTimers();
+      releaseLogSink();
+    }
+    expect(await adapter.listSessions('alice')).toEqual([]);
+  });
+
+  test('holds back a renewal for five seconds, its turn and its own event together', async () => {
+    const { auth } = await setup();
+    const own = await createSession(auth.sessions, { userId: 'alice' });
+    const told: string[] = [];
+    releases.push(
+      onSessionEvent(async ({ kind }) => {
+        told.push(kind);
+        await never();
+      }),
+    );
+    const releaseLogSink = installLogSink(() => undefined);
+    jest.useFakeTimers();
+    try {
+      let renewed = false;
+      void revokeOtherSessions(auth.sessions, 'alice', own.session.id);
+      await settled();
+      jest.advanceTimersByTime(1_000);
+      void rotateSession(auth.sessions, own.session).then(() => {
+        renewed = true;
+      });
+      await settled();
+      // The turn is free at five seconds, and the renewal has waited four of them.
+      jest.advanceTimersByTime(4_000);
+      await settled();
+      expect([told, renewed]).toEqual([['ended-for-user', 'rotated'], false]);
+      jest.advanceTimersByTime(1_000);
+      await settled();
+      expect(renewed).toBe(true);
+    } finally {
+      jest.useRealTimers();
+      releaseLogSink();
+    }
+  });
+
   test('about one person is waited for about the next: what it throws there fails the call as before', async () => {
     const { auth, adapter } = await setup();
     await adapter.createUser({
@@ -210,6 +281,134 @@ describe('a listener that never answers', () => {
         { msg: 'auth.session.listener_failed', event: 'ended-for-user', listenerIndex: 0 },
       ]);
       expect(failed.join()).not.toContain('push-token-123');
+    });
+
+    /** `end` with a listener that hangs; it goes on as `then` says, with what it is told again by. */
+    async function goesOn(
+      end: (auth: Auth) => Promise<unknown>,
+      then: (world: {
+        readonly auth: Auth;
+        readonly adapter: MemoryAuthAdapter;
+        readonly first: ReturnType<typeof Promise.withResolvers<void>>;
+        /** What each telling after the first could ask, and what it was answered. */
+        readonly again: readonly (readonly string[] | undefined)[];
+        readonly seconds: (many: number) => Promise<void>;
+      }) => Promise<void>,
+    ): Promise<readonly string[]> {
+      const { auth, adapter } = await setup();
+      await createSession(auth.sessions, { userId: 'alice' });
+      const first = Promise.withResolvers<void>();
+      const again: (readonly string[] | undefined)[] = [];
+      let tellings = 0;
+      releases.push(
+        onSessionEvent(async (_event, listSessionIds) => {
+          tellings += 1;
+          if (tellings > 1) return void again.push(await listSessionIds?.());
+          // Asked now it would name the ones that end: there is nothing to ask with.
+          expect(listSessionIds).toBeUndefined();
+          await first.promise;
+        }),
+      );
+      const lines: string[] = [];
+      const releaseLogSink = installLogSink((line) => lines.push(line));
+      jest.useFakeTimers();
+      try {
+        void end(auth);
+        const seconds = async (many: number): Promise<void> => {
+          await settled();
+          for (let second = 0; second < many; second += 1) {
+            jest.advanceTimersByTime(1_000);
+            await settled();
+          }
+        };
+        await seconds(5);
+        await then({ auth, adapter, first, again, seconds });
+      } finally {
+        jest.useRealTimers();
+        releaseLogSink();
+      }
+      return lines.filter((line) => line.includes('listener_failed'));
+    }
+
+    test.each([
+      ['a sign-out everywhere', (auth: Auth) => revokeUserSessions(auth, 'alice', 'test')],
+      ['an organisation’s revocation', (auth: Auth) => revokeOrgSessions(auth, 'org-1', 'test')],
+    ] as const)('is told again of %s with who signed in since', async (_, end) => {
+      await goesOn(end, async ({ auth, adapter, first, again, seconds }) => {
+        expect(await adapter.listSessions('alice')).toEqual([]);
+        const since = await createSession(auth.sessions, { userId: 'alice' });
+        first.reject(authWriteFailed('deleteSession', 'push store unavailable'));
+        await seconds(1);
+        expect(again).toEqual([[since.session.id]]);
+      });
+    });
+
+    test('is told again once the sessions are over, and not while they still stand', async () => {
+      const held = Promise.withResolvers<void>();
+      await goesOn(
+        async (auth) => {
+          const sweep = auth.adapter.deleteSessionsForUser.bind(auth.adapter);
+          Object.assign(auth.adapter, {
+            deleteSessionsForUser: async (userId: string) => {
+              await held.promise;
+              return await sweep(userId);
+            },
+          });
+          return await revokeUserSessions(auth, 'alice', 'test');
+        },
+        async ({ first, again, seconds }) => {
+          first.reject(authWriteFailed('deleteSession', 'push store unavailable'));
+          await seconds(1);
+          expect(again).toEqual([]);
+          held.resolve();
+          await seconds(1);
+          expect(again).toEqual([[]]);
+        },
+      );
+    });
+
+    test('is told again after a minute without an answer, and a process that stops waits for it', async () => {
+      const before = inflightCount();
+      const failed = await goesOn(
+        (auth) => revokeUserSessions(auth, 'alice', 'test'),
+        async ({ again, seconds }) => {
+          await seconds(58);
+          expect([again.length, inflightCount() - before]).toEqual([0, 1]);
+          await seconds(3);
+          expect([again.length, inflightCount() - before]).toEqual([1, 0]);
+          await seconds(120);
+          expect(again).toHaveLength(1);
+        },
+      );
+      expect(failed).toEqual([]);
+    });
+
+    test('has it in the log where no telling is ever answered, and is then left alone', async () => {
+      const { auth } = await setup();
+      await createSession(auth.sessions, { userId: 'alice' });
+      const before = inflightCount();
+      let tellings = 0;
+      releases.push(
+        onSessionEvent(async () => {
+          tellings += 1;
+          await never();
+        }),
+      );
+      const lines: string[] = [];
+      const releaseLogSink = installLogSink((line) => lines.push(line));
+      jest.useFakeTimers();
+      try {
+        void revokeUserSessions(auth, 'alice', 'test');
+        for (let second = 0; second < 600; second += 1) {
+          await settled();
+          jest.advanceTimersByTime(1_000);
+        }
+      } finally {
+        jest.useRealTimers();
+        releaseLogSink();
+      }
+      expect([tellings, inflightCount() - before]).toEqual([7, 0]);
+      expect(lines.filter((line) => line.includes('listener_failed'))).toHaveLength(1);
     });
 
     test('is not told again of a rotation, which an event after it may have overtaken', async () => {

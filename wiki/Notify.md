@@ -98,6 +98,11 @@ message disappears is your decision ([Configuration](Configuration)).
   it went one recipient after another, and an address refused for good ended it for everybody behind.
 - A digest event goes out as its own run knew the person: address, `locale` and `tz` (the last two since
   33.6). Two runs that name one address are one delivery, in the newer one's language.
+- A digest event whose `if`, `unless` or preferences fail holds back the digest of its own address, and no
+  other, while a retry may still ask. Where none follows (the failure is for good, or the attempts are used
+  up) the other events of that address go out without it, and the run fails with that failure. After
+  `x jobs retry <id>` an address whose event can be answered for by then gets its digest whole: the others a
+  second time (an inbox keeps one row an event), and none is lost. In 33.6 the address heard nothing until such a retry.
 - Two attempts at once: one sends. The other raises `X_NOTIFY_DELIVERY_HELD` and retries past the
   holder's `reclaimAfterMs` (5 minutes by default), so a crashed attempt's recipient is still sent to
   and a late `settle` moves nothing.

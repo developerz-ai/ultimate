@@ -17,6 +17,7 @@ import { continued, screenTranscript, sealTranscript, transcriptOf } from './age
 import { AgentTranscriptInvalidError, PENDING_META } from './agent-errors';
 import { toolResultTurn } from './agent-transcript';
 import { deferralOf } from './deferred-tool';
+import { AiBudgetExceededError } from './errors';
 import type { AiContentBlock, AiMessage } from './provider';
 import { RESPOND } from './respond';
 import type { LlmToolCall, LlmToolResult } from './tools';
@@ -152,20 +153,25 @@ export function screenResume(
 
 /**
  * Whether a run may park on `state`: its resume, asked now, takes the sealed handle back with an
- * answer to every open call. One rule for every reason a handle can be refused — its weight, its
- * shape, an id two calls share — asked before a person is, for whose answer there is no way in
- * afterwards. A park refused is a call that reads as unanswered, and a line that says why.
+ * answer to every open call, and `admitted` lets the turn that would read them be sent. One rule for
+ * every reason a handle can be refused — its weight, its shape, an id two calls share — and for a
+ * budget that is used up, asked before a person is, for whose answer there is no way in afterwards.
+ * A park refused is a call that reads as unanswered, and a line that says why.
  */
-export function mayPark(
+export async function mayPark(
   binding: TranscriptBinding,
   state: Parameters<typeof sealTranscript>[1] & { readonly pending: readonly string[] },
-): boolean {
+  admitted: () => Promise<void>,
+): Promise<boolean> {
   const toolResults = state.pending.map((toolUseId) => ({ toolUseId, content: '' }));
   try {
     screenResume(binding, { transcript: sealTranscript(binding, state), toolResults });
+    await admitted();
     return true;
   } catch (error) {
-    if (!(error instanceof AgentTranscriptInvalidError)) throw error;
+    const isRefusal =
+      error instanceof AgentTranscriptInvalidError || error instanceof AiBudgetExceededError;
+    if (!isRefusal) throw error;
     logger.warn('ai.agent.not_parked', { agent: binding.agent, reason: error.cause });
     return false;
   }

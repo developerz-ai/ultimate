@@ -11,7 +11,7 @@ import { attemptDelivery } from './attempt';
 import type { NotifyChannel } from './channel';
 import type { DigestSlot } from './digest';
 import type { EventGate, HeldEvent } from './fanout-gate';
-import { allowedBy, allowedEvents, eventGate, heldEvent, unheld } from './fanout-gate';
+import { allowedBy, allowedEvents, eventGate, heldEvent, idOf, unheld } from './fanout-gate';
 import { sendEach } from './fanout-pool';
 import type { Turn, Walk } from './fanout-walk';
 import { chunksOf, countStep, eachChunk, NOBODY } from './fanout-walk';
@@ -175,7 +175,7 @@ async function flushDigest<Params>(
         // same recipient are two deliveries and must not dedupe into one. THIS recipient's end, never
         // the run's maximum: two runs whose maxima coincide would share one key.
         const closed = `digest:${slotFor(recipient.id).group}:${String(endsAt)}`;
-        const addressed = await byAddress(recipient, window, answered(stillWants), closed);
+        const addressed = await byAddress(walk, recipient, window, answered(stillWants), closed);
         if (addressed.length === 0) skipped += 1;
         sends.push(...addressed);
       }
@@ -223,7 +223,7 @@ interface Addressed<Params> {
   readonly batch: readonly NotifyEvent<Params>[];
 }
 
-/** An event nobody could say of whether it is wanted: a failed send for its address, and no other's. */
+/** An event nobody could say of whether it is wanted: a failed send, which its run ends with or retries. */
 interface Unanswered {
   readonly failed: unknown;
 }
@@ -233,8 +233,14 @@ interface Unanswered {
  * its own, and what that org tells them is not for the first one's. In the language and zone the newest
  * of them came with. Asked per EVENT, because the window holds other runs' events too: asked about this
  * run's alone, one stale event dropped every event that had joined it.
+ *
+ * An event nobody can answer for holds its address back while a retry may still ask. Where none follows
+ * (`Walk.endsRun`), the others go without it: the window is drained, and they were lost with it. Under a key
+ * that names what was left out, never the window's own: that one read as sent, the event was lost to the
+ * `x jobs retry` that could answer for it. So that retry sends the address its window whole.
  */
 async function byAddress<Params>(
+  walk: Walk<Params>,
   own: Recipient,
   window: readonly HeldEvent<Params>[],
   wants: EventGate<Params>,
@@ -243,32 +249,33 @@ async function byAddress<Params>(
   // Each of them, and not one an address: `sendEach` says which of all the failures is thrown.
   const unanswered: Unanswered[] = [];
   const waiting = new Set<string | undefined>();
+  const leftOut = new Map<string | undefined, string[]>();
   const addressed = new Map<
     string | undefined,
     { recipient: Recipient; newest: NotifyEvent<Params>; readonly batch: NotifyEvent<Params>[] }
   >();
   for (const held of window) {
     const { event, recipient } = unheld(held, own);
+    const { to } = recipient;
     try {
       if (!(await wants(event))) continue;
     } catch (failed) {
-      // The address waits for the answer: told without this event, its window is `sent`, and the event lost.
       unanswered.push({ failed });
-      waiting.add(recipient.to);
+      if (walk.endsRun(failed)) leftOut.set(to, [...(leftOut.get(to) ?? []), idOf(walk, event)]);
+      else waiting.add(to);
       continue;
     }
-    const batch = addressed.get(recipient.to)?.batch ?? [];
+    const batch = addressed.get(to)?.batch ?? [];
     batch.push(event);
-    addressed.set(recipient.to, { recipient, newest: event, batch });
+    addressed.set(to, { recipient, newest: event, batch });
   }
+  const keyOf = (to: string | undefined): string => {
+    const key = to === own.to ? closed : `${closed}:${fingerprint(to ?? null)}`;
+    const without = leftOut.get(to);
+    return without === undefined ? key : `${key}:without:${fingerprint(without)}`;
+  };
   const answered = [...addressed].filter(([to]) => !waiting.has(to));
-  return [
-    ...unanswered,
-    ...answered.map(([to, one]) => ({
-      ...one,
-      key: to === own.to ? closed : `${closed}:${fingerprint(to ?? null)}`,
-    })),
-  ];
+  return [...unanswered, ...answered.map(([to, one]) => ({ ...one, key: keyOf(to) }))];
 }
 
 /**

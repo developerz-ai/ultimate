@@ -82,13 +82,17 @@ function inTime(
 /**
  * Resolves once every sheet loaded OR failed — a missing sheet must not hang the navigation — to
  * whether ALL of them loaded. A failed one leaves the head (a later navigation asks for it again
- * rather than trusting a dead link); the caller decides what an unstyled answer becomes. Each sheet
- * joins `owned` as it is appended, so a swap that never happens still leaves it retirable.
+ * rather than trusting a dead link); the caller decides what an unstyled answer becomes.
+ *
+ * In the head it styles the page on screen, which is another one until the swap. So each goes the
+ * moment `visit` aborts, unless a page took it (`takeStylesheets`): the one shown from the
+ * back/forward cache wore what the visit that left it had been loading.
  */
 export async function loadStylesheets(
   doc: Document,
   hrefs: readonly string[],
   owned: WeakSet<Element>,
+  visit: AbortSignal,
   waitMs = NAVIGATION_TIMEOUT_MS,
 ): Promise<boolean> {
   const loaded = await Promise.all(
@@ -96,16 +100,41 @@ export async function loadStylesheets(
       const link = doc.createElement('link');
       link.rel = 'stylesheet';
       link.href = href;
-      const place = (): void => {
-        doc.head.append(link);
-        owned.add(link);
-      };
-      const arrived = (await inTime(loads(link, place), waitMs)) === true;
+      visit.addEventListener('abort', () => {
+        if (owned.has(link)) return;
+        link.remove();
+        // Out of the document it never answers, and the visit would wait for it.
+        link.onerror?.('');
+      });
+      const arrived =
+        (await inTime(
+          loads(link, () => doc.head.append(link)),
+          waitMs,
+        )) === true;
       if (!arrived) link.remove();
       return arrived;
     }),
   );
   return loaded.every(Boolean);
+}
+
+/**
+ * `next` is shown: the sheets it links are the document's from now on (`owned`). `retire` takes away
+ * the page before's own, never a sheet a script added (not `owned`), never one both pages link.
+ */
+export function takeStylesheets(
+  doc: Document,
+  next: Document,
+  owned: WeakSet<Element>,
+  retire = false,
+): void {
+  const sheets = (of: Document): HTMLLinkElement[] =>
+    [...of.head.querySelectorAll('link')].filter(isStylesheet);
+  const linked = new Set(sheets(next).map((link) => hrefIn(doc, link)));
+  for (const sheet of sheets(doc)) {
+    if (linked.has(hrefIn(doc, sheet))) owned.add(sheet);
+    else if (retire && owned.has(sheet)) sheet.remove();
+  }
 }
 
 /** `[data-x-persist="id"]` present in BOTH documents: the live element moves into the next body. */
@@ -285,9 +314,6 @@ export function swapDocument(
 ): Swapped {
   // Read before the head moves: `next.title` reads the `<title>` element, which the plan adopts.
   const title = next.title;
-  const sheets = (of: Document): HTMLLinkElement[] =>
-    [...of.head.querySelectorAll('link')].filter(isStylesheet);
-  const nextSheets = new Set(sheets(next).map((link) => hrefIn(doc, link)));
   // Inline head scripts by TEXT: one this page already ran (the theme boot, on every document)
   // is not run again; one only the next page has runs once; one only this page had is dropped.
   const inline = (head: HTMLHeadElement): HTMLScriptElement[] =>
@@ -319,12 +345,8 @@ export function swapDocument(
     doc.head.append(doc.adoptNode(el));
     owned.add(el);
   }
-  // Retired only now, after the next page's sheets loaded: the previous page's own, never a
-  // sheet a script added (not `owned`), never one both pages link.
-  for (const sheet of sheets(doc)) {
-    if (nextSheets.has(hrefIn(doc, sheet))) owned.add(sheet);
-    else if (retire && owned.has(sheet)) sheet.remove();
-  }
+  // Retired only now, after the next page's sheets loaded.
+  takeStylesheets(doc, next, owned, retire);
   // `lang` and `dir` are the document's; `data-theme` and the rest belong to this tab's scripts.
   for (const name of ['lang', 'dir']) {
     level(doc.documentElement, name, next.documentElement);

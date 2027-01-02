@@ -3,13 +3,14 @@
 // transaction the refusal rolls back. A filtered write judges only the rules its patch can move: an
 // app-only rule reading no column the patch sets keeps the stored row's verdict.
 
-import { type DbClient, withTransaction } from '@ultimat3/db';
+import type { DbClient } from '@ultimat3/db';
 import { columnFor, columnName, moneyColumns } from './column';
 import type { EntityCore } from './entity';
 import { hasJsOnlyInvariant, type Invariant, isAppOnly } from './invariants';
 import { namedColumns } from './plan';
 import type { QueryPlan } from './tenancy';
 import { versionOf } from './version-lock';
+import { writeTransaction } from './write-transaction';
 
 /**
  * Runs `work` on the connection its statement and its judgement share. With an app-only rule
@@ -29,7 +30,7 @@ export const judgedWrite = <Row, T>(
   work: (send: DbClient) => Promise<T>,
 ): Promise<T> => {
   if (!hasJsOnlyInvariant(entity.$invariants)) return work(direct);
-  return withTransaction((tx) => work(tx), pinned === undefined ? {} : { client: pinned });
+  return writeTransaction(pinned, work);
 };
 
 /**

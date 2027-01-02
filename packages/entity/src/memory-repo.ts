@@ -29,7 +29,7 @@ import { judgedRules } from './judged-write';
 import { memoryAggregates } from './memory-aggregates';
 import { undoingBatch } from './memory-batch';
 import { memoryDeletes } from './memory-delete';
-import { memoryJournal, refuseIfMemoryTxClosed } from './memory-journal';
+import { memoryJournal, refuseIfMemoryTxClosed, undoRow } from './memory-journal';
 import { memoryLatestBy } from './memory-latest-by';
 import { memoryLifecycle } from './memory-lifecycle';
 import { memoryKeyLocks, memoryLocks } from './memory-lock';
@@ -177,7 +177,7 @@ export const memoryRepo = <Row>(
     const moved = from !== undefined && from !== key ? rows.get(from) : undefined;
     const previous = rows.get(key);
     const prior = from === undefined ? previous : (moved ?? previous);
-    (options?.tx ?? memoryJournal())?.onRollback(() => {
+    undoRow(options?.tx ?? memoryJournal(), () => {
       if (previous === undefined) rows.delete(key);
       else rows.set(key, previous);
       if (from !== undefined && moved !== undefined) rows.set(from, moved);

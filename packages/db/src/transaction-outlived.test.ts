@@ -236,6 +236,39 @@ describe('a transaction opened by a task that outlived its savepoint', () => {
     expect(said).toEqual(['undone']);
   });
 
+  for (const around of ['a nested scope', 'the root'] as const) {
+    test(`still running in ${around} that rolled back: an undo registered then runs at once, and one from before at its end`, async () => {
+      const said: string[] = [];
+      const begun = Promise.withResolvers<void>();
+      const go = Promise.withResolvers<void>();
+      const told = Promise.withResolvers<readonly string[]>();
+      const end = Promise.withResolvers<void>();
+      let late: Promise<unknown> = Promise.resolve();
+      const rolledBack = async (): Promise<never> => {
+        late = withTransaction(async (tx) => {
+          tx.onRollback(() => said.push('before'));
+          begun.resolve();
+          await go.promise;
+          tx.onRollback(() => said.push('after'));
+          told.resolve([...said]);
+          await end.promise;
+        }).catch((error: unknown) => error);
+        await begun.promise;
+        throw SCOPE_FAILED;
+      };
+      const isNested = around === 'a nested scope';
+      await withTransaction(isNested ? () => withTransaction(rolledBack) : rolledBack).catch(
+        () => undefined,
+      );
+      go.resolve();
+      expect(await told.promise).toEqual(['after']);
+      end.resolve();
+      expect(await late).toMatchObject({ code: 'X_DB_TRANSACTION_CLOSED' });
+      // Once each.
+      expect(said).toEqual(['after', 'before']);
+    });
+  }
+
   test('the root itself rolled back: an undo registered on its handle from then on is due at once', async () => {
     const said: string[] = [];
     let handle: DbTx | undefined;

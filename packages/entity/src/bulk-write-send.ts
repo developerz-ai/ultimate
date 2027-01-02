@@ -2,12 +2,13 @@
 // what the chunks are; this decides what holds them together, split from `pg-driver.ts`, which
 // resolves the connection and hands it over.
 
-import { type DbClient, withTransaction } from '@ultimat3/db';
+import type { DbClient } from '@ultimat3/db';
 import { insertChunks } from './bulk-write';
 import type { EntityCore } from './entity';
 import { hasJsOnlyInvariant } from './invariants';
 import { decodeRows, type PhysicalRow } from './pg-row';
 import { type InsertShape, insertStatement } from './pg-write-sql';
+import { writeTransaction } from './write-transaction';
 
 /**
  * One chunk is one autocommit statement, atomic by itself, with no `BEGIN`. Several are one
@@ -50,7 +51,7 @@ export const writeChunks = async <Row>(
     return written;
   };
   if (chunks.length === 1 && !judges) return send(direct);
-  return withTransaction(send, pinned === undefined ? {} : { client: pinned });
+  return writeTransaction(pinned, send);
 };
 
 /**
@@ -78,5 +79,5 @@ export const countChunks = async <Row>(
     return count;
   };
   if (chunks.length <= 1) return send(direct);
-  return withTransaction(send, pinned === undefined ? {} : { client: pinned });
+  return writeTransaction(pinned, send);
 };

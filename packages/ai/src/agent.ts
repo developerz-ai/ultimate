@@ -25,7 +25,7 @@ import type { InferOutput, StandardSchemaV1 } from '@ultimat3/schema';
 import { formatIssues, validateAsync } from '@ultimat3/schema';
 import { checkpointer } from './agent-checkpoint';
 import type { Compactor } from './agent-compact';
-import { compactor } from './agent-compact';
+import { compactor, leastNext } from './agent-compact';
 import type { CompactPlan } from './agent-compact-def';
 import { screenCompact } from './agent-compact-def';
 import type { AgentAction, TranscriptBinding } from './agent-continue';
@@ -39,7 +39,7 @@ import { runDeadline, toolLoopGuard } from './agent-guards';
 import { screenModels } from './agent-models';
 import type { Adapted, PerRun } from './agent-per-run';
 import { project, resolvePerRun } from './agent-per-run';
-import { assertRunCost } from './agent-run-limits';
+import { assertNextTurn, assertRunCost } from './agent-run-limits';
 import type { TurnSend } from './agent-send';
 import { sendTurn } from './agent-send';
 import { claimAgentSession, sessionCalls } from './agent-session';
@@ -265,14 +265,15 @@ async function run<
     // Every provider call below goes through the meter, so whatever ends the run — a ceiling, a
     // deadline, a truncated turn, the caller leaving — is thrown carrying what the run was billed.
     const meter = runMeter();
-    // Worst case: the run so far (continuations and nested calls included) plus this request,
-    // estimated as the gateway's own reservation will be — at the write rate only where a provider
-    // serving the model would mark it. Before every turn, and before a compaction's summary call.
+    /** The run so far, continuations and nested calls included. */
+    const soFar = (on = model) => runTotal(on, prior, meter.total(), meter.below());
+    // At the write rate only where a provider serving the model would mark the request.
+    const marked = (on = model) => gateway.marksPromptCache?.(on) === true;
+    // Worst case: the run so far plus this request, estimated as the gateway's own reservation will
+    // be. Before every turn, and before a compaction's summary call.
     const assertCost = (next: GenerateRequest): void => {
       if (costPerRun === undefined) return;
-      const spent = runTotal(model, prior, meter.total(), meter.below()).costExact;
-      const marked = gateway.marksPromptCache?.(next.model ?? model) === true;
-      assertRunCost(costPerRun, spent, estimateCost(next, marked));
+      assertRunCost(costPerRun, soFar().costExact, estimateCost(next, marked(next.model)));
     };
     const compacting: Compactor | undefined =
       fixed.compact === undefined
@@ -327,7 +328,7 @@ async function run<
         added,
         pending,
         // As `onTurn`'s total is: a turn a fallback answered must not re-price the rest at its rate.
-        run: runTotal(pricedOn(answered), prior, meter.total(), meter.below()),
+        run: soFar(pricedOn(answered)),
         compacted: compacting?.count() ?? prior?.compacted ?? 0,
       });
     // Where a failure would resume from: the request in flight, and the turns answered so far.
@@ -354,9 +355,12 @@ async function run<
         redact,
         repeated,
         parks: (turn, open, pending) => {
-          const spent = spentIn(model, runTotal(model, prior, meter.total(), meter.below()));
-          const state = { messages: open, turns: turn, ...spent, ...compacted(), pending };
-          return mayPark(binding, state);
+          const spent = soFar();
+          const handle = { turns: turn, ...spentIn(model, spent), ...compacted() };
+          const next = leastNext(fixed.compact, model, base, open);
+          return mayPark(binding, { messages: open, ...handle, pending }, () =>
+            assertNextTurn(picked.budget, spent, next, marked()),
+          );
         },
         interrupted: (partial) => {
           at.messages = partial;
@@ -409,7 +413,7 @@ async function run<
           cost: result.cost,
           ...(result.costExact === undefined ? {} : { costExact: result.costExact }),
           ...(rejected === undefined ? {} : { repairOf: rejected }),
-          run: runTotal(pricedOn(result), prior, meter.total(), meter.below()),
+          run: soFar(pricedOn(result)),
         });
         if (result.text !== '') emit({ type: 'text', turn, text: result.text });
         // Before a tool runs and before the answer is read (`X_LLM_REFUSED`, `X_LLM_TRUNCATED`).
@@ -437,7 +441,7 @@ async function run<
         if (parsed.issues === undefined) {
           // Kept only for `.run()` / `.continue()`: a plain call leaves nothing behind.
           if (session !== undefined) {
-            const usage = runTotal(pricedOn(result), prior, meter.total(), meter.below());
+            const usage = soFar(pricedOn(result));
             session.finished = {
               transcript: sealTranscript(binding, {
                 messages: [...messages, assistantTurn(result)],
@@ -485,8 +489,7 @@ async function run<
           // billed. Without it a retry resumes from the OLD handle, which never heard of that spend
           // — six truncated continuations billed six times against a ceiling that saw none of them.
           if (session !== undefined && at.messages.length > 0) {
-            const spent = runTotal(model, prior, meter.total(), meter.below());
-            const state = { ...at, ...spentIn(model, spent), ...compacted() };
+            const state = { ...at, ...spentIn(model, soFar()), ...compacted() };
             withTranscript(failed, sealTranscript(binding, state));
           }
           throw failed;

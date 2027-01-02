@@ -227,7 +227,9 @@ on the boot database, through hourly `x.purge` or the fallback sweep when worker
 are absent. Enabling retention builds its class-and-age index; an upgrade without retention does not build it.
 Under 8 MB, some 50,000 rows, the boot builds it in a moment. A larger trail's is built after the boot and beside its
 writes (`create index concurrently`, `As of 2027-01`): nothing waits for it, no row is deleted until it is there, and a
-build that was cut off is dropped and made again at the next boot. The log says `admin audit retention index building`
+build that was cut off is dropped and made again at the next boot. One server builds it. It waits for every transaction
+that was open before it, a backup's too; a deploy meanwhile migrates all the same, unless it changes `x_admin_audit`
+itself (a framework upgrade may), which has to wait for the build. The log says `admin audit retention index building`
 and `built`. While a trail over 8 MB has no valid index, every hourly pass warns `admin audit retention deleted nothing`:
 whether the index is being built or nobody is building it, and the `psql` command for either.
 Behind a [transaction pooler](Deployment#through-a-connection-pooler) the boot does not build a large trail's index: it

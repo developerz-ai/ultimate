@@ -35,7 +35,7 @@ const underOrgOf = <Params, T>(
 };
 
 /** One event of a window: two orgs may answer one key. */
-const idOf = <Params>(walk: Walk<Params>, event: NotifyEvent<Params>): string =>
+export const idOf = <Params>(walk: Walk<Params>, event: NotifyEvent<Params>): string =>
   JSON.stringify([orgOf(walk, event) ?? null, event.key]);
 
 /** Whether this entry still wants to send `event`. */

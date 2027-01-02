@@ -1,7 +1,7 @@
 // The stored result of a typecheck across an install, with the real compiler: what `bun add` ends is
 // not reported again, what `bun remove` breaks is not green, and nothing else costs a cold run.
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 // why: Bun ships no symlink, no `utimes` and no delete of its own: the three an install does.
 import { mkdir, rm, symlink, utimes } from 'node:fs/promises';
 import { dirname, join } from 'node:path'; // why: Bun exposes no path-join primitive.
@@ -241,6 +241,23 @@ describe('unit · what counts as another install', () => {
     expect([await kept(root), await kept(root)]).toEqual([false, true]);
     await write(root, declared, 'export declare const z: string;\n');
     expect(await kept(root)).toBe(same);
+  });
+
+  test('a patched package that several packages ask for is read once', async () => {
+    const root = await app('-p');
+    const zod = ['zod@3.0.0', '', {}, 'sha512-a'];
+    const packages = { zod, 'form/zod': zod, '@fw/schema/zod': zod };
+    await write(root, 'bun.lock', {
+      packages,
+      patchedDependencies: { 'zod@3.0.0': 'patches/zod.patch' },
+    });
+    await write(root, 'node_modules/.bun/zod@3.0.0/node_modules/zod/index.d.ts', 'export {};\n');
+    using scans = spyOn(Bun.Glob.prototype, 'scan');
+    await installDigest(root);
+    const read = scans.mock.calls.filter(([options]) =>
+      JSON.stringify(options).includes('.bun/zod@3.0.0'),
+    );
+    expect(read).toHaveLength(1);
   });
 
   test('a result no run here vouched for is not trusted', async () => {

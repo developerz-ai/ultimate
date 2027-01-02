@@ -20,7 +20,7 @@ export const retireSpec: CommandSpec = {
     {
       name: 'pid',
       type: 'string',
-      summary: "the process to retire (default: 1, a container's ENTRYPOINT)",
+      summary: 'the process to retire (default: 1, the server in a container)',
     },
     {
       name: 'timeout',

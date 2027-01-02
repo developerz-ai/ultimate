@@ -223,7 +223,7 @@ in values.yaml, where the two numbers would drift.
   the framework's retire (packages/cli/src/serve-retire.ts): stop claiming, finish every held job
   however long it takes, abort nothing, then drain and exit 0 — and waits until PID 1 is gone, so
   the SIGTERM that follows finds nothing left to cut off. `bun -e`, never `kill`/`sleep`: bun is the
-  one binary every app image is guaranteed to carry (it is the ENTRYPOINT, exec form, so it IS
+  one binary every app image is guaranteed to carry (the image's CMD, exec form, starts it, so it IS
   PID 1). The kubelet counts the preStop against the grace period, so `retireSeconds` is added to
   it (`ultimate.terminationGracePeriodSeconds`) and is the longest a retire may take: the wait ends
   there, so the SIGTERM still has the drain budget to cut off and hand back in. A preStop that

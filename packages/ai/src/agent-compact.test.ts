@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import type { AgentCompaction, AgentTurn } from './agent';
-import { promptTokens } from './agent-compact';
+import { leastNext, promptTokens, roomOf } from './agent-compact';
 import {
   ANSWER,
   compactedHead,
@@ -25,7 +25,7 @@ import {
   USAGE,
   WRITER,
 } from './agent-compact-fixture';
-import { useFixtureModels } from './model-fixture';
+import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { chatCompletionBody } from './openai-body';
 import { anthropicProvider, costOf, totalTokens } from './provider';
 
@@ -34,6 +34,19 @@ useFixtureModels();
 const SIX_READS = [READ, READ, READ, READ, READ, READ, READ, ANSWER];
 const at = (index: number, list: readonly AgentCompaction[]): AgentCompaction =>
   list[index] ?? expect.unreachable(`no compaction #${index + 1}`);
+
+test('the least a continuation sends: what it was handed, unless it compacts that first', () => {
+  const base = { model: FIXTURE_MODEL, maxTokens: 1_000, messages: [] };
+  const plan = { at: 0.5, keepTurns: 2, model: undefined, maxSummaryTokens: 1_000 };
+  // Four characters a token: one under half the room, and one over it.
+  const half = 2 * roomOf(FIXTURE_MODEL, base.maxTokens);
+  const [fits, over] = [half - 100, half + 100].map((length) => [
+    { role: 'user' as const, content: 'x'.repeat(length) },
+  ]);
+  expect(leastNext(plan, FIXTURE_MODEL, base, fits ?? []).messages).toBe(fits ?? []);
+  expect(leastNext(plan, FIXTURE_MODEL, base, over ?? []).messages).toEqual([]);
+  expect(leastNext(undefined, FIXTURE_MODEL, base, over ?? []).messages).toBe(over ?? []);
+});
 
 describe('the trigger', () => {
   test('compacts before the first turn estimated over `at` of the room, never earlier', async () => {

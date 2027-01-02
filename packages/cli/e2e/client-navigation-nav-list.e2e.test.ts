@@ -73,3 +73,39 @@ test('another page moves the mark of a mounted NavList and BottomNav, and redraw
   const after = [...island.all('a'), ...island.all('details')];
   expect(after.map((node, index) => node === nodes[index])).toEqual(nodes.map(() => true));
 }, 60_000);
+
+/** One store's array behind both, changed where it stands: nobody hands either a new list. */
+const SHRINKS = `import { createStore, ${SOLID} } from 'solid-js';
+import { render } from '@solidjs/web';
+import { BottomNav, NavList, setSolidRuntime } from '@ultimat3/ui';
+
+export function mount(el) {
+  setSolidRuntime({ ${SOLID} });
+  const [links, set] = createStore(['/', '/runs', '/runs/new'].map((href) => ({ label: href, href, icon: null })));
+  Object.assign(globalThis, { __go: () => set((list) => { list.pop(); }) });
+  return render(() => <>
+    <NavList currentHref="/runs/new" items={links} />
+    <BottomNav currentHref="/runs/new" label="Main" items={links} />
+  </>, el);
+}
+`;
+
+test('a link taken off the end of a store gives its mark to the next best one', async () => {
+  using app = await fixtureAppRoot('shell-nav-shrinks', [{ path: FILE, contents: SHRINKS }]);
+  using island = await mountIsland({
+    build: buildIslands,
+    root: app.path,
+    file: FILE,
+    globals: { __go: undefined },
+  });
+  const marked = (): unknown[] =>
+    island
+      .all('a')
+      .filter((link) => link.getAttribute('aria-current') === 'page')
+      .map((link) => link.getAttribute('href'));
+  expect(marked()).toEqual(['/runs/new', '/runs/new']);
+  Reflect.get(globalThis, '__go')();
+  island.flush();
+  expect(island.all('a')).toHaveLength(4);
+  expect(marked()).toEqual(['/runs', '/runs']);
+}, 60_000);

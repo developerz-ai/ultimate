@@ -69,6 +69,8 @@ async function claimOne(
     readonly timeout?: string;
     /** Fails settlement the way a pool timeout does: the body already ran, `ack` did not land. */
     readonly ackFails?: () => Error;
+    /** The store takes the nack, and the connection is gone before it says so. */
+    readonly nackUnanswered?: () => Error;
     readonly retry?: RetryPolicy;
     run(args: JobRunArgs<{ n: number }>): Promise<unknown>;
   },
@@ -96,7 +98,10 @@ async function claimOne(
     async nack(jobId, nack) {
       nacks.push(nack);
       onNack?.(nack);
-      return base.nack(jobId, nack);
+      const landed = await base.nack(jobId, nack);
+      const failure = options.nackUnanswered?.();
+      if (failure !== undefined) throw failure;
+      return landed;
     },
   };
   await driver.enqueue({
@@ -389,6 +394,34 @@ describe('a retried attempt is counted, not reported', () => {
     expect(event.severity).toBe('error');
     expect(event.scope.operation).toBe('cancellable');
     expect(retried('cancellable', 'X_TEST_DOWNSTREAM')).toBeUndefined();
+  });
+
+  // The row is dead: no later attempt finds what this one alone holds.
+  test('a dead letter whose settle got no answer is reported all the same', async () => {
+    const harness = await claimOne({
+      retry: { attempts: 1, jitter: 'none' },
+      nackUnanswered: () => new TypeError('connection reset'),
+      run: () => Promise.reject(downstream()),
+    });
+
+    await expect(harness.execute()).rejects.toThrow('connection reset');
+
+    expect((await harness.driver.introspect?.job(harness.claimed.id))?.state).toBe('dead');
+    expect(reporter.events).toHaveLength(1);
+    expect(reporter.events[0]).toMatchObject({
+      ...{ severity: 'error', error: { code: 'X_TEST_DOWNSTREAM' } },
+    });
+  });
+
+  test('a retry whose settle got no answer reaches no tracker either', async () => {
+    const harness = await claimOne({
+      nackUnanswered: () => new TypeError('connection reset'),
+      run: () => Promise.reject(downstream()),
+    });
+
+    await expect(harness.execute()).rejects.toThrow('connection reset');
+
+    expect(reporter.events).toEqual([]);
   });
 
   test('a job declaring retry.report "every-attempt" reports its retry as a warning', async () => {

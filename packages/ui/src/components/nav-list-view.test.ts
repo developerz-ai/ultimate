@@ -54,6 +54,19 @@ describe('currentIn', () => {
     expect(current()).toBe(2);
   });
 
+  // A store's array is changed where it stands: `BottomNav` draws the links that are left and keeps its rule.
+  test('follows a list that gets shorter or longer: the last link gone, the next best is marked', () => {
+    const links = [{ href: '/' }, { href: '/runs' }, { href: '/runs/new' }];
+    const current = currentIn(links, () => '/runs/new');
+    expect(current()).toBe(2);
+    const last = links.splice(2);
+    expect(current()).toBe(1);
+    links.push(...last);
+    expect(current()).toBe(2);
+    links.length = 0;
+    expect(current()).toBe(-1);
+  });
+
   test('every mark that asks reads the page and every link: what it did not read, it cannot follow', () => {
     const read: string[] = [];
     const seen = (href: string): string => {

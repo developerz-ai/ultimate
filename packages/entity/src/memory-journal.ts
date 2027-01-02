@@ -7,9 +7,9 @@ import { asyncContext } from '@ultimat3/core';
 import { DbError } from '@ultimat3/db';
 import type { Tx } from './repo';
 
-/** What undoes one write, and the scope that wrote it. */
+/** What undoes one write, and its place among all of its transaction's. */
 interface Undo {
-  readonly by: Tx;
+  readonly at: number;
   readonly run: () => void;
 }
 
@@ -17,8 +17,8 @@ interface Undo {
 interface Root {
   readonly tx: Tx;
   outcome: 'open' | 'committed' | 'rolled-back';
-  /** Of every scope, in the order written: what a rollback takes back is found by who wrote it. */
-  undos: Undo[];
+  /** How many undos its scopes have filed, the ones run since among them. */
+  filed: number;
 }
 
 /** A memory `Tx` handed out, or a batch's or a lock's savepoint: a hand-written `Tx` has none. */
@@ -28,6 +28,13 @@ interface Scope {
   readonly around?: Tx | undefined;
   /** How the savepoint ended. The root's is `outcome`. */
   end: 'open' | 'released' | 'rolled-back';
+  /**
+   * Of its own writes and of those released into it. Never one list of the root's: a rollback looked
+   * for its own in it, and many of them cost the square of their number.
+   */
+  undos: Undo[];
+  /** The savepoints in it that have not ended. */
+  readonly inside: Set<Scope>;
 }
 
 const journal = asyncContext<Tx>('an open memory transaction');
@@ -42,57 +49,102 @@ export const inMemoryJournal = <T>(tx: Tx, work: () => T): T => journal.run(tx, 
 /** `work` under no memory transaction: an effect after COMMIT writes as its own unit of work. */
 export const outsideMemoryJournal = <T>(work: () => T): T => journal.exit(work);
 
-/** Files `tx` as a savepoint in `around`; with no memory transaction there, as one of its own. */
-export const enrolMemoryTx = (tx: Tx, around: Tx | undefined): void => {
-  const root = around === undefined ? undefined : scopes.get(around)?.root;
-  scopes.set(
-    tx,
-    root === undefined
-      ? { root: { tx, outcome: 'open', undos: [] }, end: 'open' }
-      : { root, around, end: 'open' },
-  );
+/** The scope `scope` is a part of by now: itself, or where it was released into. */
+const standing = (scope: Scope): Scope => {
+  const { around, end } = scope;
+  const outer = around === undefined || end !== 'released' ? undefined : scopes.get(around);
+  return outer === undefined ? scope : standing(outer);
 };
 
-const isInside = (by: Tx, tx: Tx): boolean => {
-  for (let at: Tx | undefined = by; at !== undefined; at = scopes.get(at)?.around) {
-    if (at === tx) return true;
-  }
-  return false;
+/** The open scope around a savepoint, which may not be the one it was taken in. */
+const outerOf = ({ around }: Scope): Scope | undefined => {
+  const outer = around === undefined ? undefined : scopes.get(around);
+  return outer && standing(outer);
+};
+
+/** Files `tx` as a savepoint in `around`; with no memory transaction there, as one of its own. */
+export const enrolMemoryTx = (tx: Tx, around: Tx | undefined): void => {
+  const outer = around === undefined ? undefined : scopes.get(around);
+  const root = outer?.root ?? { tx, outcome: 'open', filed: 0 };
+  const scope: Scope = {
+    root,
+    around: outer && around,
+    end: 'open',
+    undos: [],
+    inside: new Set(),
+  };
+  scopes.set(tx, scope);
+  outerOf(scope)?.inside.add(scope);
+};
+
+/** What puts a row back, and so may run again. What a caller registered may not. */
+const restores = new WeakSet<() => void>();
+
+/** Files what puts a row of `tx` back as it was, whatever it is by then. */
+export const undoRow = (tx: Tx | undefined, run: () => void): void => {
+  restores.add(run);
+  tx?.onRollback(run);
 };
 
 /** Files what undoes a write of `tx`, which may no longer take one. */
 export const noteMemoryUndo = (tx: Tx, run: () => void): void => {
   refuseIfMemoryTxClosed(tx);
-  scopes.get(tx)?.root.undos.push({ by: tx, run });
+  const scope = scopes.get(tx);
+  if (scope === undefined) return;
+  standing(scope).undos.push({ at: scope.root.filed, run });
+  scope.root.filed += 1;
+};
+
+/** The undos of `scope` and of every one inside it, in the order written, and none left with them. */
+const drain = (scope: Scope): readonly Undo[] => {
+  const drained: Undo[] = [];
+  const scopesLeft = [scope];
+  for (let each = scopesLeft.pop(); each !== undefined; each = scopesLeft.pop()) {
+    for (const undo of each.undos) drained.push(undo);
+    for (const inner of each.inside) scopesLeft.push(inner);
+    each.undos = [];
+    each.inside.clear();
+  }
+  return drained.sort((one, other) => one.at - other.at);
 };
 
 /**
  * Out of the journal: what undoes the writes of `tx` and of every scope inside it, in the order
  * written. A scope still running is among them, as its savepoint is when one around it rolls back.
+ *
+ * Another scope may have written since the first of them, and over the same row: what undoes that holds
+ * the value written here. So what puts a row back stays with the scope around as well, in its place: if
+ * that one rolls back too, the last of its undos is the one to the row as it was.
  */
 export const takeMemoryUndos = (tx: Tx): readonly (() => void)[] => {
-  const root = scopes.get(tx)?.root;
-  if (root === undefined) return [];
-  const taken: (() => void)[] = [];
-  const left: Undo[] = [];
-  for (const undo of root.undos) {
-    if (isInside(undo.by, tx)) taken.push(undo.run);
-    else left.push(undo);
-  }
-  root.undos = left;
-  return taken;
+  const scope = scopes.get(tx);
+  if (scope === undefined) return [];
+  const taken = drain(scope);
+  const outer = outerOf(scope);
+  outer?.inside.delete(scope);
+  const { filed } = scope.root;
+  const isOvertaken = filed - (taken[0]?.at ?? filed) > taken.length;
+  if (isOvertaken) for (const undo of taken) if (restores.has(undo.run)) outer?.undos.push(undo);
+  return taken.map(({ run }) => run);
 };
 
 /** `tx` ended: a savepoint for itself, a root for every scope in it. After a COMMIT nothing is undone. */
 export const endMemoryTx = (tx: Tx, how: 'released' | 'rolled-back'): void => {
   const scope = scopes.get(tx);
   if (scope === undefined) return;
-  if (scope.around !== undefined) {
-    scope.end = how;
+  if (scope.around === undefined) {
+    scope.root.outcome = how === 'released' ? 'committed' : 'rolled-back';
+    if (how === 'released') drain(scope);
     return;
   }
-  scope.root.outcome = how === 'released' ? 'committed' : 'rolled-back';
-  if (how === 'released') scope.root.undos = [];
+  scope.end = how;
+  if (how === 'rolled-back') return;
+  const outer = standing(scope);
+  outer.inside.delete(scope);
+  for (const undo of scope.undos) outer.undos.push(undo);
+  for (const inner of scope.inside) outer.inside.add(inner);
+  scope.undos = [];
+  scope.inside.clear();
 };
 
 /** How the root of a memory `tx` ended, or `undefined` for any other `Tx`. */

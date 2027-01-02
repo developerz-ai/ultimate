@@ -118,7 +118,7 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
 - **`invariants` is ONE callback** and `InvariantColumns<C>` a mapped type; the Proxy in
   `invariantColumns()` stays for JS callers. **`Invariant<T>.holds` is a method** (variance).
 - **Nothing is interpolated into SQL** (`pg-sql.ts`): `raw()` only for `asc|desc` and the `default`
-  cell. 
+  cell.
 - **Money is three columns**: `<p>_minor bigint`, `<p>_currency char(3)`, `<p>_scale integer null`; a NULL scale decodes to an ABSENT key, never `0`. Full rule: `docs/history/entity.md`.
 - **A `jsonb` value is bound `::text::jsonb`** (load-bearing); an array is written as a quoted `{…}`
   literal, read by its DECLARATION (`pg-array-decode.ts`); `column-matrix-fixture.ts` is every kind
@@ -149,14 +149,14 @@ A rule marked `†` has its full text in [`docs/history/entity-rules.md`](../../
   in the statement's transaction (`judged-write.ts`), refused past `MAX_ASSERTED_ROWS`. Full rule: `docs/history/entity.md`.
 - **Sweep 5b seams** (`read-wrappers.test.ts`, `history-purge.test.ts`): `Repo.latestBy?`/`aggregates?`/`lockKeys?` optional, each forwarded by sealed (refuses sealed group/order/measure/filter columns, opens rows), search-repo and memory-observed; `countBy`'s 3rd arg `{ where }` forwarded everywhere. `defineDriver` composes filtered `countBy` and `aggregates` from what it has; a versioned entity there takes the judged path, one CAS write per row. `update(id)` calls `assertVersionedUpdate` in every driver. `purgingHistory` (`history-purge.ts`) is the only door out of a history table. `IndexDef` carries `expression`/`orders`/`include`/`operatorClass` (types.ts; checked in `declared-index-keys.ts`; db renders it); one covering rule for implicit indexes (`coveringIndexOf`), a covered one not described. Files: `latest-by*.ts`, `measures.ts`, `text-contains.ts`, `version-lock*.ts`, `counter-observed.ts`.
 - **`text().collate('C')`** (`sealed-column.ts`'s `makeTextColumn`): `ColumnMeta.collation`, `'C'` only (else `X_INVARIANT_VIOLATED`), projected on `ColumnDescription.collation` only when declared; db renders/diffs it. `@ultimat3/query`'s `live-collation.ts` exempts it from the live-order warning.
-- **A write past a coded abort is refused on both drivers**: `refuseAbandoned()` in `writing()` and each `memoryRepo` write. `write-abandon.test.ts`.
+- **A write past a coded abort is refused**: `refuseAbandoned()` in `writing()`, each `memoryRepo` write. **A write's own transaction: `writeTransaction`**, held by its test.
 - **Every instant the write path stamps comes from `entityNow()`** (`clock.ts`, `ctx.clock`).
   **`touch()` in `touch.ts` is the ONE place `onUpdateNow()` columns are stamped.**
   **Both repositories parse a patch at the door** (`$parsePatch`): `$parse`'s issues, no default, a fragment refused.
 - **A many-row write is one statement** (`bulk-write.ts`); the conflict target is a declared
   non-partial unique; `upsertAll` overwrites what the caller NAMED. †
-- **`memoryTransactor().run` is ambient** (`memory-journal.ts`): a write naming no `tx` joins it; one list of
-  undos per root, a rollback takes those of every scope inside; past its end `X_DB_TRANSACTION_CLOSED`; a
+- **`memoryTransactor().run` is ambient** (`memory-journal.ts`): a write naming no `tx` joins it; undos
+  by scope, numbered per root, a row's through `undoRow`; past its end `X_DB_TRANSACTION_CLOSED`; a
   row lock taken with no tx is held to the root. `outlived-savepoint.test.ts` runs one script on both.
 - **Every tenant table is indexed `(tenant, pk)`** (`tenant-index.ts`, `concurrently`), inferred or
   declared; it replaces the tenant column's own index; none when the PK, an index, a unique or a

@@ -71,7 +71,8 @@ async function killedAt(stores: Stores, place: Place, point: KillPoint) {
   };
 
   const args: KillArgs = { ...place, point };
-  const program = Bun.spawn(['bun', PROGRAM, JSON.stringify(args)], {
+  const program = Bun.spawn(['bun', PROGRAM], {
+    stdin: new Blob([JSON.stringify(args)]),
     ...{ stdout: 'pipe', stderr: 'pipe', timeout: DEADLINE_MS },
   });
   if (LATE.has(point)) {

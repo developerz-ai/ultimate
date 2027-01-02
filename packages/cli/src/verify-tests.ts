@@ -26,7 +26,7 @@ import { withHeavy } from './heavy';
 import { msg } from './messages';
 import { countsOf } from './test-counts';
 import { testEnvOverrides } from './test-dotenv';
-import { failureOf } from './test-failure';
+import { failureOf, namingMemory } from './test-failure';
 import { judgeFinished } from './test-finished';
 import type { TestFile } from './test-select';
 import { discoverTests } from './test-select';
@@ -34,7 +34,7 @@ import { anchored, TEST_TIMINGS_FILE } from './test-shards';
 import { machineLease, suiteWeight } from './test-slots';
 import { failingFiles } from './test-verdict';
 import type { WorkerPlan } from './test-workers';
-import { fileBoundWidth, SERIAL_TYPES } from './test-workers';
+import { plannedReason, SERIAL_TYPES } from './test-workers';
 import { coverageSlices, runCovered } from './verify-coverage-run';
 import { judgeE2eBrowser, withE2eApp } from './verify-e2e';
 import { readVerifyFloor } from './verify-floor';
@@ -184,16 +184,15 @@ const runSerial = async (
     plan: { workers: 1, type },
     env: hostEnv,
   });
-  const exited = fromExec(
-    result,
+  const failed =
     failing.length > 0
       ? failureOf(result.code, ran.length, { workers: 1, type }, failing)
       : {
           code: 'X_TEST_FAILED',
           cause: `one or more ${type} tests failed`,
           fix: command.join(' '),
-        },
-  );
+        };
+  const exited = fromExec(result, namingMemory(failed, [result], 1));
   const ok = exited.ok && finished.findings.length === 0;
   const shown = forReader(printed, hostEnv);
   const outcome: StepOutcome = {
@@ -314,12 +313,7 @@ const runType = async (
     perWorkerBytes: plan?.perWorkerBytes ?? (await suiteWorkerBytes(env, suite)),
     ...(plan === undefined ? { exact: true } : {}),
   });
-  const widthReason =
-    plan === undefined
-      ? `${String(Math.min(workers, files.length))} workers (--workers)`
-      : files.length < plan.workers
-        ? fileBoundWidth(files.length, plan.reason)
-        : plan.reason;
+  const widthReason = plannedReason(plan, workers, files.length);
   if (isCovered(ctx, type)) {
     return coveredUnit(ctx, {
       files: files.map((file) => file.path),

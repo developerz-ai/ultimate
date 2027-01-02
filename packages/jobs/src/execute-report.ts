@@ -52,3 +52,17 @@ export function reportAttemptFailure(failure: AttemptFailure): void {
     },
   });
 }
+
+/**
+ * The settle that ends a run. Where the store gives no answer it may have landed, and no later attempt
+ * finds the failure then: `tell` of it here, where it is known. One that did not land is told of again by
+ * the attempt that finds it.
+ */
+export async function settledOrTold(settle: Promise<boolean>, tell: () => void): Promise<boolean> {
+  try {
+    return await settle;
+  } catch (unanswered) {
+    tell();
+    throw unanswered;
+  }
+}

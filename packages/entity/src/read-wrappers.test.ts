@@ -104,6 +104,16 @@ describe('a defineDriver store composes the new reads from what it declares', ()
     ]);
   });
 
+  test('a countBy filter that is no list is refused before the store is asked', async () => {
+    const messages = messagesEntity();
+    const repo = mapStore([]).repo(messages);
+    for (const where of [null, {}, [null]]) {
+      expect(await codeOf(() => repo.countBy('thread', {}, { where } as never))).toBe(
+        'X_AGGREGATE_UNSUPPORTED',
+      );
+    }
+  });
+
   test('a filtered countBy orders groups by the FILTERED count, not the unfiltered one', async () => {
     const messages = messagesEntity();
     const db = database({ messages }, { driver: mapStore(['aggregate:countBy']) });

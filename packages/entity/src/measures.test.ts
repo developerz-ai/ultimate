@@ -141,6 +141,24 @@ describe('the Postgres statement', () => {
     expect(error?.code).toBe('X_AGGREGATE_MIXED_CURRENCY');
   });
 
+  // Between two statements a row can change its currency: the amount it had, in the one it has.
+  test('a money sum and a money series are ONE statement each, with the units in it', async () => {
+    client.on('select', { rows: [{ agg_value: '1250', agg_units: 'USD/' }] });
+    expect(await postgresRepo(orders).aggregate('sum', 'total')).toEqual({
+      minor: 1250,
+      currency: 'USD',
+    });
+    const at = Date.UTC(2026, 0, 1);
+    client.on('with', {
+      rows: [{ bucket_ms: at, bucket_count: '2', bucket_value: '1250', bucket_units: 'USD/2' }],
+    });
+    const spec = { on: 'at', unit: 'day', timeZone: 'UTC', value: { sum: 'total' } } as const;
+    expect(await postgresRepo(orders).series?.(spec)).toEqual([
+      { bucket: new Date(at), value: { minor: 1250, currency: 'USD', scale: 2 } },
+    ]);
+    expect(client.texts).toHaveLength(2);
+  });
+
   test('countBy with where is a filtered count, grouped as before', async () => {
     client.on('select', { rows: [{ group_value: 'ann', group_count: '1' }] });
     await postgresRepo(orders).countBy(
@@ -181,6 +199,24 @@ describe('refusals, before a row is read, in both drivers', () => {
     const codes = await both(measures);
     expect(codes[0]).toBeDefined();
     expect(codes[1]).toBe(codes[0]);
+    expect(client.texts).toEqual([]);
+  });
+
+  // `null` is how untyped code says "I have no value", and a count of every row is no answer to it.
+  test.each([
+    ['null', null],
+    ['one predicate and no list', { column: 'status', op: 'eq', value: 'paid' }],
+    ['a hole in the list', [null]],
+  ])('countBy with a where that is %s', async (_, where) => {
+    const options = { where } as never;
+    const answers = [
+      await caught(() => memoryRepo(orders, ROWS).countBy('customer', {}, options)),
+      await caught(() => postgresRepo(orders).countBy('customer', {}, options)),
+      await caught(() => table().countBy('customer', options)),
+    ];
+    expect(answers.map((error) => error?.code)).toEqual(
+      Array.from({ length: 3 }, () => 'X_AGGREGATE_UNSUPPORTED'),
+    );
     expect(client.texts).toEqual([]);
   });
 

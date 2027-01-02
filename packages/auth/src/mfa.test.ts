@@ -228,6 +228,18 @@ describe('the replay guard table', () => {
    * values JavaScript hands you when a config read goes wrong each defeat the bound in their own
    * way — one silently, one catastrophically. Both fall back to the default now.
    */
+  test('of ten pairs at once that share a step one is spent, and the others lose nothing but that', async () => {
+    const guard = memoryTotpReplayGuard();
+    const at = new Date(1_700_000_000_000);
+    const step = totpStep(at);
+    const others = Array.from({ length: 10 }, (_, racer) => step + 1 + racer);
+    const answers = await Promise.all(
+      others.map((other) => guard.claimBoth?.('user-1', [step, other], at)),
+    );
+    expect(answers.filter((spent) => spent?.length === 0)).toHaveLength(1);
+    expect(others.filter((other) => guard.isUsed('user-1', other))).toHaveLength(1);
+  });
+
   describe('a maxSubjects that is not a positive finite integer', () => {
     test('Infinity does not disable the bound it was passed as', async () => {
       const guard = memoryTotpReplayGuard(TOTP_DRIFT_STEPS, Number.POSITIVE_INFINITY);

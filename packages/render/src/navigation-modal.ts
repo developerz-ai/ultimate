@@ -36,7 +36,7 @@ import {
   presentation,
   reserveFor,
 } from './navigation-modal-rules';
-import { runScripts } from './navigation-swap';
+import { runScripts, takeStylesheets } from './navigation-swap';
 
 export interface ModalController {
   /** The open modal's address (`/runs/new`), or `undefined`. */
@@ -299,6 +299,7 @@ export function modalController(
     landed: string,
     history: 'push' | 'replace' | 'none',
   ): Promise<void> => {
+    takeStylesheets(doc, next, head);
     const source = next.querySelector('main') ?? next.body;
     // Scripts outside `<main>` (the hydration runtime, island modules) boot what is inside it.
     const outside = [...next.body.querySelectorAll('script')].filter((s) => !source.contains(s));

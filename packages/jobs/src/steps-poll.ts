@@ -20,13 +20,11 @@ export function pollStep(core: RunnerCore): PollStep {
     }
     await core.forwardOnly(name);
     const at = core.now();
+    // Before the question, however long its answer takes: a retry from here drops what began after it.
+    const startedAt = existing?.startedAt ?? core.starts();
     const polled = await ask(at);
-    const record = {
-      runId: core.runId,
-      name,
-      startedAt: existing?.startedAt ?? core.starts(),
-      attempts: (existing?.attempts ?? 0) + 1,
-    };
+    const attempts = (existing?.attempts ?? 0) + 1;
+    const record = { runId: core.runId, name, startedAt, attempts };
     if ('answer' in polled) {
       await core.put({ ...record, status: 'completed', output: polled.answer, completedAt: at });
       return polled.answer;

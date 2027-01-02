@@ -287,13 +287,16 @@ export const asRunPage = (page: ScrapePage, driver: string): Required<ScrapePage
     dialogs: dialogs?.bind(page) ?? (() => []),
     dialogsDropped: dialogsDropped?.bind(page) ?? (() => 0),
   };
-  // The copy is what a body that spreads its page is given: what is the page's own, and all four of
-  // these, its class's too. Each read of another goes to the page.
-  return new Proxy({ ...page, ...verbs } as Required<ScrapePage>, {
-    get(copy, key) {
-      if (Object.hasOwn(verbs, key)) return Reflect.get(copy, key);
-      const held: unknown = Reflect.get(page, key);
-      return typeof held === 'function' ? held.bind(page) : held;
+  // What a body that spreads its page is given: what is the page's own, and all four of these, its
+  // class's too. By name: each read goes to the page, and what a getter answers is not asked before.
+  const isOwn = Object.prototype.propertyIsEnumerable;
+  const names = Reflect.ownKeys(page).filter((key) => isOwn.call(page, key));
+  const copy = { ...Object.fromEntries(names.map((key) => [key, undefined])), ...verbs };
+  return new Proxy(copy as Required<ScrapePage>, {
+    get(held, key) {
+      if (Object.hasOwn(verbs, key)) return Reflect.get(held, key);
+      const theirs: unknown = Reflect.get(page, key);
+      return typeof theirs === 'function' ? theirs.bind(page) : theirs;
     },
   });
 };

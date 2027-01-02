@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { orderTable, SAW_FAIL } from './flake-hunt-close';
-import { type FileRunner, ORDERS_ASKED, replayOpen } from './flake-hunt-replay';
+import { type FileRunner, ORDERS_ASKED, type Replay, replayOpen } from './flake-hunt-replay';
 import type { RoundDoc } from './flake-hunt-round';
 import type { RunResult } from './lib/run';
 
@@ -40,14 +40,25 @@ const answer = (output: string, ok = true): RunResult => ({
 const body = (...seeds: readonly number[]): string =>
   `${SAW_FAIL}.\n\n${orderTable(seeds.map((seed) => ({ suite: 'unit', round: 1, seed })))}`;
 
+const LABELS = [{ name: 'flake-hunt' }];
 const ghOf =
   (issues: readonly { number: number; title: string; body: string }[]) =>
   async (args: readonly string[]): Promise<RunResult> => {
     if (args[1] === 'list') return answer(JSON.stringify(issues));
     const issue = issues.find(({ number }) => String(number) === args[2]);
-    return answer(JSON.stringify({ body: issue?.body, comments: [] }));
+    const shown = { state: 'OPEN', labels: LABELS, body: issue?.body, comments: [] };
+    return answer(JSON.stringify(shown));
   };
 const gh = ghOf([{ number: 7, title: TITLE, body: body(90, 91) }]);
+
+/** The replays of a hunt in which `gh` refused nothing. */
+const replaysOf = async (
+  input: Omit<Parameters<typeof replayOpen>[0], 'root'>,
+): Promise<readonly Replay[]> => {
+  const { replays, findings } = await replayOpen({ root: '.', ...input });
+  expect(findings).toEqual([]);
+  return replays;
+};
 
 /** A runner whose report holds `cases` for the seed it was asked. */
 const writing =
@@ -71,8 +82,7 @@ describe('unit · flake-hunt · the seeds of an open issue', () => {
       { number: 7, title: TITLE, body: body(90, 91) },
       { number: 8, title: `flake: ${FILE} > b`, body: body(91) },
     ]);
-    const replays = await replayOpen({
-      root: '.',
+    const replays = await replaysOf({
       rounds: roundsOf(),
       gh: two,
       runner: writing(() => `${PASSES}<testcase name="b" file="${FILE}"/>`, asked),
@@ -89,8 +99,19 @@ describe('unit · flake-hunt · the seeds of an open issue', () => {
     const failed = `<testcase name="a &gt; adds" file="${FILE}"><failure>Expected: 1</failure></testcase>`;
     const skipped = `<testcase name="a &gt; adds" file="${FILE}"><skipped/></testcase>`;
     const runner = writing((seed) => (seed === '90' ? failed : skipped));
-    const [one] = await replayOpen({ root: '.', rounds: roundsOf(), gh, runner });
+    const [one] = await replaysOf({ rounds: roundsOf(), gh, runner });
     expect(one).toMatchObject({ red: [{ seed: 90, excerpt: 'Expected: 1' }], unread: [91] });
+  });
+
+  // Bun blames what a test throws after its end on whichever test runs by then, or on none at all.
+  test('a run that exited red is no pass of any test in it, whomever its report blames', async () => {
+    const other = `<testcase name="b" file="${FILE}"><failure>late</failure></testcase>`;
+    const runner: FileRunner = async (command, cwd, env) => {
+      await writing((seed) => (seed === '90' ? PASSES : `${PASSES}${other}`))(command, cwd, env);
+      return answer('', false);
+    };
+    const [one] = await replaysOf({ rounds: roundsOf(), gh, runner });
+    expect(one).toMatchObject({ red: [], unread: [90, 91] });
   });
 
   test('no test is handed the token that reads the issues', async () => {
@@ -117,7 +138,7 @@ describe('unit · flake-hunt · the seeds of an open issue', () => {
       at += 21 * 60_000;
       return writing(() => PASSES, asked)(command, cwd, env);
     };
-    const [one] = await replayOpen({ root: '.', rounds: roundsOf(), gh, runner, now: () => at });
+    const [one] = await replaysOf({ rounds: roundsOf(), gh, runner, now: () => at });
     expect(asked).toHaveLength(1);
     expect(one).toMatchObject({ red: [], unread: [91] });
   });
@@ -126,7 +147,7 @@ describe('unit · flake-hunt · the seeds of an open issue', () => {
 describe('unit · flake-hunt · whose issue is asked about', () => {
   const never: FileRunner = async () => expect.unreachable('nothing to replay');
   const none = async (rounds: readonly RoundDoc[], asking = gh) =>
-    expect(await replayOpen({ root: '.', rounds, gh: asking, runner: never })).toEqual([]);
+    expect(await replaysOf({ rounds, gh: asking, runner: never })).toEqual([]);
 
   test('a test that was renamed or deleted passed nowhere', async () => {
     await none(roundsOf(() => ({ passed: [{ file: FILE, tests: ['a > adds two'] }] })));
@@ -182,5 +203,51 @@ describe('unit · flake-hunt · whose issue is asked about', () => {
       (cause: unknown) => cause,
     );
     expect(refusal).toMatchObject({ code: 'X_FLAKE_HUNT_FILE_FAILED' });
+  });
+});
+
+// The list is the first thing read, and the replays of the issues before one take up to 20 minutes.
+describe('unit · flake-hunt · an issue that changed since it was listed', () => {
+  const two = [
+    { number: 7, title: TITLE, body: body(90) },
+    { number: 8, title: `flake: ${FILE} > b`, body: body(91) },
+  ];
+  const BOTH = `${PASSES}<testcase name="b" file="${FILE}"/>`;
+  /** A hunt over both issues, `said` being what `gh` shows of the first once it is asked for it. */
+  const hunted = async (said: RunResult) => {
+    const asked: string[] = [];
+    const answered = await replayOpen({
+      root: '.',
+      rounds: roundsOf(),
+      gh: async (args) => (args[1] === 'view' && args[2] === '7' ? said : await ghOf(two)(args)),
+      runner: writing(() => BOTH, asked),
+    });
+    return { asked, ...answered };
+  };
+  const shown = (over: object): RunResult =>
+    answer(
+      JSON.stringify({ state: 'OPEN', labels: LABELS, body: body(90), comments: [], ...over }),
+    );
+
+  test.each([
+    ['its label taken off', shown({ labels: [{ name: 'bug' }] })],
+    ['closed', shown({ state: 'CLOSED' })],
+    [
+      'deleted',
+      answer('GraphQL: Could not resolve to an issue or pull request with the number of 7.', false),
+    ],
+  ])('%s: it is asked nothing more, and the others are replayed', async (_, said) => {
+    const { asked, replays, findings } = await hunted(said);
+    expect(replays.map(({ number }) => number)).toEqual([8]);
+    expect(asked).toEqual([`./${FILE} 91`]);
+    expect(findings).toEqual([]);
+  });
+
+  test('one gh refuses to show is a finding, and the others are replayed all the same', async () => {
+    const { replays, findings } = await hunted(answer('HTTP 502', false));
+    expect(replays.map(({ number }) => number)).toEqual([8]);
+    expect(findings.map(({ code, cause }) => [code, cause])).toEqual([
+      ['X_FLAKE_HUNT_FILE_FAILED', 'gh could not read issue #7: HTTP 502'],
+    ]);
   });
 });

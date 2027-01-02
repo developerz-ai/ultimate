@@ -346,7 +346,7 @@ export async function write(postId: string, signal: AbortSignal): Promise<void> 
 - **Abort `signal` in the island's disposer too.** The client router swaps a page without leaving the document, so no stream ends by itself there.
 - **Six streams open on the page somebody is looking at** hold its next navigation up all the same: the browser says a page is left once the next one has answered. Serve HTTP/2, or keep fewer open.
 - **Work that must outlive the page is a job** → [Jobs and workflows](Jobs-And-Workflows).
-- `clientStream({ url, body, signal })` from `@ultimat3/core/page` is what the typed client reads by. Called on its own it ends by its `signal` alone.
+- `clientStream({ url, body, signal })` from `@ultimat3/core/page` is what the typed client reads by. Called on its own it ends by its `signal` alone, so abort that yourself when the page is kept: `addEventListener('pagehide', (event) => event.persisted && controller.abort(), { signal: controller.signal })`.
 
 ## Native forms: `native:`
 

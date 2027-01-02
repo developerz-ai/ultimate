@@ -22,7 +22,9 @@
 // purpose — move the statement behind a function the reader calls instead.
 //
 // WHAT WAITS. A statement whose last reader went in a minor was public all the same, and semver keeps it
-// until the major: its `export` in the entry carries `@deprecated`, which is where that major finds it.
+// until the major: its `export` in the entry carries `@deprecated`, which is where that major finds it. In
+// a list of several names the tag stands right before the one it is about, where an editor reads it too:
+// above the list it would let a new name through with the old.
 //
 //   bun run sql-export-readers  ·  bun run scripts/sql-export-readers.ts [--json]
 
@@ -85,13 +87,17 @@ export interface SqlExport {
 export function sqlExportsOf(entry: EntryFile): readonly SqlExport[] {
   const text = entry.file.stripped;
   const found: SqlExport[] = [];
-  const add = (name: string, index: number): void => {
-    if (!SQL_NAME.test(name)) return;
-    if (isDeprecated(entry.file, index)) return;
+  const add = (name: string, index: number, tagged = isDeprecated(entry.file, index)): void => {
+    if (!SQL_NAME.test(name) || tagged) return;
     found.push({ pkg: entry.pkg, name, at: `${entry.file.path}:${String(lineOf(text, index))}` });
   };
   for (const match of text.matchAll(EXPORT_LIST)) {
-    for (const spec of (match[1] ?? '').split(',')) {
+    const specs = (match[1] ?? '').split(',');
+    const isOnlyName = specs.filter((spec) => spec.trim() !== '').length === 1;
+    let from = match.index + match[0].indexOf('{') + 1;
+    for (const spec of specs) {
+      const own = from + spec.length - spec.trimStart().length;
+      from += spec.length + 1;
       // `a as b` exports `b`; a leading `type` modifier names nothing a statement could be.
       const exported =
         spec
@@ -99,7 +105,9 @@ export function sqlExportsOf(entry: EntryFile): readonly SqlExport[] {
           .split(/\s+as\s+/)
           .at(-1)
           ?.trim() ?? '';
-      add(exported, match.index);
+      const isTagged =
+        isDeprecated(entry.file, own) || (isOnlyName && isDeprecated(entry.file, match.index));
+      add(exported, match.index, isTagged);
     }
   }
   for (const match of text.matchAll(EXPORT_CONST)) add(match[1] ?? '', match.index);

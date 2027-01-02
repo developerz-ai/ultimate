@@ -2,7 +2,7 @@
 // of them. A claim is one `insert … on conflict do nothing`, because a read and a write are two
 // round trips and two replicas fit between them; the primary key is what decides the race.
 import type { PgExecutor } from '@ultimat3/core';
-import { SQLSTATE, sqlState } from '@ultimat3/db';
+import { liveTxConnection, SQLSTATE, sqlState, withTransaction } from '@ultimat3/db';
 import { TOTP_DRIFT_STEPS, TOTP_STEP_SECONDS, type TotpReplayGuard, totpStep } from './mfa';
 
 /** `$1` subject, `$2` step, `$3` the caller's clock. A row back is the first use; none, a replay. */
@@ -77,10 +77,14 @@ export function postgresTotpReplayGuard(
 
     async claimBoth(subject, [one, other], at): Promise<readonly number[]> {
       const values = [subject, one, other, at.toISOString()];
-      const ask = async (): Promise<readonly number[]> =>
+      const question = async (): Promise<readonly number[]> =>
         (await exec.query<{ readonly step: number | string }>(SQL_TOTP_CLAIM_BOTH, values)).map(
           ({ step }) => Number(step),
         );
+      // The refusal below aborts the transaction it is made in, which may be the caller's. On a savepoint it takes
+      // back this statement and nothing of theirs, and the second question has somewhere to go.
+      const ask = (): Promise<readonly number[]> =>
+        liveTxConnection() === undefined ? question() : withTransaction(question);
       try {
         return await ask();
       } catch (error) {

@@ -133,6 +133,34 @@ describe.skipIf(noBrowser)('client navigation · history and scroll', () => {
   );
 
   test(
+    'back to a page left while the next one waits for its stylesheet wears its own styles alone',
+    async () => {
+      await start('/a');
+      const sheet = hold('GET /late.css full');
+      const visit = `window.__xNavigation.navigate(new URL('/late-sheet', location.href).href)`;
+      const spacing = `getComputedStyle(document.querySelector('h1')).letterSpacing`;
+      try {
+        await read(`void (window.__visit = ${visit})`);
+        await recorded('GET /late.css full');
+        await read(`void setTimeout(() => location.assign('/doc'))`);
+        await currentTab().waitFor('document.title === "Doc"', 'the page left for');
+        await documentBack();
+        await currentTab().waitFor('window.__kept === "same-document"', 'the page kept');
+      } finally {
+        sheet();
+      }
+      // Over at once: it waited for the sheet, which would have dressed this page as it arrived.
+      expect(await read(`window.__visit.then(() => 'over')`)).toBe('over');
+      expect(await read(`[document.title, ${spacing}]`)).toEqual(['A', 'normal']);
+      // Given up, not forgotten: the next visit asks for the sheet again.
+      await read(visit);
+      expect(await read(`[document.title, ${spacing}]`)).toEqual(['Late sheet', '7px']);
+      expect(await sameDocument()).toBe(true);
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
     'back from a document page is the page pressed on, one left while it still loads too',
     async () => {
       await start('/a');

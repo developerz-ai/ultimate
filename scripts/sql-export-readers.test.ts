@@ -83,6 +83,25 @@ describe('what an entry exports', () => {
       expect(named(...above)).toEqual(['SQL_A_OLD']);
   });
 
+  test('in a list of several, a tag above it speaks for none of them: it stands beside its name', () => {
+    const gone = '/** @deprecated Gone in the next major. */';
+    const named = (source: string) =>
+      sqlExportsOf(entry('packages/a', source)).map((one) => one.name);
+    expect(named(`${gone}\nexport { SQL_A_OLD, SQL_A_NEW } from './a';`)).toEqual([
+      'SQL_A_OLD',
+      'SQL_A_NEW',
+    ]);
+    expect(named(`${gone}\nexport { prepare, SQL_A_NEW } from './a';`)).toEqual(['SQL_A_NEW']);
+    expect(named(`export {\n  ${gone}\n  SQL_A_OLD,\n  SQL_A_NEW,\n} from './a';`)).toEqual([
+      'SQL_A_NEW',
+    ]);
+    expect(
+      named(`export {\n  SQL_A_NEW,\n  ${gone}\n  SQL_INNER as SQL_A_OLD,\n} from './a';`),
+    ).toEqual(['SQL_A_NEW']);
+    // One name, a comma behind it: the formatter's own way to write a list that is too long.
+    expect(named(`${gone}\nexport {\n  SQL_A_OLD,\n} from './a';`)).toEqual([]);
+  });
+
   test('the `exports` map names the entries, conditions and subpaths included', () => {
     expect(
       entryPathsOf({

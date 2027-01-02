@@ -2,6 +2,7 @@
 // arrived as arguments the server reads none of, so `env ROLE=migrate bun apps/web/server.ts` served
 // ROLE=web and migrated nothing. Compose and the chart set ROLE and give no command: unchanged.
 
+import { maskLiterals, stripComments } from '@ultimat3/core';
 import type { Codemod, CodemodApp } from './codemod';
 import { unifiedDiff } from './engine-diff';
 
@@ -31,12 +32,40 @@ function finalBase(dockerfile: string): string | undefined {
   return base;
 }
 
-/** The app's tests that hold its Dockerfile to the older line, spelled in a text or in a pattern. */
+/** What ends a statement, outside a literal. */
+const BOUNDARY = /[;{}]/g;
+const NEGATED = /\.not\b/;
+/** What a search that found nothing answers. */
+const NOTHING =
+  /\.toBe\((?:false|-1|undefined|null)\)|\.toBe(?:False|Falsy|Undefined|Null)\(\)|\.toHaveLength\(0\)/;
+/** Asserts that something is NOT there: of the older line, that is red before this and green after it. */
+const isAbsence = (asked: string): boolean => NEGATED.test(asked) !== NOTHING.test(asked);
+/** What a test is called says nothing of what it asks. */
+const TITLE = /\b(?:test|it|describe)(?:\.\w+)?\(\s*(['"`]).*?\1/gs;
+
+/** The statements of a source, its comments left out. */
+function statementsOf(source: string): readonly string[] {
+  const code = stripComments(source);
+  const ends = [...maskLiterals(source).matchAll(BOUNDARY)].map(({ index }) => index);
+  return [...ends, code.length].map((end, at) => code.slice(at === 0 ? 0 : ends[at - 1], end));
+}
+
+/**
+ * The app's tests that hold its Dockerfile to the older line, spelled in a text or in a pattern. One that
+ * asks for the instruction alone fails as well, where it is the image the test is about.
+ */
 async function pinnedBy(app: CodemodApp, line: string): Promise<readonly string[]> {
   const pins: string[] = [];
   for (const path of await app.glob('**/*.test.{ts,tsx}')) {
     if (path.split('/').includes('node_modules')) continue;
-    if ((await app.read(path))?.replaceAll('\\', '').includes(line) === true) pins.push(path);
+    const source = await app.read(path);
+    if (source?.includes('ENTRYPOINT') !== true) continue;
+    const held = /docker/i.test(`${path}\n${source}`) ? /\bENTRYPOINT\b/ : RegExp.escape(line);
+    const pinned = statementsOf(source).some((statement) => {
+      const asked = statement.replace(TITLE, '').replaceAll('\\', '');
+      return asked.search(held) !== -1 && !isAbsence(asked);
+    });
+    if (pinned) pins.push(path);
   }
   return pins;
 }
@@ -57,7 +86,7 @@ export const codemod: Codemod = {
     if (!alone || !BUN_IMAGE.test(finalBase(held) ?? '')) return { changed: [], skipped: [] };
     const pins = await pinnedBy(app, SHIPPED.exec(held)?.[0] ?? '');
     if (pins.length > 0) {
-      const reason = `left on ENTRYPOINT: ${pins.join(', ')} expects that line, and would fail. A host that gives the image a release command needs the change: apply the diff, and expect CMD there`;
+      const reason = `left on ENTRYPOINT: ${pins.join(', ')} expects it there, and would fail. A host that gives the image a release command needs the change: apply the diff, and expect CMD there`;
       const diff = unifiedDiff(DOCKERFILE, held, text);
       return { changed: [], skipped: [{ path: DOCKERFILE, reason, diff }] };
     }

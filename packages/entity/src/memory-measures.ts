@@ -8,11 +8,11 @@ import { valueAt } from './cursor';
 import type { EntityCore } from './entity';
 import {
   type CountByOptions,
+  countByFilter,
   isCount,
   type MeasureReads,
   type PlannedMeasure,
   planMeasures,
-  screenMeasureFilter,
 } from './measures';
 import { rowMatcher } from './memory-match';
 import type { FindManyArgs } from './repo';
@@ -87,7 +87,7 @@ export const memoryCountBy = async <Row>(
   options: CountByOptions = {},
 ): Promise<ReadonlyMap<unknown, number>> => {
   groupColumnOf(entity, column, 'countBy');
-  const where = screenMeasureFilter(entity, options.where ?? []);
+  const where = countByFilter(entity, options);
   const { found } = select(args, 'countBy');
   const counted = rowMatcher(entity, where);
   const groups = new Map<unknown, number>();

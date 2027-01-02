@@ -197,6 +197,17 @@ const routes: Route[] = [
     '/late-script',
     () => new Response('window.__late = true;', { headers: { 'content-type': 'text/javascript' } }),
   ),
+  // A page whose stylesheet the test may `hold`.
+  page('/late-sheet', () => ({
+    title: 'Late sheet',
+    path: '/late-sheet',
+    head: '<link rel="stylesheet" href="/late.css">',
+  })),
+  route(
+    'GET',
+    '/late.css',
+    () => new Response('h1 { letter-spacing: 7px }', { headers: { 'content-type': 'text/css' } }),
+  ),
   // Tall enough to scroll on its own: a reload drops anything a test set through the CSSOM.
   page('/tall', () => ({ title: 'Tall', path: '/tall', body: '<p>row</p>'.repeat(300) })),
   page('/missing', () => ({ title: 'Not found', path: '/missing' }), nav(), { status: 404 }),

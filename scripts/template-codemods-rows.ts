@@ -59,7 +59,15 @@ const ONLINE_WHY =
 const BACKFILL_COMMENT_WHY =
   'a comment only: the backfill service sets entrypoint and command as it did, which is right behind CMD and behind ENTRYPOINT';
 
+const WHICH_TESTS_PIN_IT_WHY =
+  'what changed is which tests of an app hold its Dockerfile to ENTRYPOINT; an app on 33.6.0 has run it, and its tests have told it by now';
+
 export const TEMPLATE_CODEMOD_ROWS: readonly TemplateCodemodRow[] = [
+  {
+    template: 'packages/cli/src/codemods/docker-command.ts',
+    since: '33.7.0',
+    none: WHICH_TESTS_PIN_IT_WHY,
+  },
   ...[
     'docker/helm/templates/_helpers.tpl',
     'packages/cli/src/templates/scaffold-helm-templates.ts',

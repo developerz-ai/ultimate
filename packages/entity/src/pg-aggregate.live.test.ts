@@ -8,7 +8,9 @@
 // not.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { isUltimateError } from '@ultimat3/core';
 import {
+  type DbClient,
   generateMigration,
   type PostgresClient,
   postgresClient,
@@ -41,7 +43,12 @@ const ledger = entity('pg_agg_ledger', {
 
 type Row = typeof ledger.$row;
 
-const DROP = 'drop table if exists "pg_agg_ledger" cascade';
+/** Amounts that change while they are read, some of them with no instant and some with no amount. */
+const moves = entity('pg_agg_moves', {
+  columns: { id: uuid().primaryKey(), amount: money().nullable(), at: timestamp().nullable() },
+});
+
+const DROP = 'drop table if exists "pg_agg_ledger", "pg_agg_moves" cascade';
 
 const id = (index: number): string =>
   `00000000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`;
@@ -88,7 +95,7 @@ describe.skipIf(!hasPostgres)('live · postgres · aggregates', () => {
     setDbClient(client);
     await client.execute(raw(DROP));
     const migration = generateMigration({
-      entities: [ledger.$describe()],
+      entities: [ledger.$describe(), moves.$describe()],
       name: 'live aggregates',
       now: new Date('2026-08-24T00:00:00.000Z'),
     });
@@ -182,6 +189,103 @@ describe.skipIf(!hasPostgres)('live · postgres · aggregates', () => {
     ).rejects.toBeUltimateError('X_AGGREGATE_MIXED_CURRENCY');
     await client.execute(raw(`delete from "pg_agg_ledger" where "id" = '${id(9)}'`));
   });
+
+  /** `client`, where another writer's change is committed behind every statement it answers. */
+  const overtaken = (write: () => Promise<unknown>): DbClient => {
+    const then = async <T>(answered: Promise<T>): Promise<T> => {
+      const answer = await answered;
+      await write();
+      return answer;
+    };
+    return {
+      query: <T>(fragment: Parameters<DbClient['query']>[0]) => then(client.query<T>(fragment)),
+      one: <T>(fragment: Parameters<DbClient['one']>[0]) => then(client.one<T>(fragment)),
+      execute: (fragment) => then(client.execute(fragment)),
+    };
+  };
+  const byDay = { on: 'at', unit: 'day', timeZone: 'UTC', value: { sum: 'amount' } } as const;
+
+  for (const read of ['sum', 'min', 'max', 'series'] as const) {
+    test(`${read}: an amount and its currency are of one moment, whatever is committed meanwhile`, async () => {
+      const at = new Date('2026-01-05T00:00:00.000Z');
+      const moving = { id: id(1), amount: { minor: 1000, currency: 'USD' }, at };
+      await client.execute(raw('truncate "pg_agg_moves"'));
+      await postgresRepo(moves).insert(moving);
+      const repo = postgresRepo(moves, {
+        client: overtaken(() =>
+          postgresRepo(moves).update(id(1), { amount: { minor: 150_000, currency: 'JPY' } }),
+        ),
+      });
+      const before = { minor: 1000, currency: 'USD' };
+      const now = { minor: 150_000, currency: 'JPY' };
+      const ask = async (): Promise<unknown> =>
+        read === 'series'
+          ? (await repo.series?.(byDay))?.map(({ value }) => value)
+          : [await repo.aggregate(read, 'amount')];
+      expect([await ask(), await ask()]).toEqual([[before], [now]]);
+    });
+  }
+
+  const USD = { minor: 5, currency: 'USD' };
+  const EUR = { minor: 7, currency: 'EUR' };
+  const DAY = new Date('2026-01-06T00:00:00.000Z');
+  for (const { what, rows, expected } of [
+    {
+      what: 'the other currency is only on a row with no instant',
+      rows: [
+        { amount: USD, at: DAY },
+        { amount: EUR, at: null },
+      ],
+      expected: 'X_AGGREGATE_MIXED_CURRENCY',
+    },
+    {
+      what: 'no row has an instant, and two currencies',
+      rows: [
+        { amount: USD, at: null },
+        { amount: EUR, at: null },
+      ],
+      expected: 'X_AGGREGATE_MIXED_CURRENCY',
+    },
+    { what: 'no row has an instant', rows: [{ amount: USD, at: null }], expected: [] },
+    { what: 'no row at all', rows: [], expected: [] },
+    {
+      what: 'a day with no amount, and one in two parts',
+      rows: [
+        { amount: null, at: DAY },
+        { amount: USD, at: new Date('2026-01-07T01:00:00.000Z') },
+        { amount: USD, at: new Date('2026-01-07T02:00:00.000Z') },
+        { amount: null, at: new Date('2026-01-07T03:00:00.000Z') },
+      ],
+      expected: [
+        ['2026-01-06T00:00:00.000Z', null],
+        ['2026-01-07T00:00:00.000Z', { minor: 10, currency: 'USD' }],
+      ],
+    },
+    {
+      what: 'one currency at its own scale, stated and not',
+      rows: [
+        { amount: { ...USD, scale: 2 }, at: DAY },
+        { amount: USD, at: DAY },
+      ],
+      expected: [['2026-01-06T00:00:00.000Z', { minor: 10, currency: 'USD' }]],
+    },
+  ]) {
+    test(`a money series, both drivers: ${what}`, async () => {
+      await client.execute(raw('truncate "pg_agg_moves"'));
+      const stored = rows.map((row, index) => ({ id: id(index + 1), ...row }));
+      if (stored.length > 0) await postgresRepo(moves).insertAll(stored);
+      const answers = [];
+      for (const repo of [postgresRepo(moves), memoryRepo(moves, stored)]) {
+        answers.push(
+          await repo.series?.(byDay).then(
+            (points) => points.map(({ bucket, value }) => [bucket.toISOString(), value]),
+            (error: unknown) => (isUltimateError(error) ? error.code : error),
+          ),
+        );
+      }
+      expect(answers).toEqual([expected, expected]);
+    });
+  }
 
   test('approximateCount reads the planner estimate, and never a filtered one', async () => {
     // Before `ANALYZE` the estimate is `-1` — the absence of an estimate, which answers `null`

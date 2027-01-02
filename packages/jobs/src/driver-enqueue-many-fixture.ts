@@ -54,6 +54,21 @@ async function sending(driver: JobDriver) {
   return { by, began, put, sent, output };
 }
 
+/** Another's job of this key, in a queue of its own, whose run a cancel is undoing. */
+async function beingUndone(driver: JobDriver, key: string) {
+  const queue = `undone-${key}`;
+  await driver.enqueue(request(key, { queue, tenantId: ORG, maxAttempts: 9 }));
+  const held = await claimed(driver, queue);
+  const charge = { runId: held.runId, name: 'charge', status: 'completed' } as const;
+  await driver.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
+  await driver.nack(held.id, { ...claimOf(held), delayMs: 0, error: 'carrier down' });
+  expect(await cancelJobFor(driver, { jobId: held.id, tenantId: ORG })).toBeDefined();
+  return { queue, id: held.id };
+}
+
+const byId = (one: { readonly id: string }, other: { readonly id: string }): number =>
+  one.id < other.id ? -1 : 1;
+
 const many = async (driver: JobDriver, requests: readonly EnqueueRequest[]) =>
   driver.enqueueMany(requests);
 
@@ -287,21 +302,50 @@ export function driverEnqueueManyScenarios(label: string, harness: EnqueueManyHa
     }
   }
 
-  // The wiki says so of Postgres ("What can still run twice"): its statement adds rows and no more, so the
-  // request goes behind that run by one of its own, and the sender puts the step once it has the answer.
-  test(`${label}: a batch with a job behind a run being undone is one write with its step, on Postgres two`, async () => {
+  // was: "${label}: a batch with a job behind a run being undone is one write with its step, on Postgres two"
+  test(`${label}: a batch with a job behind a run being undone is one write with its step`, async () => {
     const driver = await fresh();
     const { put, sent, output } = await sending(driver);
-    await driver.enqueue(request('met', { queue: 'others', tenantId: ORG }));
-    const other = await claimed(driver, 'others');
-    const charge = { runId: other.runId, name: 'charge', status: 'completed' } as const;
-    await driver.steps.put({ ...charge, startedAt: 1, attempts: 1, event: OWES_UNDO });
-    await OVER['is being undone'](driver, other);
+    await beingUndone(driver, 'met');
     const answers = await sent(['met', 'own'], 'both', { tenantId: ORG });
     expect(answers.map((one) => one.deduped)).toEqual([false, false]);
+    // Under its own id, as a run and as a job: what the step says of it has to hold once it has started.
+    expect(answers.map((one) => one.id === one.runId)).toEqual([true, false]);
     expect(await driver.behind?.('enqueue-many-parity', [answers[0]?.id ?? ''])).toHaveLength(1);
-    const one = driver.name !== 'pg';
-    expect([put, await output()]).toEqual(one ? [['both'], 'both'] : [[], 'list']);
+    expect([put, await output()]).toEqual([['both'], 'both']);
+  });
+
+  test(`${label}: two such jobs in one batch are still one write, and each starts as it was sent`, async () => {
+    const driver = await fresh();
+    const { put, sent, output } = await sending(driver);
+    const undone = [await beingUndone(driver, 'b'), await beingUndone(driver, 'a')];
+    const answers = await sent(['a', 'own', 'b'], 'three', { tenantId: ORG, queue: 'next' });
+    expect([put, await output()]).toEqual([['three'], 'three']);
+    for (const { queue, id } of undone) {
+      const undo = await claimed(driver, queue);
+      const back = { runId: undo.runId, name: 'compensate:charge', status: 'completed' } as const;
+      await driver.steps.put({ ...back, startedAt: 2, attempts: 1 });
+      expect(await cancelJobFor(driver, { jobId: id, tenantId: ORG })).toBeDefined();
+    }
+    const how = { queues: ['next'], limit: 9, visibilityTimeoutMs: 60_000, workerId: 'w' };
+    const started = (await driver.claim(how)).map(({ id, runId, input }) => ({ id, runId, input }));
+    const said = answers.map(({ id, runId }, at) => ({
+      ...{ id, runId },
+      input: { key: ['a', 'own', 'b'][at] },
+    }));
+    expect(started.toSorted(byId)).toEqual(said.toSorted(byId));
+  });
+
+  // Whose job the sender waits for is another's id, which the statement cannot put in the step for it.
+  test(`${label}: behind that run, with another's job waiting there already, the sender puts its step itself`, async () => {
+    const driver = await fresh();
+    const { put, sent, output } = await sending(driver);
+    await beingUndone(driver, 'met');
+    const waits = await driver.enqueue(request('met', { id: uuidV7(), tenantId: ORG }));
+    expect(waits.deduped).toBe(false);
+    const answers = await sent(['met', 'own'], 'both', { tenantId: ORG });
+    expect(answers).toMatchObject([{ id: waits.id, deduped: true }, { deduped: false }]);
+    expect([put, await output()]).toEqual([[], 'list']);
   });
 
   test(`${label}: an empty batch answers []`, async () => {

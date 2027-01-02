@@ -12,14 +12,16 @@ import {
   endSession,
   endUserSessions,
   inOneSweep,
+  LOOKING,
   queued,
   type SessionEvent,
+  sessionIdsOf,
+  type Telling,
 } from './session-events';
 
 /** A look that fails is a session nobody ended: a store away for a moment is asked again. */
 const AGAIN = { attempts: 4, base: 100, max: 2_000, jitter: 'full' } as const;
 
-const LOOKING = asyncContext<true>('a look after a commit');
 const isTransaction = (client: DbClient): client is DbTx =>
   'onCommit' in client && 'origin' in client;
 
@@ -218,25 +220,46 @@ export function noteWrite(client: DbClient): void {
  * them to one that never was. It cannot fail the write any more, as it cannot where there is no transaction.
  */
 function tellOnceCommitted(userId: string, tell: () => Promise<void>): void {
-  currentTx()?.onCommit(() => void queued(userId, () => insisted(userId, tell)));
+  currentTx()?.onCommit(() => {
+    void LOOKING.run(true, () => queued(userId, () => insisted(userId, tell)));
+  });
 }
 
 /** Every session of one person but one is over, or one goes on under a new id (what hung off `from` is `to`'s). */
 type Told = Extract<SessionEvent, { readonly kind: 'ended-for-user' | 'rotated' }>;
 
 /** `event`, of a write already made: now, or once the transaction that holds it is committed. */
-export async function tellOf(event: Told, held: boolean): Promise<void> {
-  const tell = () => announceSessionEvent(event);
-  if (held) tellOnceCommitted(event.userId, tell);
-  else await tell();
+export async function tellOf(event: Told, held: boolean, telling?: Telling): Promise<void> {
+  // The caller's wait is over by the commit: a listener is given one of its own there.
+  const then: Telling = { ...telling, late: undefined };
+  if (held) tellOnceCommitted(event.userId, () => announceSessionEvent(event, then));
+  else await announceSessionEvent(event, telling);
 }
 
+/** Every session of one person but one is over, and written so: who signed in since goes on, with what is theirs. */
+const ended = (
+  store: Pick<SessionStore, 'listSessions'>,
+  userId: string,
+  keepSessionId: string | null,
+): readonly [Told, Telling] => [
+  { kind: 'ended-for-user', userId, keepSessionId },
+  { listSessionIds: sessionIdsOf(store, [userId]) },
+];
+
 /**
- * `tellOf`, for an enrolment: a listener that fails is told again, and cannot fail it. Whoever enrolled still has
- * to be shown their codes.
+ * That, for an enrolment: a listener that fails is told again, and cannot fail it. Whoever enrolled still has to be
+ * shown their codes.
  */
-export const insistedOn = (event: Told, held: boolean): Promise<void> =>
-  held ? tellOf(event, held) : insisted(event.userId, () => announceSessionEvent(event));
+export async function insistedOnEnd(
+  store: Pick<SessionStore, 'listSessions'>,
+  userId: string,
+  keepSessionId: string | null,
+  held: boolean,
+): Promise<void> {
+  const [event, telling] = ended(store, userId, keepSessionId);
+  if (held) await tellOf(event, held, telling);
+  else await insisted(userId, () => announceSessionEvent(event, telling));
+}
 
 /** What a change that ended the user's sessions wrote. */
 export interface Ended {
@@ -258,17 +281,16 @@ export async function writeEndingSessions(
   patch: UserPatch,
   keepSessionId: string | null,
 ): Promise<Ended | null> {
-  const ended = (keep: string | null): Told => ({
-    kind: 'ended-for-user',
-    userId,
-    keepSessionId: keep,
-  });
+  const tellEnded = async (keep: string | null, held: boolean): Promise<void> => {
+    const [event, telling] = ended(adapter, userId, keep);
+    await tellOf(event, held, telling);
+  };
   const one = ONE_WRITE.get(adapter);
   if (one !== undefined && STOOD_IN_FOR.every((member) => adapter[member] === one.own[member])) {
     const { answer, held } = await watched(() => one.write(userId, patch, keepSessionId));
     if (answer === null) return null;
     standsAfter(userId, keepSessionId);
-    await tellOf(ended(keepSessionId), held);
+    await tellEnded(keepSessionId, held);
     return answer;
   }
   const written = await watched(() => adapter.updateUser(userId, patch));
@@ -279,7 +301,7 @@ export async function writeEndingSessions(
     // Told first, as of every revocation, but where the transaction that holds the patch may hold this as well.
     if (!written.held) return await endUserSessions(adapter, userId, keep);
     const { answer, held } = await watched(() => deleteUserSessions(adapter, userId, keep));
-    await tellOf(ended(keep), held);
+    await tellEnded(keep, held);
     return answer;
   };
   return { user: written.answer, sessionsRevoked: await sweep(keepSessionId), again: sweep };

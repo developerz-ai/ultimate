@@ -94,6 +94,22 @@ export function roomOf(model: ModelId, maxTokens: number): number {
   return Math.max(1, modelSpec(model).contextWindow - maxTokens);
 }
 
+/**
+ * The least a continuation of `messages` sends as its first turn: them, or none that are known where
+ * it compacts them before. It estimates plainly there, with no turn of its own to measure by.
+ */
+export function leastNext(
+  plan: CompactPlan | undefined,
+  model: ModelId,
+  base: GenerateRequest,
+  messages: readonly AiMessage[],
+): GenerateRequest {
+  const next: GenerateRequest = { ...base, messages };
+  const isWhole =
+    plan === undefined || promptTokens(next) <= plan.at * roomOf(model, base.maxTokens);
+  return isWhole ? next : { ...base, messages: [] };
+}
+
 export function compactor(input: CompactorInput): Compactor {
   const { plan, base, model, span } = input;
   const writer = plan.model ?? model;

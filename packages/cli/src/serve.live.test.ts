@@ -1,5 +1,5 @@
 // The deployable artifact, as a real process. `x build --target docker` produces an image whose
-// ENTRYPOINT is `bun apps/web/server.ts`, so the only test that can say the image runs is one that
+// CMD is `bun apps/web/server.ts`, so the only test that can say the image runs is one that
 // runs that file — spawned, on a port a platform chose, and asked the questions a platform asks:
 // is it bound where I routed traffic, does /readyz answer, does SIGTERM drain rather than kill.
 //

@@ -273,7 +273,7 @@ export interface JobDriver {
    * path `handle.enqueueMany` and the outbox relay take. Opens with `assertEnqueueMany`.
    *
    * `along`, from `jobBatch`, whose requests carry ids: its step is put in the SAME write where each of them
-   * adds a row, so no crash comes in between. Its claim gone, nothing is enqueued and the answer is
+   * is queued as itself, a row or behind a run a cancel is undoing, so no crash comes in between. Its claim gone, nothing is enqueued and the answer is
    * `X_JOB_LEASE_LOST`. A driver or a wrapper may leave it unread: the batch then puts the step itself.
    */
   enqueueMany(

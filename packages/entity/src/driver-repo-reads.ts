@@ -8,7 +8,7 @@ import { countsFrom, groupColumnOf } from './count-by';
 import { cursorFor, seekFrom } from './cursor';
 import { projectRow } from './driver-rows';
 import type { DriverScope } from './driver-scope';
-import { type MeasureFn, planMeasures, screenMeasureFilter } from './measures';
+import { countByFilter, type MeasureFn, planMeasures } from './measures';
 import { assertPageBytes } from './page-bytes';
 import { idPlan, readPlan, singleKeyOf } from './plan';
 import type { Repo } from './repo';
@@ -80,15 +80,15 @@ export const driverReads = <Row>(scope: DriverScope<Row>): DriverReads<Row> => {
     async countBy(column, args = {}, options) {
       const op = 'countBy';
       groupColumnOf(entity, column, op);
+      const filter = countByFilter(entity, options);
       scope.need(op, 'aggregate:countBy');
       const tx = scope.txOf(op, args);
       const planOf = (where: readonly Predicate[]) =>
         scope.storePlan(op, readPlan(entity, { ...args, where }, op), args.includeDeleted);
       const groups = await raw.countBy?.(column, { plan: planOf(args.where ?? []), tx });
       const all = countsFrom(entity, column, op, groups ?? []);
-      const filter = options?.where;
-      if (filter === undefined || filter.length === 0) return all;
-      const where = [...(args.where ?? []), ...screenMeasureFilter(entity, filter)];
+      if (filter.length === 0) return all;
+      const where = [...(args.where ?? []), ...filter];
       const hit = countsFrom(
         entity,
         column,
