@@ -3,7 +3,7 @@
 // `describe_resource`). Split from ./meta-surface (the catalog's data and boot checks) at its
 // line ceiling.
 
-import type { MetaAction, MetaResource } from './meta-surface';
+import type { DescribedResource, MetaAction, MetaResource } from './meta-surface';
 import type { JsonSchema } from './wire';
 
 /**
@@ -137,6 +137,51 @@ function sharedScope(actions: readonly MetaAction[]): string | undefined {
   const first = actions[0]?.scope;
   if (first === undefined) return undefined;
   return actions.every((action) => action.scope === first) ? first : undefined;
+}
+
+/**
+ * What an outline says, the most first: of each action its line, or its name; of each resource how many it has; of
+ * none of them anything. The last is as long as the server makes it, whatever a call asks for.
+ */
+export const OUTLINES = ['lines', 'names', 'count', 'none'] as const;
+/** The least `describeMaxChars`: shorter than that the last of them may not fit either. */
+export const DESCRIBE_MIN_CHARS = 1_000;
+
+/**
+ * `describe_resource` where the whole answer would pass the app's `describeMaxChars`: every action by
+ * name, tags and the first line of its description, and the call that reads a schema. `sent`: what
+ * else that call has to carry.
+ */
+export function outlineOf(
+  resources: readonly DescribedResource[],
+  detail: (typeof OUTLINES)[number],
+  sent: Readonly<Record<string, unknown>>,
+) {
+  const reading = (args: object): string =>
+    `Read those you need: describe_resource(${JSON.stringify({ ...args, actions: ['<name>', '<name>'] })})`;
+  if (detail === 'none') {
+    const held = Object.fromEntries(Object.keys(sent).map((arg) => [arg, `<${arg}>`]));
+    return {
+      next: `Too many resources to answer at once: ask for fewer, or for some actions, which list_resources names. ${reading({ ...held, resources: ['<name>'] })}`,
+    };
+  }
+  const read = reading({ ...sent, resources: resources.map(({ name }) => name) });
+  if (detail === 'count') {
+    return {
+      next: `There are too many actions to name in one answer, and list_resources names them. ${read}`,
+      resources: resources.map(({ name, actions }) => ({ name, actions: actions.length })),
+    };
+  }
+  return {
+    next: `The schemas are left out, since all of them are too long for one answer. ${read}`,
+    resources: resources.map(({ actions, ...resource }) => ({
+      ...resource,
+      actions: actions.map(({ inputSchema: _schema, description, ...head }) => ({
+        ...head,
+        ...(detail === 'names' ? {} : { description: description.split('\n', 1)[0] ?? '' }),
+      })),
+    })),
+  };
 }
 
 /** A description authored across lines is still one catalog line. */

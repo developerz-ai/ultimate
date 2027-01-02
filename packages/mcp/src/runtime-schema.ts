@@ -5,7 +5,7 @@
 // keyword outside the subset (`format`, `oneOf`, `$ref`) would be PUBLISHED and never enforced — so
 // it is refused, never dropped: dropping a constraint the author wrote widens the tool silently.
 
-import { isJsonObject, renderCauseValue } from '@ultimat3/core';
+import { isJsonObject, renderCauseValue, renderThrowable } from '@ultimat3/core';
 import { McpCatalogUnresolvedError } from './catalog-errors';
 import type { JsonSchema } from './wire';
 
@@ -50,6 +50,54 @@ export function runtimeInputSchema(tool: string, value: unknown): JsonSchema {
   const schema = node(tool, value, 'inputSchema', 0);
   if (schema.type !== 'object') refuse(tool, 'inputSchema', 'its root must be { type: "object" }');
   return schema;
+}
+
+/** A schema that is asked for when it is first needed (`McpTool.schemaReady`). */
+export interface LateSchema {
+  /** One object from the start, so that every copy of its tool sees it filled. Before, it takes no argument. */
+  readonly schema: JsonSchema;
+  ready(): Promise<void>;
+}
+
+/** The late schemas nobody has read yet: what one of them holds is no statement about its tool. */
+const unread = new WeakSet<object>();
+export const isUnread = (schema: JsonSchema): boolean => unread.has(schema);
+
+/** Asked once, and once more where it threw: a database that was away is no verdict on the schema. */
+export function lateSchema(tool: string, ask: () => unknown): LateSchema {
+  const schema: Record<string, unknown> = {
+    type: 'object',
+    properties: {},
+    additionalProperties: false,
+  };
+  unread.add(schema);
+  const fill = async (): Promise<void> => {
+    let given: unknown;
+    try {
+      given = await ask();
+    } catch (thrown) {
+      throw new McpCatalogUnresolvedError({
+        cause: `the inputSchema of runtime tool ${renderCauseValue(tool)} threw: ${renderThrowable(thrown)}`,
+        sourceError: thrown,
+      });
+    }
+    const read = runtimeInputSchema(tool, given);
+    delete schema['properties'];
+    delete schema['additionalProperties'];
+    Object.assign(schema, read);
+    unread.delete(schema);
+  };
+  let asking: Promise<void> | undefined;
+  return {
+    schema: schema as JsonSchema,
+    ready() {
+      asking ??= fill().catch((thrown: unknown) => {
+        asking = undefined;
+        throw thrown;
+      });
+      return asking;
+    },
+  };
 }
 
 function node(tool: string, value: unknown, at: string, depth: number): JsonSchema {

@@ -9,7 +9,7 @@ import { outcomeForCode } from './audit';
 import type { McpAuditor } from './audit-hook';
 import { hangUpOf, type Thrown } from './failure-report';
 import { asFrameworkError, renderFrameworkError } from './framework-error';
-import type { AnyMcpTool, McpCaller } from './registry';
+import { type AnyMcpTool, type McpCaller, visibleToCaller } from './registry';
 import type { JsonRpcId, JsonRpcResponse } from './wire';
 import { errorResponse, INTERNAL_ERROR, resultResponse } from './wire';
 
@@ -148,5 +148,21 @@ export function admitted(tool: AnyMcpTool | undefined, caller: McpCaller): unkno
     return undefined;
   } catch (error) {
     return error;
+  }
+}
+
+/** What asking for the late schema of a tool about to be called threw. A caller the gates refuse asks for none. */
+export async function lateFault(
+  tool: AnyMcpTool | undefined,
+  caller: McpCaller,
+): Promise<{ readonly thrown: unknown } | undefined> {
+  if (tool?.schemaReady === undefined || !visibleToCaller(tool, caller)) return undefined;
+  if (tool.scope !== undefined && !caller.scopes.has(tool.scope)) return undefined;
+  if (admitted(tool, caller) !== undefined) return undefined;
+  try {
+    await tool.schemaReady();
+    return undefined;
+  } catch (thrown) {
+    return { thrown };
   }
 }

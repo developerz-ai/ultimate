@@ -199,6 +199,20 @@ describe('two people with two sets', () => {
       expect(await run(grouped, kenji, 'one')).toContain('not found');
     }
   });
+
+  test('and so are they under another note', async () => {
+    const tools = [item('one')];
+    const server = serving((who) => ({
+      tools,
+      groups: { items: { ...group(tools), note: `A mark means what ${who.actor.id} wrote.` } },
+    }));
+    for (let round = 0; round < 2; round += 1) {
+      for (const who of [ada, kenji]) {
+        const described = await ask(server, who, 'describe_resource', { resources: ['items'] });
+        expect(JSON.stringify(described)).toContain(`A mark means what ${who.actor.id} wrote.`);
+      }
+    }
+  });
 });
 
 describe('a set that changes between two calls', () => {

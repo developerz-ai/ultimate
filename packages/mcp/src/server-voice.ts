@@ -4,14 +4,15 @@
 
 import { InputInvalidError } from '@ultimat3/action';
 import type { ErrorAudience } from '@ultimat3/core';
-import { renderCauseValue } from '@ultimat3/core';
+import { finiteCount, renderCauseValue } from '@ultimat3/core';
 import { formatIssues } from '@ultimat3/schema';
 import type { McpProtocolError } from './errors';
 import { narrowed } from './failure-report';
-import type { McpCatalogDetail } from './meta-catalog-render';
+import { DESCRIBE_MIN_CHARS, type McpCatalogDetail } from './meta-catalog-render';
 import { McpSurfaceInvalidError } from './meta-errors';
 import type { McpSurfaceOption } from './meta-surface';
 import type { McpCaller, McpToolResult } from './registry';
+import type { McpServerInput } from './server-input';
 import type { ArgIssue } from './validate-args';
 import type { JsonRpcResponse } from './wire';
 import { errorResponse, INVALID_REQUEST } from './wire';
@@ -28,6 +29,8 @@ export interface McpServerVoice {
   readonly errorAudience: ErrorAudience;
   /** How much of each action `list_resources` says — `McpServerInput.catalogDetail`. */
   readonly catalogDetail?: McpCatalogDetail | undefined;
+  /** `McpServerInput.describeMaxChars`, screened. */
+  readonly describeMaxChars?: number | undefined;
   readonly notFound?: McpNotFound | undefined;
   /** `McpServerInput.toolsListTtlMs`, screened. */
   readonly toolsListTtlMs?: number | undefined;
@@ -89,7 +92,7 @@ export function invalidArgsError(name: string, issues: readonly ArgIssue[]): Inp
  * `catalogDetail`, screened at boot: one of the two values, and only on a server some caller reads
  * `list_resources` from — on a flat-only one it would shape a catalog nobody is served.
  */
-export function screenCatalogDetail(
+function screenCatalogDetail(
   detail: McpCatalogDetail | undefined,
   surface: McpSurfaceOption | undefined,
 ): McpCatalogDetail {
@@ -106,6 +109,28 @@ export function screenCatalogDetail(
     });
   }
   return detail;
+}
+
+/** The two sizes an app chooses for its meta catalog, held at boot to what they shape. */
+export function screenCatalog(
+  input: Pick<McpServerInput, 'catalogDetail' | 'describeMaxChars' | 'surface'>,
+): Pick<McpServerVoice, 'catalogDetail' | 'describeMaxChars'> {
+  const catalogDetail = screenCatalogDetail(input.catalogDetail, input.surface);
+  const { describeMaxChars, surface } = input;
+  if (describeMaxChars === undefined) return { catalogDetail };
+  if (finiteCount('mcpServer', 'describeMaxChars', describeMaxChars, 1) < DESCRIBE_MIN_CHARS) {
+    throw new McpSurfaceInvalidError({
+      cause: `describeMaxChars is ${describeMaxChars}, and under ${DESCRIBE_MIN_CHARS} describe_resource has no answer that short, not even the one that says how to ask for less`,
+      fix: 'describeMaxChars: 40_000   // in defineAppMcp: about 10,000 tokens, or no such line for no limit',
+    });
+  }
+  if (surface === undefined || surface === 'flat') {
+    throw new McpSurfaceInvalidError({
+      cause:
+        "describeMaxChars shapes describe_resource, and surface is 'flat' for every caller, so no caller would ever read it",
+    });
+  }
+  return { catalogDetail, describeMaxChars };
 }
 
 /**

@@ -100,7 +100,7 @@ export class RecipeTarget {
         if (named.length === 0 || this.#dynamic) return true;
         const actions = this.#actionsNamed(example);
         return (
-          meta.describe(named, caller, actions).ok &&
+          meta.select(named, caller, actions).ok &&
           actions.every((action) =>
             named.some((name) => {
               const described = meta.addressed(name, action);
