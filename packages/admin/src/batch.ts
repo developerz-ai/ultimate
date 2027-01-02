@@ -12,7 +12,7 @@ import { queueBatch } from './batch-queue';
 import { type CrudCtx, decideOperation } from './crud';
 import { type AdminListRequest, listWhere } from './list-scope';
 import { ADMIN_DESTROY, CONFIRMATION_REQUIRED_REASON, confirmationToken } from './permissions';
-import { refusalOf } from './refusal';
+import { attempted } from './refusal';
 import type { AdminAction, AdminFilter } from './registry';
 import { rowId } from './registry';
 import { type AdminResource, repoOf } from './resource';
@@ -356,15 +356,24 @@ export interface BatchRowsInput {
  */
 export async function runBatchRow(input: BatchRowsInput, id: string): Promise<BatchRow> {
   const { resource, action, ctx } = input;
+  const row = { id, outcome: 'failed', reason: ROW_FAILED_REASON } as const;
   try {
-    const result = await invokeRowAction({
-      resource,
-      action,
-      id,
-      ctx,
-      input: input.input,
-      confirmation: confirmationToken(resource.name, id),
-    });
+    // The rule of the one-row form: the audit log's own error is never the row's refusal.
+    const done = await attempted(ctx, (attempt) =>
+      invokeRowAction({
+        resource,
+        action,
+        id,
+        ctx: attempt,
+        input: input.input,
+        confirmation: confirmationToken(resource.name, id),
+      }),
+    );
+    if ('refusal' in done) {
+      const { code, title, cause, fix } = done.refusal.shown;
+      return { ...row, error: { code, title, cause, fix } };
+    }
+    const result = done.value;
     if (result.ok) return { id, outcome: 'done', reason: result.audit.reason };
     return {
       id,
@@ -372,14 +381,8 @@ export async function runBatchRow(input: BatchRowsInput, id: string): Promise<Ba
       reason: result.kind === 'invalid' ? result.audit.reason : result.decision.reason,
     };
   } catch (error) {
-    // The gate already wrote the `failed` entry and re-threw, and the next row is still owed its
-    // turn. So this is the last that sees the error: what it says is told if it is a refusal.
-    const row = { id, outcome: 'failed', reason: ROW_FAILED_REASON } as const;
-    const refusal = refusalOf(error);
-    if (refusal !== null) {
-      const { code, title, cause, fix } = refusal.shown;
-      return { ...row, error: { code, title, cause, fix } };
-    }
+    // The gate already wrote the `failed` entry where the log took one, and the next row is still owed
+    // its turn. So this is the last that sees the error.
     logger.error(ADMIN_BATCH_ROW_FAULT, { action: action.name, row: id, ...failureFields(error) });
     reportError(error, {
       source: 'http',

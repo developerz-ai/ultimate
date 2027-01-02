@@ -2,8 +2,15 @@
 // It is the log's and never the write's: no form is drawn for it, and no row for who may not change
 // it. What the write itself was refused with is answered as if the entry had been written.
 
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { ctxOf, defineError, isJsonObject, runWithContext, userActor } from '@ultimat3/core';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import {
+  ctxOf,
+  defineError,
+  isJsonObject,
+  logger,
+  runWithContext,
+  userActor,
+} from '@ultimat3/core';
 import {
   clearRegistry,
   database,
@@ -17,6 +24,8 @@ import { t } from '@ultimat3/schema';
 import type { AdminApp } from './admin';
 import { type AuditLog, memoryAuditLog } from './audit';
 import { type AdminAuthz, adminDenied, staticAuthz } from './authz';
+import { ADMIN_BATCH_ROW_FAULT, runAdminBatch } from './batch';
+import type { AdminAction } from './registry';
 import { adminRepoFor } from './repo-entity';
 import type { AdminRouteResponse } from './screen-frame';
 
@@ -44,6 +53,19 @@ const full = new FullError();
 
 /** A log that takes no entry. */
 const down: AuditLog = { ...memoryAuditLog(), append: () => Promise.reject(full) };
+
+/** Of a batch: whose entry is written after the handler, before it, and in its place. */
+const BATCHES: readonly AdminAction[] = [
+  { name: 'note.after' },
+  { name: 'note.before', savesAsItGoes: true },
+  { name: 'note.instead', when: () => false },
+].map((one) => ({
+  ...one,
+  permission: `${ENTITY}:write`,
+  entity: ENTITY,
+  batch: true,
+  handle: async () => undefined,
+}));
 
 /** Another person saves first, or deletes the row, between the admin's read and its write. */
 let overtaken: boolean | 'deleted' = false;
@@ -78,6 +100,7 @@ const admins = (authz: AdminAuthz, audit: AuditLog): AdminApp =>
         input: t.object({ why: t.string }),
         handle: async () => undefined,
       },
+      ...BATCHES,
     ],
   });
 
@@ -134,6 +157,25 @@ describe('unit · the trail takes no entry', () => {
     }
   });
 
+  test.each(BATCHES)('nor does a batch tell it as what $name refused its row with', async (one) => {
+    const error = spyOn(logger, 'error').mockImplementation(() => undefined);
+    try {
+      const admin = admins(staticAuthz(WRITES), down);
+      const ctx = admin.ctx({ actor: { id: 'u-op', roles: [] }, requestId: 'r-batch' });
+      const selection = { kind: 'ids', ids: [id] } as const;
+      const resource = admin.resource(ENTITY);
+      const answer = await runAdminBatch({ resource, action: one, ctx, selection });
+      const row = { id, outcome: 'failed', reason: 'admin.error.action-failed' };
+      expect(answer).toMatchObject({ ok: true, failed: 1 });
+      expect(answer).toHaveProperty('rows', [row]);
+      // For the operator it is a fault, in the log's own words.
+      const faults = error.mock.calls.filter(([message]) => message === ADMIN_BATCH_ROW_FAULT);
+      expect(faults.map(([, fields]) => fields)).toMatchObject([{ row: id, code: full.code }]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   test('a rule that refuses by throwing draws no row either', async () => {
     const rule = new RuleError();
     const reads = staticAuthz(READS);
@@ -160,6 +202,10 @@ describe('unit · the trail takes no entry', () => {
       overtaken = true;
       const { answer, html } = await ask(admin, edit(), { title: 'Mine', _version: version });
       expect(answer).toMatchObject({ kind: 'document', status: 409 });
+      // What the lock threw, where no entry says it: the page is for a person, and a program reads that.
+      const refusal = answer.kind === 'document' ? answer.refusal : undefined;
+      if (audit === down) expect(refusal).toBeUltimateError('X_ENTITY_STALE');
+      else expect(refusal).toBeUndefined();
       expect(html).toContain('value="Mine"');
       // Under the version their save left, so that saving again is a decision and not an accident.
       expect(/name="_version" value="([^"]*)"/.exec(html)?.[1]).not.toBe(version);
@@ -188,6 +234,7 @@ describe('unit · the trail takes no entry', () => {
       overtaken = true;
       const { answer, html } = await ask(admin, edit(), { title: 'Mine', _version: version });
       expect(answer).toMatchObject({ kind: 'document', status: 403 });
+      expect(answer).not.toHaveProperty('refusal');
       expect(html).not.toContain('Theirs');
       expect(html).not.toContain('name="_version"');
     }
@@ -203,6 +250,7 @@ describe('unit · the trail takes no entry', () => {
       overtaken = 'deleted';
       const { answer, html } = await ask(admin, edit(), { title: 'Mine', _version: version });
       expect(answer).toMatchObject({ kind: 'document', status: 404 });
+      expect(answer).not.toHaveProperty('refusal');
       expect(html).not.toContain('name="_version"');
     }
   });

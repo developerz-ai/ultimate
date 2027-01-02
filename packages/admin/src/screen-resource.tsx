@@ -438,12 +438,12 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
     // What they typed, over the row as it is NOW, under its current version: saving again is a
     // decision taken with the other edit on screen, not an accident. What they did not touch is
     // drawn as the other edit left it, for who may change the row that edit left.
-    const overtaken = async (): Promise<AdminRouteResponse> => {
+    const overtaken = async (refusal?: AdminRefusal): Promise<AdminRouteResponse> => {
       const now = await findRow(resource, request.ctx.actor, id);
       if (now === null) return notFound(app, resource, request);
       const decision = decideOperation(resource, 'update', request.ctx, id, now);
       if (!decision.allowed) return refused(app, request, resource.titleKey, decision);
-      return again(now, [ROW_CHANGED_ISSUE], 409);
+      return answering(refusal, await again(now, [ROW_CHANGED_ISSUE], 409));
     };
     const done = await attempted(request.ctx, (ctx) =>
       adminUpdate<AdminRow>(resource, ctx, id, asked.input, {
@@ -454,7 +454,7 @@ export function editScreen(app: AdminApp, route: AdminRoute, resource: AdminReso
     if ('refusal' in done) {
       const { thrown, status } = done.refusal;
       // The lock's own word, where the trail could not take the entry `stale` is answered with.
-      if (lostRace(thrown)) return overtaken();
+      if (lostRace(thrown)) return overtaken(done.refusal);
       // The row is drawn for who may change it, as on the way in: a rule may refuse by throwing.
       if (!decideOperation(resource, 'update', request.ctx, id, row).allowed) throw thrown;
       return answering(done.refusal, await again(row ?? {}, [], status, done.refusal));
