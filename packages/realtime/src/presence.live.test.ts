@@ -8,13 +8,12 @@
 //   docker run -d --name x-nats -p 4222:4222 nats:2.11-alpine -js
 //   TEST_NATS_URL=nats://localhost:4222 bun test ./packages/realtime/src/presence.live.test.ts
 
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import { frozenClock } from '@ultimat3/core';
 import { topic } from './channel';
 import { channel } from './channel-decl';
 import { clearChannels } from './channel-registry';
-import { parseNatsUrl } from './nats-client';
-import { relayTo, throughRelay } from './nats-relay-fixture';
+import { openNatsClient } from './nats-lib-client';
 import { NatsTransport } from './nats-transport';
 import { OPEN_POLICY } from './policy-fake-fixture';
 import { PresenceRegistry } from './presence';
@@ -113,37 +112,50 @@ describe.skipIf(url === undefined)('presence over a real bus', () => {
   }, 30_000);
 });
 
-/** What one page's join, two beats and leave made its node publish, counted on the wire. */
+/** How many messages its node sent the server for one page's join, two beats, leave and return. */
 async function visitCost(name: string, presence: boolean): Promise<number> {
   const room = channel(name, { params: ['orgId'], policy: OPEN_POLICY, events: true, presence });
-  const target = parseNatsUrl(url ?? '');
-  const relay = await relayTo(target.host, target.port);
+  /** Every way a message leaves: a KV write, a KV read and an event are each one of them. */
+  const ways: { readonly mock: { readonly calls: readonly unknown[] } }[] = [];
   const transport = new NatsTransport({
-    url: throughRelay(url ?? '', relay.port),
+    url: url ?? '',
     bucket: `xlivequiet${RUN}`,
+    connect: async (options) => {
+      const client = await openNatsClient(options);
+      ways.push(spyOn(client, 'publish'), spyOn(client, 'request'), spyOn(client, 'requestMany'));
+      return client;
+    },
   });
+  const sent = (): number => ways.reduce((sum, { mock }) => sum + mock.calls.length, 0);
   try {
     await transport.connect();
-    const before = relay.published;
+    const before = sent();
     const clock = frozenClock(1_700_000_000_000);
-    const page = await outageRig({ transport, publisher: transport, clock, room });
+    const page = await outageRig({
+      transport,
+      publisher: transport,
+      clock,
+      room,
+      answerPolls: 2_000,
+    });
     await waitFor(() => page.membership.state() === 'live', 2_000);
     await page.beat();
     await page.beat();
-    expect(page.membership.state()).toBe('live');
-    page.membership.release();
+    const member = presence ? ['sock-1'] : [];
+    expect(page.answers()).toEqual([member, member, member]);
+    await page.leaveAndReturn();
+    const cost = sent() - before;
     await page.stop();
-    return relay.published - before;
+    return cost;
   } finally {
     await transport.close();
-    relay.stop();
   }
 }
 
 describe.skipIf(url === undefined)('a channel with no presence, over a real bus', () => {
-  test('a join, a beat and a leave publish nothing, where one with presence writes and reads', async () => {
+  test('a join, a beat and a leave send nothing, where one with presence writes and reads', async () => {
     expect(await visitCost(`quiet-${RUN}`, false)).toBe(0);
-    // The same visit, counted the same way: the relay does see what is published.
+    // The same visit, counted the same way: what is sent is seen.
     expect(await visitCost(`shown-${RUN}`, true)).toBeGreaterThan(6);
   }, 30_000);
 });

@@ -145,12 +145,22 @@ export function channel<K extends string>(
       "add policy: can('<resource>:read') to the channel() call, or policy: allow('public') for a channel anyone may join",
     );
   }
-  // No type lets it through, and dropped in silence the channel would keep the roster it was told not to.
-  if (typeof nameOrRef !== 'string' && Object.hasOwn(init, 'presence')) {
+  // The type refuses it in a literal, and not in a variable with more in it than is asked for. Dropped
+  // in silence, the channel would keep the roster it was told not to.
+  if (typeof nameOrRef !== 'string' && 'presence' in init) {
+    const said = `presence: ${String(init.presence)}`;
     refuseChannel(
       name,
-      'says presence beside its ref, where the page that holds the ref cannot see it',
-      `channelRef('${name}', { params: [/* … */], presence: false }) // and drop presence from channel()`,
+      `says ${said} beside its ref, where the page that holds the ref cannot see it`,
+      `move ${said} from the channel() call into the options of channelRef('${name}', { … }), beside what is there`,
+    );
+  }
+  // It has no room to do without, so a page that asks who is there would be refused for nothing.
+  if (ref.presence === false && init.events !== true) {
+    refuseChannel(
+      name,
+      'says presence: false and declares no events, so there is no roster to do without',
+      `add events: true to channel('${name}', { … }), or drop presence: false`,
     );
   }
   assertCatchUpPolicy(name, catchUpReadOf(ref), policy);

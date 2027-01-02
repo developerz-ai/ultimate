@@ -144,9 +144,10 @@ The server half, in its own file, names the entity and the policy on the same re
 
 A feed of events that nobody looks around in says so on the ref: `channelRef('org-feed', { params:
 ['orgId'], presence: false })`. With `events: true` joining is otherwise being in the room, and each join
-and each beat of each open page writes to the bus and reads the whole roster. With `false` they send it
-nothing, events arrive as before, and `usePresence` on the ref is refused
-(`X_CHANNEL_DECLARATION_INVALID`), never an empty list.
+and each beat of each open page writes to the bus and reads the whole roster. With `false` no roster is
+written or read. What stays is the node's one subscription to the topic, and the comparison of a page's
+`position`. Events arrive as before, and `usePresence` on the ref is refused
+(`X_CHANNEL_DECLARATION_INVALID`), never an empty list. Without `events: true` the option is refused.
 
 `ref.topic(params)` is the one spelling of the topic both halves use (`org-posts.<orgId>`), and
 `bun run channel-literals` refuses a hand-built topic anywhere else. A bad name or a repeated param

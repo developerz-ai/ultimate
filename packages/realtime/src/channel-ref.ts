@@ -56,8 +56,9 @@ export interface ChannelRefInit<K extends string> {
    */
   readonly catchUp?: CatchUpRead | undefined;
   /**
-   * `false`: a channel with `events` keeps nobody as being there, so joining it and each beat of an open
-   * page cost the bus nothing. Said here, on the half both sides hold: `usePresence` refuses such a ref,
+   * `false`: a channel with `events` keeps nobody as being there, so a join, a beat and a leave write and
+   * read no roster on the bus. The subscription to the topic stays, and so does the comparison of a page's
+   * `position`. Said here, on the half both sides hold: `usePresence` refuses such a ref,
    * and would else show an empty room. Default: `true`.
    */
   readonly presence?: boolean | undefined;

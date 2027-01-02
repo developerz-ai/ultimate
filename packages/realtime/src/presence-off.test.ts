@@ -26,7 +26,7 @@ const shown = channel('shown-room', { params: ['orgId'], policy: OPEN_POLICY, ev
 
 afterAll(() => clearChannels());
 
-/** A page that joins, beats twice and leaves, and what its node asked of the bus meanwhile. */
+/** A page that joins, beats twice, leaves and comes back, and what its node asked of the bus meanwhile. */
 async function visit(room: Channel<'orgId'>) {
   const clock = frozenClock(1_700_000_000_000);
   const transport = new InProcessTransport({ clock });
@@ -43,6 +43,7 @@ async function visit(room: Channel<'orgId'>) {
   await page.beat();
   await page.beat();
   const beaten = page.membership.state();
+  const answers = page.answers();
   await page.presence.sweepAll();
   const calls = () =>
     Object.fromEntries(Object.entries(spies).map(([name, spy]) => [name, spy.mock.calls.length]));
@@ -50,24 +51,28 @@ async function visit(room: Channel<'orgId'>) {
   await page.publish({ changed: 'rows' });
   await waitFor(() => page.events.length > 0);
   const heard = calls();
-  page.membership.release();
+  await page.leaveAndReturn();
+  const left = calls();
   await page.stop();
-  return { joined, beaten, seated, heard, left: calls(), events: page.events };
+  return { joined, beaten, answers, seated, heard, left, events: page.events };
 }
 
 describe('a channel with events and no presence', () => {
   test('goes live, stays live and hears events, and asks the bus for nothing', async () => {
-    const { joined, beaten, seated, heard, left, events } = await visit(quiet);
+    const { joined, beaten, answers, seated, heard, left, events } = await visit(quiet);
     expect([joined, beaten]).toEqual(['live', 'live']);
+    // The join and each beat were answered, or `live` would be the join's word alone.
+    expect(answers).toEqual([[], [], []]);
     expect(seated).toEqual({ publish: 0, put: 0, touch: 0, drop: 0, entries: 0 });
     expect(events).toEqual([{ changed: 'rows' }]);
-    // The event itself went over the bus; leaving adds nothing to it.
+    // The event itself went over the bus; leaving and coming back add nothing to it.
     expect(left).toEqual(heard);
   });
 
   test('is a choice: without it a join, a beat and a leave are as they were', async () => {
-    const { joined, seated, heard, left } = await visit(shown);
+    const { joined, answers, seated, heard, left } = await visit(shown);
     expect(joined).toBe('live');
+    expect(answers).toEqual([['sock-1'], ['sock-1'], ['sock-1']]);
     expect(seated).toMatchObject({ publish: 1, touch: 2, drop: 0 });
     expect(seated['put']).toBeGreaterThanOrEqual(1);
     expect(seated['entries']).toBeGreaterThanOrEqual(3);
@@ -76,8 +81,9 @@ describe('a channel with events and no presence', () => {
 
   test('a seat that is held and let in again, or dropped, moves in no room', async () => {
     let says: 'yes' | 'failed' = 'yes';
-    const moved: string[] = [];
     for (const presence of [true, false]) {
+      let moved = 0;
+      const told: number[] = [];
       const room = channel(`held-room-${String(presence)}`, {
         params: ['orgId'],
         policy: OPEN_POLICY,
@@ -87,7 +93,9 @@ describe('a channel with events and no presence', () => {
       });
       const sockets = new SocketRegistry();
       const hub = new ChannelHub({ transport: new InProcessTransport(), sockets });
-      hub.seatMoved = (_socket, name) => moved.push(name);
+      hub.seatMoved = () => {
+        moved += 1;
+      };
       const ada = userActor({ id: 'ada', orgId: 'o1', roles: ['member'] });
       const socket = new SyncSocket({
         ws: {
@@ -108,12 +116,16 @@ describe('a channel with events and no presence', () => {
       says = 'failed';
       await hub.onActorChange(socket, other);
       expect(socket.topics.has(name)).toBe(false);
+      told.push(moved);
       says = 'yes';
       await hub.onActorChange(socket, other);
       expect(socket.topics.has(name)).toBe(true);
+      told.push(moved);
       hub.unsubscribe(socket, name);
+      told.push(moved);
+      // Once as it is held, once as it is let in again, once as it is gone.
+      expect([presence, told]).toEqual([presence, presence ? [1, 2, 3] : [0, 0, 0]]);
     }
-    expect(new Set(moved)).toEqual(new Set(['held-room-true.o1']));
   });
 });
 
@@ -152,7 +164,17 @@ describe('asking it who is there', () => {
     expect(channel(ref, { policy: OPEN_POLICY, events: true }).presence).toBe(false);
     expect(shown.presence).toBe(true);
     const half = channelRef('half-said', { params: ['orgId'] });
-    const init = { policy: OPEN_POLICY, events: true, presence: false };
-    expect(() => channel(half, init)).toThrow(/half-said.*presence/);
+    for (const presence of [true, false]) {
+      const init = { policy: OPEN_POLICY, events: true, presence };
+      const fix = expect.stringContaining(
+        `move presence: ${String(presence)} from the channel() call`,
+      );
+      expect(() => channel(half, init)).toThrow(expect.objectContaining({ fix }));
+    }
+  });
+
+  test('a channel with no events has no roster to do without, so it may not say so', () => {
+    const init = { params: ['orgId'], policy: OPEN_POLICY, presence: false } as const;
+    expect(() => channel('no-events', init)).toThrow(/no-events.*declares no events/);
   });
 });

@@ -31,7 +31,7 @@ export function describeChannels(): readonly ChannelDescription[] {
     catchUp: declared.catchUp,
     records: declared.records.map((projection) => projection.type).sort(),
     events: declared.events,
-    ...(declared.events && declared.presence === false ? { presence: false as const } : {}),
+    ...(declared.presence === false ? { presence: false as const } : {}),
     policy: policyCapability(declared.policy),
     permissions: [...policyPermissions(declared.policy)].sort(),
   }));
