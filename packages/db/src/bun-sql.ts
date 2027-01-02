@@ -86,6 +86,9 @@ export function bunSqlFactory(): BunSqlFactory {
   return factory as BunSqlFactory;
 }
 
+/** How long one dial may take. Bun's own default, named: a worker's liveness counts with it. */
+export const CONNECT_TIMEOUT_MS = 30_000;
+
 /**
  * What the pool is opened with. `prepare: false` is the load-bearing key: `Bun.SQL` prepares NAMED
  * statements by default and caches them per connection, so after a migration that adds or drops a
@@ -103,5 +106,6 @@ export const bunSqlPoolOptions = (
 ): Readonly<Record<string, unknown>> => ({
   max: profile.max,
   idleTimeout: profile.idleTimeoutMs / 1000,
+  connectionTimeout: CONNECT_TIMEOUT_MS / 1000,
   prepare: false,
 });
