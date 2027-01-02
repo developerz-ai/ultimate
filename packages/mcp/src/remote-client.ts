@@ -146,26 +146,20 @@ export function mcpClient(options: McpClientOptions): McpClient {
     failure: McpRemoteFailure,
     status?: number,
     sourceError?: unknown,
+    rpcCode?: number,
   ) =>
     new McpRemoteRefusedError({
       server: options.name,
       url: options.url,
       reason,
       failure,
+      ...(rpcCode === undefined ? {} : { rpcCode }),
       ...(status === undefined ? {} : { status }),
       ...(sourceError === undefined ? {} : { sourceError }),
     });
 
   const rpcRefusal = (reason: string, rpcCode: number, status?: number, sourceError?: unknown) =>
-    new McpRemoteRefusedError({
-      server: options.name,
-      url: options.url,
-      reason,
-      failure: 'rpc',
-      rpcCode,
-      ...(status === undefined ? {} : { status }),
-      ...(sourceError === undefined ? {} : { sourceError }),
-    });
+    refused(reason, 'rpc', status, sourceError, rpcCode);
 
   /** One POST. `undefined` body answer is a notification's 202. */
   const post = async (
