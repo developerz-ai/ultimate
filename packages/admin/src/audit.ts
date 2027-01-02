@@ -20,6 +20,14 @@ export interface AuditFieldDiff {
 
 export type AuditOutcome = 'allowed' | 'denied' | 'failed';
 
+const OUTCOMES: Readonly<Record<AuditOutcome, true>> = {
+  allowed: true,
+  denied: true,
+  failed: true,
+};
+/** Every outcome there is: the one list a store decodes by and the trail's filter offers. */
+export const AUDIT_OUTCOMES = Object.keys(OUTCOMES) as readonly AuditOutcome[];
+
 export interface AuditEntry {
   readonly id: string;
   /** ISO-8601 UTC. Stored UTC, formatted per viewer zone at the edge. */
@@ -41,9 +49,26 @@ export interface AuditEntry {
   /** i18n key or policy rule name explaining the outcome. */
   readonly reason: string;
   readonly diff: readonly AuditFieldDiff[];
+  /**
+   * The start of a call, and not its end: written before the handler of an action that saves as it
+   * goes (`AdminAction.savesAsItGoes`). Its outcome is `allowed`, for it was let through. How it came
+   * out is the entry whose `startId` names this one.
+   */
+  readonly started?: true;
+  /** The `started` entry of the call this one is the end of. */
+  readonly startId?: string;
+  /**
+   * On a `started` entry that no entry ends: the call is still running, or it stopped before its
+   * end was written. Found by the log when it is read, so an entry `append` answers never has it.
+   */
+  readonly unfinished?: true;
 }
 
 export interface AuditDraft {
+  /**
+   * The call's own, the same on every entry it leaves. An action that writes an entry for each thing
+   * it changed passes `ctx.requestId`, and the trail shows them together.
+   */
   readonly requestId: string;
   /**
    * Who acted. In the drafts a `defineAdmin({ audit })` log is handed, the declared fields and never
@@ -59,6 +84,10 @@ export interface AuditDraft {
   readonly outcome: AuditOutcome;
   readonly reason: string;
   readonly diff?: readonly AuditFieldDiff[];
+  /** `AuditEntry.started`. The admin's to set, as `startId` is: an entry of an app's own starts no call. */
+  readonly started?: true;
+  /** `AuditEntry.startId`. The admin's to set: an entry of an app's own ends no call. */
+  readonly startId?: string;
 }
 
 /** A position in the trail: the entry a page ended on. Entries are ordered `at` then `id`. */
@@ -84,6 +113,10 @@ export interface AuditQuery {
   readonly changes?: boolean;
   /** Only entries with this outcome: what was refused is `denied`, what threw is `failed`. */
   readonly outcome?: AuditOutcome;
+  /** Only the entries of one request: a call's start, what it changed, and its end. */
+  readonly requestId?: string;
+  /** Only the starts with no end (`AuditEntry.unfinished`). */
+  readonly unfinished?: boolean;
   /**
    * Only entries at or after this instant: ISO-8601 with an offset, or a bare `YYYY-MM-DD` as that
    * day's first instant in UTC. Anything else is `X_ADMIN_FILTER_INVALID` — no store invents a zone.
@@ -94,19 +127,39 @@ export interface AuditQuery {
 }
 
 export interface AuditLog {
-  append(draft: AuditDraft): Promise<AuditEntry>;
+  /**
+   * Write one entry. A log that stores in the database joins the transaction open on ITS client: the
+   * entry is there when that commits, and gone when it rolls back; outside one it is committed when
+   * this resolves. So with `postgresAuditLog()` one entry for each thing a handler changed, appended
+   * in the transaction of that change, is there exactly if the change is. A log with no such store
+   * joins nothing: `memoryAuditLog()` holds the entry at once, whatever becomes of the transaction.
+   *
+   * `postgresAuditLog()` answers the entry of an allowed read and does not store it, unless `reads`.
+   *
+   * `stored` is called once with the entry when it is in the log, before any copy of it is handed on:
+   * a throw after that is of a copy. A log that never calls it is taken at its throw, as not stored.
+   */
+  append(draft: AuditDraft, stored?: (entry: AuditEntry) => void): Promise<AuditEntry>;
   /**
    * Newest first, at most `limit` (`AUDIT_PAGE_MAX` at the outside). A copy — the log cannot be
    * mutated through what it hands out. Async because the record is a table, not this process.
    * A log of an app's own must honour EVERY field of `AuditQuery`: `/admin/audit` re-checks each
    * returned entry against the query (`auditEntryMatches`) and drops what does not match, so a log
-   * that ignores `outcome` or a bound draws a short page — never an unfiltered one.
+   * that ignores `outcome` or a bound draws a short page — never an unfiltered one. `before` and
+   * `limit` are the log's alone to apply: an entry cannot tell which page it is on.
    */
   entries(query?: AuditQuery): Promise<readonly AuditEntry[]>;
   /**
-   * Run a write and its entry as ONE unit where the store can: a durable log opens a transaction,
-   * so a row never changes without its entry and an entry never names a write that rolled back.
-   * The memory log has nothing to join and runs `run` as it is.
+   * Run a write and its entry as ONE unit where the store can. The promise is this much: what `run`
+   * writes, as the actor it was called for, commits together with the entry it appends, and a throw
+   * undoes both. A durable log opens a transaction for it; the memory log has nothing to join and
+   * runs `run` as it is.
+   *
+   * It carries no other actor. With row security on, a transaction knows one tenant, the one it was
+   * opened for: as another tenant, `run` has its inserts refused and its updates match no row, in a
+   * transaction of their own too (`X_DB_TENANT_CHANGED`). Nor does it keep anything of a call that
+   * throws, such as the request for an approval it refuses with. An action that needs either
+   * declares `savesAsItGoes`.
    */
   atomic<T>(run: () => Promise<T>): Promise<T>;
   /** `memory`, `postgres`, or an app's own word. What the manifest records about this admin. */
@@ -192,6 +245,8 @@ export const auditEntryMatches = (entry: AuditEntry, query: AuditQuery): boolean
   (query.actorId === undefined || entry.actor.id === query.actorId) &&
   (query.orgId === undefined || entry.actor.orgId === query.orgId) &&
   (query.outcome === undefined || entry.outcome === query.outcome) &&
+  (query.requestId === undefined || entry.requestId === query.requestId) &&
+  (query.unfinished !== true || (entry.started === true && entry.unfinished === true)) &&
   (query.since === undefined || Date.parse(entry.at) >= Date.parse(query.since)) &&
   (query.until === undefined || Date.parse(entry.at) < Date.parse(query.until)) &&
   (query.changes !== true || !isAllowedRead(entry));
@@ -224,6 +279,8 @@ export function auditEntry(draft: AuditDraft, id: string, at: Date): AuditEntry 
     outcome: draft.outcome,
     reason: draft.reason,
     diff: draft.diff ?? [],
+    ...(draft.started === true ? { started: true as const } : {}),
+    ...(draft.startId === undefined ? {} : { startId: draft.startId }),
   };
 }
 
@@ -239,13 +296,14 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
 
   return {
     kind: 'memory',
-    async append(draft: AuditDraft): Promise<AuditEntry> {
+    async append(draft, stored): Promise<AuditEntry> {
       // Timestamp first: the entry is stamped when it happened, not when the id generator
       // got around to it.
       const at = now();
       const entry = auditEntry(draft, nextId(), at);
       log.push(entry);
       if (log.length > capacity) log.splice(0, log.length - capacity);
+      stored?.(entry);
       for (const sink of sinks) await sink.write(entry);
       return entry;
     },
@@ -262,7 +320,13 @@ export function memoryAuditLog(opts: AuditLogOptions = {}): AuditLog {
           : at >= 0
             ? log.slice(0, at)
             : log.filter((entry) => newestFirst(before, entry) < 0);
+      const ended = new Set(log.map((entry) => entry.startId));
       return older
+        .map((entry) =>
+          entry.started !== true || ended.has(entry.id)
+            ? entry
+            : { ...entry, unfinished: true as const },
+        )
         .filter((entry) => auditEntryMatches(entry, query))
         .reverse()
         .slice(0, limit);

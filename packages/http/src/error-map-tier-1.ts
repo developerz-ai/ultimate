@@ -62,6 +62,8 @@ export const TIER_1_ERROR_STATUS = {
   X_DB_COMMIT_UNKNOWN: 500,
   // @ultimat3/db — a nested transaction scope waited too long for its sibling
   X_DB_SIBLING_SCOPE_TIMEOUT: 500,
+  // @ultimat3/db — a transaction was opened for another tenant inside one that is open
+  X_DB_TENANT_CHANGED: 500,
   // @ultimat3/storage — the key collides with another key on the local disk
   X_STORAGE_KEY_CONFLICT: 409,
   // @ultimat3/storage — the object could not be written

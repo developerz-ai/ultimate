@@ -168,6 +168,32 @@ describe('forms', () => {
     expect(doc.title).toBe('A2');
   });
 
+  // To a GET a 409 with the server's build is a deploy it must be loaded again for. To a POST it is what
+  // a handler refused with: loaded again, its words and everything typed would be gone.
+  test.each([
+    ['the tab’s own build', 'b1'],
+    ['a build since', 'b2'],
+  ])(
+    'a POST refused with a 409 and %s: that page is shown, and nothing is sent again',
+    async (_who, build) => {
+      const { win, doc, calls } = tab(
+        {
+          '/send': () =>
+            htmlAnswer('page:Busy', page('Busy', { build }), {
+              status: 409,
+              headers: { 'x-ultimate-build': build, 'cache-control': 'private, no-store' },
+            }),
+        },
+        page('A', { build: 'b1' }, [form({ method: 'post', action: '/send' }, [['orgs', 'acme']])]),
+      );
+      submit(win);
+      await settle();
+      expect(doc.title).toBe('Busy');
+      expect(calls).toEqual(['POST /send soft']);
+      expect(win.assigned).toEqual([]);
+    },
+  );
+
   test('a POST no server answered: the page stays, its form says so, and it can be sent again', async () => {
     const words = h('meta', { name: 'ultimate-navigation-unsent', content: 'Not sent.' });
     const sent = form({ method: 'post', action: '/send' }, []);

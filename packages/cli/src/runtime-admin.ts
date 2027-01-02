@@ -6,7 +6,15 @@
 import type { AdminApp, AdminRouteConfig } from '@ultimat3/admin';
 import { isJsonObject } from '@ultimat3/core';
 import type { Route, RouteMeta } from '@ultimat3/http';
-import { asCtx, html, redirect, routeNotFound } from '@ultimat3/http';
+import {
+  acceptsHtml,
+  asCtx,
+  html,
+  redirect,
+  reportLateFault,
+  retryAfterOf,
+  routeNotFound,
+} from '@ultimat3/http';
 import type { RouteEntry } from '@ultimat3/render';
 import { compilePattern, routeFor } from '@ultimat3/render';
 import { renderSsr } from '@ultimat3/render/server';
@@ -108,6 +116,11 @@ async function answer(
     return moved;
   }
 
+  const { refusal } = response;
+  // The form is for a person. A program reads the problem document, as from any route that throws.
+  if (refusal !== undefined && !acceptsHtml(request.raw)) throw refusal;
+  const retryAfter = refusal === undefined ? undefined : retryAfterOf(refusal);
+
   const entry = entryFor(matched.route, response.body);
   const data = { url: request.url.href, params: matched.params };
   const result = await renderSsr(
@@ -121,7 +134,16 @@ async function answer(
   );
   // `renderSsr` answers the string the render function returned; a stream is `stream`'s shape.
   const document = typeof result.body === 'string' ? result.body : '';
-  return html(document, { status: result.status, headers: result.headers });
+  // Answered here, so no stage after this one sees the throw: the log line, the count of refusals
+  // and the app's `onError` are owed for it all the same.
+  if (refusal !== undefined) reportLateFault(refusal);
+  return html(document, {
+    status: result.status,
+    headers: {
+      ...result.headers,
+      ...(retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) }),
+    },
+  });
 }
 
 const METHODS: readonly ('GET' | 'POST')[] = ['GET', 'POST'];

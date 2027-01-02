@@ -12,7 +12,7 @@ import {
   type AdminSubject,
   decideAll,
 } from './authz';
-import { atomicallyAudited } from './crud-outcome';
+import { auditedFor } from './crud-outcome';
 import { AdminActionNotApplicableError } from './errors';
 import {
   ADMIN_DESTROY,
@@ -296,11 +296,12 @@ export async function invokeAdminAction<Input, Output>(
     timeZone: args.timeZone ?? actor.timeZone ?? 'UTC',
   };
 
-  // The handler and its entry are ONE unit (`atomicallyAudited`): a handler whose writes ride the
-  // ambient transaction commits with its `allowed` entry or not at all, and a throw from either
-  // leaves exactly one `failed` entry, appended after the rollback, with nothing read off the
-  // thrown value — which reaches the caller unchanged.
-  const { value, audit: appended } = await atomicallyAudited(
+  // The handler and its entry are ONE unit: a handler whose writes ride the ambient transaction
+  // commits with its `allowed` entry or not at all, and a throw from either leaves one `failed`
+  // entry, appended after the rollback. One that saves as it goes (`savesAsItGoes`) has a `started`
+  // entry first and no unit. Either way nothing is read off the thrown value, and it reaches the
+  // caller unchanged.
+  const { value, audit: appended } = await auditedFor(action)(
     audit,
     {
       requestId,

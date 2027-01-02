@@ -4,14 +4,14 @@
 
 import { isUltimateError, uuidV7 } from '@ultimat3/core';
 import type { AuditSink } from '@ultimat3/core/adapter';
-import { type DbClient, db, withTransaction } from '@ultimat3/db';
+import { currentTx, type DbClient, db, withTransaction } from '@ultimat3/db';
 import {
+  AUDIT_OUTCOMES,
   AUDIT_READ_OPERATIONS,
   type AuditDraft,
   type AuditEntry,
   type AuditFieldDiff,
   type AuditLog,
-  type AuditOutcome,
   type AuditQuery,
   auditEntry,
   auditLimit,
@@ -27,15 +27,17 @@ const SUBJECT = 'postgresAuditLog';
 export const SQL_ADMIN_AUDIT_INSERT = `
 insert into x_admin_audit (
   id, at, request_id, actor_id, actor_roles, org_id,
-  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class
+  operation, kind, entity, entity_id, permission, outcome, reason, diff, actor_class, start_id, started
 ) values (
   $1::uuid, $2::timestamptz, $3, $4, $5::jsonb, $6,
-  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15
+  $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16::uuid, $17::boolean
 )
 `;
 
-const COLUMNS =
-  'id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff';
+/** A start that no entry names as its own. One probe of the start index for each start. */
+const UNFINISHED = `(entry.started is true and not exists (select 1 from ${ADMIN_AUDIT_TABLE} ended where ended.start_id = entry.id))`;
+
+const COLUMNS = `id, at, request_id, actor_id, actor_roles, org_id, operation, kind, entity, entity_id, permission, outcome, reason, diff, start_id, started, ${UNFINISHED} as unfinished`;
 
 function retentionClass(actor: AuditDraft['actor']): 'human' | 'machine' | null {
   const kind = actor.onBehalfOf?.actorKind ?? actor.kind;
@@ -59,6 +61,9 @@ interface AuditRow {
   readonly outcome: string;
   readonly reason: string;
   readonly diff: unknown;
+  readonly start_id: string | null;
+  readonly started: boolean | null;
+  readonly unfinished: boolean;
 }
 
 /** A `jsonb` column, whichever way the driver hands it back: parsed, or as its text. */
@@ -71,12 +76,10 @@ const parsed = (value: unknown): unknown => {
   }
 };
 
-const OUTCOMES: readonly AuditOutcome[] = ['allowed', 'denied', 'failed'];
-
 const entryOf = (row: AuditRow): AuditEntry => {
   const roles = parsed(row.actor_roles);
   const diff = parsed(row.diff);
-  const outcome = OUTCOMES.find((known) => known === row.outcome) ?? 'failed';
+  const outcome = AUDIT_OUTCOMES.find((known) => known === row.outcome) ?? 'failed';
   return {
     id: row.id,
     at: (row.at instanceof Date ? row.at : new Date(row.at)).toISOString(),
@@ -94,6 +97,9 @@ const entryOf = (row: AuditRow): AuditEntry => {
     outcome,
     reason: row.reason,
     diff: Array.isArray(diff) ? (diff as readonly AuditFieldDiff[]) : [],
+    ...(row.started === true ? { started: true as const } : {}),
+    ...(row.start_id === null ? {} : { startId: row.start_id }),
+    ...(row.unfinished ? { unfinished: true as const } : {}),
   };
 };
 
@@ -114,6 +120,8 @@ function selectFor(query: AuditQuery, limit: number): { text: string; values: un
   if (query.actorId !== undefined) where.push(`actor_id = ${bind(query.actorId)}`);
   if (query.orgId !== undefined) where.push(`org_id = ${bind(query.orgId)}`);
   if (query.outcome !== undefined) where.push(`outcome = ${bind(query.outcome)}`);
+  if (query.requestId !== undefined) where.push(`request_id = ${bind(query.requestId)}`);
+  if (query.unfinished === true) where.push(UNFINISHED);
   // Normalised by `auditWindow` before this runs: an ISO instant, never a bare local time.
   if (query.since !== undefined) where.push(`at >= ${bind(query.since)}::timestamptz`);
   if (query.until !== undefined) where.push(`at < ${bind(query.until)}::timestamptz`);
@@ -128,7 +136,7 @@ function selectFor(query: AuditQuery, limit: number): { text: string; values: un
   }
   const filter = where.length === 0 ? '' : ` where ${where.join(' and ')}`;
   return {
-    text: `select ${COLUMNS} from ${ADMIN_AUDIT_TABLE}${filter} order by at desc, id desc limit ${bind(limit)}`,
+    text: `select ${COLUMNS} from ${ADMIN_AUDIT_TABLE} entry${filter} order by at desc, id desc limit ${bind(limit)}`,
     values,
   };
 }
@@ -164,12 +172,17 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
   const nextId = options.nextId ?? uuidV7;
   const sinks = options.sinks ?? [];
   const reads = options.reads === true;
-  // Resolved per statement, never captured: inside `atomic` it is the open transaction.
-  const client = (): DbClient => (options.client === undefined ? db() : options.client);
+  // Resolved per statement, never captured: inside `atomic` it is the open transaction. A client of its
+  // own too: asked for itself, a pool sends the entry on another connection, where no rollback reaches it.
+  const client = (): DbClient => {
+    if (options.client === undefined) return db();
+    const open = currentTx();
+    return open?.origin === options.client ? open : options.client;
+  };
 
   return {
     kind: 'postgres',
-    async append(draft: AuditDraft): Promise<AuditEntry> {
+    async append(draft, stored): Promise<AuditEntry> {
       const entry = auditEntry(draft, nextId(), now());
       if (reads || !isAllowedRead(entry)) {
         // A plain `{ text, values }`, the shape `dbExecutor` hands the same client: the text
@@ -194,8 +207,11 @@ export function postgresAuditLog(options: PostgresAuditLogOptions = {}): AuditLo
             // second throws on — after the write it describes has already happened.
             jsonText(entry.diff),
             retentionClass(draft.actor),
+            entry.startId ?? null,
+            entry.started ?? null,
           ],
         });
+        stored?.(entry);
       }
       for (const sink of sinks) await sink.write(entry);
       return entry;
