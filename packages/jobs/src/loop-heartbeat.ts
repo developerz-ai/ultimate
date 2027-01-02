@@ -4,17 +4,22 @@
 // role's liveness route (`packages/cli/src/runtime-liveness.ts`) answers 503 on it.
 
 import { finiteOption } from '@ultimat3/core';
+import { longestAnswerMs, POOL_PROFILES, POOLER_WAIT_MS, poolerFromEnv } from '@ultimat3/db';
 import { IDLE_REST_MAX_MS } from './idle-backoff';
 
 /** How many of its own ticks a loop may go without a stamp before it is wedged. */
 export const LIVENESS_TICK_MULTIPLE = 3;
 
 /**
- * The shortest bound any loop gets. Twice the longest rest an idle loop takes (`IDLE_REST_MAX_MS`),
- * so a worker resting on a far due time is never killed for resting, and a pass slowed by a
- * degraded database — statements inside their own bound — is not a restart into the same database.
+ * The shortest bound any loop gets. Longer than the pool takes to give a worker's claim up when Postgres
+ * stops answering (`longestAnswerMs`): that claim comes back by itself, and a restart would only meet the
+ * same database. And twice the longest rest of an idle loop, so a worker resting on a far due time is
+ * never killed for it.
  */
-export const LIVENESS_FLOOR_MS = 2 * IDLE_REST_MAX_MS;
+export const LIVENESS_FLOOR_MS = Math.max(
+  2 * IDLE_REST_MAX_MS,
+  longestAnswerMs(POOL_PROFILES.worker) + 10_000,
+);
 
 /** A loop's bound: `LIVENESS_TICK_MULTIPLE` ticks, never under `LIVENESS_FLOOR_MS`. */
 export const livenessBoundMs = (tickMs: number): number =>
@@ -63,7 +68,9 @@ interface Judged {
 const running = new Set<Judged>();
 
 export function loopHeartbeat(name: string, options: LoopHeartbeatOptions): LoopHeartbeat {
-  const boundMs = livenessBoundMs(finiteOption(`loopHeartbeat(${name})`, 'tickMs', options.tickMs));
+  const tickMs = finiteOption(`loopHeartbeat(${name})`, 'tickMs', options.tickMs);
+  // Behind a pooler a statement may queue there first, and the pool waits for it (`POOLER_WAIT_MS`).
+  const boundMs = livenessBoundMs(tickMs) + (poolerFromEnv() === undefined ? 0 : POOLER_WAIT_MS);
   const periodic = options.periodic ?? true;
   const now = options.now ?? (() => performance.now());
   let stampedAt = now();

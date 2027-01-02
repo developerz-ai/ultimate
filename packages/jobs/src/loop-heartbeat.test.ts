@@ -2,6 +2,7 @@
 // stale past the bound, an event-driven loop at rest never does, and a stopped loop is not judged.
 
 import { afterEach, describe, expect, test } from 'bun:test';
+import { longestAnswerMs, POOL_PROFILES } from '@ultimat3/db';
 import {
   LIVENESS_FLOOR_MS,
   LIVENESS_TICK_MULTIPLE,
@@ -32,6 +33,14 @@ describe('unit · loop heartbeat', () => {
     expect(livenessBoundMs(60_000)).toBe(LIVENESS_TICK_MULTIPLE * 60_000);
     // The floor outlasts the longest rest an idle loop takes (`IDLE_REST_MAX_MS`).
     expect(LIVENESS_FLOOR_MS).toBeGreaterThan(60_000);
+  });
+
+  test('it outlasts the longest a statement of the worker may take to be given up', () => {
+    const { acquireTimeoutMs, statementTimeoutMs } = POOL_PROFILES.worker;
+    const longest = longestAnswerMs(POOL_PROFILES.worker);
+    // A connection waited for, the server's own bound, the sweep's after it, and a new dial.
+    expect(longest).toBeGreaterThan(acquireTimeoutMs + statementTimeoutMs + 5_000 + 30_000);
+    expect(LIVENESS_FLOOR_MS).toBeGreaterThan(longest);
   });
 
   test('a periodic loop that stops stamping is stale past its bound, and fresh again on a stamp', () => {

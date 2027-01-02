@@ -107,6 +107,23 @@ describe('unit · the kustomize probes are the chart`s probes', () => {
     });
   }
 
+  test('a stuck process has a minute at most to end in, whatever its role`s own grace is', () => {
+    for (const [block, role] of [
+      [0, 'web'],
+      [1, 'worker'],
+      [1, 'scheduler'],
+      [1, 'replicator'],
+    ] as const) {
+      const probes = chartProbes(block, role);
+      const liveness = isJsonObject(probes) ? probes['livenessProbe'] : undefined;
+      const grace = isJsonObject(liveness) ? liveness['terminationGracePeriodSeconds'] : undefined;
+      expect({ role, grace: Number(grace) > 0 && Number(grace) <= 60 }).toEqual({
+        role,
+        grace: true,
+      });
+    }
+  });
+
   test('the worker preStop is the chart`s command, retireSeconds substituted', () => {
     const line = helperLines().find((entry) => entry.includes("process.kill(1, 'SIGUSR2')"));
     const chart = String(Bun.YAML.parse(String(line).trim().replace(/^- /, '')));

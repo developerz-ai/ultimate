@@ -1,0 +1,5 @@
+### Fixed
+
+- `@ultimat3/jobs`: a worker whose Postgres stops answering is not called stuck any more. A claim may take 167 s until the pool gives it up, and `/healthz` said 503 from 120 s on, one failed probe short of a restart into the same outage. The bound is 177 s now, held to the pool's own numbers by a test, and 120 s more behind a pooler. `@ultimat3/db` exports `longestAnswerMs(profile)`.
+- `docker/helm`, the chart of `x new` and `x deploy --method kustomize`: every `livenessProbe` carries `terminationGracePeriodSeconds: 30`. A restart by the probe runs the worker's `preStop` too, so a worker that was really stuck had its whole retire, an hour by default, before it was replaced. **A chart of your own:** add that line to each `livenessProbe`; Kubernetes knows it from 1.25 on.
+- `@ultimat3/cli`: `/readyz?deep=1`, and `/readyz` where readiness follows the dependencies, say 503 once the database has not answered a ping for 3 s. They waited until the pool gave the ping up, and said 200 for 15 to 30 s after Postgres was gone.

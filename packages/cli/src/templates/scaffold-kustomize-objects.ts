@@ -41,6 +41,9 @@ type ContainerRole = Pick<RoleFacts, 'port' | 'resources' | 'retireSeconds' | 's
   readonly name: string;
 };
 
+/** What a stuck process gets to end in, and not the pod's own grace with the worker's hour of retire. */
+const LIVENESS_GRACE = { terminationGracePeriodSeconds: 30 } as const;
+
 /** The probes a role gets: HTTP roles on their listener, socketless ones on the scrape listener. */
 function probes(role: ContainerRole): Json {
   if (role.port !== undefined) {
@@ -51,7 +54,11 @@ function probes(role: ContainerRole): Json {
         failureThreshold: 30,
       },
       readinessProbe: { httpGet: { path: '/readyz', port: 'http' }, periodSeconds: 5 },
-      livenessProbe: { httpGet: { path: '/healthz', port: 'http' }, periodSeconds: 15 },
+      livenessProbe: {
+        httpGet: { path: '/healthz', port: 'http' },
+        periodSeconds: 15,
+        ...LIVENESS_GRACE,
+      },
     };
   }
   const replicator = role.name === 'replicator';
@@ -69,6 +76,7 @@ function probes(role: ContainerRole): Json {
       httpGet: { path: '/healthz', port: 'metrics' },
       periodSeconds: 15,
       failureThreshold: 4,
+      ...LIVENESS_GRACE,
     },
   };
 }

@@ -3,13 +3,29 @@
 // window is about 15 minutes. One timer per pool walks the statements in flight; none arms its own.
 
 import type { Scheduler } from '@ultimat3/core';
+import { CONNECT_TIMEOUT_MS } from './bun-sql';
 import { statementUnanswered } from './errors';
+import type { PoolProfile } from './pool-profile';
 import { unrefSchedule } from './pool-timer';
 import { statementExcerpt } from './statement-excerpt';
 
 /** Past `statementTimeoutMs` plus this, the server's own bound had to have answered. */
 export const UNANSWERED_GRACE_MS = 5_000;
 export const SWEEP_INTERVAL_MS = 1_000;
+
+/**
+ * The longest a statement of `profile` takes to be answered or given up, with no pooler: a connection
+ * waited for, the server's own bound, the sweep's after it, and one dial. Who judges a caller stuck on
+ * its statement waits longer than this (`@ultimat3/jobs`' loops).
+ */
+export const longestAnswerMs = (
+  profile: Pick<PoolProfile, 'acquireTimeoutMs' | 'statementTimeoutMs'>,
+): number =>
+  profile.acquireTimeoutMs +
+  profile.statementTimeoutMs +
+  UNANSWERED_GRACE_MS +
+  2 * SWEEP_INTERVAL_MS +
+  CONNECT_TIMEOUT_MS;
 
 export interface PoolSweepOptions<Owner> {
   /** `statementTimeoutMs + UNANSWERED_GRACE_MS`. The caller skips the sweep when the role has none. */

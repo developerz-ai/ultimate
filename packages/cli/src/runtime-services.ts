@@ -171,11 +171,12 @@ export function cdnLabel(runtime: RunningServices): string {
  * the probe period it already accepted.
  */
 export const READINESS_PROBE_MIN_MS = 1_000;
+/** And how long one may go unanswered: the pool takes 15 to 30 s to give up a database that is gone. */
+export const READINESS_PROBE_LATE_MS = 3_000;
 
 /**
- * `ReadinessCheck` is synchronous and that is the mechanism: a probe that awaits a network call
- * takes as long as the dependency does, so a slow database makes `/readyz` miss its
- * `timeoutSeconds`, and capacity is pulled from an already struggling system. Deliberately not a
+ * `ReadinessCheck` is synchronous and that is the mechanism: a probe that awaits a network call takes
+ * as long as the dependency does, and `/readyz` misses its `timeoutSeconds`. Deliberately not a
  * `setInterval`: a timer probes a process nobody is asking about, and in `x dev` every probe is a
  * statement on `/_x/timeline`.
  *
@@ -218,7 +219,7 @@ export function probedReadinessCheck(
   };
   return registerReadinessCheck(name, () => {
     refresh();
-    return live;
+    return live && !(inFlight && clock.monotonic() - startedAt >= READINESS_PROBE_LATE_MS);
   });
 }
 

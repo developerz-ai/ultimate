@@ -43,6 +43,7 @@ afterAll(() => {
 
 interface Container {
   readonly lifecycle?: { readonly preStop?: { readonly exec?: { readonly command?: string[] } } };
+  readonly livenessProbe?: { readonly terminationGracePeriodSeconds?: number };
 }
 interface Deployment {
   readonly metadata: { readonly name: string };
@@ -128,6 +129,10 @@ describe.skipIf(HELM === null)('unit · roles.worker.retireSeconds, in both char
         expect(worker?.spec.template.spec.terminationGracePeriodSeconds).toBe(
           WORKER_RETIRE_DEFAULT_MS / 1000 + 35,
         );
+        // Not the grace of a restart by the probe, which runs the preStop too: a stuck claim is a round
+        // no retire outwaits, and the worker that holds it was ended after the hour.
+        const probe = worker?.spec.template.spec.containers[0]?.livenessProbe;
+        expect(probe?.terminationGracePeriodSeconds).toBe(30);
       },
       TEST_MS,
     );
