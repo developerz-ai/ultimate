@@ -4,6 +4,7 @@
 // questions and together were over the 500-line ceiling.
 
 import { describe, expect, test } from 'bun:test';
+import { sampleInput } from './sample';
 import { issueRuleFacts } from './schema-rules';
 import { type StandardResult, validate } from './standard';
 import { builtinT } from './validators';
@@ -165,6 +166,36 @@ describe('builtinT.email', () => {
   test('rejects a malformed email address', () => {
     expect(rulesOf(validate(builtinT.email, 'not-an-email'))).toEqual(['string.format']);
     expect(rulesOf(validate(builtinT.email, 'missing-domain@'))).toEqual(['string.format']);
+  });
+
+  // A mail program reads `me@a.com` out of each, so one inbox counts as any number of people.
+  const MANY_WAYS = [
+    'x<me@a.com>',
+    'x,me@a.com',
+    'me@a.com;x',
+    'x:me@a.com',
+    '(x)me@a.com',
+    'me@a.com(x)',
+    '"me"@a.com',
+    'm\\e@a.com',
+  ];
+
+  test('takes one inbox written many ways on 33.x, which 34.0.0 refuses', () => {
+    for (const written of MANY_WAYS) {
+      expect(validate(builtinT.email, written).issues).toBeUndefined();
+    }
+  });
+
+  test('refuses them with the pattern the README gives a form, which is published', () => {
+    const typed = builtinT.email.pattern(/^[^()<>[\]:;,\\"]+$/);
+    for (const written of MANY_WAYS) {
+      expect(rulesOf(validate(typed, written))).toEqual(['string.pattern']);
+    }
+    for (const plain of ["o'brien+news=1/2@mail.example.co.uk", 'jürgen@münchen.example']) {
+      expect(validate(typed, plain).issues).toBeUndefined();
+    }
+    expect(typed.node).toMatchObject({ format: 'email', pattern: '^[^()<>[\\]:;,\\\\"]+$' });
+    expect(validate(typed, sampleInput(typed)).issues).toBeUndefined();
   });
 });
 

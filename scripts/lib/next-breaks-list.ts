@@ -83,6 +83,15 @@ export const PARKED_BREAKS: readonly ParkedBreak[] = [
     removes: [{ path: 'packages/entity/src/json-operand.ts', symbol: 'isUnset' }],
   },
   {
+    ids: 't.email',
+    title: '`t.email` refuses one inbox written many ways',
+    change:
+      '`x<me@a.com>`, a list, a `(comment)` or quotes, so any of `()<>[]:;,\\"`, is `string.format` where 33.x takes it, in a form and in a row that is read through the schema; find the rows first, `select id, email from users where email ~ \'[][()<>:;,\\\\"]\'`, and until then give the forms `t.email.pattern(...)` as the README of `@ultimat3/schema` has it',
+    sources: [
+      { path: 'packages/schema/src/validators.ts', anchor: '// The next major refuses `()<>[]:;,' },
+    ],
+  },
+  {
     ids: '101-08 Sass',
     title: 'the ui effect mixins take an `fx-` prefix',
     change:
