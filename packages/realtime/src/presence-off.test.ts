@@ -90,7 +90,13 @@ describe('a channel with events and no presence', () => {
       hub.seatMoved = (_socket, name) => moved.push(name);
       const ada = userActor({ id: 'ada', orgId: 'o1', roles: ['member'] });
       const socket = new SyncSocket({
-        ws: { send: () => 1, close() {}, subscribe() {}, unsubscribe() {} },
+        ws: {
+          send: () => 1,
+          close() {},
+          subscribe() {},
+          unsubscribe() {},
+          getBufferedAmount: () => 0,
+        },
         clientBuildId: 'b',
         serverBuildId: 'b',
         actor: ada,
