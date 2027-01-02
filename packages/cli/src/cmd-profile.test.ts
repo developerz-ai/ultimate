@@ -33,19 +33,26 @@ function spin(n: number): number {
   return n < 2 ? n : spin(n - 1) + spin(n - 2);
 }
 
+/** 250 on a free machine, 15 on one with six times the work it has processors for. */
+const ENOUGH_SAMPLES = 10;
+
 describe('unit · x profile <route>', () => {
   test('the hottest function of a CPU-bound render is named, with its file and line', async () => {
-    const profile = await profileRoute({
-      // Large enough to dominate the profile once the JIT has warmed it: a warmed spin(24) ran in
-      // ~13 ms under `--rerun-each 5`, and the promise machinery around it out-sampled it.
-      fetch: async () => new Response(String(spin(29))),
-      path: '/',
-      runs: 10,
-      top: 5,
-      root: import.meta.dir,
-    });
+    const sample = () =>
+      profileRoute({
+        // Large enough to dominate the profile once the JIT has warmed it: a warmed spin(24) ran in
+        // ~13 ms under `--rerun-each 5`, and the promise machinery around it out-sampled it.
+        fetch: async () => new Response(String(spin(29))),
+        path: '/',
+        runs: 10,
+        top: 5,
+        root: import.meta.dir,
+      });
+    // The sampler is a thread of its own. Where the machine gives it no turn it takes one or two samples
+    // of the whole run, and the hottest function of two is chance: asked again until there are enough.
+    let profile = await sample();
+    while (profile.summary.samples < ENOUGH_SAMPLES) profile = await sample();
     expect(profile.status).toBe(200);
-    expect(profile.summary.samples).toBeGreaterThan(0);
     const source = await Bun.file(import.meta.path).text();
     const [hottest] = profile.summary.hottest;
     expect(hottest?.name).toBe('spin');
