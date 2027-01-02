@@ -80,7 +80,10 @@ describe.each([
       attachRef(node, element);
     });
     solid.flush();
-    const send = (name: 'onCancel' | 'onClose', event: Record<string, unknown> = {}): boolean => {
+    const dispatch = (
+      name: 'onCancel' | 'onClose',
+      event: Record<string, unknown> = {},
+    ): boolean => {
       let prevented = false;
       fire(node ?? expect.unreachable('no <dialog>'), name, {
         target: element,
@@ -88,6 +91,10 @@ describe.each([
         preventDefault: () => (prevented = true),
         ...event,
       });
+      return prevented;
+    };
+    const send = (name: 'onCancel' | 'onClose', event: Record<string, unknown> = {}): boolean => {
+      const prevented = dispatch(name, event);
       solid.flush();
       return prevented;
     };
@@ -100,6 +107,7 @@ describe.each([
     return {
       element,
       pressEscape,
+      dispatch,
       send,
       asked: () => asked,
       setOpen: (next: boolean) => {
@@ -118,6 +126,17 @@ describe.each([
   // The first Escape after a load is not cancelable in Chrome. The owner is asked in that event:
   // what is typed while the native `close` is still a task away would land on nobody.
   test('a non-cancelable Escape asks the owner in the cancel itself, once', () => {
+    const view = mount(() => false);
+    expect(view.dispatch('onCancel', { cancelable: false })).toBe(false);
+    expect(view.asked()).toBe(1);
+    solid.flush();
+    expect(view.element.open).toBe(false);
+    view.send('onClose');
+    expect(view.asked()).toBe(1);
+    view.dispose();
+  });
+
+  test('a refused non-cancelable Escape reopens with its focus and asks only once', () => {
     const view = mount(() => true);
     view.element.field.focus();
     expect(view.send('onCancel', { cancelable: false })).toBe(false);
@@ -144,7 +163,7 @@ describe.each([
     expect(view.send('onCancel', { cancelable: false })).toBe(false);
     expect(view.asked()).toBe(0);
     expect(view.element.open).toBe(true);
-    view.send('onCancel', { cancelable: true });
+    expect(view.send('onCancel', { cancelable: true })).toBe(false);
     expect(view.asked()).toBe(0);
   });
 
