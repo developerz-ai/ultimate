@@ -242,6 +242,7 @@ export function syncNode(options: SyncNodeOptions): SyncNode {
     registry: options.registry,
     buildId: options.buildId,
     presence,
+    transport: options.transport,
     channelSids,
     busAnswered: outage.answered,
     heartbeatMs: clientHeartbeatMs(presence?.heartbeatMs, sockets.idleTimeoutMs),

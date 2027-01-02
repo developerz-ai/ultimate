@@ -10,6 +10,8 @@ import type { ChannelRecordsFrame } from './sync-protocol';
 export interface ChannelRef<K extends string = string> {
   readonly name: string;
   readonly catchUp: string;
+  /** `false`: the channel keeps nobody as being there, and is never asked who is. */
+  readonly presence?: boolean;
   topic(params: Readonly<Record<K, string>>): string;
 }
 

@@ -299,6 +299,8 @@ export interface ChannelFact {
   /** Record types (entity names) the channel carries. */
   readonly records: readonly string[];
   readonly events: boolean;
+  /** Present only on a channel with `events` that keeps nobody as being there. */
+  readonly presence?: false;
   /** The policy's label. Never null since 22.0.0 — `channel()` requires a policy. */
   readonly policy: string;
   readonly permissions: readonly string[];

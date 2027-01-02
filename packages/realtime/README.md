@@ -142,6 +142,12 @@ The server half, in its own file, names the entity and the policy on the same re
 `channel(ORG_POSTS, { records: [posts], policy: feedRead })` — and an island subscribes with
 `useChannel(ORG_POSTS, { orgId })`.
 
+A feed of events that nobody looks around in says so on the ref: `channelRef('org-feed', { params:
+['orgId'], presence: false })`. With `events: true` joining is otherwise being in the room, and each join
+and each beat of each open page writes to the bus and reads the whole roster. With `false` they send it
+nothing, events arrive as before, and `usePresence` on the ref is refused
+(`X_CHANNEL_DECLARATION_INVALID`), never an empty list.
+
 `ref.topic(params)` is the one spelling of the topic both halves use (`org-posts.<orgId>`), and
 `bun run channel-literals` refuses a hand-built topic anywhere else. A bad name or a repeated param
 is `X_CHANNEL_DECLARATION_INVALID` at declaration. `catchUp` is read on every access, so a query
@@ -158,7 +164,7 @@ dropped roster cannot establish that the page is current. Heartbeats retry pendi
 
 | State | Entered when | Left when |
 |---|---|---|
-| `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE`, its bus is away, not a verdict. The heartbeat re-asks every interval | a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an unpositioned `events` channel's roster (empty without presence); a positioned join goes `live` once all held tokens are confirmed `unchanged`, or `catching-up` on a page-position gap |
+| `joining` | the subscribe is sent (on hold, and again on every reconnect); or the node refused it with `X_TRANSPORT_UNAVAILABLE`, its bus is away, not a verdict. The heartbeat re-asks every interval | a `records` channel's `replay-gap` (a fresh seat) or the `records` frame at a current cursor; an unpositioned `events` channel's roster (empty without presence, or with `presence: false`); a positioned join goes `live` once all held tokens are confirmed `unchanged`, or `catching-up` on a page-position gap |
 | `catching-up` | a records gap starts the `catchUp` read; a page-position gap calls `onGap` without a records read | records read lands: `live`; page-position gap: release (usually a refreshed island), or a new socket join |
 | `live` | as above | the socket drops → `offline`; a gap → `catching-up` |
 | `offline` | the page socket closed | it reopens → `joining` |

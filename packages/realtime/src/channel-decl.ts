@@ -104,6 +104,8 @@ export interface Channel<K extends string = string> {
   readonly catchUp: string;
   readonly records: readonly RecordProjection[];
   readonly events: boolean;
+  /** As its ref says. `false`: with `events`, and with nobody kept as being there (`keepsRoster`). */
+  readonly presence?: boolean;
   /** The topic for one set of params — the one spelling both sides use. */
   topic(params: ChannelParams<K>): Topic;
   /**
@@ -113,6 +115,10 @@ export interface Channel<K extends string = string> {
    */
   paramsOf(row: Row): ChannelParams<K> | null;
 }
+
+/** Whether joining it is being there: its seats are written to the bus and shown to the room. */
+export const keepsRoster = (declared: Channel | undefined): boolean =>
+  declared?.events === true && declared.presence !== false;
 
 /**
  * Registers the declaration (`channel-registry.ts`) — a second one of the same name is refused.
@@ -141,6 +147,14 @@ export function channel<K extends string>(
       name,
       'declares no policy, so any socket, anonymous included, could join and receive every row',
       "add policy: can('<resource>:read') to the channel() call, or policy: allow('public') for a channel anyone may join",
+    );
+  }
+  // No type lets it through, and dropped in silence the channel would keep the roster it was told not to.
+  if (typeof nameOrRef !== 'string' && Object.hasOwn(init, 'presence')) {
+    refuseChannel(
+      name,
+      'says presence beside its ref, where the page that holds the ref cannot see it',
+      `channelRef('${name}', { params: [/* … */], presence: false }) // and drop presence from channel()`,
     );
   }
   assertCatchUpPolicy(name, catchUpReadOf(ref), policy);
@@ -178,6 +192,7 @@ export function channel<K extends string>(
     },
     records,
     events: init.events === true,
+    presence: ref.presence !== false,
     topic: ref.topic,
     paramsOf: (row: Row): ChannelParams<K> | null => {
       const params: Partial<Record<K, string>> = {};

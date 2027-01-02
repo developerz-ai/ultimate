@@ -57,6 +57,14 @@ describe('channels in the contract diff', () => {
     );
   });
 
+  test('a roster no longer kept is breaking, kept again is additive', () => {
+    const shown = feed({ events: true });
+    const quiet = feed({ events: true, presence: false });
+    expect(paths([shown], [quiet])).toEqual([['breaking', 'channels.org-feed.presence']]);
+    expect(paths([quiet], [shown])).toEqual([['additive', 'channels.org-feed.presence']]);
+    expect(paths([quiet], [quiet])).toEqual([]);
+  });
+
   test('a file written before channels existed diffs as none, not as every one removed', () => {
     const { channels: _dropped, ...legacy } = fixtureManifest({ channels: [feed()] });
     expect(isManifest(legacy)).toBe(true);

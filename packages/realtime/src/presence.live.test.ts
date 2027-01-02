@@ -9,8 +9,16 @@
 //   TEST_NATS_URL=nats://localhost:4222 bun test ./packages/realtime/src/presence.live.test.ts
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { frozenClock } from '@ultimat3/core';
 import { topic } from './channel';
+import { channel } from './channel-decl';
+import { clearChannels } from './channel-registry';
+import { parseNatsUrl } from './nats-client';
+import { relayTo, throughRelay } from './nats-relay-fixture';
+import { NatsTransport } from './nats-transport';
+import { OPEN_POLICY } from './policy-fake-fixture';
 import { PresenceRegistry } from './presence';
+import { outageRig, waitFor } from './sync-outage-rig-fixture';
 import { selectTransport, type TransportSelection } from './transport-env';
 
 const url = Bun.env['TEST_NATS_URL'];
@@ -40,6 +48,7 @@ async function node(ttlMs?: number): Promise<PresenceRegistry> {
 }
 
 afterAll(async () => {
+  clearChannels();
   for (const selection of selected) await selection.transport.close();
 });
 
@@ -101,5 +110,40 @@ describe.skipIf(url === undefined)('presence over a real bus', () => {
     expect(gone.map((member) => member.id)).toEqual(['lost']);
     expect((await survivor.list(room)).map((member) => member.id)).toEqual(['watcher']);
     await survivor.leave(room, 'watcher');
+  }, 30_000);
+});
+
+/** What one page's join, two beats and leave made its node publish, counted on the wire. */
+async function visitCost(name: string, presence: boolean): Promise<number> {
+  const room = channel(name, { params: ['orgId'], policy: OPEN_POLICY, events: true, presence });
+  const target = parseNatsUrl(url ?? '');
+  const relay = await relayTo(target.host, target.port);
+  const transport = new NatsTransport({
+    url: throughRelay(url ?? '', relay.port),
+    bucket: `xlivequiet${RUN}`,
+  });
+  try {
+    await transport.connect();
+    const before = relay.published;
+    const clock = frozenClock(1_700_000_000_000);
+    const page = await outageRig({ transport, publisher: transport, clock, room });
+    await waitFor(() => page.membership.state() === 'live', 2_000);
+    await page.beat();
+    await page.beat();
+    expect(page.membership.state()).toBe('live');
+    page.membership.release();
+    await page.stop();
+    return relay.published - before;
+  } finally {
+    await transport.close();
+    relay.stop();
+  }
+}
+
+describe.skipIf(url === undefined)('a channel with no presence, over a real bus', () => {
+  test('a join, a beat and a leave publish nothing, where one with presence writes and reads', async () => {
+    expect(await visitCost(`quiet-${RUN}`, false)).toBe(0);
+    // The same visit, counted the same way: the relay does see what is published.
+    expect(await visitCost(`shown-${RUN}`, true)).toBeGreaterThan(6);
   }, 30_000);
 });

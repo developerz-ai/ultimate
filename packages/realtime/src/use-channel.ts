@@ -3,6 +3,7 @@
 // its `records` land in the store (read them with `useRecord` / `useQuery`), and only `events`
 // and presence reach the handlers given here.
 
+import { refuseChannel } from './channel-ref';
 import type { ChannelHandlers, ChannelRef, ChannelState } from './client-channels';
 import { installedPage } from './page-store';
 import { isServerRender, ownedRelease, signalFor } from './reactivity';
@@ -21,6 +22,16 @@ export type ChannelAccessor = (() => ChannelState) & {
 
 const nothing = (): void => undefined;
 
+/** An empty roster reads as "nobody is here", so a channel that keeps none is refused, not answered. */
+function assertRoster({ name, presence }: ChannelRef, asked: string): void {
+  if (presence !== false) return;
+  refuseChannel(
+    name,
+    `is declared with presence: false, so nobody is kept as being there and ${asked} has nothing to show`,
+    `drop presence: false from '${name}' where it is declared, or drop ${asked}`,
+  );
+}
+
 /**
  * Takes the `channel()` DECLARATION (any `ChannelRef` — a declaration is one), never a topic
  * string: the declaration is the only thing that may spell a topic (`bun run channel-literals`
@@ -31,6 +42,7 @@ export function useChannel<K extends string>(
   params: Readonly<Record<K, string>>,
   handlers?: ChannelHandlers,
 ): ChannelAccessor {
+  if (handlers?.onPresence !== undefined) assertRoster(declared, 'onPresence');
   const signal = signalFor('useChannel');
   if (isServerRender()) {
     return Object.assign((): ChannelState => 'joining', {
@@ -69,12 +81,14 @@ export type PresenceAccessor = (() => readonly PresenceMember[]) & {
 /**
  * The roster of a channel declared with `events: true`: a `sync` replaces it, `join` / `update`
  * upsert a member, `leave` removes one. It is a membership of the channel like any other — the
- * same one `useChannel` holds, shared on the page — so holding both costs one subscribe.
+ * same one `useChannel` holds, shared on the page — so holding both costs one subscribe. A channel
+ * declared with `presence: false` has none to show and is refused, on a server render too.
  */
 export function usePresence<K extends string>(
   declared: ChannelRef<K>,
   params: Readonly<Record<K, string>>,
 ): PresenceAccessor {
+  assertRoster(declared, 'usePresence()');
   const signal = signalFor('usePresence');
   if (isServerRender()) {
     return Object.assign((): readonly PresenceMember[] => [], {

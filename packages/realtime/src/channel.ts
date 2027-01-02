@@ -15,7 +15,7 @@ import {
 import type { ChangeEvent } from './changefeed';
 import { authorizeChannel, channelParams, sameAuthority } from './channel-authz';
 import { TopicBridges } from './channel-bridge';
-import type { Channel, Topic } from './channel-decl';
+import { type Channel, keepsRoster, type Topic } from './channel-decl';
 import { DenialLatch } from './channel-latch';
 import { ChannelLogs, type ChannelTopic } from './channel-logs';
 import { comparePosition, type OnComparison, SeatPages, type Verdict } from './channel-position';
@@ -383,9 +383,9 @@ export class ChannelHub {
     const suspended = this.#suspended.get(socket)?.delete(name) === true;
     if (!suspended && !socket.topics.has(name)) return;
     if (!suspended) this.#sockets.leaveTopic(socket, name);
-    const events = this.#logs.target(name)?.channel.events === true; // It goes with the bridge.
+    const shown = keepsRoster(this.#logs.target(name)?.channel); // It goes with the bridge.
     this.#bridges.release(socket, name);
-    if (events) this.seatMoved(socket, name);
+    if (shown) this.seatMoved(socket, name);
   }
 
   /** A delivered seat, silent from here on until a pass. A page that is owed a gap stands nowhere. */
@@ -393,7 +393,7 @@ export class ChannelHub {
     // Read first: a gap goes with the seat.
     this.#hold(socket, name, socket.gaps.has(name) ? undefined : this.#logs.position(name));
     this.#sockets.leaveTopic(socket, name);
-    if (this.#logs.target(name)?.channel.events === true) this.seatMoved(socket, name);
+    if (keepsRoster(this.#logs.target(name)?.channel)) this.seatMoved(socket, name);
   }
 
   /** `since`: where the page of a suspended seat stands. */
@@ -483,7 +483,7 @@ export class ChannelHub {
       // An event is not: a page one went past reads again.
       else if (since?.seq !== this.#logs.position(name)?.seq) this.#pages.tell(socket, name);
       else this.#pages.repair(socket, name);
-      if (target.channel.events) this.seatMoved(socket, name);
+      if (keepsRoster(target.channel)) this.seatMoved(socket, name);
     }
     return 'allowed';
   }

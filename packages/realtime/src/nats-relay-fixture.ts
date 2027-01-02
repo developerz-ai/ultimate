@@ -28,12 +28,17 @@ interface Leg {
   readonly toClient: Uint8Array[];
 }
 
+/** The verb that opens a published message, where a line begins. */
+const PUBLISH = /(?:^|\r\n)H?PUB /g;
+
 export interface NatsRelay {
   readonly port: number;
   /** Connections clients hold open through the relay right now: the sockets nobody closed. */
   readonly open: number;
   /** Connections accepted since the relay started. */
   readonly accepted: number;
+  /** Messages clients published through it, a KV write, a KV read and an ack among them. */
+  readonly published: number;
   /** End every relayed connection — both halves, no goodbye. Bytes held at that moment are lost. */
   cut(): void;
   /** Go silent: sockets stay open, a new one is accepted, and no byte crosses either way. */
@@ -54,6 +59,7 @@ export async function relayTo(
   const clients = new Map<Socket, Leg>();
   let held = false;
   let accepted = 0;
+  let published = 0;
   const flush = (client: Socket, leg: Leg): void => {
     if (held) return;
     if (leg.peer !== undefined) for (const bytes of leg.toServer.splice(0)) leg.peer.write(bytes);
@@ -97,6 +103,7 @@ export async function relayTo(
         }).catch(() => client.end());
       },
       data(client, bytes) {
+        published += Buffer.from(bytes).toString('latin1').match(PUBLISH)?.length ?? 0;
         client.data.toServer.push(Uint8Array.from(bytes));
         flush(client, client.data);
       },
@@ -113,6 +120,9 @@ export async function relayTo(
     },
     get accepted() {
       return accepted;
+    },
+    get published() {
+      return published;
     },
     cut: () => {
       for (const [client, leg] of [...clients]) {
