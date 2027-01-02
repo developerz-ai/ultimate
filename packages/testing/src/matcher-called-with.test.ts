@@ -100,6 +100,27 @@ describe('toHaveBeenCalledWith on a mock', () => {
     expect(differ).toEqual([]);
   });
 
+  // To fail, and have its message written, is to be read again: what was compared is what counts.
+  test('an argument that changes as it is read is judged on the first look', () => {
+    const counting = () => {
+      let reads = 0;
+      return {
+        get x() {
+          reads += 1;
+          return reads;
+        },
+      };
+    };
+    for (const said of [
+      refusal(() => expect(called([counting()])).toHaveBeenCalledWith({ x: 2 })),
+      refusal(() => expect(called([counting()])).not.toHaveBeenCalledWith({ x: 1 })),
+    ])
+      expect(said ?? 'it held').toContain('one of them changes as it is read');
+    expect(refusal(() => expect(called([counting()])).toHaveBeenCalledWith({ x: 1 }))).toBe(
+      undefined,
+    );
+  });
+
   test('what is no function that was watched is refused in Bun’s words, whatever it says of itself', () => {
     const history = (calls: unknown) => Object.assign(() => 1, { mock: { calls } });
     const heir: unknown = Object.setPrototypeOf(() => 1, Object.getPrototypeOf(called([1])));

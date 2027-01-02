@@ -56,6 +56,14 @@ function delegated(context: MatcherContext, received: unknown, args: unknown[]):
   }
 }
 
+/** Bun's words for an assertion that failed, or ours where its own look at the arguments found others. */
+function wordsFor(context: MatcherContext, received: unknown, args: unknown[]): string {
+  const theirs = delegated(context, received, args);
+  if (theirs.pass === context.isNot) return theirs.message();
+  const not = context.isNot ? 'not ' : '';
+  return `expected a mock ${not}to have been called with these arguments; one of them changes as it is read, and the first look is the verdict`;
+}
+
 /** Bun's own reading of a watched function, which refuses any other receiver. */
 const historyOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(mock()), 'mock')?.get;
 
@@ -79,15 +87,16 @@ expect.extend({
   toHaveBeenCalledWith(received: unknown, ...args: unknown[]): MatcherResult {
     const context = this as unknown as MatcherContext;
     if (!isStub(received)) {
-      // Asked of bun only where the assertion fails, for its words: each `expect` in here is one more
-      // for `expect.assertions`. `matcher-called-with.test.ts` holds the two to the same verdict.
       const pass = callsOf(received)?.some(
         (call) =>
           call.length === args.length && args.every((arg, at) => context.equals(call[at], arg)),
       );
-      return pass === undefined || pass === context.isNot
+      // This comparison is the verdict. Bun is asked where the assertion fails, and for its words alone:
+      // each `expect` in here is one more for `expect.assertions`, and each comparison reads the arguments
+      // again. `matcher-called-with.test.ts` holds the two to the same verdict.
+      return pass === undefined
         ? delegated(context, received, args)
-        : { pass, message: () => 'bun toHaveBeenCalledWith' };
+        : { pass, message: () => wordsFor(context, received, args) };
     }
     const expected = parsed(received, args[0]);
     const inputs = received.calls.map((call) => call.input);
