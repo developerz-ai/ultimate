@@ -247,7 +247,7 @@ A rule marked `†` has its full text in [`docs/history/auth-rules.md`](../../do
 | `identity-provider*.ts` | SSO port, `signInWithIdentity`, OIDC adapter, route core, state cookie, status table |
 | `saml-*.ts` | SAML adapter: strict XML reader, exc-c14n, XML-DSig, response checks, metadata, AuthnRequest |
 | `saml-test-idp.ts` / `saml-test-signer.ts` (`./saml-test-idp`) | the test IdP and signer, SHIPPED. Never on `.` |
-| `mfa-enrolment.ts` / `totp-enrolment.ts` | `requiredFor` and whom it holds back; `confirmTotpEnrolment` |
+| `mfa-enrolment.ts` / `totp-enrolment.ts` | `requiredFor` and whom it holds back; one set, and removed |
 | `second-factor.ts` | a metered guess |
 
 ```bash

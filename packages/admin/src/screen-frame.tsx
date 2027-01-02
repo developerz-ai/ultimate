@@ -38,6 +38,11 @@ export type AdminRouteResponse =
       readonly status: number;
       /** The framed screen: shell, nav for this actor, and the body. */
       readonly body: JSX.Element;
+      /**
+       * The error this page answers, where a write was refused by throwing. The host records it as
+       * it does a throw, and throws it to a caller that reads no page.
+       */
+      readonly refusal?: unknown;
     }
   /** A write that worked: the browser is sent to the row or the list it changed. Always a 303. */
   | { readonly kind: 'redirect'; readonly location: string };

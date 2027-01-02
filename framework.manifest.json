@@ -1611,6 +1611,11 @@
       "at": "packages/cli/src/error-codes.ts"
     },
     {
+      "code": "X_DB_TENANT_CHANGED",
+      "owner": "db",
+      "at": "packages/db/src/errors.ts"
+    },
+    {
       "code": "X_DB_TRANSACTION_ABORTED",
       "owner": "db",
       "at": "packages/db/src/errors.ts"

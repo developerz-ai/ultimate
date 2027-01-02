@@ -86,7 +86,8 @@ export interface AdminBatchChunk {
  * record is that one row, and the ones after it were never started. The job, retried, goes on from that
  * row: each one before it is a completed step (`asStep`), and answers with what is recorded of it. A log
  * whose `atomic` holds the write and its entry together has undone that row; under any other its handler
- * runs a second time.
+ * runs a second time. A row of an action that saves as it goes is never run again for the entry of its
+ * end (`watched`).
  */
 export async function runBatchChunk(
   chunk: AdminBatchChunk,
@@ -130,7 +131,7 @@ export async function runBatchChunk(
         });
         const lost = audit.lost();
         if (lost !== undefined) throw entryLost(chunk, id, lost.error);
-        return answer;
+        return answer.map(kept);
       });
       ran.push(...row);
     }
@@ -138,6 +139,10 @@ export async function runBatchChunk(
   });
   return named.settle(rows, chunk);
 }
+
+/** A row as the queue keeps it: which code it was refused with, and none of what the error said. */
+const kept = ({ error, ...row }: BatchRow): BatchRow =>
+  error === undefined ? row : { ...row, error: { code: error.code, title: error.title } };
 
 /**
  * `run`, or what an attempt before this one recorded of it. One that was cut before its record was

@@ -3,9 +3,10 @@
 // string is the filter "all matching" means.
 //
 // Both decide through the gate first and render what it answered — a 422 form with the schema's
-// issues, a 409 for a row the action's `when` excludes, a 403 for a refusal, and an honest count of
-// what a batch did.
+// issues, the same form under the words the action refused with, a 409 for a row its `when`
+// excludes, a 403 for a refusal, and an honest count of what a batch did.
 
+import type { JSX } from '@solidjs/web';
 import { t } from '@ultimat3/i18n';
 import { Button, Card, ErrorState, Link } from '@ultimat3/ui';
 import { AdminActionForm } from './action-form';
@@ -17,17 +18,27 @@ import {
   postedActionInput,
 } from './action-input';
 import { actionLabelKey } from './action-label';
+import { landingOf } from './action-landing';
 import { invokeRowAction } from './action-row';
 import { BATCH_OPERATION, OPERATION_FIELD } from './actions';
 import type { AdminApp } from './admin';
 import styles from './admin.module.scss';
-import { type AdminBatchResult, type BatchSelection, batchPlan, runAdminBatch } from './batch';
+import {
+  type AdminBatchResult,
+  type BatchRowError,
+  type BatchSelection,
+  batchPlan,
+  runAdminBatch,
+} from './batch';
 import { BATCH_IDS_FIELD, BATCH_SELECTION_FIELD } from './batch-bar';
 import { batchEnqueue } from './batch-job';
 import { posted } from './control-text';
+import { reasonText } from './detail';
+import { AdminFilterInvalidError } from './errors';
 import { pageRequestOf } from './list-request';
 import { findRow } from './list-scope';
 import { confirmationToken } from './permissions';
+import { type AdminRefusal, answering, attempted } from './refusal';
 import type { AdminAction } from './registry';
 import type { AdminResource } from './resource';
 import { rowPath } from './row-path';
@@ -51,13 +62,14 @@ const postedList = (form: Readonly<Record<string, unknown>>, name: string): read
   return list.filter((one): one is string => typeof one === 'string' && one !== '');
 };
 
-/** The 409 a row the action does not apply to is answered with: the error, and the way back. */
-function notApplicable(
+/** A write on a row with no form to answer it on: the error, and the way back. */
+export function rowRefused(
   app: AdminApp,
   request: AdminRouteRequest,
   resource: AdminResource,
   error: Error,
   back: string,
+  status: number,
 ): AdminRouteResponse {
   return framed(
     app,
@@ -67,20 +79,26 @@ function notApplicable(
       <ErrorState error={error} />
       <Link href={back}>{t('admin.actions.back')}</Link>
     </>,
-    409,
+    status,
   );
 }
 
+/** A form drawn again: what was typed, and why it was not taken. */
+interface Redrawn {
+  readonly values: Readonly<Record<string, string>>;
+  readonly issues?: readonly ValidationIssue[];
+  readonly refusal?: AdminRefusal;
+  readonly status: number;
+}
+
 /** One row's action form: `GET <row>?action=<name>`, and its refused post. */
-export async function rowActionForm(
+function rowActionForm(
   app: AdminApp,
   request: AdminRouteRequest,
   resource: AdminResource,
   action: AdminAction,
-  values: Readonly<Record<string, string>>,
-  issues: readonly ValidationIssue[],
-  status = 200,
-): Promise<AdminRouteResponse> {
+  drawn: Redrawn = { values: {}, status: 200 },
+): AdminRouteResponse {
   const id = request.params['id'] ?? '';
   const href = rowHref(app, resource, id);
   return framed(
@@ -91,13 +109,14 @@ export async function rowActionForm(
       action={action}
       href={href}
       operation="action"
-      values={values}
-      issues={issues}
+      values={drawn.values}
+      issues={drawn.issues ?? []}
+      refusal={drawn.refusal?.shown}
       confirmation={action.destructive === true ? confirmationToken(resource.name, id) : null}
       subject={t('admin.actions.subject.row', { id })}
-      cancelHref={href}
+      cancelHref={landingOf(app, action, { id }, href)}
     />,
-    status,
+    drawn.status,
   );
 }
 
@@ -126,7 +145,7 @@ export async function rowActionFormScreen(
     sealed: resource.secretFields.map((field) => field.name),
   });
   if (offered.length === 0) return missing();
-  return rowActionForm(app, request, resource, action, {}, []);
+  return rowActionForm(app, request, resource, action);
 }
 
 /** A posted action on one row: decided by the same gate that decided whether its button rendered. */
@@ -142,36 +161,57 @@ export async function rowActionWrite(
   // "which operation is this?" is answered before "may this actor run it?".
   const action = resource.actions.find((declared) => declared.name === posted(form, 'name'));
   if (action === undefined) return missing();
-  const result = await invokeRowAction({
-    resource,
-    action,
-    id,
-    ctx: request.ctx,
-    input: decodeActionInput(action, form),
-    confirmation: posted(form, 'confirmation'),
-  });
-  const href = rowHref(app, resource, id);
-  if (result.ok) return { kind: 'redirect', location: href };
-  if (result.kind === 'not-applicable') {
-    return notApplicable(app, request, resource, result.error, href);
-  }
-  if (result.kind === 'invalid') {
-    return rowActionForm(
-      app,
-      request,
+  const again = (why: Omit<Redrawn, 'values'>): AdminRouteResponse =>
+    rowActionForm(app, request, resource, action, {
+      values: postedActionInput(action, form),
+      ...why,
+    });
+  const done = await attempted(request.ctx, (ctx) =>
+    invokeRowAction({
       resource,
       action,
-      postedActionInput(action, form),
-      result.issues,
-      422,
-    );
+      id,
+      ctx,
+      input: decodeActionInput(action, form),
+      confirmation: posted(form, 'confirmation'),
+    }),
+  );
+  if ('refusal' in done) {
+    return answering(done.refusal, again({ status: done.refusal.status, refusal: done.refusal }));
   }
+  const result = done.value;
+  const href = rowHref(app, resource, id);
+  if (result.ok) {
+    return {
+      kind: 'redirect',
+      location: landingOf(app, action, { id, output: result.value }, href),
+    };
+  }
+  if (result.kind === 'not-applicable') {
+    const back = landingOf(app, action, { id }, href);
+    return rowRefused(app, request, resource, result.error, back, 409);
+  }
+  if (result.kind === 'invalid') return again({ status: 422, issues: result.issues });
   // A destructive action with a form, posted with the wrong token: the form again, not a 403 —
   // the operator holds the grant and mistyped.
   if (result.confirmationRequired && actionInputFields(action).length > 0) {
-    return rowActionForm(app, request, resource, action, postedActionInput(action, form), [], 422);
+    return again({ status: 422 });
   }
   return refused(app, request, resource.titleKey, result.decision);
+}
+
+/** What one row was refused with, in the error's own words. */
+function RowError(props: { readonly error: BatchRowError | undefined }): JSX.Element | null {
+  const { error } = props;
+  if (error === undefined) return null;
+  return (
+    <>
+      <p class={styles['note']}>
+        <code>{error.code}</code> {error.title}: {error.cause}
+      </p>
+      <p class={styles['note']}>{error.fix}</p>
+    </>
+  );
 }
 
 /** What a batch result page says, outcome by outcome. */
@@ -212,7 +252,8 @@ function batchResult(
           {result.rows.map((row) => (
             <li>
               <a href={rowHref(app, resource, row.id)}>{row.id}</a>{' '}
-              <span data-outcome={row.outcome}>{t(row.reason)}</span>
+              <span data-outcome={row.outcome}>{reasonText(row.reason)}</span>
+              <RowError error={row.error} />
             </li>
           ))}
         </ul>
@@ -260,17 +301,23 @@ export async function batchWrite(
   );
   if (action === undefined) return missing();
   const url = new URL(request.url);
+  /** The list refused its own URL, or a row store a filter of it: that page, and no form. */
+  const unread = (error: AdminFilterInvalidError): AdminRouteResponse =>
+    framed(app, request, resource.titleKey, <ErrorState error={error} />, 400);
   const all = posted(form, BATCH_SELECTION_FIELD) === 'all';
   const after = posted(form, AFTER_FIELD);
   const ids = postedList(form, BATCH_IDS_FIELD);
-  const selection: BatchSelection = all
-    ? {
-        kind: 'all',
-        // The list's own URL grammar: a parameter it does not derive is refused there, by name.
-        request: pageRequestOf(resource, url),
-        ...(after === undefined ? {} : { after }),
-      }
-    : { kind: 'ids', ids };
+  let selection: BatchSelection = { kind: 'ids', ids };
+  if (all) {
+    try {
+      // The list's own URL grammar: a parameter it does not derive is refused there, by name.
+      const asked = pageRequestOf(resource, url);
+      selection = { kind: 'all', request: asked, ...(after === undefined ? {} : { after }) };
+    } catch (error) {
+      if (!(error instanceof AdminFilterInvalidError)) throw error;
+      return unread(error);
+    }
+  }
   // What the form posts back: the selection, as it was.
   const hidden: readonly (readonly [string, string])[] = [
     [BATCH_SELECTION_FIELD, all ? 'all' : 'checked'],
@@ -285,6 +332,7 @@ export async function batchWrite(
     count: number | null,
     issues: readonly ValidationIssue[],
     status: number,
+    refusal?: AdminRefusal,
   ): AdminRouteResponse =>
     framed(
       app,
@@ -296,6 +344,7 @@ export async function batchWrite(
         operation={BATCH_OPERATION}
         values={values}
         issues={issues}
+        refusal={refusal?.shown}
         confirmation={token}
         subject={
           count === null
@@ -314,15 +363,32 @@ export async function batchWrite(
   const asks = actionInputFields(action).length > 0;
   if (!run && asks && action.destructive !== true) return formOf(null, null, [], 200);
 
-  const result = await runAdminBatch({
-    resource,
-    action,
-    ctx: request.ctx,
-    selection,
-    input: decodeActionInput(action, form),
-    confirmation: posted(form, 'confirmation'),
-    ...(batchPlan(action) === null ? {} : { enqueue: batchEnqueue(app.basePath) }),
+  const confirmation = posted(form, 'confirmation');
+  // Of a batch that got past it: what was typed to confirm is the token this selection asks for.
+  const confirmed = action.destructive === true ? (confirmation ?? null) : null;
+  const done = await attempted(request.ctx, (ctx) =>
+    runAdminBatch({
+      resource,
+      action,
+      ctx,
+      selection,
+      input: decodeActionInput(action, form),
+      confirmation,
+      ...(batchPlan(action) === null ? {} : { enqueue: batchEnqueue(app.basePath) }),
+    }),
+  ).catch((error: unknown) => {
+    // Of the rows "all matching" reads. One thrown by a `matching` handler is about a list of its
+    // own, and a fault like any other it throws: no row is read for that one.
+    const handlers = all && action.matching !== undefined;
+    if (handlers || !(error instanceof AdminFilterInvalidError)) throw error;
+    return { unread: error };
   });
+  if ('unread' in done) return unread(done.unread);
+  if ('refusal' in done) {
+    const { refusal } = done;
+    return answering(refusal, formOf(confirmed, null, [], refusal.status, refusal));
+  }
+  const result = done.value;
   if (result.ok) {
     return batchResult(
       app,
@@ -342,5 +408,5 @@ export async function batchWrite(
   if (result.kind === 'confirm') {
     return formOf(result.token, result.count, [], run ? 422 : 200);
   }
-  return formOf(null, null, result.issues, 422);
+  return formOf(confirmed, null, result.issues, 422);
 }

@@ -188,6 +188,8 @@ export interface SessionSwap {
   readonly to: AuthSession;
   /** The hash of the recovery code shown for it: nothing is written unless the row still holds it. */
   readonly spends?: string | undefined;
+  /** The account the app's `requiredFor` judged: nothing is written unless the row is still that one. Optional to honour. */
+  readonly judged?: AuthUser | undefined;
 }
 
 export interface SessionPatch {

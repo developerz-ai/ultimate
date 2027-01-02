@@ -174,8 +174,7 @@
       "unknown": "Este painel não declara essa ação.",
       "back": "Voltar para a linha",
       "subject": {
-        "row": "Executa em {id}.",
-        "app": "Executa uma vez, para o app inteiro."
+        "row": "Executa em {id}."
       }
     },
     "ai": {
@@ -202,15 +201,23 @@
         "entity": "Entidade",
         "actor": "Ator",
         "outcome": "Resultado",
+        "request": "Requisição",
         "since": "De",
         "until": "Antes de",
-        "changes": "Só alterações e recusas"
+        "changes": "Só alterações e recusas",
+        "unfinished": "Só iniciados e não terminados"
       },
       "outcome": {
+        "started": "Iniciado",
+        "unfinished": "Iniciado, sem fim registrado: ainda está em execução ou parou",
         "allowed": "Permitido",
         "denied": "Negado",
         "failed": "Falhou"
       },
+      "request": "Requisição {id}",
+      "let-through": "Foi liberada. Como terminou é um registro à parte.",
+      "not-begun": "Não foi executada: não foi possível gravar uma cópia do início.",
+      "write-failed": "A gravação falhou.",
       "older": "Registros mais antigos"
     },
     "brand": {
@@ -361,6 +368,7 @@
       "impersonate": "Agir como outra conta"
     },
     "policy": {
+      "none-declared": "a página não declara nenhuma permissão para lê-la",
       "all-granted": "todas as permissões necessárias foram concedidas",
       "granted": "a lista de concessões contém esta permissão",
       "missing": "nenhuma política está registrada para esta permissão",
@@ -373,7 +381,7 @@
     "search": {
       "title": "Pesquisa",
       "label": "Pesquisar",
-      "placeholder": "Pesquisar em todas as entidades",
+      "placeholder": "Pesquisar em tudo",
       "skipped": {
         "forbidden": "esta conta não pode pesquisar nessa entidade",
         "no-text-fields": "essa entidade não tem campo de texto para pesquisar",
@@ -426,7 +434,8 @@
         "all": "Executa em todas as linhas desta lista.",
         "count": "Executa em {count} linhas."
       },
-      "matching": "Executou uma vez sobre todas as linhas correspondentes"
+      "matching": "Executou uma vez sobre todas as linhas correspondentes",
+      "fact-withheld": "Uma regra lê um dado do operador que um lote na fila não carrega."
     },
     "x_jobs": {
       "title": "Execuções de jobs",

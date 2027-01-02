@@ -11,6 +11,7 @@ import type { AuthAdapter } from './adapter';
 import { type Auth, authenticate, defineAuth, type LoginResult, login } from './auth';
 import { adapterWith, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { postgresAuthAdapter } from './builtin-adapter';
+import { AuthError } from './errors';
 import {
   gate,
   heldBefore,
@@ -27,7 +28,11 @@ import { enrolTotp, totpCode, totpStep } from './mfa';
 import { openTotpSecret, saveTotpSecret } from './mfa-secret';
 import { hashPassword } from './password';
 import { beforeFactorWrite } from './second-factor-fixture';
-import { type ConfirmedTotpEnrolment, confirmTotpEnrolment } from './totp-enrolment';
+import {
+  type ConfirmedTotpEnrolment,
+  confirmTotpEnrolment,
+  removeTotpEnrolment,
+} from './totp-enrolment';
 
 const SECRET = 'JBSWY3DPEHPK3PXP';
 
@@ -96,6 +101,49 @@ describe.skipIf(LIVE_URL === '')('live · a sign-in in flight during an enrolmen
     );
     expect(await signInBeside(open)).toBe('X_UNAUTHENTICATED');
     expect(await live()).toEqual([]);
+  });
+
+  // In the app's own transaction, as its audit row wants it. Cleared by hand there, this session went too.
+  test('taken off again, the one that asked goes on, and a recovery code goes with the write', async () => {
+    const code = totpCode(SECRET, totpStep(auth.clock.now()));
+    const first = await confirmTotpEnrolment(auth, {
+      actor: (await signIn()).actor,
+      secret: SECRET,
+      code,
+    });
+    const { actor, recoveryCodes, token } = first ?? expect.unreachable('the code was right');
+    const free: Auth = defineAuth({ adapter, password: { params: FAST_PARAMS } });
+    const removing = (after: () => void) =>
+      withTransaction(
+        async (tx) => {
+          const own = { ...free, adapter: postgresAuthAdapter(tx) };
+          const done = await removeTotpEnrolment(own, {
+            actor,
+            currentCode: recoveryCodes[0] ?? '',
+          });
+          after();
+          return done;
+        },
+        { client: enrolling },
+      );
+    // The app's audit row fails beside it: the code, the phone and the session are as they were.
+    const failed = new AuthError({ code: 'X_CONFIG_INVALID', cause: 'a fixture', fix: 'none' });
+    const undone = removing(() => {
+      throw failed;
+    });
+    expect(await undone.catch((thrown: unknown) => thrown)).toBe(failed);
+    expect((await adapter.findUserById(id))?.recoveryCodeHashes).toHaveLength(10);
+    expect((await authenticate(free, token)).id).toBe(id);
+    const done = await removing(() => undefined);
+    const { session, token: kept } = done ?? expect.unreachable('there was one to take off');
+    expect(await adapter.findUserById(id)).toMatchObject({
+      mfaSecret: null,
+      recoveryCodeHashes: [],
+    });
+    expect(await live()).toEqual([session.id]);
+    expect((await authenticate(free, kept)).roles).toEqual(['owner']);
+    expect(await refusal(authenticate(free, token))).toBe('X_UNAUTHENTICATED');
+    expect((await signIn(free)).actor.id).toBe(id);
   });
 
   test('one whose session is written after the enrolment is asked for the code', async () => {
