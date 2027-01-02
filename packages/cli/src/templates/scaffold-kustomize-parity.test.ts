@@ -39,6 +39,11 @@ const factsFor = (sets: readonly string[], egress?: readonly JsonValue[]) => {
   });
 };
 
+/** Nothing to drain in, and no margin after it: what a probe's grace comes to is 0. */
+const NO_DRAIN = ['deadlineSeconds', 'workerDeadlineSeconds', 'teardownMarginSeconds'].flatMap(
+  (key) => ['--set', `drain.${key}=0`],
+);
+
 const IMAGE = ['--set-string', 'image.repository=ghcr.io/o/shop', '--set-string', 'image.tag=1.2'];
 
 /** `_helpers.tpl`'s lines with Go-template comments removed. */
@@ -54,7 +59,7 @@ const helperLines = (): readonly string[] =>
  */
 const graced = (line: string): string =>
   line.replace(
-    /\{\{ add \(int \(default \$root\.Values\.drain\.deadlineSeconds \(ternary \$root\.Values\.drain\.workerDeadlineSeconds 0 \(eq \$role "worker"\)\)\)\) \(int \$root\.Values\.drain\.teardownMarginSeconds\) \}\}/,
+    /\{\{ max 1 \(add \(int \(default \$root\.Values\.drain\.deadlineSeconds \(ternary \$root\.Values\.drain\.workerDeadlineSeconds 0 \(eq \$role "worker"\)\)\)\) \(int \$root\.Values\.drain\.teardownMarginSeconds\)\) \}\}/,
     '35',
   );
 
@@ -132,6 +137,10 @@ describe('unit · the kustomize probes are the chart`s probes', () => {
       const drain = helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs });
       expect(probed(drain, 'worker')).toEqual(grace(100));
       expect(probed(drain, 'scheduler')).toEqual(grace(35));
+    }
+    // Kubernetes refuses a probe's grace below 1, and a pod's may be 0.
+    for (const role of ['worker', 'scheduler', 'replicator']) {
+      expect(probed(NO_DRAIN, role)).toEqual(grace(1));
     }
   });
 
@@ -232,6 +241,14 @@ const OVERRIDES = [
   [
     'a worker with a budget of its own and no retire',
     ...helmDrainOverrides({ workerDeadlineMs: 90_000, workerRetireMs: 0 }),
+  ],
+  [
+    'every drain at 0, all roles on',
+    '--set',
+    'roles.sync.enabled=true',
+    '--set',
+    'roles.replicator.enabled=true',
+    ...NO_DRAIN,
   ],
 ] as const;
 

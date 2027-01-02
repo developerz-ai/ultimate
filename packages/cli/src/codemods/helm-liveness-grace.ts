@@ -9,7 +9,7 @@ const HELPERS = 'docker/helm/templates/_helpers.tpl';
 const PROBE =
   '  livenessProbe:\n    httpGet: { path: /healthz, port: metrics }\n    periodSeconds: 15';
 const GRACE =
-  '    terminationGracePeriodSeconds: {{ add (int (default $root.Values.drain.deadlineSeconds (ternary $root.Values.drain.workerDeadlineSeconds 0 (eq $role "worker")))) (int $root.Values.drain.teardownMarginSeconds) }}';
+  '    terminationGracePeriodSeconds: {{ max 1 (add (int (default $root.Values.drain.deadlineSeconds (ternary $root.Values.drain.workerDeadlineSeconds 0 (eq $role "worker")))) (int $root.Values.drain.teardownMarginSeconds)) }}';
 
 export const codemod: Codemod = {
   id: 'helm-liveness-grace',

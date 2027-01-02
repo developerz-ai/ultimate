@@ -211,12 +211,12 @@ in values.yaml, where the two numbers would drift.
   worker had its whole retire, an hour by default, before the kubelet put a working one in its place.
   It is what the role drains in, and the whole time such a restart may take, the preStop included. So a
   worker that retires may spend it there, and is then killed with the jobs it holds, which another
-  worker takes up once their leases run out.
+  worker takes up once their leases run out. At least 1: a pod's grace may be 0, a probe's may not.
   */}}
   livenessProbe:
     httpGet: { path: /healthz, port: metrics }
     periodSeconds: 15
-    terminationGracePeriodSeconds: {{ add (int (default $root.Values.drain.deadlineSeconds (ternary $root.Values.drain.workerDeadlineSeconds 0 (eq $role "worker")))) (int $root.Values.drain.teardownMarginSeconds) }}
+    terminationGracePeriodSeconds: {{ max 1 (add (int (default $root.Values.drain.deadlineSeconds (ternary $root.Values.drain.workerDeadlineSeconds 0 (eq $role "worker")))) (int $root.Values.drain.teardownMarginSeconds)) }}
     failureThreshold: 4
   {{- /*
   The worker's retire, on by default: `roles.worker.retireSeconds` > 0. The preStop sends PID 1 SIGUSR2 —
