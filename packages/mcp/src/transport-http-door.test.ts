@@ -175,7 +175,7 @@ describe('a caller whose address nobody can tell', () => {
     const { from, status } = world();
     const answers = [];
     for (let guess = 0; guess < 5; guess += 1) {
-      answers.push(await status(`guess-${String(guess)}`, { address: null }));
+      answers.push(await status(`guess-${String(guess)}`, { addressUnknown: true }));
     }
     expect(answers).toEqual([401, 401, 401, 429, 429]);
     expect(from).toEqual([null, null, null]);

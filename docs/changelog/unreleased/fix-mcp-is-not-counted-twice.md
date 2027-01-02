@@ -1,10 +1,14 @@
+### Added
+
+- `@ultimat3/mcp`: `handle(request, { addressUnknown: true })` says that the host looked and nobody can tell where the caller is. Those are counted as of one address, and `resolveToken` is told `null`, as it is without an `address`. A mounted app says it by itself.
+- `@ultimat3/http`: `liveRateLimitStore`, the store the boot installed, asked at each call. For a limiter that is built before the boot has one.
+
 ### Changed
 
 - `@ultimat3/mcp`: `defineAppMcp` counts in the store the boot installed, `runtime.rateLimitStore` or Postgres, where the app's other limits are counted. It counted in each replica's memory, so three replicas let a caller send three times `rateLimits`. A `rateLimitStore` of its own still wins. Two endpoints over one store have an allowance each.
 - `@ultimat3/mcp`: `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` on an answer of `/mcp` say the allowance it was charged to: its caller's, or on a 401 and on a 429 before the look-up the failures left to its address. They were what was left to the whole network. The 401 of a token that worked before and has run out has none, because nothing is charged for it.
 - `@ultimat3/mcp`: a request that is refused before it is read as a call, because it is no JSON, too long, or its headers say something else than its body, counts as one read of its caller. So does one with the token of a person and no agent, in a count of its own. An app's own pipeline counted those, by network.
 - `@ultimat3/mcp`: a refused `Origin` is counted by its address, as many a minute as failed tokens and apart from them, and an address that is closed is one `throttled` event of `onAudit` until it is open again, and no longer one for each request.
-- `@ultimat3/mcp`: `handle(request, { address: null })` says that the host looked and nobody can tell where the caller is. Those are counted as of one address, and `resolveToken` is told `null`.
 
 ### Fixed
 

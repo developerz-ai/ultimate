@@ -149,12 +149,16 @@ export interface McpRequestOrigin {
   readonly listed?: ((origin: string) => boolean) | undefined;
   /**
    * The caller's address as the host resolved it (a trusted proxy's `x-forwarded-for` honoured) —
-   * what failed authentications are counted against. `null`: the host asked and nobody can tell, as of a
-   * socket closed before it was asked. Those are counted as of one address, and `resolveToken` is told
-   * `null`. Absent, they are not counted here: one shared key would let a stranger's failures lock
-   * every agent out.
+   * what failed authentications are counted against. Absent, they are not counted here: one
+   * shared key would let a stranger's failures lock every agent out.
    */
-  readonly address?: string | null | undefined;
+  readonly address?: string | undefined;
+  /**
+   * The host looked and nobody can tell where this caller is, as of a socket closed before it was
+   * asked: whoever floods can do that each time. All of those are counted as one address, and
+   * `resolveToken` is told `null`, as it is without an `address`.
+   */
+  readonly addressUnknown?: boolean | undefined;
 }
 
 /** The metadata half of an `oauth` route: where to serve it and what to answer. */
@@ -249,7 +253,7 @@ export function mcpHttpRoute(input: McpHttpTransportInput): McpRouteDescriptor {
     request: Request,
     seen: McpRequestOrigin | undefined,
   ): Promise<Response | Admitted> => {
-    const address = seen?.address;
+    const address = seen?.address ?? (seen?.addressUnknown === true ? null : undefined);
     // Built once per request: the resolver's second argument and every refusal's audit facts.
     // The address inside is the host's answer (`seen.address`), never a header read here.
     const facts = requestFacts({
