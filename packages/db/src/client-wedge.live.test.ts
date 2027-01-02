@@ -3,7 +3,7 @@
 // state a pod sits in after a failover, wedged for the kernel's retransmit window. Skips unless
 // `TEST_DATABASE_URL` is set.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import type { Scheduler } from '@ultimat3/core';
 import type { Socket } from 'bun';
 import { type PostgresClient, postgresClient } from './client';
@@ -85,40 +85,41 @@ function blackholeProxy(target: URL): Blackhole {
   };
 }
 
+// Each client owns its tally, so a timer left armed by a closed client cannot charge the next one.
+function countSweeps() {
+  let sweeps = 0;
+  const first = Promise.withResolvers<void>();
+  const schedule: Scheduler = (fire, ms) =>
+    unrefSchedule(() => {
+      fire();
+      if (ms !== SWEEP_INTERVAL_MS) return;
+      sweeps += 1;
+      if (sweeps === 1) first.resolve();
+    }, ms);
+  return { schedule, count: () => sweeps, first: first.promise };
+}
+
 describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a restart', () => {
   const statementTimeoutMs = 500;
-  /** The sweep that judges these statements late: what `docs/ops/04-datastores.md` promises in seconds. */
+  // The bound is in sweeps, not wall time: timers can run late on a loaded machine.
   const LAST_SWEEP = 7;
   const clients: PostgresClient[] = [];
   const proxies: Blackhole[] = [];
-  /**
-   * The upper bound is counted in sweeps, as the pool counts it: seven timers of a second each come
-   * later on a loaded machine, and a ceiling on the clock half a second above them failed there.
-   */
-  let sweeps = 0;
-  const schedule: Scheduler = (fire, ms) =>
-    unrefSchedule(() => {
-      if (ms === SWEEP_INTERVAL_MS) sweeps += 1;
-      fire();
-    }, ms);
 
-  const wedged = async (): Promise<{ client: PostgresClient; proxy: Blackhole }> => {
+  const wedged = async () => {
     const proxy = blackholeProxy(new URL(url ?? ''));
     proxies.push(proxy);
+    const sweep = countSweeps();
     const client = postgresClient({
       url: proxy.url,
       role: 'web',
       profile: { max: 4, statementTimeoutMs, drainTimeoutMs: 1_000 },
-      schedule,
+      schedule: sweep.schedule,
     });
     clients.push(client);
     await client.query(sql`select 1`);
-    return { client, proxy };
+    return { client, proxy, sweep };
   };
-
-  beforeEach(() => {
-    sweeps = 0;
-  });
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => undefined)));
@@ -126,18 +127,21 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
   });
 
   test('the hung statement rejects inside the bound plus 7 s, and the next one answers', async () => {
-    const { client, proxy } = await wedged();
+    const { client, proxy, sweep } = await wedged();
+    // Force a warm-up tick before the send. A cumulative tally charges it to the hung statement.
+    await sweep.first;
     const openedBefore = proxy.opened();
     proxy.swallowOpenConnections();
 
     const started = performance.now();
+    const sweepsBefore = sweep.count();
     const caught = (await client.query(sql`select 2`).catch((error: unknown) => error)) as DbError;
     const elapsed = performance.now() - started;
 
     expect(caught.code).toBe('X_DB_UNAVAILABLE');
     expect(caught.cause).toContain('select 2');
     expect(elapsed).toBeGreaterThanOrEqual(statementTimeoutMs + UNANSWERED_GRACE_MS - 1);
-    expect(sweeps).toBeLessThanOrEqual(LAST_SWEEP);
+    expect(sweep.count() - sweepsBefore).toBeLessThanOrEqual(LAST_SWEEP);
 
     const rows = await client.query<{ ok: number }>(sql`select 3 as ok`);
     expect(rows[0]?.ok).toBe(3);
@@ -167,11 +171,12 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
   test('transactions hung on every slot: their own bound replaces the pool', async () => {
     const proxy = blackholeProxy(new URL(url ?? ''));
     proxies.push(proxy);
+    const sweep = countSweeps();
     const client = postgresClient({
       url: proxy.url,
       role: 'worker',
       profile: { max: 2, statementTimeoutMs, acquireTimeoutMs: 300, drainTimeoutMs: 1_000 },
-      schedule,
+      schedule: sweep.schedule,
     });
     clients.push(client);
     const pins = [await client.reserve(), await client.reserve()];
@@ -182,7 +187,7 @@ describe.skipIf(!hasPostgres)('live · a pool whose path died recovers without a
     let rows: readonly { ok: number }[] = [];
     // Each refusal before the bound is the pool being busy; past it the pins' own misses retired it.
     while (rows.length === 0) {
-      askedAt = sweeps;
+      askedAt = sweep.count();
       rows = await client.query<{ ok: number }>(sql`select 4 as ok`).catch((error: unknown) => {
         expect((error as DbError).code).toBe('X_DB_POOL_EXHAUSTED');
         return [];
