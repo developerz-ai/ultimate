@@ -38,7 +38,9 @@ export const config = defineRoute({
   // document carries (39,677 B, `navigation` in `app.config.ts`), +592 B for one that never hangs: a
   // stylesheet or a script that does not answer ends the navigation in a full load. The page adds no
   // script of its own: its forms and links work with none. Raised 40kb → 40.2kb.
-  budget: { js: '40.2kb' },
+  // measured: 41,173 B (2027-01-01, the same way) — why: the client router +72 B: a visit still on its way
+  // when the page is left is given up. Raised 40.2kb → 40.3kb.
+  budget: { js: '40.3kb' },
   load: async ({ url }): Promise<AcceptPage> => {
     const link = readInviteLink(url);
     const standing: InviteStanding =

@@ -35,7 +35,9 @@ export const assertDeclaredBody = (request: Request, pathname: string, ceiling: 
  * there, and `admit` already refused it if it was over.
  */
 export const capStreamedBody = (request: Request, ceiling: number): Request => {
-  if (request.body === null || request.headers.has('content-length')) return request;
+  // The header first: a look at `.body` alone makes Bun (1.5.0) lock it in a later `clone()`, for a
+  // request of its route table that waited for anything since. `body-clone.test.ts` sends one.
+  if (request.headers.has('content-length') || request.body === null) return request;
   let total = 0;
   const pathname = new URL(request.url).pathname;
   const counted = request.body.pipeThrough(

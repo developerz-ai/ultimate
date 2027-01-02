@@ -1,9 +1,10 @@
-// Single responsibility: cancel a POOLED READ on the server when the scope that sent it aborts, so a
-// caller who hung up stops holding a pool connection until `statement_timeout`. The scope's signal
-// is read ambiently (core's context), once per statement, by `client.ts`'s pooled `run`.
+// Single responsibility: cancel a POOLED statement on the server when nobody waits for it any more, so
+// it stops holding a connection until `statement_timeout`: a read when its scope aborts (the signal is
+// core's ambient context's), any statement when its own `signal` does. Asked by `client.ts`'s `run`.
 
 import { isUltimateError, throwIfAborted, tryUseContext } from '@ultimat3/core';
 import type { BunSqlDriver } from './bun-sql';
+import type { SqlFragment } from './sql';
 import { statementVerb } from './statement-shape';
 
 type Send = Pick<BunSqlDriver, 'unsafe'>;
@@ -32,12 +33,16 @@ export interface AbortWatch {
  * - **In flight when the abort lands, never sent after it.** A job's settle and a fenced write go
  *   out past their abort on purpose, so an already-aborted scope sends exactly as before.
  *
+ * A statement's `own` signal is its sender's word about this one statement, where a scope's is about
+ * everything in it: a write is cancelled as well, and nothing is sent once it has fired.
+ *
  * A driver whose query carries no `cancel()` (a fake) is waited out, as before this existed.
  */
-export function watchAbort(text: string): AbortWatch | undefined {
-  const ctx = tryUseContext();
-  if (ctx === undefined || ctx.signal.aborted || statementVerb(text) !== 'select') return undefined;
-  const { signal } = ctx;
+export function watchAbort({ text, signal: own }: SqlFragment): AbortWatch | undefined {
+  const ctx = own === undefined ? tryUseContext() : undefined;
+  const signal = own ?? ctx?.signal;
+  if (signal === undefined) return undefined;
+  if (own === undefined && (signal.aborted || statementVerb(text) !== 'select')) return undefined;
   let query: CancellableQuery | undefined;
   let settled = false;
   let cancelled = false;
@@ -55,6 +60,10 @@ export function watchAbort(text: string): AbortWatch | undefined {
   return {
     on: (driver) => ({
       unsafe(statement, values) {
+        if (own?.aborted === true) {
+          cancelled = true;
+          throw own.reason;
+        }
         const sending = driver.unsafe(statement, values) as CancellableQuery;
         query = sending;
         // Marked on the query's own settle, before the funnel's chain resumes: a cancel sent after
@@ -70,7 +79,7 @@ export function watchAbort(text: string): AbortWatch | undefined {
       if (!cancelled) return error;
       // A coded reason was somebody answered (`X_TIMEOUT`, a job's `X_ABORTED`): the same object,
       // as `abandonment()` hands it. Uncoded is a hang-up: core's own `X_ABORTED`, by its one maker.
-      if (isUltimateError(signal.reason)) return signal.reason;
+      if (own !== undefined || isUltimateError(signal.reason)) return signal.reason;
       try {
         throwIfAborted(ctx);
       } catch (aborted) {

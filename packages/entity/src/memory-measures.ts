@@ -21,8 +21,15 @@ import { valueKey } from './value-key';
 /** `memoryRepo`'s own read: the plan built and guarded, the visible rows it matches. */
 type MemorySelect<Row> = (args: FindManyArgs, operation: string) => { found: Row[] };
 
-const measureOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, rows: readonly Row[]) => {
-  const kept = measure.where.length === 0 ? rows : rows.filter(rowMatcher(entity, measure.where));
+type Holds = (row: unknown) => boolean;
+
+const measureOf = <Row>(
+  entity: EntityCore<Row>,
+  measure: PlannedMeasure,
+  holds: Holds | undefined,
+  rows: readonly Row[],
+) => {
+  const kept = holds === undefined ? rows : rows.filter(holds);
   const { property, column } = measure;
   if (isCount(measure.fn)) {
     if (property === undefined) return kept.length;
@@ -37,13 +44,24 @@ const measureOf = <Row>(entity: EntityCore<Row>, measure: PlannedMeasure, rows: 
   return foldAggregate(entity, measure.fn, property ?? '', column?.$meta.kind ?? 'integer', kept);
 };
 
-/** Every measure over `rows`, by the caller's names. */
+/**
+ * Every measure over the rows it is handed, by the caller's names. Each filter's operands are read
+ * HERE, once: Postgres refuses one it cannot read whatever the table holds, so it is refused where no
+ * group is found too.
+ */
 export const measuresOf = <Row>(
   entity: EntityCore<Row>,
   planned: readonly PlannedMeasure[],
-  rows: readonly Row[],
-): Readonly<Record<string, unknown>> =>
-  Object.fromEntries(planned.map((measure) => [measure.name, measureOf(entity, measure, rows)]));
+): ((rows: readonly Row[]) => Readonly<Record<string, unknown>>) => {
+  const judged = planned.map((measure) => ({
+    measure,
+    holds: measure.where.length === 0 ? undefined : rowMatcher(entity, measure.where),
+  }));
+  return (rows) =>
+    Object.fromEntries(
+      judged.map(({ measure, holds }) => [measure.name, measureOf(entity, measure, holds, rows)]),
+    );
+};
 
 export const memoryMeasures = <Row>(
   entity: EntityCore<Row>,
@@ -52,7 +70,7 @@ export const memoryMeasures = <Row>(
   async aggregates(measures, args = {}) {
     const planned = planMeasures(entity, measures);
     const { found } = select(args, 'aggregate');
-    return measuresOf(entity, planned, found);
+    return measuresOf(entity, planned)(found);
   },
 });
 

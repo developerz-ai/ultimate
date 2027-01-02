@@ -9,7 +9,13 @@ import { holdInOrder, lockKeyInput, lockKeysInput } from './lock-key';
 import { lockHeldOutsideTx } from './lock-unsupported';
 import { asSavepoint } from './memory-abort';
 import { undoingBatch } from './memory-batch';
-import { memoryJournal, memoryRoot, refuseIfMemoryTxClosed } from './memory-journal';
+import {
+  memoryJournal,
+  memoryRoot,
+  openMemoryTx,
+  refuseIfMemoryRootClosed,
+  refuseIfMemoryTxClosed,
+} from './memory-journal';
 import { memoryTransactor } from './memory-transactor';
 import type { Repo, Tx } from './repo';
 
@@ -54,15 +60,15 @@ export interface MemoryLocks {
   hold(keys: readonly string[], outer: Tx | undefined, outside: () => Error): Promise<void>;
 }
 
-/** A key a root holds: the queue's release, and how many of its scopes still rely on it. */
+/** A key held: the queue's release, and how many scopes still rely on it. At none it was given back. */
 interface Held {
   readonly release: () => void;
   scopes: number;
 }
 
-/** What this async chain holds, and the transaction its innermost lock runs in. */
+/** What this async chain took, and the transaction its innermost lock runs in. */
 interface Chain {
-  readonly names: ReadonlySet<string>;
+  readonly held: ReadonlyMap<string, Held>;
   readonly tx: Tx;
 }
 
@@ -142,11 +148,12 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
    * One more scope of the root relies on `held`, until `outer` ends: for a savepoint that commits
    * that is the root's end, for one that rolls back its own. The last one out releases the key.
    */
-  const rely = (outer: Tx, onCommit: (effect: () => void) => void, name: string): void => {
-    const root = memoryRoot(outer);
-    const byName = heldByTx.get(root);
-    const held = byName?.get(name);
-    if (byName === undefined || held === undefined) return;
+  const rely = (
+    outer: Tx,
+    onCommit: (effect: () => void) => void,
+    name: string,
+    held: Held,
+  ): void => {
     held.scopes += 1;
     let ended = false;
     const end = (): void => {
@@ -154,7 +161,7 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       ended = true;
       held.scopes -= 1;
       if (held.scopes > 0) return;
-      byName.delete(name);
+      heldByTx.get(memoryRoot(outer))?.delete(name);
       held.release();
     };
     // A scope that ended while the key was waited for refuses the registration: the reference is
@@ -176,33 +183,42 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     outer: Tx,
     onCommit: (effect: () => void) => void,
     name: string,
-  ): Promise<void> => {
+  ): Promise<Held> => {
     const root = memoryRoot(outer);
-    if (heldByTx.get(root)?.has(name) !== true) {
-      const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
-      pendingByTx.set(root, pending);
-      const joined = pending.get(name);
-      if (joined !== undefined) {
-        await joined;
-        return take(outer, onCommit, name);
-      }
-      const taking = acquire(name).then((release) => {
-        const byName = heldByTx.get(root) ?? new Map<string, Held>();
-        byName.set(name, { release, scopes: 0 });
-        heldByTx.set(root, byName);
-      });
-      pending.set(name, taking);
-      try {
-        await taking;
-      } finally {
-        pending.delete(name);
-      }
+    const held = heldByTx.get(root)?.get(name);
+    if (held !== undefined) {
+      rely(outer, onCommit, name, held);
+      return held;
     }
-    rely(outer, onCommit, name);
+    const pending = pendingByTx.get(root) ?? new Map<string, Promise<void>>();
+    pendingByTx.set(root, pending);
+    const joined = pending.get(name);
+    if (joined !== undefined) {
+      await joined;
+      return take(outer, onCommit, name);
+    }
+    const taking = acquire(name).then((release) => {
+      const byName = heldByTx.get(root) ?? new Map<string, Held>();
+      byName.set(name, { release, scopes: 0 });
+      heldByTx.set(root, byName);
+    });
+    pending.set(name, taking);
+    try {
+      await taking;
+    } finally {
+      pending.delete(name);
+    }
+    return take(outer, onCommit, name);
+  };
+
+  /** What this chain took and still has: its callback may run on once a rollback gave the key back. */
+  const heldHere = (name: string, chain: Chain | undefined): Held | undefined => {
+    const held = chain?.held.get(name);
+    return held !== undefined && held.scopes > 0 ? held : undefined;
   };
 
   const holds = (name: string, chain: Chain | undefined, outer: Tx | undefined): boolean =>
-    chain?.names.has(name) === true ||
+    heldHere(name, chain) !== undefined ||
     (outer !== undefined && heldByTx.get(memoryRoot(outer))?.has(name)) === true;
 
   const locks: MemoryLocks = {
@@ -212,29 +228,32 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
       // The ambient memory transaction last: a lock taken in one is a savepoint of it, held to its
       // root's end. Its own transaction instead released at that one's commit, and the root's
       // rollback then overwrote what the next holder had committed.
-      const outer = given ?? chain?.tx ?? memoryJournal();
+      const asked = given ?? chain?.tx ?? memoryJournal();
       // Before the wait, as a statement on a finished transaction is refused before it is sent.
-      refuseIfMemoryTxClosed(outer);
+      refuseIfMemoryRootClosed(asked);
+      // Never a savepoint that ended: it would tell the key neither of a commit nor of a rollback.
+      const outer = asked && openMemoryTx(asked);
       // No transaction at all: open one and take the key in it, so the key is filed under the
       // transaction `work` runs in and a `holdKey` inside it re-enters instead of queueing.
       if (outer === undefined) return memoryTransactor().run((tx) => locks.run(key, tx, work));
       // `work` runs knowing its own tx, so a lock nested in it with no options joins this one.
-      const body =
-        <R>(step: (tx: Tx) => Promise<R> | R) =>
-        (tx: Tx) =>
-          heldByChain.run({ names: new Set([...(chain?.names ?? []), name]), tx }, () => step(tx));
-      if (chain?.names.has(name) === true) return inTx(outer, body(work));
+      const under = (held: Held) =>
+        inTx(outer, (tx) =>
+          heldByChain.run({ held: new Map([...(chain?.held ?? []), [name, held]]), tx }, () =>
+            work(tx),
+          ),
+        );
+      const mine = heldHere(name, chain);
+      if (mine !== undefined) return under(mine);
       // Held to the root's end when there is one that can say so. A hand-written `Tx` with no
       // `onCommit` cannot, and the scope's own end is the only moment left.
-      if (outer?.onCommit !== undefined) {
-        await take(outer, outer.onCommit, name);
-        return inTx(outer, body(work));
-      }
-      const release = await acquire(name);
+      if (outer.onCommit !== undefined) return under(await take(outer, outer.onCommit, name));
+      const held: Held = { release: await acquire(name), scopes: 1 };
       try {
-        return await inTx(outer, body(work));
+        return await under(held);
       } finally {
-        release();
+        held.scopes = 0;
+        held.release();
       }
     },
 
@@ -253,9 +272,10 @@ export const memoryLocks = (waitMs: number = MEMORY_LOCK_WAIT_MS): MemoryLocks =
     async hold(keys, given, outside) {
       // The ambient transaction before the lock chain's: inside a lock's callback, a savepoint the
       // callback opened is the scope a hold must end with, not the callback's own transaction.
-      const outer = given ?? memoryJournal() ?? heldByChain.get()?.tx;
+      const asked = given ?? memoryJournal() ?? heldByChain.get()?.tx;
+      refuseIfMemoryTxClosed(asked);
+      const outer = asked && openMemoryTx(asked);
       if (outer?.onCommit === undefined) throw outside();
-      refuseIfMemoryTxClosed(outer);
       // In order and one at a time: the sorted order is what keeps two holders from deadlocking.
       for (const key of keys) await take(outer, outer.onCommit, `${instance}:${key}`);
     },

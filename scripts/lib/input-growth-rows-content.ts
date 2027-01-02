@@ -25,7 +25,7 @@ import { queryHtml } from '../../packages/scraping/src/html-query';
 import { DEFAULT_HTTP_MAX_BYTES } from '../../packages/scraping/src/http';
 import { parseRobots, robotsAllows } from '../../packages/scraping/src/robots';
 import { DEFAULT_ROBOTS_MAX_BYTES } from '../../packages/scraping/src/robots-fetch';
-import { blankPasswordFields } from '../../packages/scraping/src/secrets';
+import { blankPasswordFields, redactSecrets, secretBag } from '../../packages/scraping/src/secrets';
 import { cookiesSetBy } from '../../packages/scraping/src/set-cookie';
 import { uploadExtension } from '../../packages/storage/src/attachment';
 import { variantSourceOf } from '../../packages/storage/src/image';
@@ -90,6 +90,10 @@ const highlighters: readonly InputRow[] = Object.entries(LANGUAGES).map(([name, 
   run: (text) => highlight(text, language),
   pumps: ['a.', 'a:', 'a-', '"\\', '${', '$('],
 }));
+
+const SCRAPE_SECRETS = secretBag(['A', 'B'], (name) =>
+  name === 'A' ? 'hunter2/with space' : 'café-"42"\\x',
+);
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const XML_PUMPS = [
@@ -428,5 +432,16 @@ export const CONTENT_ROWS: readonly InputRow[] = [
     },
     starts: ['<', '</document'],
     pumps: ['</document>', '</ document', '</', '< ', 'a. ', '.', 'a\n\n', '. '],
+  },
+  {
+    name: 'A text searched for a secret',
+    reads: ['packages/scraping/src/secrets.ts#redactSecrets'],
+    also: ['packages/scraping/src/secret-search.ts', 'packages/scraping/src/secret-spellings.ts'],
+    limit: 262_144,
+    run: (text) => {
+      redactSecrets(text, SCRAPE_SECRETS);
+    },
+    starts: ['&#', '\\u{', 'hunter2'],
+    pumps: ['\\', '&amp;', '%25', '&#0', '%C3', 'hunter2%2Fwith+spac', '&n1;'],
   },
 ];

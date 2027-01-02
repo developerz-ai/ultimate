@@ -120,6 +120,10 @@ delete from x_job_steps s
    and not exists (select 1 from x_jobs j where j.run_id = s.run_id)
 `.trim();
 
+/** The first uuid of an instant: every `uuidV7` minted before it sorts below, every later one not. */
+const firstUuidAt = (instant: string): string =>
+  `rpad(lpad(to_hex((extract(epoch from ${instant}) * 1000)::bigint), 12, '0'), 32, '0')::uuid`;
+
 /**
  * Step records whose run has NO `x_jobs` row left — what the follow-up above would have removed had
  * its process lived to send it. A sweep that commits a batch and dies before the follow-up strands
@@ -134,9 +138,14 @@ delete from x_job_steps s
  * candidates (EXPLAIN, 2026-10-17), a cost that grows with the queue rather than with the old step
  * records. The delete is the `x_job_steps` primary key. `skip locked` for the reason the batch gives.
  *
- * Once a DAY (`PURGE_UPKEEP_EVERY_MS`), not once a pass: `started_at` has no index, so this is a scan
- * of every step record (66,769 in production, growing), and what it repairs is rare. No index for
- * it either: `x_job_steps` takes a write per step, and a btree would tax each for a daily read.
+ * `started_at` has no index, for a btree would tax the write of every step for a daily read. The two
+ * ends of the primary key stand in for it. A run id is a `uuidV7`, older than each step under it, so
+ * what started before the window lies below the window's own first uuid, beside only the runs kept
+ * longer. An id that an app made its own way (`EnqueueOptions.runId`) sorts anywhere: most lie past
+ * tomorrow's, the second range, and one in between is found once the window has moved over it. A
+ * million records: 215 ms and 25,900 pages by the scan, 9 ms and 3,200 by the key (2027-01-01).
+ *
+ * Once a DAY (`PURGE_UPKEEP_EVERY_MS`) and process, not once a pass: what it repairs is rare.
  */
 export const SQL_JOBS_RETENTION_ORPHANS = `
 with orphaned as (
@@ -145,6 +154,8 @@ with orphaned as (
       select 1 as standing from x_jobs j where j.run_id = s.run_id limit 1
     ) l on true
    where s.started_at < statement_timestamp() - ($1::bigint * interval '1 millisecond')
+     and (s.run_id < ${firstUuidAt("statement_timestamp() - ($1::bigint * interval '1 millisecond')")}
+       or s.run_id > ${firstUuidAt("statement_timestamp() + interval '1 day'")})
      and l.standing is null
    limit $2
      for update of s skip locked

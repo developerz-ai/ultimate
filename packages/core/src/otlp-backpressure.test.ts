@@ -187,14 +187,50 @@ describe('what a full queue drops is said', () => {
         { level: 'warn', signal: 'traces', dropped: 85, maxQueueSize: 10, maxBatchSize: 5 },
       ]);
       expect(said('otlp queue overflow recovered')).toEqual([]);
+      // Nothing was exported since, so nothing was dropped: the collector hangs all the same.
       jest.advanceTimersByTime(1_000);
       expect(said('otlp queue overflow')).toHaveLength(1);
-      expect(said('otlp queue overflow recovered')).toHaveLength(1);
+      expect(said('otlp queue overflow recovered')).toEqual([]);
       collector.release();
       await exporter.shutdown();
+      expect(said('otlp queue overflow recovered')).toMatchObject([{ signal: 'traces', after: 1 }]);
       expect(droppedNow() - before).toBe(85);
     } finally {
       jest.useRealTimers();
+      release();
+    }
+  });
+
+  test('what a shutdown drops while it waits for the collector is counted and said as well', async () => {
+    const lines: Record<string, unknown>[] = [];
+    const release = installLogSink((line) => lines.push(JSON.parse(line)));
+    const collector = stalledCollector();
+    const droppedNow = (): number =>
+      collectMetrics()
+        .metrics.find((metric) => metric.descriptor.name === 'otlp_dropped_total')
+        ?.points.find((point) => point.attributes['signal'] === 'traces')?.value ?? 0;
+    const before = droppedNow();
+    try {
+      const exporter = otlpSpanExporter({
+        endpoint: 'http://collector:4318/v1/traces',
+        maxQueueSize: 10,
+        maxBatchSize: 5,
+        flushIntervalMs: 60_000,
+        timeoutMs: 60_000,
+        fetch: collector.fetch,
+      });
+      for (let index = 0; index < 5; index += 1) exporter.export(span(index));
+      // The requests a drain waits for still end their spans.
+      const over = exporter.shutdown();
+      for (let index = 5; index < 35; index += 1) exporter.export(span(index));
+      expect(droppedNow() - before).toBe(0);
+      collector.release();
+      await over;
+      expect(droppedNow() - before).toBe(20);
+      expect(lines.filter((line) => line['msg'] === 'otlp queue overflow')).toMatchObject([
+        { level: 'warn', signal: 'traces', dropped: 20 },
+      ]);
+    } finally {
       release();
     }
   });

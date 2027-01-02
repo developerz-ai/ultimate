@@ -74,17 +74,6 @@ export const memoryAggregates = <Row>(
     const plan = seriesPlanOf(entity, spec);
     const { found } = select(args, 'series');
     const sum = plan.sum;
-    // One unit across EVERY matched row, before any bucket: the Postgres driver judges the whole
-    // predicate in one statement, so a bucket-by-bucket check here would answer where it refuses.
-    const unit =
-      sum?.column.$meta.kind === 'money'
-        ? assertOneUnit(
-            entity,
-            'sum',
-            sum.property,
-            found.flatMap((row) => moneyUnitOf(valueAt(row, sum.property)) ?? []),
-          )
-        : undefined;
     // A row with no instant is in no bucket — Postgres' statement says `is not null`.
     const buckets = new Map<number, Row[]>();
     for (const row of found) {
@@ -99,6 +88,17 @@ export const memoryAggregates = <Row>(
       buckets.set(start, [row]);
       assertBucketCount(entity, plan, buckets.size);
     }
+    // One unit across EVERY matched row, before any bucket is folded: the Postgres driver judges the
+    // whole predicate in one statement, so a bucket-by-bucket check here would answer where it refuses.
+    const unit =
+      sum?.column.$meta.kind === 'money'
+        ? assertOneUnit(
+            entity,
+            'sum',
+            sum.property,
+            found.flatMap((row) => moneyUnitOf(valueAt(row, sum.property)) ?? []),
+          )
+        : undefined;
     const points: SeriesPoint[] = [...buckets].map(([start, rows]) => ({
       bucket: new Date(start),
       value:

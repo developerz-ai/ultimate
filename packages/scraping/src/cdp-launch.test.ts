@@ -53,6 +53,20 @@ describe('launchFoundChrome', () => {
 });
 
 describe('chromeLaunchFlags', () => {
+  test('Chrome fetches nothing on its own account, by one list of features: it reads the last', () => {
+    const everything = chromeLaunchFlags('/tmp/p', 'pipe', false, CHROME_RESTRICTED_PORTS, [
+      'a.test',
+    ]);
+    for (const flags of [chromeLaunchFlags('/tmp/p'), everything]) {
+      expect(flags).toContain('--disable-background-networking');
+      expect(flags).toContain('--disable-component-update');
+      expect(flags.filter((flag) => flag.startsWith('--disable-features'))).toEqual([
+        '--disable-features=OptimizationHints,OptimizationGuideModelDownloading',
+      ]);
+    }
+    expect(everything).toContain('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE a.test');
+  });
+
   // Round 3: an e2e server on `port: 0` drew 3659, which Chrome refuses to load (ERR_UNSAFE_PORT),
   // and a ui e2e suite went red on the remote gate. A launch that serves its own pages allows them;
   // the default launch, and `pdf()`'s in production, keeps Chrome's refusal.

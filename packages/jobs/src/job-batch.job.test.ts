@@ -26,5 +26,6 @@ describe('a batch of jobs', () => {
       clock.advance(ms);
       await (await embeddedPg()).age(ms);
     },
+    purge: async (driver, id) => void (await driver.introspect?.remove(id)),
   });
 });

@@ -222,6 +222,29 @@ return out
 `.trim();
 
 /**
+ * A batch with a `StepAlong`: `REDIS_ENQUEUE_MANY` under a claim (`REDIS_STEP_PUT_FENCED`'s fence), and
+ * the step that sends them put with them where each request added a row. `ARGV`: namespace, job id, worker,
+ * claim, runId, step name, the record as JSON, then the requests. Answers whether the claim stands and
+ * whether the step was put, `1` or `0` each, then as that one does; `0` alone for a claim that is gone.
+ */
+export const REDIS_ENQUEUE_MANY_RECORDED = `
+${ENQUEUE_ONE}
+local P = ARGV[1]
+local held = redis.call('HMGET', P .. ':job:' .. ARGV[2], 'state', 'claimedBy', 'claim')
+if held[1] ~= 'running' or held[2] ~= ARGV[3] or held[3] ~= ARGV[4] then return { 0 } end
+local out = { 1, 1 }
+for o = 8, #ARGV, ${ENQUEUE_ARITY} do
+  local answer = enqueue_one(P, ARGV, o)
+  if answer[1] ~= 'created' then out[2] = 0 end
+  table.insert(out, answer[1])
+  table.insert(out, answer[2])
+  table.insert(out, answer[3])
+end
+if out[2] == 1 then redis.call('HSET', P .. ':steps:' .. ARGV[5], ARGV[6], ARGV[7]) end
+return out
+`.trim();
+
+/**
  * `JobDriver.holderIds`. `ARGV`: namespace, then the id (`''`: none) and the namespace field of each
  * request. Answers an id each, `''` for a request that would add a row.
  */

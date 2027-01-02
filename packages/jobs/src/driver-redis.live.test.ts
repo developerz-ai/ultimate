@@ -9,7 +9,7 @@ import { frozenClock } from '@ultimat3/core';
 import { redisClient } from '@ultimat3/core/redis';
 import type { JobDriver, StepStore } from '.';
 import { isJobState } from './driver';
-import { driverEnqueueManyScenarios } from './driver-enqueue-many-fixture';
+import { behindFirst, driverEnqueueManyScenarios } from './driver-enqueue-many-fixture';
 import { memoryJobDriver } from './driver-memory';
 import { redisJobDriver } from './driver-redis';
 import { DriverUnavailableError } from './errors';
@@ -217,6 +217,13 @@ describe.skipIf(url === '')('live · redis · the job driver', () => {
       count: async (driver) => {
         const found = await client?.send('KEYS', [`{${prefixes.get(driver)}}:job:*`]);
         return Array.isArray(found) ? found.length : Number.NaN;
+      },
+      interrupted: (driver, meanwhile) => {
+        const on = client ?? expect.unreachable('the suite is skipped without a server');
+        const send = behindFirst((command: string, args: string[]) => {
+          return on.send(command, args);
+        }, meanwhile);
+        return redisJobDriver({ client: { send }, prefix: prefixes.get(driver) ?? '' });
       },
     });
   });

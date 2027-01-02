@@ -11,8 +11,10 @@ import type { RunResult } from './run';
 
 /**
  * Every label the automation files under, and the workflow whose green run proves its condition
- * gone. `null` is a label a person closes: a flake-hunt issue names a flake, and a green night is
- * not its fix. `compat` is compat.yml's per-cell issue, closed by its own green run.
+ * gone. `null` is a label no single green run answers for: a flake-hunt issue is closed once its test
+ * has passed in two hunts and under its recorded seeds (`flake-hunt-close.ts`), so one that is open
+ * after a green hunt is no closer that failed. `compat` is compat.yml's per-cell issue, closed by its
+ * own green run.
  */
 export const BOT_ALARMS: Readonly<Record<string, string | null>> = {
   'registry-drift': 'registry-audit.yml',

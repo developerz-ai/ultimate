@@ -247,10 +247,11 @@ describe('runScripts, over a script that never answers', () => {
     ]);
     expect(await done).toBe('done');
     expect(doc.ran).toEqual(['/stalled.js', '/boot.js', 'after()']);
-    // Chrome runs what is placed with `async = false` in order: behind a stalled one, never.
+    // Chrome runs what is placed with `async = false` in order, behind a stalled one of an EARLIER page
+    // too: nothing is put in that queue, and the awaits here keep the order.
     expect(doc.body.querySelectorAll('script[src]').map((script) => script.async)).toEqual([
       true,
-      false,
+      true,
     ]);
   });
 

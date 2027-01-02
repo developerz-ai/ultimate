@@ -242,11 +242,8 @@ export interface PostgresRateLimitStore extends RateLimitStore {
  *
  * ```ts
  * // apps/web/runtime.ts — what PROVIDES it
- * const client = db();
  * export const runtime = {
- *   rateLimitStore: postgresRateLimitStore({
- *     executor: { query: (text, values) => client.query({ text, values }) },
- *   }),
+ *   rateLimitStore: postgresRateLimitStore({ executor: dbExecutor(baseClient) }),
  * };
  * ```
  *
@@ -277,15 +274,9 @@ export function postgresRateLimitStore(
     async take(key, bucket, cost, nowMs): Promise<RateLimitDecision> {
       let rows: readonly TakeRow[];
       try {
-        rows = await deadline.bound(
-          'take',
-          exec.query<TakeRow>(SQL_RATE_LIMIT_TAKE, [
-            rowOf(key),
-            bucket.capacity,
-            bucket.refillPerSecond,
-            cost,
-            instant(nowMs),
-          ]),
+        const values = [rowOf(key), bucket.capacity, bucket.refillPerSecond, cost, instant(nowMs)];
+        rows = await deadline.bound('take', (signal) =>
+          exec.query<TakeRow>(SQL_RATE_LIMIT_TAKE, values, { signal }),
         );
       } catch (error) {
         return degrade(error, nowMs, () => fallback.store.take(key, bucket, cost, nowMs));
@@ -301,7 +292,9 @@ export function postgresRateLimitStore(
     async peek(key, bucket, nowMs) {
       let rows: readonly PeekRow[];
       try {
-        rows = await deadline.bound('peek', exec.query<PeekRow>(SQL_RATE_LIMIT_PEEK, [rowOf(key)]));
+        rows = await deadline.bound('peek', (signal) =>
+          exec.query<PeekRow>(SQL_RATE_LIMIT_PEEK, [rowOf(key)], { signal }),
+        );
       } catch (error) {
         return degrade(error, nowMs, () => fallback.store.peek(key, bucket, nowMs));
       }

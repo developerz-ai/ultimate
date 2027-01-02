@@ -4,8 +4,9 @@
 
 import { describe, expect, test } from 'bun:test';
 import { authenticate, type LoginResult } from './auth';
-import { caught } from './auth-fixture';
+import { caught, FAST_PARAMS, PASSWORD } from './auth-fixture';
 import { completeMfa } from './mfa-challenge';
+import { hashPassword } from './password';
 import { disableUser } from './revocation';
 import { AWAY, beforeNextSession, doorsOf, factorWorld, HOME } from './second-factor-fixture';
 
@@ -38,6 +39,22 @@ describe('a sign-in under way while the owner enrols, and no rule names them', (
     const challenge = String(refused?.meta?.['challenge']);
     const { session } = await completeMfa(world.auth, challenge, mine.code());
     expect(session.mfaSatisfied).toBe(true);
+  });
+
+  test('and it finishes where another sign-in stored a stronger hash of the password too', async () => {
+    const world = await factorWorld();
+    const owner = await world.enter(HOME);
+    const mine = world.phone();
+    beforeNextSession(world, async () => {
+      const passwordHash = await hashPassword(PASSWORD, FAST_PARAMS);
+      await world.adapter.updateUser(world.id, { passwordHash });
+      await world.confirm(owner.actor, mine);
+    });
+    const refused = await caught(() => world.enter(AWAY));
+    expect(refused?.code).toBe('X_MFA_REQUIRED');
+    world.clock.advance(30_000);
+    const challenge = String(refused?.meta?.['challenge']);
+    expect((await completeMfa(world.auth, challenge, mine.code())).actor.id).toBe(world.id);
   });
 
   test('somebody who repeats login() all the while is left with nothing', async () => {

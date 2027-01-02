@@ -5,6 +5,9 @@ name: flake-hunt
 # (`bun test --randomize --seed`), and each test that fails gets ONE `flake-hunt` issue — found
 # again by its title, so a test red every week collects comments instead of duplicates — naming
 # the seed and the command that replays its round in the same order (`scripts/flake-hunt.ts`).
+# An open issue whose test ran and passed in every round has its recorded seeds replayed; the second
+# such hunt in a row closes it with that evidence, unless anything else was written on it since the
+# first (`scripts/flake-hunt-close.ts`), and the next failure reopens it.
 #
 # Its own workflow, never a `ci` job and never a gate: four rounds of the two slowest suites cost far
 # more than `ci`'s five minutes, and a red run is a lead to read, not a merge to block. Its run
@@ -93,9 +96,80 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  file:
+  # Does an open issue's test pass under the seeds it once failed under? Its own job, so what it runs
+  # is never beside a token that writes. `file` waits until it ended or ran out of time, so a hung file
+  # here delays the filing of the red rounds, and stops none of it. With no issue open it ends at its
+  # first step. `main` alone: a branch's fix is no answer to an issue about `main`.
+  replay:
     needs: round
-    # After red rounds too — they are the ones with something to file.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    # A kill-switch: the script stops asking after 20 minutes, and a seed it did not reach leaves its
+    # issue open.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: is an issue open
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          count=$(gh issue list --label flake-hunt --state open --limit 1000 --json number --jq length)
+          echo "$count open flake-hunt issue(s)"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.open.outputs.count != '0'
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/tmp-in-memory
+        if: steps.open.outputs.count != '0'
+      # The same refs and services a round has: a file alone fails for no other reason than its order.
+      - uses: ./.github/actions/fetch-base
+        if: steps.open.outputs.count != '0'
+      - uses: ./.github/actions/fetch-release-tags
+        if: steps.open.outputs.count != '0'
+      - uses: ./.github/actions/setup
+        if: steps.open.outputs.count != '0'
+      - name: test services, in RAM
+        if: steps.open.outputs.count != '0'
+        run: |
+          docker/ci/test-services.sh
+          grep -E '^TEST_[A-Z_]+=' docker/test-services.env >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.open.outputs.count != '0'
+        with:
+          pattern: flake-hunt-*
+          path: ${{ runner.temp }}/rounds
+          merge-multiple: true
+      - name: the recorded seeds of the issues whose test passed
+        if: steps.open.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          rounds=("$RUNNER_TEMP"/rounds/*.json)
+          if [ "${#rounds[@]}" -eq 0 ]; then echo "no round wrote a document: nothing passed"; exit 0; fi
+          bun run scripts/flake-hunt.ts replay "${rounds[@]}" --json > "$RUNNER_TEMP/replay.json" || code=$?
+          jq -r '.summary, (.data.replays[]? | "  #\(.number): \(.recorded | length) recorded seed(s), \(.red | length) still red, \(.unread | length) with no answer"), (.findings[] | "  \(.cause)\n    fix: \(.fix)")' "$RUNNER_TEMP/replay.json"
+          exit "${code:-0}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.open.outputs.count != '0' }}
+        with:
+          name: flake-hunt-replay
+          path: ${{ runner.temp }}/replay.json
+          # No round wrote a document: nothing was asked, and the filing job is the one that says so.
+          if-no-files-found: ignore
+          retention-days: 14
+
+  file:
+    needs: [round, replay]
+    # After red rounds too — they are the ones with something to file — and after a replay that broke
+    # off or never ran: then nothing is closed, and the failures are filed all the same.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -114,7 +188,7 @@ jobs:
           pattern: flake-hunt-*
           path: ${{ runner.temp }}/rounds
           merge-multiple: true
-      - name: one issue per failing test
+      - name: one issue per failing test, and an answer on each open one
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

@@ -19,6 +19,7 @@ import {
   kvWrite,
 } from './nats-jetstream';
 import { decodeToken, encodeToken, NatsKvSet } from './nats-kv';
+import { STREAM_ANSWER_MS } from './nats-recent';
 import { PresenceRegistry } from './presence';
 
 const BUCKET = 'x-test';
@@ -75,10 +76,13 @@ test('refresh reads current stream age exactly once per live member', async () =
     });
   for (const member of members) await set.put(key, member, member, 90_000);
   using requests = spyOn(client, 'request');
-  for (const member of members) expect(await set.touch(key, member, 90_000)).toBe(true);
+  for (const member of members) {
+    tick(STREAM_ANSWER_MS);
+    expect(await set.touch(key, member, 90_000)).toBe(true);
+  }
   expect(requests.mock.calls.filter(([subject]) => subject === info)).toHaveLength(members.length);
   await update(60_000_000_000);
-  tick(1);
+  tick(STREAM_ANSWER_MS);
   const before = await set.entries(key);
   requests.mockClear();
   const refusal = { code: 'X_TRANSPORT_PROTOCOL' };

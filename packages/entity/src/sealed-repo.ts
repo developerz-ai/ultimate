@@ -173,6 +173,14 @@ const readArgs = async <A extends FindManyArgs>(
   return { ...args, where };
 };
 
+/** What untyped code sent in the place of a list names no column: its planner refuses it. */
+const listed = <T>(list: readonly T[] | undefined): readonly T[] =>
+  Array.isArray(list) ? (list as readonly T[]) : [];
+
+/** The columns a measure's filter names. A slot that holds no predicate is its planner's to refuse too. */
+const filteredBy = (where: readonly (Predicate | null | undefined)[] | undefined) =>
+  listed(where).flatMap((one) => (typeof one?.column === 'string' ? [one.column] : []));
+
 /**
  * `repo`, sealing. Every method stays `async` and rejects rather than throws, as the contract
  * requires. Written as a spread over the inner repository so a member this file does not know —
@@ -248,8 +256,7 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
     async countBy(column, args, options) {
       refuseNamed(entity, fields, [column], 'a grouped count');
       // A filter inside the aggregate is evaluated by the database too: no sealed column in it.
-      const filtered = (options?.where ?? []).map((one) => one.column);
-      refuseNamed(entity, fields, filtered, 'a grouped count');
+      refuseNamed(entity, fields, filteredBy(options?.where), 'a grouped count');
       return repo.countBy(column, await readArgs(entity, fields, args, sealKeysOnce()), options);
     },
     async aggregate(fn: AggregateFn, column, args) {
@@ -310,9 +317,9 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
   }
   // Every measure's column and every column its filter names is evaluated over ciphertext.
   const measured = (measures: AskedMeasures): readonly string[] =>
-    Object.values(measures).flatMap((measure) => [
-      ...(measure.column === undefined ? [] : [measure.column]),
-      ...(measure.where ?? []).map((one) => one.column),
+    Object.values(measures ?? {}).flatMap((measure: AskedMeasures[string] | null) => [
+      ...(typeof measure?.column === 'string' ? [measure.column] : []),
+      ...filteredBy(measure?.where),
     ]);
   const aggregates = repo.aggregates?.bind(repo);
   if (aggregates !== undefined) {
@@ -328,7 +335,7 @@ export const sealedRepo = <Row, R extends Repo<Row>>(entity: SealedSource, repo:
       // The planner's own test (`planAggregateBy`): a `null` from untyped code is no bucket there.
       const { bucket } = spec;
       const on = bucket === undefined || bucket === null ? [] : [bucket.on];
-      const named = [...spec.by, ...on, ...measured(spec.measures)];
+      const named = [...listed(spec.by), ...on, ...measured(spec.measures)];
       refuseNamed(entity, fields, named, 'an aggregate');
       return aggregateBy(spec, await readArgs(entity, fields, args, sealKeysOnce()));
     };

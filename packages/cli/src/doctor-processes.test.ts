@@ -1,7 +1,11 @@
 // `x doctor`'s processes fact: each role resolved as a production container here would, the
 // connections one container holds, and the two production-only warnings.
 
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+// why: Bun has no mkdtemp and no recursive remove.
+import { mkdtempSync, rmSync } from 'node:fs';
+// why: Bun names no directory for temporary files.
+import { tmpdir } from 'node:os';
 // why: Bun exposes no path-join primitive.
 import { join } from 'node:path';
 import { reportDoctor } from './cmd-doctor';
@@ -147,6 +151,51 @@ describe('processesWarnings', () => {
       host({}, { ULTIMATE_ENV: 'production', ULTIMATE_PROCESSES: '1' }),
     );
     expect(processesWarnings(fact)).toEqual([]);
+  });
+});
+
+// Counted for the worker alone, an app with row security on was told 1 connection too few for each
+// process of every other role, and a `max_connections` sized by it ran out during a rollout.
+describe('the LISTEN session beside the pool', () => {
+  const roots: string[] = [];
+  /** Each role's sessions a process and its connections a container, for an app that says this. */
+  const counted = async (rowSecurity: boolean, env: Readonly<Record<string, string>> = {}) => {
+    // One each: a module is imported once for its path.
+    const root = mkdtempSync(join(tmpdir(), 'x-doctor-listen-'));
+    roots.push(root);
+    await Bun.write(
+      join(root, 'app.config.ts'),
+      `export const config = { name: 'listens', database: { rowSecurity: ${String(rowSecurity)} } };\n`,
+    );
+    const fact = await processesFact({ ...host(QUOTA_2, env), root });
+    return Object.fromEntries(
+      fact.roles.map((entry) => [entry.role, [entry.listen, connectionsOf(entry)]]),
+    );
+  };
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  test('with row security on every role has one a process, and the worker no second', async () => {
+    expect(await counted(true)).toEqual({
+      web: [1, 20 + 2],
+      sync: [1, 10 + 2],
+      worker: [1, 14 + 2],
+      scheduler: [1, 2 + 1],
+      replicator: [1, 4 + 1],
+    });
+  });
+
+  test.each([
+    ['without it', false, {}],
+    [
+      'behind a transaction pooler, where nobody listens for a migration',
+      true,
+      { DATABASE_POOLER: 'transaction' },
+    ],
+  ] as const)('%s only the worker has one', async (_how, rowSecurity, env) => {
+    const roles = Object.entries(await counted(rowSecurity, env));
+    expect(roles.filter(([, [listen]]) => listen !== 0)).toEqual([['worker', [1, 14 + 2]]]);
   });
 });
 

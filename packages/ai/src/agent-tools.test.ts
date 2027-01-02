@@ -9,6 +9,9 @@ import { ctxOf, userActor } from '@ultimat3/core';
 import { allow } from '@ultimat3/policy';
 import { t } from '@ultimat3/schema';
 import { agent } from './agent';
+import { MAX_TRANSCRIPT_CHARS } from './agent-continue';
+import { ANSWER, ctx, INPUT, model, READ } from './agent-continue-fixture';
+import { ASK, declare, park } from './agent-deferred-fixture';
 import { DEFAULT_TOOL_CONCURRENCY, runToolBatch } from './agent-tools';
 import { echoProvider } from './echo-provider';
 import { AiRequestInvalidError } from './errors';
@@ -17,7 +20,7 @@ import { FIXTURE_MODEL, useFixtureModels } from './model-fixture';
 import { definePrompt } from './prompt';
 import type { GenerateRequest, GenerateResult, Provider, TokenUsage } from './provider';
 import { costOf } from './provider';
-import { installAiGateway, resetAiRuntime } from './runtime';
+import { configureAi, installAiGateway, resetAiRuntime } from './runtime';
 import type { LlmToolCall, ProjectableAction } from './tools';
 
 useFixtureModels();
@@ -184,5 +187,41 @@ describe('agent({ maxToolConcurrency })', () => {
         policy: allow(),
       }),
     ).toThrow(expect.objectContaining({ code: 'X_INVARIANT' }));
+  });
+});
+
+// A redactor may number what it hides, so the app can put the value back. A result it read twice got
+// a second number, and the first stood for something no message held.
+describe('a redactor that numbers what it hides', () => {
+  /** `"page 3"` becomes `"<page-1>"`, then `"<page-2>"`: one number for every time it is asked. */
+  const numbering = () => {
+    let asked = 0;
+    configureAi({ redact: (text) => text.replace(/page \d+/g, () => `<page-${++asked}>`) });
+  };
+  const PAGES = /<page-\d+>/g;
+
+  test('reads each tool result once, turn by turn', async () => {
+    const { seen } = model(READ, { calls: [READ, READ] }, ANSWER);
+    numbering();
+    await declare().run(INPUT, { ctx: ctx() });
+    expect(JSON.stringify(seen[2]?.messages).match(PAGES)).toEqual([
+      '<page-1>',
+      '<page-2>',
+      '<page-3>',
+    ]);
+  });
+
+  test('and once when the run parks beside it, or may not park', async () => {
+    model({ calls: [READ, ASK] });
+    numbering();
+    const { transcript } = await park(declare());
+    expect(JSON.stringify(transcript.messages).match(PAGES)).toEqual(['<page-1>']);
+
+    const { seen } = model({ calls: [READ, ASK, ASK] }, ANSWER);
+    numbering();
+    // A handle heavier than a resume takes: asked whether it parks, and told no.
+    const heavy = { topic: 'x'.repeat(MAX_TRANSCRIPT_CHARS) };
+    await declare({ compact: 'off' }).run(heavy, { ctx: ctx() });
+    expect(JSON.stringify(seen[1]?.messages.at(-1)).match(PAGES)).toEqual(['<page-1>']);
   });
 });

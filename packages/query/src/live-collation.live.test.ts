@@ -8,10 +8,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { clearRegistry, entity, text } from '@ultimat3/entity';
 import { SQL } from 'bun';
 import { divergentOrderKey } from './live-collation';
+import { LIVE_SETUP_MS, LIVE_URL, type LiveDatabase, liveDatabase } from './live-database-fixture';
 import { from } from './source';
 
-const url = Bun.env['TEST_DATABASE_URL'];
-const hasPostgres = typeof url === 'string' && url.length > 0;
 const TABLE = 'query_live_collation_live';
 
 interface Word {
@@ -31,7 +30,8 @@ afterAll(() => {
   clearRegistry();
 });
 
-describe.skipIf(!hasPostgres)('live · postgres · text order under a non-C collation', () => {
+describe.skipIf(LIVE_URL === '')('live · postgres · text order under a non-C collation', () => {
+  let database: LiveDatabase;
   let sql: SQL;
 
   beforeAll(async () => {
@@ -42,8 +42,8 @@ describe.skipIf(!hasPostgres)('live · postgres · text order under a non-C coll
         code: text({ max: 20 }).collate('C'),
       },
     });
-    sql = new SQL(url ?? '');
-    await sql.unsafe(`drop table if exists "${TABLE}"`);
+    database = await liveDatabase('collation');
+    sql = new SQL(database.url);
     await sql.unsafe(
       `create table "${TABLE}" ("id" text primary key, "word" text collate "und-x-icu" not null, ` +
         `"code" text collate "C" not null)`,
@@ -51,11 +51,11 @@ describe.skipIf(!hasPostgres)('live · postgres · text order under a non-C coll
     for (const row of WORDS) {
       await sql.unsafe(`insert into "${TABLE}" values ($1, $2, $3)`, [row.id, row.word, row.code]);
     }
-  });
+  }, LIVE_SETUP_MS);
 
   afterAll(async () => {
-    await sql.unsafe(`drop table if exists "${TABLE}"`);
-    await sql.close();
+    await sql?.close();
+    await database?.drop();
   });
 
   const served = async (column: string): Promise<readonly string[]> =>

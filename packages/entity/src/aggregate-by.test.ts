@@ -18,6 +18,7 @@ import { postgresRepo } from './pg-driver';
 import { tableFor } from './query';
 import { clearRegistry } from './registry';
 import { sealedRepo } from './sealed-repo';
+import type { Predicate } from './tenancy';
 
 const sales = entity('group_test_sales', {
   tenant: 'orgId',
@@ -303,6 +304,12 @@ describe('what is refused, by both drivers and before anything is read', () => {
       'X_ENTITY_SERIES_INVALID',
       /aggregateBy\(\): timeZone/,
     ],
+    [
+      'a hole in the list of columns',
+      { by: new Array<string>(1), measures: { n: { fn: 'count' } } },
+      'X_AGGREGATE_UNSUPPORTED',
+      /a column to group by is a undefined/,
+    ],
   ];
 
   for (const [name, spec, code, cause] of REFUSED) {
@@ -316,6 +323,19 @@ describe('what is refused, by both drivers and before anything is read', () => {
       expect(client.statements).toEqual([]);
     });
   }
+});
+
+describe('a measure’s filter is judged where no group is found', () => {
+  test('on either driver: an operand no column of its kind is compared with', async () => {
+    const where = [{ column: 'items', op: 'gt' as const, value: 'many' }];
+    const spec = { by: ['status'], measures: { n: { fn: 'count' as const, where } } };
+    const args = { where: [{ column: 'orgId', op: 'eq' as const, value: ORG }] };
+    for (const repo of [memoryRepo(sales, []), postgresRepo(sales)]) {
+      expect((await caught(() => repo.aggregateBy?.(spec, args))).code).toBe(
+        'X_INVARIANT_VIOLATED',
+      );
+    }
+  });
 });
 
 describe('every seam between the chain and the driver', () => {
@@ -349,6 +369,76 @@ describe('every seam between the chain and the driver', () => {
     // From untyped code: no bucket, as the planner behind it reads one.
     const untyped = { by: ['label'], measures: n, bucket: null } as unknown as AggregateBySpec;
     expect(await sealing.aggregateBy?.(untyped)).toEqual([]);
+  });
+
+  test('what untyped code sends for a list, a map or a measure is refused by name, sealed or not', async () => {
+    const columns = () => ({ id: uuid().primaryKey(), label: text() });
+    const plain = entity('group_test_plain', { columns: columns() });
+    const vault = entity('group_test_untyped', {
+      columns: { ...columns(), secret: text().sealed() },
+    });
+    const count = { n: { fn: 'count' } };
+    const distinct = { fn: 'countDistinct', column: 'label' };
+    const calls: readonly (readonly [columns: unknown, measures: unknown, says: RegExp])[] = [
+      [null, count, /the columns to group by are not a list/],
+      ['label', count, /the columns to group by are not a list/],
+      [['label'], null, /the measures are null/],
+      [['label'], { n: null }, /measure 'n' is null/],
+      [['label'], { n: { fn: 'count', where: 'label' } }, /where is 'label', not a list/],
+      [['label'], { n: { ...distinct, where: null } }, /where is null, not a list/],
+      [['label'], { n: { ...distinct, where: [null] } }, /where holds null at 0/],
+      [['label'], { n: { fn: 'count', where: [['label', 'eq', 'a'], null] } }, /holds null at 1/],
+      [['label'], { n: { fn: 'count', where: Array(1) } }, /holds a undefined at 0/],
+      [['label'], { n: { fn: 'count', where: [{ column: 'label', op: 'eq' }] } }, /a object at 0/],
+      [['label'], { n: { fn: 'count', where: [[7, 'eq', 1]] } }, /a object at 0/],
+    ];
+    for (const [by, measures, says] of calls) {
+      for (const core of [plain, vault]) {
+        const repo = memoryRepo(core as typeof plain, []);
+        const table = tableFor(core as typeof plain, repo);
+        const error = await caught(() => table.aggregateBy(by as never, measures as never));
+        expect([error.code, error.cause]).toEqual([
+          'X_AGGREGATE_UNSUPPORTED',
+          expect.stringMatching(says),
+        ]);
+        if (measures === count) continue;
+        // The same of `aggregate`, and of a repository written before `aggregateBy`.
+        const { aggregateBy: _, ...earlier } = repo;
+        for (const over of [table, tableFor(core as typeof plain, earlier)]) {
+          const refused = await caught(() => over.aggregate(measures as never));
+          expect([refused.code, refused.cause]).toEqual([
+            'X_AGGREGATE_UNSUPPORTED',
+            expect.stringMatching(says),
+          ]);
+        }
+      }
+    }
+  });
+
+  test('a filter slot that holds no predicate is refused by name by a repository too, sealed or not', async () => {
+    const columns = () => ({ id: uuid().primaryKey(), label: text() });
+    const plain = entity('group_test_slots', { columns: columns() });
+    const vault = entity('group_test_sealed_slots', {
+      columns: { ...columns(), secret: text().sealed() },
+    });
+    for (const core of [plain, vault] as unknown as readonly (typeof plain)[]) {
+      const repo = memoryRepo(core, []);
+      for (const where of [[null], Array(1), [{}]] as unknown as readonly Predicate[][]) {
+        const measures = { n: { fn: 'count', where } } as const;
+        for (const call of [
+          () => repo.aggregates?.(measures),
+          () => repo.aggregateBy?.({ by: ['label'], measures }),
+          () => repo.countBy('label', {}, { where }),
+          () => tableFor(core, repo).countBy('label', { where: where as never }),
+        ]) {
+          const error = await caught(call);
+          expect([error.code, error.cause]).toEqual([
+            'X_AGGREGATE_UNSUPPORTED',
+            expect.stringMatching(/where holds .* at 0/),
+          ]);
+        }
+      }
+    }
   });
 
   test('a custom store answers a distinct count from its groups, and refuses the grouped form', async () => {

@@ -8,7 +8,11 @@ import type { PgExecutor } from '@ultimat3/core';
 import { uuidV7 } from '@ultimat3/core';
 import type { Tx } from '@ultimat3/entity';
 import { claimOf } from './driver';
-import { driverEnqueueManyScenarios, introspectedHarness } from './driver-enqueue-many-fixture';
+import {
+  behindFirst,
+  driverEnqueueManyScenarios,
+  introspectedHarness,
+} from './driver-enqueue-many-fixture';
 import { postgresJobDriver } from './driver-pg';
 import { embeddedPg } from './embedded-pg-fixture';
 import type { JobHandle } from './job';
@@ -73,6 +77,12 @@ describe('what enqueueMany answers, on the pg driver', () => {
           [],
         );
         return Number(row?.now ?? 0);
+      },
+      (_driver, meanwhile) => {
+        const send = async (sql: string, params: readonly unknown[]) =>
+          (await embeddedPg()).executor.query<unknown>(sql, params);
+        const query = behindFirst(send, meanwhile) as PgExecutor['query'];
+        return postgresJobDriver({ executor: { query } });
       },
     ),
   );

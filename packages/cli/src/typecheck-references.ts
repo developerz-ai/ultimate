@@ -50,7 +50,7 @@ async function configOf(from: string, path: string): Promise<string> {
 }
 
 /** Every config the root's reference graph reaches, the root's own included. */
-async function graph(root: string): Promise<readonly string[]> {
+export async function referenceGraph(root: string): Promise<readonly string[]> {
   const seen = new Set<string>();
   const queue = [join(root, 'tsconfig.json')];
   for (let config = queue.shift(); config !== undefined; config = queue.shift()) {
@@ -106,7 +106,7 @@ export async function incompleteReferenceFindings(
   if (missing.length === 0) return [];
   const effectiveOf = createTsconfigReader(readTsconfig);
   const projects = await Promise.all(
-    (await graph(root)).map(async (config) => {
+    (await referenceGraph(root)).map(async (config) => {
       const { options } = await effectiveOf(config);
       return { config, emits: options.declarationDir ?? options.outDir };
     }),

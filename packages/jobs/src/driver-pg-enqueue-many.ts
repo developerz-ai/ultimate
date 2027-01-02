@@ -7,9 +7,29 @@ import { uuidV7 } from '@ultimat3/core';
 import { nowMs } from './clock';
 import type { EnqueueRequest, EnqueueResult } from './driver';
 import { assertEnqueueMany, DEFAULT_QUEUE } from './driver';
+import type { StepAlong } from './driver-enqueue';
 import { NEXT_RUN_STEP } from './driver-enqueue';
+import { senderHolds } from './driver-pg-enqueue-sql';
 import { stopping } from './driver-pg-next-run-sql';
 import { notifyJobReady } from './driver-pg-wake-sql';
+import { LeaseLostError } from './errors';
+import type { StepFence } from './steps-store';
+
+/** `$5` the sender's id, `$6` its worker, `$7` its claim. */
+const HELD = `, held as (${senderHolds(5)}
+)`;
+
+/** `$2` the run, `$3` the step, `$4` its output: an update, for the step was put before anything was sent. */
+const RECORDED = `, recorded as (
+  update x_job_steps s set output = $4::jsonb
+   where s.run_id = $2::uuid and s.name = $3
+     and (select count(*) from inserted) = (select count(*) from req)
+  returning 1
+)`;
+
+/** On every row, and on the one that is there when nothing was inserted. */
+const ANSWERED = `,
+       exists (select 1 from held) as held, exists (select 1 from recorded) as recorded`;
 
 /**
  * Each request is one element of `$1`, in request order. The insert is `SQL_ENQUEUE`'s, row for
@@ -26,8 +46,13 @@ import { notifyJobReady } from './driver-pg-wake-sql';
  *
  * ONE wake per queue: only the earliest-due row of each queue asks `notifyJobReady`. A batch of
  * 1,000 rows is one queue becoming claimable, not 1,000 announcements of it.
+ *
+ * `recording` is a batch with a `StepAlong`: the rows land only under the sender's claim, and its
+ * step says so in the same statement when every request added one. Where some met a row, which one is
+ * known from the read behind this, so the step is the caller's to put.
  */
-export const SQL_ENQUEUE_MANY = `
+const enqueueManySql = (recording: boolean): string =>
+  `
 with req as (
   select (r->>'id')::uuid as id, r->>'name' as name, r->>'queue' as queue, r->'input' as input,
          r->>'idempotencyKey' as idempotency_key, (r->>'runId')::uuid as run_id,
@@ -36,7 +61,7 @@ with req as (
          r->>'tenantId' as tenant_id, r->>'traceparent' as traceparent,
          r->>'enqueuedBy' as enqueued_by, t.ord
     from jsonb_array_elements($1::jsonb) with ordinality as t(r, ord)
-), inserted as (
+)${recording ? HELD : ''}, inserted as (
   insert into x_jobs
     (id, name, queue, input, idempotency_key, run_id, max_attempts, state, run_at, tenant_id,
      traceparent, enqueued_by)
@@ -44,19 +69,22 @@ with req as (
          case when q.run_at > now() then 'delayed' else 'ready' end,
          q.run_at, q.tenant_id, q.traceparent, q.enqueued_by
     from req q
-   where not exists (select 1 from x_jobs published where published.id = q.id)
+   where not exists (select 1 from x_jobs published where published.id = q.id)${recording ? '\n     and exists (select 1 from held)' : ''}
    order by q.ord
   on conflict (name, (coalesce(tenant_id, '')), idempotency_key)
     where state in ('ready', 'delayed', 'running', 'suspended')
     do nothing
   returning id, run_id, queue, run_at
-)
+)${recording ? RECORDED : ''}
 select r.id, r.run_id,
-       case when r.first then${notifyJobReady('r')}::text end as woke
-  from (select i.id, i.run_id, i.queue, i.run_at,
+       case when r.first then${notifyJobReady('r')}::text end as woke${recording ? ANSWERED : ''}
+  from ${recording ? '(select 1) once left join ' : ''}(select i.id, i.run_id, i.queue, i.run_at,
                row_number() over (partition by i.queue order by i.run_at, i.id) = 1 as first
-          from inserted i) r
+          from inserted i) r${recording ? ' on true' : ''}
 `.trim();
+
+export const SQL_ENQUEUE_MANY = enqueueManySql(false);
+export const SQL_ENQUEUE_MANY_RECORDED = enqueueManySql(true);
 
 /**
  * Who answers a request the insert skipped, one row per request: the job under its own id — a
@@ -89,6 +117,14 @@ select (t.r->>'ord')::int as ord, x.id, x.run_id, x.stopping,
 interface Inserted {
   readonly id: string;
   readonly run_id: string;
+}
+
+/** With no row inserted there is one all the same, its `id` null, for the two answers. */
+interface InsertedRecording {
+  readonly id: string | null;
+  readonly run_id: string | null;
+  readonly held: boolean;
+  readonly recorded: boolean;
 }
 
 interface Resolved extends Inserted {
@@ -134,15 +170,40 @@ export async function pgHolderIds(
   return requests.map((_, ord) => ids.get(ord));
 }
 
+const batchText = (stated: readonly Stated[], at: number): string =>
+  JSON.stringify(stated.map((request) => wire(request, at)));
+
+/** The insert under the sender's claim, its step with it. Whether it put that is `along`'s to hear. */
+async function insertRecorded(
+  exec: PgExecutor,
+  batch: string,
+  { step, by, recorded }: StepAlong,
+): Promise<readonly Inserted[]> {
+  const rows = await exec.query<InsertedRecording>(SQL_ENQUEUE_MANY_RECORDED, [
+    batch,
+    step.runId,
+    step.name,
+    JSON.stringify(step.output ?? null),
+    by.jobId,
+    by.workerId,
+    by.claim,
+  ]);
+  if (rows[0]?.held !== true) throw new LeaseLostError({ job: by.job, jobId: by.jobId });
+  if (rows[0].recorded) recorded();
+  return rows.flatMap(({ id, run_id }) => (id === null || run_id === null ? [] : [{ id, run_id }]));
+}
+
 /**
  * `enqueueMany` over `exec`. `enqueueOne` is the driver's own `enqueue`, for the one request
- * whose answer moved between the two statements. Answers in request order.
+ * whose answer moved between the two statements: under the sender's claim where the batch is, for that
+ * may have gone in between as well. Answers in request order.
  */
 export async function pgEnqueueMany(
   exec: () => PgExecutor,
   clock: Clock,
   requests: readonly EnqueueRequest[],
-  enqueueOne: (request: EnqueueRequest) => Promise<EnqueueResult>,
+  enqueueOne: (request: EnqueueRequest, by?: StepFence) => Promise<EnqueueResult>,
+  along?: StepAlong,
 ): Promise<readonly EnqueueResult[]> {
   assertEnqueueMany('pg', requests);
   if (requests.length === 0) return [];
@@ -152,9 +213,10 @@ export async function pgEnqueueMany(
     id: request.id ?? uuidV7(),
     runId: request.runId ?? uuidV7(),
   }));
-  const rows = await exec().query<Inserted>(SQL_ENQUEUE_MANY, [
-    JSON.stringify(stated.map((request) => wire(request, at))),
-  ]);
+  const batch = batchText(stated, at);
+  const rows = await (along === undefined
+    ? exec().query<Inserted>(SQL_ENQUEUE_MANY, [batch])
+    : insertRecorded(exec(), batch, along));
   const inserted = new Map(rows.map((row) => [row.id, row.run_id]));
   const results: (EnqueueResult | undefined)[] = stated.map((request) => {
     const runId = inserted.get(request.id);
@@ -175,7 +237,7 @@ export async function pgEnqueueMany(
   for (const [ord, result] of results.entries()) {
     const request = stated[ord];
     if (result !== undefined) answered.push(result);
-    else if (request !== undefined) answered.push(await enqueueOne(request));
+    else if (request !== undefined) answered.push(await enqueueOne(request, along?.by));
   }
   return answered;
 }

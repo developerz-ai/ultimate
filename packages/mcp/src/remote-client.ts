@@ -8,7 +8,13 @@
 import { finiteCount, isJsonObject, isUltimateError, logger, tryUseContext } from '@ultimat3/core';
 import type { OutboundFetch } from '@ultimat3/core/outbound';
 import { OUTBOUND_MAX_BYTES, outboundResponse } from '@ultimat3/core/outbound';
-import { contentRefusal, eraRefusal, headersRefused, statedErrorCode } from './remote-era';
+import {
+  contentRefusal,
+  eraRefusal,
+  headersRefused,
+  negotiatedVersion,
+  statedErrorCode,
+} from './remote-era';
 import type { McpRemoteFailure } from './remote-errors';
 import {
   McpRemoteAuthRequiredError,
@@ -99,13 +105,21 @@ export interface McpClient {
   close(): void;
 }
 
+/** A call to a legacy server: its id, and the session it went out in, which a sibling may replace meanwhile. */
+type Sent = { legacy?: { id: number; session: Readonly<Record<string, string>> } | undefined };
+
 const DEFAULT_DEADLINE_MS = 30_000;
 const DEFAULT_LISTEN_MS = 300_000;
 const MODERN = MCP_MODERN_VERSIONS[0];
 const LEGACY = MCP_LEGACY_VERSIONS[0];
 
 export function mcpClient(options: McpClientOptions): McpClient {
-  const state: { era?: 'modern' | 'legacy'; session?: string | null; next: number } = { next: 1 };
+  const state: {
+    era?: 'modern' | 'legacy';
+    /** What the last handshake settled: every later request of the session carries it. */
+    legacy: Readonly<Record<string, string>>;
+    next: number;
+  } = { legacy: {}, next: 1 };
   const listenMs = finiteCount('mcpClient', 'listenMs', options.listenMs ?? DEFAULT_LISTEN_MS, 1);
   const maxBytes =
     options.maxBytes === undefined
@@ -124,9 +138,12 @@ export function mcpClient(options: McpClientOptions): McpClient {
   let listener: Listener | 'unsupported' | 'closed' | undefined;
   /**
    * Each listed tool's `x-mcp-header` parameters: what a modern call to it owes in headers. The LAST
-   * whole list's and no more: names are the remote's to choose, so an older list's would pile up.
+   * whole list's and no more: names are the remote's to choose, so an older list's would pile up. The
+   * last one ASKED FOR: two can be out at once, and the older may be the one that ends last.
    */
   let owed: RemoteToolList['owed'] = new Map();
+  let listsAsked = 0;
+  let owedSince = 0;
   /** The one handshake in flight: concurrent calls that need a session share it, never race two. */
   let negotiating: Promise<void> | undefined;
   const refused = (
@@ -134,26 +151,20 @@ export function mcpClient(options: McpClientOptions): McpClient {
     failure: McpRemoteFailure,
     status?: number,
     sourceError?: unknown,
+    rpcCode?: number,
   ) =>
     new McpRemoteRefusedError({
       server: options.name,
       url: options.url,
       reason,
       failure,
+      ...(rpcCode === undefined ? {} : { rpcCode }),
       ...(status === undefined ? {} : { status }),
       ...(sourceError === undefined ? {} : { sourceError }),
     });
 
   const rpcRefusal = (reason: string, rpcCode: number, status?: number, sourceError?: unknown) =>
-    new McpRemoteRefusedError({
-      server: options.name,
-      url: options.url,
-      reason,
-      failure: 'rpc',
-      rpcCode,
-      ...(status === undefined ? {} : { status }),
-      ...(sourceError === undefined ? {} : { sourceError }),
-    });
+    refused(reason, 'rpc', status, sourceError, rpcCode);
 
   /** One POST. `undefined` body answer is a notification's 202. */
   const post = async (
@@ -240,17 +251,16 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: { id?: number },
+    sent?: Sent,
     budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     const id = state.next++;
-    if (sent !== undefined) sent.id = id;
     let body: Record<string, unknown>;
     let headers: Record<string, string>;
     if (state.era === 'legacy') {
       body = { jsonrpc: '2.0', id, method, params };
-      headers = { 'mcp-protocol-version': LEGACY };
-      if (typeof state.session === 'string') headers['mcp-session-id'] = state.session;
+      headers = { ...state.legacy };
+      if (sent !== undefined) sent.legacy = { id, session: headers };
     } else {
       const { name, arguments: args } = params;
       const marks = method === 'tools/call' ? owed.get(String(name)) : undefined;
@@ -304,11 +314,13 @@ export function mcpClient(options: McpClientOptions): McpClient {
       );
     }
     const opened = answer.headers.get('mcp-session-id');
-    const notify = { jsonrpc: '2.0', method: 'notifications/initialized' };
-    const session = opened === null ? {} : { 'mcp-session-id': opened };
-    await post(notify, { 'mcp-protocol-version': LEGACY, ...session }, signal);
+    const settled = {
+      'mcp-protocol-version': negotiatedVersion(message['result'], LEGACY, options),
+      ...(opened === null ? {} : { 'mcp-session-id': opened }),
+    };
+    await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, settled, signal);
     state.era = 'legacy';
-    state.session = opened;
+    state.legacy = settled;
   };
 
   /**
@@ -345,11 +357,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
       dial: options.dial ?? 'public',
       listenMs,
       fetch: options.fetch,
-      headers: async () => ({
-        ...((await options.auth?.()) ?? {}),
-        'mcp-protocol-version': LEGACY,
-        ...(typeof state.session === 'string' ? { 'mcp-session-id': state.session } : {}),
-      }),
+      headers: async () => ({ ...((await options.auth?.()) ?? {}), ...state.legacy }),
       heard: (method) => {
         if (method === 'notifications/tools/list_changed') options.onToolsChanged?.();
       },
@@ -384,7 +392,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    sent?: { id?: number },
+    sent?: Sent,
     budget?: ListBudget,
   ): Promise<Record<string, unknown>> => {
     listen();
@@ -431,6 +439,8 @@ export function mcpClient(options: McpClientOptions): McpClient {
     name: options.name,
     url: options.url,
     async listTools({ signal } = {}) {
+      listsAsked += 1;
+      const asked = listsAsked;
       const listed = await listRemoteTools({
         server: options.name,
         maxBytes: listMaxBytes,
@@ -439,7 +449,10 @@ export function mcpClient(options: McpClientOptions): McpClient {
         modern: () => state.era === 'modern',
         refused,
       });
-      owed = listed.owed;
+      if (asked > owedSince) {
+        owedSince = asked;
+        owed = listed.owed;
+      }
       return listed.tools;
     },
     close() {
@@ -448,7 +461,7 @@ export function mcpClient(options: McpClientOptions): McpClient {
     },
     async callTool(tool, args, callOptions = {}) {
       const { signal } = callOptions;
-      const sent: { id?: number } = {};
+      const sent: Sent = {};
       // As JSON once, for every send and for the headers: a value that writes itself (`toJSON`) is
       // mirrored as written, and what the caller changes meanwhile is in neither.
       const written = JSON.stringify({ name: tool, arguments: args });
@@ -462,24 +475,20 @@ export function mcpClient(options: McpClientOptions): McpClient {
           options.onToolsChanged?.();
         }
         // Only an abort that interrupted a request already sent is news to the server.
-        if (signal?.aborted === true && state.era === 'legacy' && sent.id !== undefined) {
-          cancelled(tool, sent.id);
-        }
+        if (signal?.aborted === true && sent.legacy !== undefined) cancelled(tool, sent.legacy);
         throw error;
       }
     },
   };
 
   /** Legacy servers hear a cancellation as a notification; best effort, and said so in the log. */
-  function cancelled(tool: string, requestId: number): void {
-    const headers: Record<string, string> = { 'mcp-protocol-version': LEGACY };
-    if (typeof state.session === 'string') headers['mcp-session-id'] = state.session;
+  function cancelled(tool: string, { id, session }: NonNullable<Sent['legacy']>): void {
     const notice = {
       jsonrpc: '2.0',
       method: 'notifications/cancelled',
-      params: { requestId },
+      params: { requestId: id },
     };
-    post(notice, headers, undefined).catch((error: unknown) => {
+    post(notice, { ...session }, undefined).catch((error: unknown) => {
       (tryUseContext()?.logger ?? logger).warn('mcp.remote.cancel_unsent', {
         server: options.name,
         tool,

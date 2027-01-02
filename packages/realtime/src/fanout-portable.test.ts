@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { installLogSink } from '@ultimat3/core';
 import { InProcessTransport } from './fanout';
+import { selectTransport } from './transport-env';
 
 describe('InProcessTransport subscriptions', () => {
   test('one handler subscribed twice is two subscriptions, each ended on its own', async () => {
@@ -104,5 +105,53 @@ describe('what a NATS server would not carry', () => {
         await bus.publish(subject, 'x');
     });
     expect(lines).toEqual([]);
+  });
+
+  const keep = (key: string, ttlMs: number) => (bus: InProcessTransport) =>
+    bus.shared.put(key, 'ada', 'here', ttlMs);
+
+  // `nats-kv.ts` refuses it, by the same rule: `shared-ttl.ts`.
+  test('a presence key kept past what its bucket keeps is stored, and said once', async () => {
+    const { lines } = await said(async (bus) => {
+      await keep('presence.room', 60_001)(bus);
+      expect(await bus.shared.touch('presence.room', 'ada', 60_001)).toBe(true);
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ level: 'warn', msg: 'fake.realtime.ttl' });
+    expect(String(lines[0]?.['cause'])).toContain('60000 ms at most');
+  });
+
+  test.each([
+    ['presence.room', 'presenceTtlMs: 86400001 where the bus is built'],
+    ['channel-position:chat', 'NATS_RETAINED_KV_BUCKET'],
+  ])('the fix for %s names what decides that key’s limit', async (key, knob) => {
+    const { lines } = await said(keep(key, 86_400_001));
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.['fix'])).toContain(knob);
+    // The limit of a position is its bucket's own: the presence TTL raises nothing there.
+    expect(String(lines[0]?.['fix']).includes('presenceTtlMs')).toBe(key === 'presence.room');
+  });
+
+  test.each([
+    ['a presence key at the limit', 'presence.room', 60_000],
+    ['a channel position, in a bucket of its own', 'channel-position:chat', 86_400_000],
+    ['what a device holds, which no stream age is asked about', 'device.open."/d"', 600_000],
+  ])('%s is not', async (_what, key, ttlMs) => {
+    const { lines } = await said(keep(key, ttlMs));
+    expect(lines).toEqual([]);
+  });
+
+  test('a bus built for a longer presence TTL keeps that one in silence', async () => {
+    const lines: string[] = [];
+    const release = installLogSink((line) => lines.push(line));
+    try {
+      const { transport } = selectTransport({}, { presenceTtlMs: 120_000 });
+      await transport.shared.put('presence.room', 'ada', 'here', 120_000);
+      expect(lines).toEqual([]);
+      await transport.shared.put('presence.room', 'ada', 'here', 120_001);
+      expect(lines).toHaveLength(1);
+    } finally {
+      release();
+    }
   });
 });

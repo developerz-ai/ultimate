@@ -24,6 +24,12 @@ function strings(value: unknown): string[] {
 const kinds = (nodes: readonly (MarkdownBlock | MarkdownInline)[]): string[] =>
   nodes.map((node) => node.kind);
 
+/** CPU time of this thread: what other processes take on a busy machine is not the parser's cost. */
+const cpuMs = (): number => {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1_000;
+};
+
 describe('hostile input', () => {
   test('<script> is six characters of text, not an element', () => {
     const blocks = parseMarkdown('<script>alert(1)</script>');
@@ -67,18 +73,18 @@ describe('hostile input', () => {
   test('100 KB of * and [ parses under a time ceiling', () => {
     for (const unit of ['*', '[', '*[', '[*_~`', '[](', '**a', '![', '<http:', '\\*']) {
       const body = unit.repeat(Math.ceil(100_000 / unit.length));
-      const began = performance.now();
+      const began = cpuMs();
       const blocks = parseMarkdown(body);
-      expect(performance.now() - began).toBeLessThan(1_000);
+      expect(cpuMs() - began).toBeLessThan(1_000);
       expect(strings(blocks).join('').length).toBeGreaterThan(0);
     }
   });
 
   test('100 KB of nested quote and list markers is capped, never a stack overflow', () => {
     for (const line of ['> '.repeat(5_000), '- '.repeat(5_000)]) {
-      const began = performance.now();
+      const began = cpuMs();
       const blocks = parseMarkdown(`${line}x`);
-      expect(performance.now() - began).toBeLessThan(1_000);
+      expect(cpuMs() - began).toBeLessThan(1_000);
       let depth = 0;
       let at: unknown = blocks[0];
       while (typeof at === 'object' && at !== null && ('children' in at || 'items' in at)) {
@@ -235,9 +241,9 @@ describe('unit · a body is read in time linear in its length', () => {
     ],
     ['addresses ending in brackets', `http://a${')'.repeat(2_030)} `.repeat(N / 2_040)],
   ])('%s', (_label, body) => {
-    const started = performance.now();
+    const started = cpuMs();
     parseMarkdown(body);
-    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(cpuMs() - started).toBeLessThan(2_000);
   });
 
   test('a closing run is dropped, and one that touches the text is the text', () => {

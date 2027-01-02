@@ -8,8 +8,9 @@ import { frozenClock } from './clock';
 import { configureErrorReporting, errorReport, resetErrorReporting } from './error-reporter';
 import { sentryEnvelope } from './error-reporter-sentry';
 import { UltimateError } from './errors';
+import { captureValue } from './failure-capture-mask';
 import { REDACTED, redactValues, structuredLogger } from './logger';
-import { RedactPatternUnsafeError, redactedValue } from './redact-values';
+import { RedactPatternUnsafeError, type RedactValueMatcher, redactedValue } from './redact-values';
 
 afterEach(() => {
   resetErrorReporting();
@@ -218,6 +219,60 @@ describe('redactValues · the sinks', () => {
       ['rvcoded', 'meta', 'label'],
     ]);
     expect(passwordReads).toBe(0);
+  });
+
+  test('a matcher of one kind tells a number from the same digits as text, in a line and in a bundle', () => {
+    const lines: string[] = [];
+    const log = structuredLogger({ level: 'info', writer: (line) => lines.push(line) });
+    redactValues([
+      { pattern: /^9471$/g, replace: '[answer]', kind: 'text' },
+      {
+        pattern: /^9472$/g,
+        replace: '[count]',
+        kind: 'number',
+        when: (_, path) => path[0] !== 'id',
+      },
+    ]);
+    const sent = { typed: '9471', tookMs: 9471, big: 9471n, cells: ['9471', 9471] };
+    log.info('9471', sent);
+    expect(JSON.parse(lines[0] ?? '')).toMatchObject({
+      msg: '[answer]',
+      typed: '[answer]',
+      tookMs: 9471,
+      big: '9471n',
+      cells: ['[answer]', 9471],
+    });
+    const kept = { typed: '[answer]', tookMs: 9471, big: '9471', cells: ['[answer]', 9471] };
+    expect(captureValue(sent).value).toEqual(kept);
+    const counted = { typed: '9472', count: 9472, big: 9472n, id: 9472 };
+    log.info('9472', counted);
+    expect(JSON.parse(lines[1] ?? '')).toMatchObject({
+      msg: '9472',
+      typed: '9472',
+      count: '[count]',
+      big: '[count]',
+      id: 9472,
+    });
+    expect(captureValue(counted).value).toEqual({
+      typed: '9472',
+      count: '[count]',
+      big: '[count]',
+      id: 9472,
+    });
+  });
+
+  test('a matcher of no kind, or of a word that is none, masks a number and its text alike', () => {
+    const when: NonNullable<RedactValueMatcher['when']> = (...asked) =>
+      asked.length === 2 && asked[1][0] === 'cell';
+    const misspelt = { pattern: /^9474$/g, replace: '[answer]', kind: 'string' };
+    redactValues([
+      { pattern: /^9473$/g, replace: '[answer]', when },
+      misspelt as unknown as RedactValueMatcher,
+    ]);
+    for (const cell of [9473, '9473', 9474, '9474']) {
+      expect(captureValue({ cell }).value).toEqual({ cell: '[answer]' });
+    }
+    expect(captureValue({ other: 9473 }).value).toEqual({ other: 9473 });
   });
 
   test('selectors see the original text while replacements run in registration order', () => {

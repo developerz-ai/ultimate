@@ -18,6 +18,7 @@ import { HttpError, NO_STORE, selfOrigin } from '@ultimat3/http';
 import type { RouteEntry } from '@ultimat3/render';
 import { routeEntries } from '@ultimat3/render';
 import { t } from '@ultimat3/schema';
+import { assetRouteMeta } from './asset-route-meta';
 import {
   CLIENT_ERRORS_LIMITS,
   CLIENT_ERRORS_PATH,
@@ -149,7 +150,7 @@ export function clientErrorsRoutes(
     {
       method: 'GET',
       path: CLIENT_ERRORS_SCRIPT_PATH,
-      meta: { name: 'clientErrors.script', auth: 'public' },
+      meta: assetRouteMeta({ name: 'clientErrors.script', auth: 'public' }),
       // No content hash in the URL — every `app/` document names it — so revalidated, as
       // `/x-sw-register.js` is: a changed script reaches a returning tab on its next load.
       handler: (request) => revalidatedResponse(request, source, 'text/javascript; charset=utf-8'),
